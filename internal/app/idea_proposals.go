@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // ideaProposalConfidence is the fixed heuristic of an agent proposal. It is
@@ -54,6 +55,12 @@ func (a *App) ProposeIdea(ctx context.Context, input IdeaProposalInput) (IdeaPro
 	if err := a.requireStore(); err != nil {
 		return IdeaProposalResult{}, err
 	}
+	// A proposal into a protected project could never be accepted (accept
+	// runs AddIdea without AllowProtected), so it is refused here, both for
+	// the selector as given and for the resolved canonical id.
+	if err := a.checkProtectedSelector(input.ProjectID, ports.RecordIdea, strings.TrimSpace(input.Title), false); err != nil {
+		return IdeaProposalResult{}, err
+	}
 	project, _, err := a.resolveIdeaProject(ctx, input.ProjectID)
 	if err != nil {
 		return IdeaProposalResult{}, err
@@ -63,6 +70,9 @@ func (a *App) ProposeIdea(ctx context.Context, input IdeaProposalInput) (IdeaPro
 		return IdeaProposalResult{}, err
 	}
 	title := sections[0].Body
+	if err := a.checkProtectedSelector(project.ID, ports.RecordIdea, title, false); err != nil {
+		return IdeaProposalResult{}, err
+	}
 	externalID := ideaProposalExternalID(sections)
 	proposal := domain.Proposal{
 		SchemaVersion: domain.ProposalSchemaVersion,

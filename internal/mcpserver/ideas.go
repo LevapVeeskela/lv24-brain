@@ -442,12 +442,18 @@ func checkIdeaProposeArgs(args ideaArgs) error {
 	if utf8.RuneCountInString(title) > domain.MaxIdeaTitleChars {
 		return refusalInvalidf("title must be at most %d characters", domain.MaxIdeaTitleChars)
 	}
+	if len(title) > domain.MaxProposalTitleBytes {
+		return refusalInvalidf("title must be at most %d bytes in UTF-8 for propose", domain.MaxProposalTitleBytes)
+	}
 	if len(optionalRaw(args.Body)) > ideaProposalMaxBodyBytes {
 		return refusalInvalidf("body must be at most %d bytes for propose", ideaProposalMaxBodyBytes)
 	}
 	if args.ID != "" || args.Status != nil || args.DueAt != nil || args.DueDate != nil ||
 		args.RemindBeforeMinutes != nil || args.Tags != nil || args.Source != nil || args.Note != nil ||
-		args.Reason != nil || len(args.Clear) > 0 {
+		args.Reason != nil || len(args.Clear) > 0 || args.All || args.Statuses != nil ||
+		args.Query != nil || args.Limit != 0 || args.Max != 0 || args.Scope != nil ||
+		args.DueBefore != nil || args.DueAfter != nil || args.ParseDue ||
+		args.Until != nil || args.ExpectedUpdatedAt != nil {
 		return refusalInvalid("propose takes only title, due, priority, body and project")
 	}
 	return nil
