@@ -98,5 +98,5 @@ brain memo rm <id>    /   brain memo restore <id>
 
 - [Quickstart](quickstart.md) — the full first-run walkthrough with expected output.
 - [Architecture](ARCHITECTURE.md) — how commands map to use cases and adapters.
-- [MCP](mcp.md) — the 18-tool agent surface.
+- [MCP](mcp.md) — the 19-tool agent surface.
 - [Status](status.md) — what is shipped and what is still a gap.

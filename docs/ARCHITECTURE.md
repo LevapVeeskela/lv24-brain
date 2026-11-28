@@ -230,7 +230,7 @@ it; the contract exists so the app can be replaced without changing the engine.
 
 ## 9. MCP server
 
-`brain mcp` serves the brain over stdio. The default and only profile is `lv24`: **18 tools** plus
+`brain mcp` serves the brain over stdio. The default and only profile is `lv24`: **19 tools** plus
 read-only `memory://` resources.
 
 | Class | Tools |
