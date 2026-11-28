@@ -35,6 +35,9 @@ type IndexResult struct {
 	// Ideas counts live ideas, including those of a project removed from the
 	// registry (their directory is still scanned).
 	Ideas int
+	// Memos counts live memos. They are indexed for an explicit memo kind
+	// search only; default search and context exclude the kind.
+	Memos int
 	Dumps int
 	// Items counts live raw-zone items (connectors/<id>/items).
 	Items     int
@@ -156,6 +159,12 @@ func (a *App) Reindex(ctx context.Context, opts IndexOptions) (IndexResult, erro
 	ideas, err := a.indexIdeas(ctx, upsert)
 	result.Ideas = ideas
 	result.Documents += ideas
+	if err != nil {
+		return result, err
+	}
+	memos, err := a.indexMemos(ctx, upsert)
+	result.Memos = memos
+	result.Documents += memos
 	if err != nil {
 		return result, err
 	}

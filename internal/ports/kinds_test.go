@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+// A plain search keeps ideas (existing contract) but leaves memos out.
+func TestDefaultSearchExcludesOnlyMemos(t *testing.T) {
+	if want := []string{"memo"}; !reflect.DeepEqual(DefaultSearchExcludedKinds(), want) {
+		t.Fatalf("DefaultSearchExcludedKinds = %v, want %v", DefaultSearchExcludedKinds(), want)
+	}
+}
+
 func TestKindListsHaveNoDrift(t *testing.T) {
 	// Arrange
 	all := RecordKinds()
