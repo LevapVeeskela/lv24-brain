@@ -561,27 +561,96 @@ func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, er
 	return "", "", notFound(ports.RecordIdea, id)
 }
 
+// ideaMutateAttempts bounds how often MutateIdea re-locates an idea whose file
+// moved away (a concurrent project move or trash) between the lookup and the
+// lock. A file that keeps vanishing is reported as a conflict, not looped on.
+const ideaMutateAttempts = 8
+
 // UpdateIdea rewrites one idea in place, or moves the file when the project
 // changes. created_at and the id are preserved; updated_at is the write time.
+// It is MutateIdea without a revision check, replacing the whole stored idea.
 func (s *Store) UpdateIdea(ctx context.Context, idea domain.Idea) error {
+	_, err := s.MutateIdea(ctx, idea.ID, time.Time{}, func(stored *domain.Idea) error {
+		*stored = idea
+		return nil
+	})
+	return err
+}
+
+// MutateIdea is the atomic read-modify-write of one idea. The interprocess
+// lock of the idea's current file is held across the re-read, the revision
+// check, the mutation and the write, so concurrent writers (goroutines, the
+// CLI, MCP and the desktop app) serialize: one compare-and-swap wins and a
+// field-level edit always starts from the latest stored copy.
+func (s *Store) MutateIdea(ctx context.Context, id string, expectedUpdatedAt time.Time, mutate func(*domain.Idea) error) (domain.Idea, error) {
 	if err := contextError(ctx); err != nil {
-		return err
+		return domain.Idea{}, err
 	}
-	id := strings.TrimSpace(idea.ID)
+	id = strings.TrimSpace(id)
 	if !domain.IsRecordID(ports.RecordIdea, id) {
-		return domain.NewValidationError("idea.id", fmt.Sprintf("%q is not an idea id", idea.ID))
+		return domain.Idea{}, domain.NewValidationError("idea.id", fmt.Sprintf("%q is not an idea id", id))
 	}
+	if mutate == nil {
+		return domain.Idea{}, domain.NewValidationError("idea.mutate", "is required")
+	}
+	for attempt := 0; attempt < ideaMutateAttempts; attempt++ {
+		currentProject, currentPath, err := s.findIdeaFile(ctx, id)
+		if err != nil {
+			return domain.Idea{}, err
+		}
+		var stored domain.Idea
+		vanished := false
+		err = withFileLock(ctx, currentPath, func() error {
+			// The same checks and errors as GetIdea, so a caller that used to
+			// read first sees identical problem-file refusals.
+			info, statErr := os.Stat(currentPath)
+			if errors.Is(statErr, os.ErrNotExist) {
+				vanished = true
+				return nil
+			}
+			if statErr != nil {
+				return fmt.Errorf("fsstore: stat idea %q: %w", id, statErr)
+			}
+			if info.Size() == 0 {
+				return ideaProblem(currentPath, "empty file (interrupted write); not deleted automatically")
+			}
+			current, readErr := readIdeaFile(currentPath, currentProject)
+			if readErr != nil {
+				return fmt.Errorf("fsstore: idea %q: %w", id, readErr)
+			}
+			var writeErr error
+			stored, writeErr = s.mutateLockedIdea(ctx, current, currentProject, currentPath, expectedUpdatedAt, mutate)
+			return writeErr
+		})
+		if err != nil {
+			return domain.Idea{}, err
+		}
+		if !vanished {
+			return stored, nil
+		}
+	}
+	return domain.Idea{}, fmt.Errorf("fsstore: idea %q kept moving while it was being updated: %w", id, domain.ErrConflict)
+}
+
+// mutateLockedIdea applies one mutation to the freshly read current idea and
+// writes it. The caller holds the lock of currentPath.
+func (s *Store) mutateLockedIdea(ctx context.Context, current domain.Idea, currentProject, currentPath string,
+	expectedUpdatedAt time.Time, mutate func(*domain.Idea) error) (domain.Idea, error) {
+	if !expectedUpdatedAt.IsZero() && !expectedUpdatedAt.UTC().Equal(current.UpdatedAt.UTC()) {
+		return domain.Idea{}, domain.NewRevisionConflictError(ports.RecordIdea, current.ID, current.UpdatedAt)
+	}
+	idea := current
+	if err := mutate(&idea); err != nil {
+		return domain.Idea{}, err
+	}
+	if err := contextError(ctx); err != nil {
+		return domain.Idea{}, err
+	}
+	id := current.ID
+	idea.ID = id
 	idea.Status = normalizedIdeaStatus(idea.Status)
 	idea.Priority = normalizedIdeaPriority(idea.Priority)
 	idea.Provenance = idea.Provenance.Normalized()
-	currentProject, currentPath, err := s.findIdeaFile(ctx, id)
-	if err != nil {
-		return err
-	}
-	current, err := readIdeaFile(currentPath, currentProject)
-	if err != nil {
-		return fmt.Errorf("fsstore: read idea %q: %w", id, err)
-	}
 	idea.CreatedAt = current.CreatedAt
 	// updated_at is the record revision: every write must move it. The store
 	// clock has second precision, so two writes in one second (or a stored
@@ -593,43 +662,49 @@ func (s *Store) UpdateIdea(ctx context.Context, idea domain.Idea) error {
 		idea.UpdatedAt = current.UpdatedAt.Add(time.Second)
 	}
 	if idea.ProjectID == "" {
-		return domain.NewValidationError("idea.projectId", "is required")
+		return domain.Idea{}, domain.NewValidationError("idea.projectId", "is required")
 	}
 	if err := idea.Validate(); err != nil {
-		return err
+		return domain.Idea{}, err
 	}
 	// An in-place edit of an idea whose project was removed from the registry
 	// stays possible; only a move to a different project needs a registered id.
 	if idea.ProjectID != currentProject {
 		if err := s.requireProject(idea.ProjectID); err != nil {
-			return err
+			return domain.Idea{}, err
 		}
 	}
 	raw, err := renderIdea(idea, idea.UpdatedAt)
 	if err != nil {
-		return err
+		return domain.Idea{}, err
 	}
+	finalPath := currentPath
 	if currentProject == idea.ProjectID {
-		return withFileLock(ctx, currentPath, func() error {
-			if err := writeFileAtomic(currentPath, raw); err != nil {
-				return fmt.Errorf("fsstore: write idea %q: %w", id, err)
-			}
-			return nil
-		})
+		if err := writeFileAtomic(currentPath, raw); err != nil {
+			return domain.Idea{}, fmt.Errorf("fsstore: write idea %q: %w", id, err)
+		}
+	} else {
+		targetDir, err := s.projectDir(idea.ProjectID)
+		if err != nil {
+			return domain.Idea{}, err
+		}
+		targetDir = filepath.Join(targetDir, ideasDir)
+		if err := publishRecordBytesExact(targetDir, ports.RecordIdea, id, raw); err != nil {
+			return domain.Idea{}, fmt.Errorf("fsstore: move idea %q to project %s: %w", id, idea.ProjectID, err)
+		}
+		finalPath = filepath.Join(targetDir, id+".md")
+		if err := removeFile(currentPath); err != nil {
+			return domain.Idea{}, fmt.Errorf("fsstore: idea %q was written to %s but the old file %s could not be removed: %w",
+				id, finalPath, currentPath, err)
+		}
 	}
-	targetDir, err := s.projectDir(idea.ProjectID)
+	// Return the record as stored so callers and CAS clients see the real
+	// revision and the parsed form, exactly what GetIdea would return.
+	written, err := readIdeaFile(finalPath, idea.ProjectID)
 	if err != nil {
-		return err
+		return domain.Idea{}, fmt.Errorf("fsstore: idea %q was written but could not be read back: %w", id, err)
 	}
-	targetDir = filepath.Join(targetDir, ideasDir)
-	if err := publishRecordBytesExact(targetDir, ports.RecordIdea, id, raw); err != nil {
-		return fmt.Errorf("fsstore: move idea %q to project %s: %w", id, idea.ProjectID, err)
-	}
-	if err := removeFile(currentPath); err != nil {
-		return fmt.Errorf("fsstore: idea %q was written to %s but the old file %s could not be removed: %w",
-			id, filepath.Join(targetDir, id+".md"), currentPath, err)
-	}
-	return nil
+	return written, nil
 }
 
 // TrashIdea moves one live idea file to projects/<project>/trash/ideas/. The

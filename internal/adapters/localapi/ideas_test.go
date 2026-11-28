@@ -3,14 +3,18 @@ package localapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/app"
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
@@ -897,5 +901,62 @@ func TestIdeasBodyCapIsOneMiB(t *testing.T) {
 	}
 	if len(fixture.ideas.lastAdd.Title) != 0 {
 		t.Fatal("an oversized body must never reach the use case")
+	}
+}
+
+// TestPatchIdeaConcurrentCAS drives the real use case and file store through
+// the HTTP handler: twelve PATCHes that all carry the same revision must
+// produce exactly one 200 and eleven 409s, never a silent lost update.
+func TestPatchIdeaConcurrentCAS(t *testing.T) {
+	store, err := fsstore.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("fsstore.New: %v", err)
+	}
+	ctx := context.Background()
+	project := domain.Project{ID: "brain", Name: "Brain", Kind: domain.ProjectKindRepository,
+		CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if err := store.PutProject(ctx, project); err != nil {
+		t.Fatalf("PutProject: %v", err)
+	}
+	cfg := config.Default()
+	cfg.Mode = config.ModeGit
+	cfg.User = "alice"
+	service := app.New(cfg, app.Dependencies{Store: store})
+	added, err := service.AddIdea(ctx, app.IdeaInput{ProjectID: project.ID, Title: "Seed"})
+	if err != nil {
+		t.Fatalf("AddIdea: %v", err)
+	}
+	revision := added.Idea.UpdatedAt.UTC().Format(time.RFC3339)
+	fixture := newFixtureWithIdeas(t, service)
+
+	const writers = 12
+	start := make(chan struct{})
+	codes := make([]int, writers)
+	var wg sync.WaitGroup
+	for n := 0; n < writers; n++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			<-start
+			body := fmt.Sprintf(`{"title":"Writer %d","expected_updated_at":"%s"}`, n, revision)
+			codes[n] = request(fixture, http.MethodPatch, "/v1/ideas/"+added.Idea.ID, body, nil).Code
+		}(n)
+	}
+	close(start)
+	wg.Wait()
+
+	ok, conflicts := 0, 0
+	for n, code := range codes {
+		switch code {
+		case http.StatusOK:
+			ok++
+		case http.StatusConflict:
+			conflicts++
+		default:
+			t.Fatalf("writer %d: status %d", n, code)
+		}
+	}
+	if ok != 1 || conflicts != writers-1 {
+		t.Fatalf("200s = %d, 409s = %d; want 1 and %d", ok, conflicts, writers-1)
 	}
 }
