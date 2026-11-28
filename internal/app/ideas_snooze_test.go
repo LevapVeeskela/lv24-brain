@@ -1,8 +1,11 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"github.com/levapveeskela/lv24-brain/internal/config"
+	"os"
 	"testing"
 	"time"
 
@@ -164,5 +167,34 @@ func TestSnoozeSomedayKeepsStatus(t *testing.T) {
 	}
 	if got.Status != domain.IdeaSomeday || got.DueDate != "2026-12-24" {
 		t.Fatalf("someday snooze = %+v", got)
+	}
+}
+
+func TestSnoozeRefusesProtectedWrites(t *testing.T) {
+	ctx := context.Background()
+	for name, limits := range map[string]config.LimitsConfig{
+		"protected project": {ProtectedProjects: []string{"p"}},
+		"protected glob":    {ProtectedGlobs: []string{"projects/p/ideas/**"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newLimitsFixture(t, config.LimitsConfig{})
+			project := seedIdeaProject(t, fixture.store, domain.Project{ID: "p", Name: "P", Kind: domain.ProjectKindRepository})
+			added, err := fixture.app.AddIdea(ctx, app.IdeaInput{ProjectID: project.ID, Title: "Task", DueDate: "2026-11-20"})
+			if err != nil {
+				t.Fatalf("AddIdea: %v", err)
+			}
+			file := ideaPath(fixture.store, "p", added.Idea.ID)
+			before, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			guarded := newAppWithLimitsOnDir(t, fixture.dataDir, limits)
+			_, err = guarded.SnoozeIdea(ctx, added.Idea.ID, "2026-12-24", time.Time{})
+			protectedError(t, err)
+			after, err := os.ReadFile(file)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("refused snooze changed the file: %v", err)
+			}
+		})
 	}
 }
