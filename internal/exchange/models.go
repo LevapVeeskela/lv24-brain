@@ -127,6 +127,7 @@ type IdeaFields struct {
 	RemindBeforeMinutes *int                `json:"remindBeforeMinutes,omitempty"`
 	CompletionNote      string              `json:"completionNote,omitempty"`
 	CompletedAt         *time.Time          `json:"completedAt,omitempty"`
+	Source              *domain.IdeaSource  `json:"source,omitempty"`
 }
 
 // MemoFields are the authorship and anchor fields of an exported memo.
