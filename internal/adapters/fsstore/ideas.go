@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -173,26 +172,11 @@ func renderIdea(idea domain.Idea, updatedAt time.Time) ([]byte, error) {
 	return raw, nil
 }
 
-// ideaConflictReason reports git conflict markers. A conflicted file must never
-// be parsed into a half-merged record; it stays in git for manual resolution.
-func ideaConflictReason(raw []byte) string {
-	text := strings.TrimPrefix(string(raw), "\ufeff")
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	for _, line := range strings.Split(text, "\n") {
-		for _, marker := range []string{"<<<<<<<", "=======", ">>>>>>>"} {
-			if strings.HasPrefix(line, marker) {
-				return "git conflict markers"
-			}
-		}
-	}
-	return ""
-}
-
 // ideaProblem builds the typed error for an idea file that cannot be read as a
 // valid record. Callers must never rewrite or delete such a file; it stays in
 // git for manual resolution.
 func ideaProblem(path, reason string) error {
-	return &domain.ProblemError{Path: path, Kind: ports.RecordIdea, Reason: reason}
+	return recordProblem(ports.RecordIdea, path, reason)
 }
 
 // readIdeaFile parses one idea file. projectID is the directory the file was
@@ -203,7 +187,7 @@ func readIdeaFile(path, projectID string) (domain.Idea, error) {
 	if err != nil {
 		return domain.Idea{}, err
 	}
-	if reason := ideaConflictReason(raw); reason != "" {
+	if reason := conflictMarkerReason(raw); reason != "" {
 		return domain.Idea{}, ideaProblem(path, reason)
 	}
 	var frontmatter ideaFrontmatter
@@ -293,9 +277,9 @@ func readIdeaFile(path, projectID string) (domain.Idea, error) {
 	return idea, nil
 }
 
-// duplicateIdeaReason is the problem reason of an idea id stored in more than
-// one project directory. projects is sorted.
-func duplicateIdeaReason(projects []string) string {
+// duplicateIDReason is the problem reason of a record id (idea or memo) stored
+// in more than one project directory. projects is sorted.
+func duplicateIDReason(projects []string) string {
 	return "duplicate id in projects " + strings.Join(projects, ", ")
 }
 
@@ -376,111 +360,23 @@ func (s *Store) scanIdeas(ctx context.Context, projectID string, duplicates map[
 	if err != nil {
 		return nil, nil, err
 	}
-	paths, err := recordPaths(filepath.Join(projectPath, ideasDir))
-	if err != nil {
-		return nil, nil, err
-	}
-	ideas := make([]domain.Idea, 0, len(paths))
-	problems := make([]Problem, 0)
-	for _, path := range paths {
-		if err := contextError(ctx); err != nil {
-			return nil, nil, err
-		}
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			if os.IsNotExist(statErr) {
-				continue
+	return scanRecordFiles(ctx, filepath.Join(projectPath, ideasDir), singleFileScan[domain.Idea]{
+		kind: ports.RecordIdea,
+		precheck: func(path string) string {
+			if projects, ok := duplicates[strings.TrimSuffix(filepath.Base(path), ".md")]; ok {
+				return duplicateIDReason(projects)
 			}
-			problems = append(problems, Problem{Path: path, Kind: ports.RecordIdea, Reason: statErr.Error()})
-			continue
-		}
-		if info.Size() == 0 {
-			problems = append(problems, Problem{Path: path, Kind: ports.RecordIdea, Reason: emptyRecordReason(info.ModTime())})
-			continue
-		}
-		if projects, ok := duplicates[strings.TrimSuffix(filepath.Base(path), ".md")]; ok {
-			problems = append(problems, Problem{Path: path, Kind: ports.RecordIdea, Reason: duplicateIdeaReason(projects)})
-			continue
-		}
-		idea, readErr := readIdeaFile(path, projectID)
-		if readErr != nil {
-			reason := readErr.Error()
-			var problem *domain.ProblemError
-			if errors.As(readErr, &problem) {
-				reason = problem.Reason
-			}
-			problems = append(problems, Problem{Path: path, Kind: ports.RecordIdea, Reason: reason})
-			continue
-		}
-		ideas = append(ideas, idea)
-	}
-	return ideas, problems, nil
+			return ""
+		},
+		read: func(path string) (domain.Idea, error) { return readIdeaFile(path, projectID) },
+	})
 }
 
-// ideaProjectIDs resolves the project scope of a filter. An explicit id must be
-// registered; an empty one means every registered project.
-func (s *Store) ideaProjectIDs(ctx context.Context, projectID string) ([]string, error) {
-	projectID = strings.TrimSpace(projectID)
-	if projectID != "" {
-		if err := s.requireProject(projectID); err != nil {
-			return nil, err
-		}
-		return []string{projectID}, nil
-	}
-	projects, err := s.ListProjects(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(projects))
-	for _, project := range projects {
-		ids = append(ids, project.ID)
-	}
-	return ids, nil
-}
-
-// ideaLookupProjectIDs is ideaProjectIDs plus orphan projects/*/ideas
-// directories: an idea of a project removed from the registry must stay
-// readable and is never deleted because a registry entry changed. Orphan ids
-// are returned as stored directory names; no project is registered or invented.
+// ideaLookupProjectIDs is every registered project plus orphan
+// projects/*/ideas directories: an idea of a project removed from the registry
+// must stay readable and is never deleted because a registry entry changed.
 func (s *Store) ideaLookupProjectIDs(ctx context.Context) ([]string, error) {
-	ids, err := s.ideaProjectIDs(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		seen[id] = struct{}{}
-	}
-	entries, err := os.ReadDir(filepath.Join(s.root, projectsDir))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return ids, nil
-		}
-		return nil, fmt.Errorf("fsstore: read projects dir: %w", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.IsDir() {
-			continue
-		}
-		if err := validateProjectID(name); err != nil {
-			// A stray directory is not a project; it must not break lookups
-			// of every other idea.
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(s.root, projectsDir, name, ideasDir)); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, fmt.Errorf("fsstore: stat ideas dir of %s: %w", name, err)
-		}
-		ids = append(ids, name)
-		seen[name] = struct{}{}
-	}
-	return ids, nil
+	return s.lookupProjectIDs(ctx, ideasDir)
 }
 
 // AppendIdea writes projects/<project>/ideas/<idea-id>.md create-only.
@@ -544,7 +440,7 @@ func (s *Store) ListIdeas(ctx context.Context, filter ports.IdeaFilter) ([]domai
 	if err := contextError(ctx); err != nil {
 		return nil, err
 	}
-	projectIDs, err := s.ideaProjectIDs(ctx, filter.ProjectID)
+	projectIDs, err := s.registeredOrAllProjectIDs(ctx, filter.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -602,20 +498,13 @@ func (s *Store) GetIdea(ctx context.Context, id string) (domain.Idea, error) {
 		return domain.Idea{}, fmt.Errorf("fsstore: stat idea %q: %w", id, statErr)
 	}
 	if info.Size() == 0 {
-		return domain.Idea{}, ideaProblem(path, "empty file (interrupted write); not deleted automatically")
+		return domain.Idea{}, ideaProblem(path, interruptedWriteReason)
 	}
 	idea, readErr := readIdeaFile(path, projectID)
 	if readErr != nil {
 		return domain.Idea{}, fmt.Errorf("fsstore: idea %q: %w", id, readErr)
 	}
 	return idea, nil
-}
-
-// ideaFileHit is one live file of an idea id: the project directory it was
-// found in and its path.
-type ideaFileHit struct {
-	projectID string
-	path      string
 }
 
 // Test-only hooks; nil in production. ideaMoveGapHook runs inside a
@@ -666,29 +555,12 @@ func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, er
 		owners = append(owners, hit.projectID)
 	}
 	sort.Strings(owners)
-	return "", "", ideaProblem(hits[0].path, duplicateIdeaReason(owners))
+	return "", "", ideaProblem(hits[0].path, duplicateIDReason(owners))
 }
 
 // ideaFileHits stats id.md in every lookup project, in lookup order.
-func (s *Store) ideaFileHits(ctx context.Context, id string) ([]ideaFileHit, error) {
-	projectIDs, err := s.ideaLookupProjectIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var hits []ideaFileHit
-	for _, projectID := range projectIDs {
-		dir, err := s.projectDir(projectID)
-		if err != nil {
-			return nil, err
-		}
-		path := filepath.Join(dir, ideasDir, id+".md")
-		if _, err := os.Stat(path); err == nil {
-			hits = append(hits, ideaFileHit{projectID: projectID, path: path})
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("fsstore: stat idea %q: %w", id, err)
-		}
-	}
-	return hits, nil
+func (s *Store) ideaFileHits(ctx context.Context, id string) ([]recordFileHit, error) {
+	return s.recordFileHits(ctx, ideasDir, ports.RecordIdea, id)
 }
 
 // ideaMutateAttempts bounds how often MutateIdea re-locates an idea whose file
@@ -723,51 +595,25 @@ func (s *Store) MutateIdea(ctx context.Context, id string, expectedUpdatedAt tim
 	if mutate == nil {
 		return domain.Idea{}, domain.NewValidationError("idea.mutate", "is required")
 	}
-	for attempt := 0; attempt < ideaMutateAttempts; attempt++ {
-		currentProject, currentPath, err := s.findIdeaFile(ctx, id)
-		if err != nil {
-			return domain.Idea{}, err
-		}
-		var stored domain.Idea
-		vanished := false
-		err = withFileLock(ctx, currentPath, func() error {
+	return mutateRecordFile(ctx, ports.RecordIdea, id, ideaMutateAttempts,
+		func() (string, string, error) { return s.findIdeaFile(ctx, id) },
+		func(currentProject, currentPath string) (domain.Idea, error) {
 			// The same checks and errors as GetIdea, so a caller that used to
 			// read first sees identical problem-file refusals.
-			info, statErr := os.Stat(currentPath)
-			if errors.Is(statErr, os.ErrNotExist) {
-				vanished = true
-				return nil
+			current, err := readIdeaFile(currentPath, currentProject)
+			if err != nil {
+				return domain.Idea{}, fmt.Errorf("fsstore: idea %q: %w", id, err)
 			}
-			if statErr != nil {
-				return fmt.Errorf("fsstore: stat idea %q: %w", id, statErr)
-			}
-			if info.Size() == 0 {
-				return ideaProblem(currentPath, "empty file (interrupted write); not deleted automatically")
-			}
-			current, readErr := readIdeaFile(currentPath, currentProject)
-			if readErr != nil {
-				return fmt.Errorf("fsstore: idea %q: %w", id, readErr)
-			}
-			var writeErr error
-			stored, writeErr = s.mutateLockedIdea(ctx, current, currentProject, currentPath, expectedUpdatedAt, mutate)
-			return writeErr
+			return s.mutateLockedIdea(ctx, current, currentProject, currentPath, expectedUpdatedAt, mutate)
 		})
-		if err != nil {
-			return domain.Idea{}, err
-		}
-		if !vanished {
-			return stored, nil
-		}
-	}
-	return domain.Idea{}, fmt.Errorf("fsstore: idea %q kept moving while it was being updated: %w", id, domain.ErrConflict)
 }
 
 // mutateLockedIdea applies one mutation to the freshly read current idea and
 // writes it. The caller holds the lock of currentPath.
 func (s *Store) mutateLockedIdea(ctx context.Context, current domain.Idea, currentProject, currentPath string,
 	expectedUpdatedAt time.Time, mutate func(*domain.Idea) error) (domain.Idea, error) {
-	if !expectedUpdatedAt.IsZero() && !expectedUpdatedAt.UTC().Equal(current.UpdatedAt.UTC()) {
-		return domain.Idea{}, domain.NewRevisionConflictError(ports.RecordIdea, current.ID, current.UpdatedAt)
+	if err := checkRecordRevision(ports.RecordIdea, current.ID, current.UpdatedAt, expectedUpdatedAt); err != nil {
+		return domain.Idea{}, err
 	}
 	idea := current
 	if err := mutate(&idea); err != nil {
@@ -782,15 +628,7 @@ func (s *Store) mutateLockedIdea(ctx context.Context, current domain.Idea, curre
 	idea.Priority = normalizedIdeaPriority(idea.Priority)
 	idea.Provenance = idea.Provenance.Normalized()
 	idea.CreatedAt = current.CreatedAt
-	// updated_at is the record revision: every write must move it. The store
-	// clock has second precision, so two writes in one second (or a stored
-	// revision ahead of the wall clock) would otherwise keep the same value and
-	// a compare-and-swap could not detect the stale reader. Advance at least
-	// one second past the stored revision.
-	idea.UpdatedAt = s.nowUTC()
-	if !idea.UpdatedAt.After(current.UpdatedAt) {
-		idea.UpdatedAt = current.UpdatedAt.Add(time.Second)
-	}
+	idea.UpdatedAt = nextRecordRevision(s.nowUTC(), current.UpdatedAt)
 	if idea.ProjectID == "" {
 		return domain.Idea{}, domain.NewValidationError("idea.projectId", "is required")
 	}
@@ -876,20 +714,7 @@ func (s *Store) TrashIdea(ctx context.Context, projectID, id string) error {
 	if _, err := readIdeaFile(path, projectID); err != nil {
 		return err
 	}
-	trashKindDir := filepath.Join(projectDir, trashDir, ideasDir)
-	return withFileLock(ctx, path, func() error {
-		if err := os.MkdirAll(trashKindDir, 0o755); err != nil {
-			return fmt.Errorf("fsstore: create trash %s: %w", trashKindDir, err)
-		}
-		target, err := freeTrashPath(trashKindDir, id+".md")
-		if err != nil {
-			return err
-		}
-		if err := renameFile(path, target); err != nil {
-			return fmt.Errorf("fsstore: trash idea %q: %w", id, err)
-		}
-		return nil
-	})
+	return trashRecordFile(ctx, path, filepath.Join(projectDir, trashDir, ideasDir), ports.RecordIdea, id)
 }
 
 // RestoreIdea moves a trashed idea back. The live name is claimed with the
@@ -910,62 +735,7 @@ func (s *Store) RestoreIdea(ctx context.Context, projectID, id string) error {
 	if err != nil {
 		return err
 	}
-	trashed, err := findTrashedIdea(filepath.Join(projectDir, trashDir, ideasDir), id)
-	if err != nil {
-		return err
-	}
-	liveDir := filepath.Join(projectDir, ideasDir)
-	livePath := filepath.Join(liveDir, id+".md")
-	if _, err := os.Stat(livePath); err == nil {
-		return domain.NewTargetExistsError(ports.RecordIdea, id, livePath)
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("fsstore: stat idea %q: %w", id, err)
-	}
-	raw, err := os.ReadFile(trashed)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return notFound(ports.RecordIdea, id)
-		}
-		return fmt.Errorf("fsstore: read trashed idea %q: %w", id, err)
-	}
-	if err := os.MkdirAll(liveDir, 0o755); err != nil {
-		return fmt.Errorf("fsstore: create %s: %w", liveDir, err)
-	}
-	if err := publishRecordBytesExact(liveDir, ports.RecordIdea, id, raw); err != nil {
-		return err
-	}
-	if err := removeFile(trashed); err != nil {
-		return fmt.Errorf("fsstore: restored idea %q but the trash copy could not be removed: %w", id, err)
-	}
-	return nil
-}
-
-// findTrashedIdea returns the trashed file of id. A repeated trash of the same
-// idea gains a numeric suffix, so the plain name and "<id>-N" are both valid.
-func findTrashedIdea(dir, id string) (string, error) {
-	paths, err := recordPaths(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, path := range paths {
-		stem := strings.TrimSuffix(filepath.Base(path), ".md")
-		if ideaTrashStem(stem, id) {
-			return path, nil
-		}
-	}
-	return "", notFound(ports.RecordIdea, id)
-}
-
-func ideaTrashStem(stem, id string) bool {
-	if stem == id {
-		return true
-	}
-	rest, ok := strings.CutPrefix(stem, id+"-")
-	if !ok || rest == "" {
-		return false
-	}
-	_, err := strconv.Atoi(rest)
-	return err == nil
+	return restoreRecordFile(filepath.Join(projectDir, trashDir, ideasDir), filepath.Join(projectDir, ideasDir), ports.RecordIdea, id)
 }
 
 // ideaMatchesFilter applies the filter semantics of ports.IdeaFilter.
