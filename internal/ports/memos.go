@@ -62,7 +62,9 @@ type MemoStore interface {
 	// domain.RevisionConflictError and writes nothing. The id, project,
 	// author, harness, source and created_at are preserved (a project change
 	// is refused: memos never move); updated_at advances by at least one
-	// second. An error from mutate is returned as is.
+	// second. An error from mutate is returned as is. Like MutateIdea (and
+	// AppendMemo), a committed write that cannot be read back returns the memo
+	// as written together with the error; on every other error it is zero.
 	MutateMemo(ctx context.Context, id string, expectedUpdatedAt time.Time, mutate func(*domain.Memo) error) (domain.Memo, error)
 	// TrashMemo moves a live memo to projects/<project>/trash/memos/ byte for
 	// byte. A problem file is never moved.

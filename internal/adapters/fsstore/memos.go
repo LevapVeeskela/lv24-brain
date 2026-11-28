@@ -217,7 +217,7 @@ func (s *Store) AppendMemo(ctx context.Context, memo domain.Memo) (domain.Memo, 
 	if err := publishRecordBytesExact(liveDir, ports.RecordMemo, memo.ID, raw); err != nil {
 		return domain.Memo{}, fmt.Errorf("fsstore: write memo %q: %w", memo.ID, err)
 	}
-	return readWrittenMemo(filepath.Join(liveDir, memo.ID+".md"), memo.ProjectID, memo.ID)
+	return readWrittenMemo(filepath.Join(liveDir, memo.ID+".md"), memo)
 }
 
 // utcOrNow returns at in UTC (now when zero) truncated to whole seconds: rows
@@ -231,11 +231,16 @@ func utcOrNow(at, now time.Time) time.Time {
 }
 
 // readWrittenMemo returns a memo as stored, so callers and CAS clients see
-// the real revision and the parsed form, exactly what GetMemo would return.
-func readWrittenMemo(path, projectID, id string) (domain.Memo, error) {
-	written, err := readMemoFile(path, projectID, false)
+// the real revision and the parsed form, exactly what GetMemo would return. A
+// failed read-back returns memo, the written copy, with the error: the write
+// is committed and the caller must still refresh its index.
+func readWrittenMemo(path string, memo domain.Memo) (domain.Memo, error) {
+	if recordReadBackHook != nil {
+		recordReadBackHook(path)
+	}
+	written, err := readMemoFile(path, memo.ProjectID, false)
 	if err != nil {
-		return domain.Memo{}, fmt.Errorf("fsstore: memo %q was written but could not be read back: %w", id, err)
+		return memo, fmt.Errorf("fsstore: memo %q was written but could not be read back: %w", memo.ID, err)
 	}
 	return written, nil
 }
@@ -493,7 +498,7 @@ func (s *Store) mutateLockedMemo(ctx context.Context, current domain.Memo, path 
 	if err := writeFileAtomic(path, raw); err != nil {
 		return domain.Memo{}, fmt.Errorf("fsstore: write memo %q: %w", memo.ID, err)
 	}
-	return readWrittenMemo(path, memo.ProjectID, memo.ID)
+	return readWrittenMemo(path, memo)
 }
 
 // TrashMemo moves one live memo file to projects/<project>/trash/memos/ byte

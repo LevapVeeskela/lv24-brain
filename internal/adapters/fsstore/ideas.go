@@ -622,10 +622,15 @@ func (s *Store) mutateLockedIdea(ctx context.Context, current domain.Idea, curre
 		}
 	}
 	// Return the record as stored so callers and CAS clients see the real
-	// revision and the parsed form, exactly what GetIdea would return.
+	// revision and the parsed form, exactly what GetIdea would return. A
+	// failed read-back returns the written copy with the error: the write is
+	// committed and the caller must still refresh its index.
+	if recordReadBackHook != nil {
+		recordReadBackHook(finalPath)
+	}
 	written, err := readIdeaFile(finalPath, idea.ProjectID)
 	if err != nil {
-		return domain.Idea{}, fmt.Errorf("fsstore: idea %q was written but could not be read back: %w", id, err)
+		return idea, fmt.Errorf("fsstore: idea %q was written but could not be read back: %w", id, err)
 	}
 	return written, nil
 }

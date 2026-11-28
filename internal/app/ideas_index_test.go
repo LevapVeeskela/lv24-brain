@@ -565,3 +565,54 @@ func TestDoctorWarnsWhenIndexIsMissing(t *testing.T) {
 		t.Fatalf("index check = %+v, want a warning", check)
 	}
 }
+
+// readBackFailingStore commits every idea mutation and then reports the
+// read-back failure the fsstore returns when the written file cannot be
+// parsed again: the idea as written plus an error.
+type readBackFailingStore struct {
+	*fsstore.Store
+}
+
+func (s readBackFailingStore) MutateIdea(ctx context.Context, id string, expected time.Time, mutate func(*domain.Idea) error) (domain.Idea, error) {
+	written, err := s.Store.MutateIdea(ctx, id, expected, mutate)
+	if err != nil {
+		return domain.Idea{}, err
+	}
+	return written, errors.New("idea was written but could not be read back")
+}
+
+// A committed write whose read-back fails still refreshes the search index
+// from the written copy, and the error still reaches the caller.
+func TestIdeaUpdateReadBackFailureStillIndexes(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	fixture := newIdeaIndexFixture(t)
+	idea := fixture.addIdea(t, app.IdeaInput{Title: "Zebracache cleanup"})
+	index, err := sqliteindex.Open(filepath.Join(fixture.dataDir, "index", "brain.db"))
+	if err != nil {
+		t.Fatalf("sqliteindex.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = index.Close() })
+	cfg := config.Default()
+	cfg.Mode = config.ModeLocal
+	cfg.DataDir = fixture.dataDir
+	fixture.app = app.New(cfg, app.Dependencies{
+		Store: readBackFailingStore{fixture.store}, Index: index,
+		Now: func() time.Time { return ideaIndexClock },
+	})
+	title := "Quartz cleanup"
+
+	// Act
+	result, err := fixture.app.UpdateIdea(ctx, app.IdeaUpdateInput{ID: idea.ID, Title: &title})
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), "read back") {
+		t.Fatalf("UpdateIdea error = %v, want the read-back failure", err)
+	}
+	if result.Idea.ID != idea.ID || result.Idea.Title != title {
+		t.Fatalf("result = %+v, want the written idea", result.Idea)
+	}
+	if hits := fixture.search(t, "quartz", ports.RecordIdea); len(hits) != 1 || hits[0].ID != idea.ID {
+		t.Fatalf("written title not indexed: %+v", hits)
+	}
+}

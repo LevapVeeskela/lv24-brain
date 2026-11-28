@@ -146,3 +146,43 @@ func TestMutateIdeaRefusesEmptyAndConflictedFile(t *testing.T) {
 		})
 	}
 }
+
+// TestMutateReadBackFailureReturnsWrittenCopy pins the committed-write
+// contract: when the written file cannot be read back, MutateIdea and
+// MutateMemo return the record as written together with the error, so the app
+// can still refresh the index.
+func TestMutateReadBackFailureReturnsWrittenCopy(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	ctx := context.Background()
+	idea := seedMutateIdea(t, store, "readback")
+	memo := seedMemo(t, store, domain.Memo{ID: memoID("readback"), ProjectID: idea.ProjectID, Body: "old"})
+	recordReadBackHook = func(path string) {
+		_ = os.WriteFile(path, []byte("<<<<<<< HEAD\n"), 0o644)
+	}
+	t.Cleanup(func() { recordReadBackHook = nil })
+
+	// Act
+	writtenIdea, ideaErr := store.MutateIdea(ctx, idea.ID, time.Time{}, func(stored *domain.Idea) error {
+		stored.Title = "Written"
+		return nil
+	})
+	writtenMemo, memoErr := store.MutateMemo(ctx, memo.ID, time.Time{}, func(stored *domain.Memo) error {
+		stored.Body = "written"
+		return nil
+	})
+
+	// Assert
+	if ideaErr == nil || !strings.Contains(ideaErr.Error(), "was written but could not be read back") {
+		t.Fatalf("MutateIdea error = %v, want the read-back failure", ideaErr)
+	}
+	if writtenIdea.ID != idea.ID || writtenIdea.Title != "Written" || !writtenIdea.UpdatedAt.After(idea.UpdatedAt) {
+		t.Fatalf("MutateIdea returned %+v, want the written copy", writtenIdea)
+	}
+	if memoErr == nil || !strings.Contains(memoErr.Error(), "was written but could not be read back") {
+		t.Fatalf("MutateMemo error = %v, want the read-back failure", memoErr)
+	}
+	if writtenMemo.ID != memo.ID || writtenMemo.Body != "written" {
+		t.Fatalf("MutateMemo returned %+v, want the written copy", writtenMemo)
+	}
+}
