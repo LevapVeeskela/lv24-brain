@@ -741,7 +741,7 @@ Data shapes (snake_case, same field names as ยง11):
   `ideas` is exactly the set of item lines rendered in `text`; the 700-character
   budget may drop items, and dropped items are absent from both.
 - `review`: `{"stale_days": N, "overdue": [<row>], "stale": [<row>], "undated": [<row>], "old_someday": [<row>], "problems": [{"path","kind","reason"}]}`;
-  every section is always an array, and rows omit `body` (ง18.1).
+  every section is always an array, and rows omit `body` (ยง18.1).
 - `rm`: `{"id": "...", "trashed": true}`.
 - `mute`: `{"muted_until": "RFC3339"|null}`.
 
@@ -837,7 +837,7 @@ is a validation error.
 - `brief`: `{"text": "...", "ideas": [...], "open": N, "due_today": N, "muted": bool}`;
   the same function that renders the session block.
 - `review`: `{"stale_days": N, "overdue": [...], "stale": [...], "undated": [...], "old_someday": [...], "problems": [...]}`
-  (ง18.1). `review` is a read action: a read-only server keeps it. `project`
+  (ยง18.1). `review` is a read action: a read-only server keeps it. `project`
   limits it to one project; omitted it reviews every project, except on a
   server limited to named projects, where it narrows to the single allowed
   project (several allowed projects require `project`).
@@ -986,8 +986,8 @@ the desktop cannot drift. Body text never enters `text`.
 ### 11.6a `GET /v1/ideas/review`
 
 Query: `project` (omitted reviews every project), `stale_days` (1..365, default
-14; anything else is `400`). The response is the `review` shape of ง9.3 and the
-rules of ง18.1. The route is read-only.
+14; anything else is `400`). The response is the `review` shape of ยง9.3 and the
+rules of ยง18.1. The route is read-only.
 
 ### 11.7 `GET /v1/ideas/ical`
 
@@ -1214,7 +1214,7 @@ dropped ideas never appear.
 
 | Section | Contains | Rule |
 | --- | --- | --- |
-| `overdue` | open and doing | due state `overdue` by the shared due rule (ง5; someday is never overdue) |
+| `overdue` | open and doing | due state `overdue` by the shared due rule (ยง5; someday is never overdue) |
 | `stale` | open and doing, not overdue | `updated_at` at least `stale_days` ago (default 14, range 1..365) |
 | `undated` | open and doing, not overdue or stale | no `due_at` and no `due_date` |
 | `old_someday` | someday | `updated_at` at least 30 days ago (fixed; not tied to `stale_days`) |
