@@ -271,7 +271,9 @@ func planImport(ctx context.Context, dst Source, opts ImportOptions, stagedDir s
 			actions = append(actions, importAction{kind: "record", status: "skipped", record: re})
 			continue
 		}
-		if !existingProjects[re.ProjectID] {
+		// Idea and memo ids are global: a new project still needs the lookup,
+		// or an id live in another project would be duplicated.
+		if !existingProjects[re.ProjectID] && !isOptInKind(re.Kind) {
 			actions = append(actions, importAction{kind: "record", status: "create", record: re})
 			continue
 		}

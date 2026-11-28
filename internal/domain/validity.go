@@ -12,7 +12,8 @@ import (
 var recordReferenceKinds = []string{"note", "decision", "attempt", "handoff"}
 
 // RecordReferenceKinds returns a copy of the kind prefixes every record id
-// starts with. ports.RecordIDKinds re-exports it; add a kind there, not here.
+// starts with. This list is canonical and ports.RecordIDKinds re-exports it:
+// add a kind here, not in ports.
 func RecordReferenceKinds() []string {
 	return append([]string(nil), recordReferenceKinds...)
 }

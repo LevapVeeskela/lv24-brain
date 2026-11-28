@@ -128,6 +128,20 @@ func (a *App) resolveMemoProject(ctx context.Context, input MemoInput) (domain.P
 	return a.ensureProject(ctx, personalProjectID, true)
 }
 
+// memoProjectSelector is the literal selector checked before resolution: the
+// explicit project, or personal when neither a project nor an idea is given
+// (resolveMemoProject may create it). An idea-anchored memo resolves to an
+// existing project, which the canonical check after resolution covers.
+func memoProjectSelector(input MemoInput) string {
+	if selector := strings.TrimSpace(input.ProjectID); selector != "" && selector != "auto" {
+		return selector
+	}
+	if strings.TrimSpace(input.IdeaID) != "" {
+		return ""
+	}
+	return personalProjectID
+}
+
 // AddMemo redacts, resolves the project, validates and writes one memo file.
 // Nothing is written before every refusal point.
 func (a *App) AddMemo(ctx context.Context, input MemoInput) (domain.Memo, error) {
@@ -138,6 +152,9 @@ func (a *App) AddMemo(ctx context.Context, input MemoInput) (domain.Memo, error)
 	}
 	if !input.Author.Valid() {
 		return domain.Memo{}, domain.NewValidationError("memo.author", fmt.Sprintf("must be human or agent, got %q", input.Author))
+	}
+	if err := a.checkProtectedSelector(memoProjectSelector(input), ports.RecordMemo, strings.TrimSpace(input.Title), false); err != nil {
+		return domain.Memo{}, err
 	}
 	project, err := a.resolveMemoProject(ctx, input)
 	if err != nil {
@@ -218,13 +235,11 @@ func (a *App) ListMemos(ctx context.Context, opts MemoListOptions) (MemoListResu
 	if opts.Trashed {
 		return result, nil
 	}
-	for _, projectID := range projectIDs {
-		problems, err := a.memoProblems(ctx, projectID)
-		if err != nil {
-			return MemoListResult{}, err
-		}
-		result.Problems = append(result.Problems, problems...)
+	problems, err := a.memoProblems(ctx, projectIDs)
+	if err != nil {
+		return MemoListResult{}, err
 	}
+	result.Problems = problems
 	return result, nil
 }
 
@@ -235,20 +250,28 @@ func clampMemoLimit(limit int) int {
 	return limit
 }
 
-// memoProblems returns the memo problem rows of one project.
-func (a *App) memoProblems(ctx context.Context, projectID string) ([]ports.RecordProblem, error) {
+// memoProblems returns the memo problem rows of the listed projects. A store
+// with a memo-only reporter is asked once for all of them, so a listing (every
+// Notes load and search keystroke) never scans notes, decisions, attempts or
+// handoffs; the full reporter is the per-project fallback.
+func (a *App) memoProblems(ctx context.Context, projectIDs []string) ([]ports.RecordProblem, error) {
+	if reporter, ok := a.deps.Store.(ports.MemoProblemReporter); ok {
+		return reporter.MemoProblems(ctx, projectIDs)
+	}
 	reporter, ok := a.deps.Store.(ports.ProblemReporter)
 	if !ok {
 		return nil, nil
 	}
-	problems, err := reporter.Problems(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
 	out := make([]ports.RecordProblem, 0)
-	for _, problem := range problems {
-		if problem.Kind == ports.RecordMemo {
-			out = append(out, problem)
+	for _, projectID := range projectIDs {
+		problems, err := reporter.Problems(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		for _, problem := range problems {
+			if problem.Kind == ports.RecordMemo {
+				out = append(out, problem)
+			}
 		}
 	}
 	return out, nil
@@ -294,9 +317,11 @@ func (a *App) UpdateMemo(ctx context.Context, input MemoUpdateInput) (domain.Mem
 }
 
 // applyMemoUpdate runs under the store lock on the freshly read memo, so the
-// human-memo guard sees the stored author, not a stale copy.
+// human-memo guard sees the stored author and last writer, not a stale copy.
+// A memo a human wrote or last edited is human text.
 func (a *App) applyMemoUpdate(memo *domain.Memo, input MemoUpdateInput) error {
-	if memo.Author == domain.MemoAuthorHuman && input.Author == domain.MemoAuthorAgent && input.ExpectedUpdatedAt.IsZero() {
+	humanText := memo.Author == domain.MemoAuthorHuman || memo.UpdatedBy == domain.MemoAuthorHuman
+	if humanText && input.Author == domain.MemoAuthorAgent && input.ExpectedUpdatedAt.IsZero() {
 		return domain.NewValidationError("memo.expected_updated_at", "required to edit a human memo")
 	}
 	if input.Title != nil {

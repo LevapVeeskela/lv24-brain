@@ -126,7 +126,8 @@ Every edit is a compare-and-swap on `updated_at`:
   retryable `CONFLICT` carrying the current revision.
 
 An agent can never edit a human memo blindly. The MCP caller is always `author=agent`; changing
-the title, body or pin of a memo with `author: human` without `expected_updated_at` is refused with
+the title, body or pin of a memo with `author: human` or `updated_by: human` (an agent memo the
+owner edited since) without `expected_updated_at` is refused with
 `memo.expected_updated_at: required to edit a human memo`. The guard runs under the store lock on
 the freshly read memo, so a memo that a human touched a moment ago is still protected. Trash and
 restore are reversible and are not guarded. Whoever last changed a memo is recorded in
