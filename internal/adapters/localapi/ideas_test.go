@@ -1146,3 +1146,19 @@ func TestIdeasSnooze(t *testing.T) {
 		t.Fatalf("problem snooze = %d %v", response.Code, envelope)
 	}
 }
+
+func TestIdeasSnoozeProtectedAndOversizedMapTo403And413(t *testing.T) {
+	fixture := newFixture(t)
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"protected project": {domain.NewProtectedProjectError("brain"), http.StatusForbidden},
+		"limit":             {&domain.LimitError{Field: "idea.body", Limit: 1, Actual: 2}, http.StatusRequestEntityTooLarge},
+	} {
+		fixture.ideas.snoozeErr = tc.err
+		if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != tc.want {
+			t.Fatalf("%s = %d %s, want %d", name, response.Code, response.Body.String(), tc.want)
+		}
+	}
+}

@@ -715,8 +715,14 @@ func (a *App) SnoozeIdea(ctx context.Context, id, until string, expected time.Ti
 			return domain.NewValidationError("idea.status",
 				fmt.Sprintf("cannot snooze a %s idea; reopen it first", idea.Status))
 		}
-		applyIdeaSnooze(idea, when, time.Local)
-		return idea.Validate()
+		if err := applyIdeaSnooze(idea, when, time.Local); err != nil {
+			return err
+		}
+		if err := idea.Validate(); err != nil {
+			return err
+		}
+		// Same protection and legacy-size checks as UpdateIdea.
+		return a.enforceUpdateLimits(idea.ProjectID, ports.RecordIdea, idea.ID, ideaWriteContent(*idea))
 	})
 	if err != nil {
 		return domain.Idea{}, err
@@ -728,7 +734,7 @@ func (a *App) SnoozeIdea(ctx context.Context, id, until string, expected time.Ti
 }
 
 // applyIdeaSnooze writes the parsed due onto idea under the shape rule.
-func applyIdeaSnooze(idea *domain.Idea, when domain.IdeaWhen, loc *time.Location) {
+func applyIdeaSnooze(idea *domain.Idea, when domain.IdeaWhen, loc *time.Location) error {
 	switch {
 	case idea.DueDate != "":
 		// All-day stays all-day: a timed target contributes its local date.
@@ -742,14 +748,14 @@ func applyIdeaSnooze(idea *domain.Idea, when domain.IdeaWhen, loc *time.Location
 		old := idea.DueAt.In(loc)
 		day, err := time.ParseInLocation(domain.IdeaDateLayout, when.DueDate, loc)
 		if err != nil {
-			idea.DueAt, idea.DueDate = nil, when.DueDate
-			return
+			return domain.NewValidationError("idea.until", fmt.Sprintf("%q is not a %s date", when.DueDate, domain.IdeaDateLayout))
 		}
 		moved := time.Date(day.Year(), day.Month(), day.Day(), old.Hour(), old.Minute(), 0, 0, loc)
 		idea.DueAt = &moved
 	default:
 		idea.DueAt, idea.DueDate = when.DueAt, when.DueDate
 	}
+	return nil
 }
 
 // TrashIdea moves one idea to its project's trash. The id is global; an empty
