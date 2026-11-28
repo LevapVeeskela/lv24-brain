@@ -401,6 +401,26 @@ Examples (`now = 2026-11-27T10:00+03:00`, local):
 The UI may group a timed item due earlier today under "today" rather than
 "overdue"; that is a presentation choice, not a different filter.
 
+### 6.3.1 Due state
+
+One rule classifies an idea for the brief, the list, the desktop UI and the
+reminders: `domain.IdeaDueStateAt(idea, now, loc)`. The shared cases live in
+`internal/domain/testdata/idea-due-state.v1.json` (keys `name`, `now` RFC3339,
+`tz` IANA, `status`, `due_at` RFC3339 or `due_date` `YYYY-MM-DD`, `want`); every
+consumer replays that file verbatim.
+
+| Idea | State |
+| --- | --- |
+| no due, or status `done` / `dropped` / `someday` | `none` (a parked idea keeps its date but is never overdue) |
+| timed `due_at` before `now` (even earlier today) | `overdue` |
+| all-day `due_date` before the local date of `now` | `overdue` |
+| due on the local date of `now` | `today` |
+| due 1 to 6 local days after today | `week` |
+| due 7 or more local days after today | `later` |
+
+Days are local calendar dates in `tz`, never 24h multiples, so a DST change
+does not shift the day or week boundary.
+
 ### 6.4 Reminder lead
 
 `remind_before_minutes` is concrete and optional:

@@ -437,10 +437,10 @@ func IdeaDueLabel(idea domain.Idea, now time.Time) (string, bool) {
 	now = now.In(time.Local)
 	today := localIdeaDate(now)
 	// A parked someday idea keeps its date but is never labelled overdue.
-	parked := idea.Status == domain.IdeaSomeday
+	overdue := ideaOverdue(idea, now)
 	if idea.DueAt != nil && !idea.DueAt.IsZero() {
 		due := idea.DueAt.In(time.Local)
-		if due.Before(now) && !parked {
+		if overdue {
 			return overdueIdeaLabel(due, now), true
 		}
 		return futureIdeaLabel(due, today, true), true
@@ -448,7 +448,7 @@ func IdeaDueLabel(idea domain.Idea, now time.Time) (string, bool) {
 	if idea.DueDate != "" {
 		date, err := time.ParseInLocation(domain.IdeaDateLayout, idea.DueDate, time.Local)
 		if err == nil {
-			if idea.DueDate < today && !parked {
+			if overdue {
 				return overdueIdeaLabel(date, now), true
 			}
 			return futureIdeaLabel(date, today, false), true
@@ -494,20 +494,11 @@ func overdueIdeaLabel(due time.Time, now time.Time) string {
 	return fmt.Sprintf("overdue %dd", days)
 }
 
-// ideaOverdue reports whether a non-terminal idea is past its effective due.
-// An all-day idea due today is not overdue; a timed idea due earlier today is.
-// A someday idea is parked (the icebox) and is never overdue.
+// ideaOverdue reports whether an idea is overdue on the machine's local
+// calendar, by the shared domain contract: terminal and someday ideas never are,
+// an all-day idea due today is not, a timed idea due earlier today is.
 func ideaOverdue(idea domain.Idea, now time.Time) bool {
-	if idea.Status.Terminal() || idea.Status == domain.IdeaSomeday {
-		return false
-	}
-	if idea.DueAt != nil && !idea.DueAt.IsZero() {
-		return idea.DueAt.Before(now)
-	}
-	if idea.DueDate != "" {
-		return idea.DueDate < localIdeaDate(now)
-	}
-	return false
+	return domain.IdeaDueStateAt(idea, now, time.Local) == domain.IdeaDueOverdue
 }
 
 // localIdeaDate renders the local calendar date of an instant.
