@@ -237,7 +237,7 @@ read-only `memory://` resources.
 |---|---|
 | Read | `brain_open`, `brain_context`, `brain_search`, `brain_record`, `brain_catchup`, `brain_review`, `brain_projects`, `brain_graph`, `brain_capabilities` |
 | Append | `brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff` |
-| Mixed | `brain_code`, `brain_idea` |
+| Mixed | `brain_code`, `brain_idea`, `brain_memo` |
 | Destructive | `brain_state`, `brain_judge`, `brain_prompt` (confirmation rules apply) |
 
 Stdout carries protocol messages only; diagnostics go to stderr. The contract, refusal codes,
