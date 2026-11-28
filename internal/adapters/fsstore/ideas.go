@@ -277,50 +277,13 @@ func readIdeaFile(path, projectID string) (domain.Idea, error) {
 	return idea, nil
 }
 
-// duplicateIDReason is the problem reason of a record id (idea or memo) stored
-// in more than one project directory. projects is sorted.
-func duplicateIDReason(projects []string) string {
-	return "duplicate id in projects " + strings.Join(projects, ", ")
-}
-
 // duplicateIdeaIDs maps every idea id whose file exists in more than one
 // project directory (registered or orphan) to the sorted project ids holding
 // it. An id is globally unique by contract; a second file (a git merge of a
 // move on one machine and an edit on another) must surface as a problem, never
 // be silently shadowed. It costs one directory read per project.
 func (s *Store) duplicateIdeaIDs(ctx context.Context) (map[string][]string, error) {
-	projectIDs, err := s.ideaLookupProjectIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	owners := make(map[string][]string)
-	for _, projectID := range projectIDs {
-		if err := contextError(ctx); err != nil {
-			return nil, err
-		}
-		dir, err := s.projectDir(projectID)
-		if err != nil {
-			return nil, err
-		}
-		paths, err := recordPaths(filepath.Join(dir, ideasDir))
-		if err != nil {
-			return nil, fmt.Errorf("fsstore: read ideas of %s: %w", projectID, err)
-		}
-		for _, path := range paths {
-			id := strings.TrimSuffix(filepath.Base(path), ".md")
-			if domain.IsRecordID(ports.RecordIdea, id) {
-				owners[id] = append(owners[id], projectID)
-			}
-		}
-	}
-	duplicates := make(map[string][]string)
-	for id, projects := range owners {
-		if len(projects) > 1 {
-			sort.Strings(projects)
-			duplicates[id] = projects
-		}
-	}
-	return duplicates, nil
+	return s.duplicateRecordIDs(ctx, ideasDir, ports.RecordIdea)
 }
 
 // IdeaProblems reports the idea problem rows of one project only: unreadable,
@@ -361,14 +324,9 @@ func (s *Store) scanIdeas(ctx context.Context, projectID string, duplicates map[
 		return nil, nil, err
 	}
 	return scanRecordFiles(ctx, filepath.Join(projectPath, ideasDir), singleFileScan[domain.Idea]{
-		kind: ports.RecordIdea,
-		precheck: func(path string) string {
-			if projects, ok := duplicates[strings.TrimSuffix(filepath.Base(path), ".md")]; ok {
-				return duplicateIDReason(projects)
-			}
-			return ""
-		},
-		read: func(path string) (domain.Idea, error) { return readIdeaFile(path, projectID) },
+		kind:     ports.RecordIdea,
+		precheck: duplicatePrecheck(duplicates),
+		read:     func(path string) (domain.Idea, error) { return readIdeaFile(path, projectID) },
 	})
 }
 
