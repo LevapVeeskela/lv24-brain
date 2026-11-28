@@ -30,7 +30,7 @@ deployment is unsupported. The public repository never contains brain data.
 |---|---|---|
 | Human | CLI, Markdown, git | Owns the data directory and the private repo |
 | Coding agent (Claude Code, Codex, OpenCode) | Session hooks, CLI, MCP stdio | Receives curated context only by default |
-| MCP host | 18 `brain_*` tools and `memory://` resources | Stdout is protocol-only; diagnostics go to stderr |
+| MCP host | 19 `brain_*` tools and `memory://` resources | Stdout is protocol-only; diagnostics go to stderr |
 | Desktop app (`lv24-brain-desktop`) | Loopback `localapi-v1` | Bearer token from an owner-only file, exact loopback Host |
 | Private git remote | `brain sync` | Never force-pushed; conflicts become artifacts |
 | GitHub, GitLab, IMAP, Jira, Slack, … | Read-only connectors | Raw items are untrusted external text |
@@ -121,6 +121,8 @@ projects/<id>/attempts/YYYY-MM-DD-<slug>.md
 projects/<id>/handoffs/YYYY-MM-DD-HHMMSS.md
 projects/<id>/ideas/idea-YYYY-MM-DD-<slug>-<ULID>.md
 projects/<id>/trash/ideas/<file>        reversible idea delete
+projects/<id>/memos/memo-YYYY-MM-DD-<slug>-<ULID>.md   personal scratch memo (0.29)
+projects/<id>/trash/memos/<file>        reversible memo delete (no purge)
 proposals/<project>/<proposal-id>.md    machine-local candidates (git-ignored)
 connectors/runs/<UTC>-<source>-<run-id>.md
 index/brain.db                         derived SQLite FTS5 index
@@ -131,6 +133,12 @@ Every record carries `project_id`, `kind`, `updated_at`, `schema_version` and op
 schema is version 1. Records keep stable ids; supersede chains are the audit log. Writes are
 atomic, and a damaged daily notes file is moved to `<date>.md.corrupt-<n>` rather than blocking new
 notes.
+
+Memos (0.29) are a personal record kind with the same file model as ideas: create-only atomic
+writes, a global id, reversible trash and problem rows for unreadable files. Retrieval treats the
+kind as opt-in: `ports.RetrievalExcludedKinds` keeps it out of context packs, a plain search needs
+`--kind memo`, and export needs `--include-memos`. Edits are compare-and-swap on `updated_at`,
+and an agent cannot edit a human memo without the revision it read. See [memos.md](memos.md).
 
 The index is derived data: `brain search` reads it, `brain index` refreshes it, `brain index
 --rebuild` discards it. When a write cannot update it, or a pull changes records, the engine writes

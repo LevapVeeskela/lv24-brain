@@ -22,6 +22,21 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
 | License | Apache-2.0 |
 
+## Unreleased (0.29, in development)
+
+Engine 0.29 is built on `feat/0.29-notes` and is not released or tagged; the shipped state above is
+still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desktop`.
+
+- **Memos.** A personal scratch-note kind (`projects/<id>/memos/`): CLI `brain memo`, MCP
+  `brain_memo` (the 19th tool), local API `/v1/memos`. Personal by default, excluded from context
+  and default search, reversible trash with no purge, compare-and-swap edits. See [memos.md](memos.md).
+- **Ideas.** `brain idea snooze`, `brain idea review` (weekly review), a natural-language `--due`
+  grammar (en + ru, `parse_due` for MCP and the API), and `brain_idea` actions `snooze`, `review`
+  and `propose` (agent suggestions go to the Inbox; proposal connection id `agent` is reserved on
+  create). "next week" means the next Monday after today.
+- **Exchange.** `brain export --include-ideas|--include-memos` and create-only import of those
+  lines ([exchange.md](exchange.md)).
+
 ## Requirements
 
 - No Go toolchain is needed to run a release binary.
