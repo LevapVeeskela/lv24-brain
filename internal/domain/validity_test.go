@@ -153,3 +153,23 @@ func TestRecordValidateRejectsSelfSupersede(t *testing.T) {
 		t.Fatal("attempt with valid_to equal to valid_from accepted")
 	}
 }
+
+func TestKindListsHaveNoDrift(t *testing.T) {
+	// Arrange
+	kinds := RecordReferenceKinds()
+
+	// Act / Assert
+	if len(kinds) == 0 {
+		t.Fatal("RecordReferenceKinds is empty")
+	}
+	for _, kind := range kinds {
+		if !IsRecordReference(kind + "-abc") {
+			t.Errorf("IsRecordReference(%q) = false, want true", kind+"-abc")
+		}
+	}
+	for _, kind := range []string{"state", "idea", "bogus"} {
+		if IsRecordReference(kind + "-abc") {
+			t.Errorf("IsRecordReference(%q) = true, want false", kind+"-abc")
+		}
+	}
+}

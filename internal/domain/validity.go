@@ -11,6 +11,12 @@ import (
 // recordReferenceKinds are the kind prefixes every record id starts with.
 var recordReferenceKinds = []string{"note", "decision", "attempt", "handoff"}
 
+// RecordReferenceKinds returns a copy of the kind prefixes every record id
+// starts with. ports.RecordIDKinds re-exports it; add a kind there, not here.
+func RecordReferenceKinds() []string {
+	return append([]string(nil), recordReferenceKinds...)
+}
+
 // maxRecordReferenceLength bounds a supersede link. Record ids are file name
 // stems plus a 26-character ULID, so anything longer is a mistake.
 const maxRecordReferenceLength = 200

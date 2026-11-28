@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"strings"
 	"testing"
+
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 func TestMCPServerContextToolPassesArguments(t *testing.T) {
@@ -73,5 +75,19 @@ func TestMCPServerContextToolRejectsBadArguments(t *testing.T) {
 				t.Fatalf("backend was called: %+v", backend.contextIn)
 			}
 		})
+	}
+}
+
+func TestKindListsHaveNoDrift(t *testing.T) {
+	// Arrange / Act / Assert
+	for _, kind := range ports.RecordIDKinds() {
+		if got := contextKindFromID(kind + "-x"); got != kind {
+			t.Errorf("contextKindFromID(%q) = %q, want %q", kind+"-x", got, kind)
+		}
+	}
+	for _, kind := range []string{ports.RecordState, ports.RecordIdea} {
+		if got := contextKindFromID(kind + "-x"); got != "" {
+			t.Errorf("contextKindFromID(%q) = %q, want empty", kind+"-x", got)
+		}
 	}
 }

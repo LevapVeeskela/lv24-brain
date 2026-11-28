@@ -5,10 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // completionHelpExempt lists top-level commands whose subcommands are not
@@ -178,5 +181,18 @@ func TestCompletionCommandUsageAndExitCodes(t *testing.T) {
 		if code != 0 || !strings.Contains(out, "Usage: brain completion") {
 			t.Errorf("%v: exit %d, stdout %q; want 0 with usage", args, code, out)
 		}
+	}
+}
+
+func TestKindListsHaveNoDrift(t *testing.T) {
+	// Arrange
+	wantSearch := append(append([]string{}, ports.RecordIDKinds()...), "dump", "item")
+
+	// Act / Assert
+	if !reflect.DeepEqual(completionRecordKinds, ports.RecordIDKinds()) {
+		t.Fatalf("completionRecordKinds = %v, want %v", completionRecordKinds, ports.RecordIDKinds())
+	}
+	if !reflect.DeepEqual(completionSearchKinds, wantSearch) {
+		t.Fatalf("completionSearchKinds = %v, want %v", completionSearchKinds, wantSearch)
 	}
 }

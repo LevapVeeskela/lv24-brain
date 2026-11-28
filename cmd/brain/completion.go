@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/connectorbuild"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // completionFlag is a flag offered by shell completion. takes marks a flag that
@@ -42,7 +43,8 @@ type completionLeaf struct {
 
 var (
 	completionStatuses    = []string{"proposed", "accepted", "rejected", "superseded"}
-	completionRecordKinds = []string{"note", "decision", "attempt", "handoff"}
+	completionRecordKinds = ports.RecordIDKinds()
+	completionSearchKinds = append(ports.RecordIDKinds(), "dump", "item")
 )
 
 func boolFlag(name string) completionFlag { return completionFlag{name: name} }
@@ -119,7 +121,7 @@ var completionTable = []completionCmd{
 		valueFlag("snooze"), boolFlag("unsnooze"), boolFlag("json"), valueFlag("config")),
 	cmdLeaf("sync", boolFlag("status"), boolFlag("push"), boolFlag("json"), boolFlag("autostash"), boolFlag("watch"), valueFlag("interval"), valueFlag("config")),
 	cmdLeaf("index", boolFlag("rebuild"), valueFlag("config")),
-	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", "note", "decision", "attempt", "handoff", "dump", "item"),
+	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", completionSearchKinds...),
 		boolFlag("dumps"), boolFlag("include-stubs"), valueFlag("since"), valueFlag("as-of"), boolFlag("include-superseded"), boolFlag("all-time"),
 		choiceFlag("match-mode", "all", "any"), valueFlag("min-score"), boolFlag("relaxed"), boolFlag("explain"),
 		boolFlag("full"), valueFlag("page-size"), valueFlag("cursor"), valueFlag("subtype"), valueFlag("scope"), valueFlag("topic"),

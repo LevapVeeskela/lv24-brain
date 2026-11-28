@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // ContextInput is one brain_context request after argument validation.
@@ -415,7 +416,7 @@ func contextReasonCode(reason string) string {
 // contextKindFromID recovers the record kind from the id prefix, which is the
 // stable record id format (<kind>-...).
 func contextKindFromID(id string) string {
-	for _, kind := range []string{"note", "decision", "attempt", "handoff"} {
+	for _, kind := range ports.RecordIDKinds() {
 		if strings.HasPrefix(id, kind+"-") {
 			return kind
 		}
