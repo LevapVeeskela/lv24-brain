@@ -918,6 +918,22 @@ func (b mcpBackend) SnoozeIdea(ctx context.Context, id, until string, expected t
 	return b.app.SnoozeIdea(ctx, id, until, expected)
 }
 
+// ProposeIdea implements mcpserver.IdeaProposer: the idea lands in the Inbox
+// proposal queue and is created only when the owner accepts it.
+func (b mcpBackend) ProposeIdea(ctx context.Context, in mcpserver.IdeaProposeInput) (mcpserver.IdeaProposal, error) {
+	result, err := b.app.ProposeIdea(ctx, app.IdeaProposalInput{
+		ProjectID: in.ProjectID,
+		Title:     in.Title,
+		Due:       in.Due,
+		Priority:  in.Priority,
+		Body:      in.Body,
+	})
+	if err != nil {
+		return mcpserver.IdeaProposal{}, err
+	}
+	return mcpserver.IdeaProposal{Proposal: result.Proposal, Already: result.Already}, nil
+}
+
 // IdeaBrief implements mcpserver.IdeaBackend.
 func (b mcpBackend) IdeaBrief(ctx context.Context, in mcpserver.IdeaBriefQuery) (mcpserver.IdeaBrief, error) {
 	result, err := b.app.IdeaBrief(ctx, app.IdeaBriefOptions{

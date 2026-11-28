@@ -1066,7 +1066,8 @@
               "enum": [
                 "decision",
                 "attempt",
-                "note"
+                "note",
+                "idea"
               ]
             }
           },
@@ -3501,7 +3502,8 @@
             "enum": [
               "decision",
               "attempt",
-              "note"
+              "note",
+              "idea"
             ]
           },
           "title": {
@@ -3598,7 +3600,8 @@
             "enum": [
               "decision",
               "attempt",
-              "note"
+              "note",
+              "idea"
             ]
           },
           "title": {
@@ -4842,7 +4845,8 @@
                   "decision",
                   "commit",
                   "manual",
-                  "desktop"
+                  "desktop",
+                  "proposal"
                 ]
               },
               "id": {
