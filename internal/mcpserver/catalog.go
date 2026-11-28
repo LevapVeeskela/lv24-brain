@@ -15,10 +15,10 @@ import (
 
 // Tool profiles. A profile is a vocabulary, not an add-on: tools/list in a
 // profile never lists two names for the same intent. The native profile serves
-// the 18 tools of 0.28; the migration profiles serve a peer vocabulary whose
+// the 19 tools of 0.29; the migration profiles serve a peer vocabulary whose
 // calls are translated to the native tool that does the work.
 const (
-	// ProfileLV24 is the native 18-tool profile and the default.
+	// ProfileLV24 is the native 19-tool profile and the default.
 	ProfileLV24 = "lv24"
 	// ProfileEngram is the 27-name engram-compatible vocabulary.
 	ProfileEngram = "engram"

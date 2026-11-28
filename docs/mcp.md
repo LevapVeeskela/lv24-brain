@@ -325,7 +325,7 @@ stable, so a walk over the pages neither repeats nor skips a row.
 | `brain_search` | 20 | 100 | 200 (index hit cap) |
 | `brain_record(action=list)` | 50 | 200 | unbounded |
 | `brain_idea(action=list)` | 50 | 200 | unbounded (no cursor) |
-| `brain_memo(action=list)` | 50 | 200 | unbounded (`next_cursor` offset) |
+| `brain_memo(action=list)` | 50 | 200 | unbounded (offset cursor, see below) |
 | `brain_catchup(mode=journal)` | 20 | 500 | 1000 (journal read cap) |
 | `brain_record(action=relations)` / `brain_judge(action=list)` | 50 | 200 | unbounded |
 
@@ -333,6 +333,12 @@ stable, so a walk over the pages neither repeats nor skips a row.
   (project, kinds, since, status, query text). A cursor from another query is
   refused with `INVALID_ARGUMENTS`, so a caller cannot silently mix two result
   sets. Cursors issued before 0.17 for the journal still decode.
+- `brain_memo(action=list)` is the exception to the two rules above: it returns
+  only `memos`, `problems`, `total` and `next_cursor` (no `page`, `page_size`
+  or `has_more`; `next_cursor` is empty on the last page), and its cursor is a
+  plain decimal offset that is not bound to the action or the query. A cursor
+  from another query is accepted and simply continues at that offset; only a
+  non-numeric cursor is refused. Re-send the same filters with each page.
 - A cursor past the served offset is refused with `UNSUPPORTED` and
   `try_instead: narrow the query ...`. Nothing is dropped silently.
 - `next_cursor` is present only when `has_more` is true. The text content of the
