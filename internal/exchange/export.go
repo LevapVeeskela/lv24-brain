@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // Export writes a bundle to opts.Out (directory or .zip).
@@ -279,7 +280,7 @@ func exportBundle(ctx context.Context, src Source, opts ExportOptions) (Manifest
 	if opts.Project != "" {
 		manifest.Scope.Projects = []string{opts.Project}
 	}
-	manifest.Scope.Kinds = []string{"state", "note", "decision", "attempt", "handoff"}
+	manifest.Scope.Kinds = ports.ExportDefaultKinds()
 	manifest.Layout.Compression = "deflate"
 	manifest.Counts.Projects = len(projectEntries)
 	manifest.Counts.Records = len(records)

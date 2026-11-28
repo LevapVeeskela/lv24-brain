@@ -23,7 +23,7 @@ const trashDir = "trash"
 var _ ports.RecordEditor = (*Store)(nil)
 
 // recordKinds lists the record kinds in listing order.
-var recordKinds = []string{ports.RecordNote, ports.RecordDecision, ports.RecordAttempt, ports.RecordHandoff}
+var recordKinds = ports.RecordIDKinds()
 
 // recordKindDirs maps each record kind to its live directory name.
 var recordKindDirs = map[string]string{
