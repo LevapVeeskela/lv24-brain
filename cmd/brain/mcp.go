@@ -931,6 +931,74 @@ func (b mcpBackend) IdeaBrief(ctx context.Context, in mcpserver.IdeaBriefQuery) 
 	}, nil
 }
 
+// AddMemo implements mcpserver.MemoBackend. A memo written over MCP is always
+// author agent from source mcp.
+func (b mcpBackend) AddMemo(ctx context.Context, in mcpserver.MemoAddInput) (domain.Memo, error) {
+	return b.app.AddMemo(ctx, app.MemoInput{
+		ProjectID:      in.ProjectID,
+		Title:          in.Title,
+		Body:           in.Body,
+		IdeaID:         in.IdeaID,
+		RecordID:       in.RecordID,
+		Harness:        in.Harness,
+		Source:         string(domain.MemoSourceMCP),
+		Author:         domain.MemoAuthorAgent,
+		Pinned:         in.Pinned,
+		CreatePersonal: in.CreatePersonal,
+	})
+}
+
+// ListMemos implements mcpserver.MemoBackend.
+func (b mcpBackend) ListMemos(ctx context.Context, in mcpserver.MemoListQuery) (mcpserver.MemoList, error) {
+	result, err := b.app.ListMemos(ctx, app.MemoListOptions{
+		ProjectID: in.ProjectID,
+		IdeaID:    in.IdeaID,
+		RecordID:  in.RecordID,
+		Query:     in.Query,
+		Pinned:    in.Pinned,
+		Trashed:   in.Trashed,
+		Limit:     in.Limit,
+		Cursor:    in.Cursor,
+	})
+	if err != nil {
+		return mcpserver.MemoList{}, err
+	}
+	return mcpserver.MemoList{
+		Memos:      result.Memos,
+		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+		Total:      result.Total,
+		NextCursor: result.NextCursor,
+	}, nil
+}
+
+// GetMemo implements mcpserver.MemoBackend.
+func (b mcpBackend) GetMemo(ctx context.Context, id string) (domain.Memo, error) {
+	return b.app.GetMemo(ctx, id)
+}
+
+// UpdateMemo implements mcpserver.MemoBackend. The caller is the agent, so the
+// app requires the revision to edit a human memo.
+func (b mcpBackend) UpdateMemo(ctx context.Context, in mcpserver.MemoUpdateInput) (domain.Memo, error) {
+	return b.app.UpdateMemo(ctx, app.MemoUpdateInput{
+		ID:                in.ID,
+		ExpectedUpdatedAt: in.ExpectedUpdatedAt,
+		Title:             in.Title,
+		Body:              in.Body,
+		Pinned:            in.Pinned,
+		Author:            domain.MemoAuthorAgent,
+	})
+}
+
+// TrashMemo implements mcpserver.MemoBackend; trash only, never a purge.
+func (b mcpBackend) TrashMemo(ctx context.Context, projectID, id string) (domain.Memo, error) {
+	return b.app.TrashMemo(ctx, projectID, id)
+}
+
+// RestoreMemo implements mcpserver.MemoBackend.
+func (b mcpBackend) RestoreMemo(ctx context.Context, projectID, id string) (domain.Memo, error) {
+	return b.app.RestoreMemo(ctx, projectID, id)
+}
+
 // parseOptionalIdeaInstant parses a list due bound. The mcpserver validates
 // list text at the tool boundary too; the adapter repeats it so a direct
 // caller gets a typed validation error.

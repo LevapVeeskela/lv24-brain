@@ -6,7 +6,7 @@ handshake clients both work: **`2026-07-28`** (stateless, per-request metadata)
 and **`2025-06-18`** (handshake). This page is the contract for hosts, for
 `skills` and for anyone pinning our tool definitions.
 
-The default profile is `lv24`: **18 tools** plus the read-only `memory://`
+The default profile is `lv24`: **19 tools** plus the read-only `memory://`
 resources and the `code://` symbol resource. Migration profiles (`engram`), the
 code-graph vocabularies (`codegraph`, `graphify`) and the resources are
 described in §10–§14. Stdout carries protocol messages only; diagnostics go to
@@ -65,7 +65,7 @@ a client that does not know the key ignores it.
 3600000 for discovery). `server/discover` is `cacheScope: "public"`: every
 profile advertises the same revisions and capabilities. `tools/list` is
 `public` for a writable server and `private` under `--read-only`, because a
-read-only profile lists 11 tools where a writable one lists 18 (§9).
+read-only profile lists 12 tools where a writable one lists 19 (§9).
 Tool results are never cached: each reflects current state. `resources/list`
 carries `ttlMs` 30000 and `resources/read` carries a per-resource TTL, always
 with `cacheScope: "private"` because the allowlist is part of the answer (§14).
@@ -159,7 +159,7 @@ without calling it. A migration profile adds its own gaps to the payload: every
 grade-C alias names the approximation and every grade-D alias names the CLI
 path that can do the work (§12).
 
-## 6. The 18 tools
+## 6. The 19 tools
 
 Each tool has one intent; a write action never hides inside a tool annotated
 read-only. `action` defaults to the historical read behaviour. `brain_code` is
@@ -173,6 +173,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
 | `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief` | the agent-first TODO layer; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
+| `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions) |
 | `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`) |
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`) |
 | `brain_attempt` | append | – | record an attempt and its reason |
@@ -324,6 +325,7 @@ stable, so a walk over the pages neither repeats nor skips a row.
 | `brain_search` | 20 | 100 | 200 (index hit cap) |
 | `brain_record(action=list)` | 50 | 200 | unbounded |
 | `brain_idea(action=list)` | 50 | 200 | unbounded (no cursor) |
+| `brain_memo(action=list)` | 50 | 200 | unbounded (`next_cursor` offset) |
 | `brain_catchup(mode=journal)` | 20 | 500 | 1000 (journal read cap) |
 | `brain_record(action=relations)` / `brain_judge(action=list)` | 50 | 200 | unbounded |
 
@@ -351,7 +353,7 @@ actions. The four hints are always present (MCP defaults would otherwise apply):
 | Read | `brain_open`, `brain_context`, `brain_search`, `brain_record`, `brain_catchup`, `brain_review`, `brain_projects`, `brain_graph`, `brain_capabilities` | true | false | true | false |
 | Append | `brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff` | false | false | false | false |
 | Mixed | `brain_code` | false | false | true | false |
-| Mixed | `brain_idea` | false | false | false | false |
+| Mixed | `brain_idea`, `brain_memo` | false | false | false | false |
 | Destructive | `brain_state`, `brain_judge` | false | true | true | false |
 | Destructive | `brain_prompt` | false | true | false | false |
 
@@ -410,8 +412,8 @@ Rules:
   every registered project.
 - `--read-only` removes `brain_note`, `brain_decision`, `brain_attempt`,
   `brain_handoff`, `brain_state`, `brain_judge` and `brain_prompt` from
-  `tools/list`; the nine read tools and the mixed `brain_code`/`brain_idea`
-  remain, for 11 listed tools. A call
+  `tools/list`; the nine read tools and the mixed `brain_code`/`brain_idea`/`brain_memo`
+  remain, for 12 listed tools. A call
   to an omitted tool is refused before the store is touched, and the read action
   of a writable-only tool (for example `brain_judge(action=list)`) is not served
   either: use `brain_record(action=relations)`. `brain_code` keeps
@@ -451,7 +453,7 @@ two names for the same intent. `--profile-version` pins the revision
 or version is a startup error with exit code 2, never a silent downgrade.
 
 ```sh
-brain mcp --profile=lv24                     # default: 18 native tools
+brain mcp --profile=lv24                     # default: 19 native tools
 brain mcp --profile=engram [--strict]        # 27 engram names + brain_capabilities
 brain mcp --profile=codegraph                # 8 codegraph names mapped to brain_code
 brain mcp --profile=graphify                 # 10 graphify names mapped to brain_code/brain_graph
@@ -459,7 +461,7 @@ brain mcp --profile=graphify                 # 10 graphify names mapped to brain
 
 | Profile | Listed names | Read | Append | Destructive | Aliases | Grades |
 |---|---:|---:|---:|---:|---|---|
-| `lv24` (default) | 18 | 9 | 6 | 3 | – | – |
+| `lv24` (default) | 19 | 9 | 7 | 3 | – | – |
 | `engram` | 28 | 12 | 7 | 9 | 27 | A 3, B 15, C 7, D 2 |
 | `codegraph` | 9 | 9 | 0 | 0 | 8 | B 5, C 3 |
 | `graphify` | 11 | 11 | 0 | 0 | 10 | B 2, C 5, D 3 |
@@ -661,7 +663,7 @@ brain mcp --list-tools --json                          # profile, policy, tools,
 brain mcp --list-tools --profile=engram                # the engram vocabulary with grades
 brain mcp --list-tools --json --profile=engram --strict
 brain mcp --list-tools --json --profile=codegraph      # the 8 mapped codegraph names
-brain mcp --list-tools --json --read-only              # the 11 tools a read-only server exposes
+brain mcp --list-tools --json --read-only              # the 12 tools a read-only server exposes
 ```
 
 The JSON document keeps the 0.16 keys (`server`, `protocol_versions`, `policy`,
