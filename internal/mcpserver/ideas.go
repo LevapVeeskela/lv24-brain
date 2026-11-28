@@ -266,30 +266,36 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	if !ok {
 		return toolResult{}, unsupportedBackend("brain_idea", "brain idea in a shell")
 	}
-	switch action {
-	case "add":
-		return s.ideaAdd(ctx, backend, args)
-	case "list":
-		return s.ideaList(ctx, backend, args)
-	case "get":
-		return s.ideaGet(ctx, backend, args)
-	case "update":
-		return s.ideaUpdate(ctx, backend, args)
-	case "done":
-		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaDone), false)
-	case "reopen":
-		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaOpen), false)
-	case "drop":
-		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaDropped), true)
-	case "rm":
-		return s.ideaTrash(ctx, backend, args)
-	case "restore":
-		return s.ideaRestore(ctx, backend, args)
-	case "brief":
-		return s.ideaBrief(ctx, backend, args)
-	default:
+	handler, known := ideaDispatch[action]
+	if !known {
 		return toolResult{}, refusalInvalidf("unknown action %q (%s)", action, strings.Join(ideaActions, ", "))
 	}
+	return handler(s, ctx, backend, args)
+}
+
+// ideaHandler runs one brain_idea action.
+type ideaHandler func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error)
+
+// ideaDispatch is the single action table of brain_idea. Every key must be in
+// ideaReadActions or ideaWriteActions (TestEveryDispatchedActionIsListed), so a
+// read-only server cannot miss a mutating action.
+var ideaDispatch = map[string]ideaHandler{
+	"add":    (*Server).ideaAdd,
+	"list":   (*Server).ideaList,
+	"get":    (*Server).ideaGet,
+	"update": (*Server).ideaUpdate,
+	"done": func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
+		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaDone), false)
+	},
+	"reopen": func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
+		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaOpen), false)
+	},
+	"drop": func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
+		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaDropped), true)
+	},
+	"rm":      (*Server).ideaTrash,
+	"restore": (*Server).ideaRestore,
+	"brief":   (*Server).ideaBrief,
 }
 
 func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
@@ -524,7 +530,7 @@ func (s *Server) ideaRestore(ctx context.Context, backend IdeaBackend, args idea
 	if err != nil {
 		return toolResult{}, err
 	}
-	projectID, err := s.ideaRestoreProject(ctx, optionalString(args.Project))
+	projectID, err := s.restoreProject(ctx, optionalString(args.Project), "brain_idea(action=restore)")
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -535,12 +541,12 @@ func (s *Server) ideaRestore(ctx context.Context, backend IdeaBackend, args idea
 	return ideaWriteResult(IdeaWrite{Idea: idea, ProjectSource: app.IdeaProjectExplicit}), nil
 }
 
-// ideaRestoreProject resolves where a restore may look. A trashed idea has no
+// restoreProject resolves where a restore of a trashed idea or memo may look. A trashed idea has no
 // live project to read, so the project must come from the request, the single
 // allowed project, or the default project; a non-empty allowlist never permits
 // a global (empty) restore. AllowWrite widens the write scope but does not make
 // the allowlist global.
-func (s *Server) ideaRestoreProject(ctx context.Context, selector string) (string, error) {
+func (s *Server) restoreProject(ctx context.Context, selector, label string) (string, error) {
 	if selector != "" {
 		target, err := s.writeTarget(ctx, selector)
 		if err != nil {
@@ -566,7 +572,7 @@ func (s *Server) ideaRestoreProject(ctx context.Context, selector string) (strin
 	if s.policy.RestrictWrites && !s.policy.AllowWrite {
 		defaultProject := strings.TrimSpace(s.policy.DefaultProject)
 		if defaultProject == "" {
-			return "", unsupportedBackend("brain_idea(action=restore)",
+			return "", unsupportedBackend(label,
 				"start the server in the project checkout, or pass --allow-write")
 		}
 		target, err := s.resolveTarget(ctx, defaultProject)

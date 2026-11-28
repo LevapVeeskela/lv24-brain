@@ -239,7 +239,7 @@ func TestProtocolModernToolsListNeedsNoHandshake(t *testing.T) {
 	if meta, ok := result["_meta"].(map[string]any); !ok || meta[metaServerInfo] == nil {
 		t.Fatalf("_meta = %v", result["_meta"])
 	}
-	if got := len(toolNames(t, result)); got != 18 {
+	if got := len(toolNames(t, result)); got != 19 {
 		t.Fatalf("tools = %d, want 18", got)
 	}
 }
