@@ -346,7 +346,7 @@ resolved id) is refused, because its proposal could never be accepted.
 
 The proposal stores the fields as sections `Title`, `Due`, `Priority` and
 `Body`, redacted like ingested text. Its connection is the reserved `agent`
-(no configured connection may use that id) and its rule is `agent-propose`; it has no source item, so it is never stale,
+(a new connection cannot be created with that id; an existing one keeps loading its items) and its rule is `agent-propose`; it has no source item, so it is never stale,
 orphaned or local-only and the owner does not need `--force` or `--yes`. The
 id is derived from the content: proposing the same idea again returns the
 stored proposal with `already: true`, and a rejected idea stays rejected.

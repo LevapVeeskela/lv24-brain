@@ -79,8 +79,9 @@ func (s *ConnectionStore) Create(ctx context.Context, connection domain.Connecti
 		return err
 	}
 	// The ID becomes connectors/<id>/ on disk: reject names that clash with
-	// other connectors/ entries (runs) or Windows device names.
-	if err := validateItemConnectionID(connection.ID); err != nil {
+	// other connectors/ entries (runs), Windows device names or the agent
+	// proposal source.
+	if err := validateNewConnectionID(connection.ID); err != nil {
 		return err
 	}
 	return s.change(ctx, func(connections []domain.Connection) ([]domain.Connection, error) {
