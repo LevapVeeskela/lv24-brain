@@ -49,6 +49,14 @@ type IdeaProblemReporter interface {
 	IdeaProblems(ctx context.Context, projectID string) ([]RecordProblem, error)
 }
 
+// MemoProblemReporter is implemented by stores that can report the memo
+// problem rows of several projects without scanning the other record kinds.
+// Duplicate memo ids are computed once per call, so a memo listing costs
+// O(memos), not O(all records) per project.
+type MemoProblemReporter interface {
+	MemoProblems(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
+}
+
 // LockInspector is implemented by stores whose writes guard shared files with
 // lock files. StaleLocks reports locks that no longer have a live owner: a
 // dead process past its TTL, a lock pulled from another host, or one left by a

@@ -202,3 +202,38 @@ func TestImportSkipsOptInKindsWithoutStoreSupport(t *testing.T) {
 	}
 	assertDefaultKindsImported(t, ctx, dst)
 }
+
+// An idea or memo id that is live in another project of the destination is a
+// conflict even when the bundle's project is new there: ids are global, so the
+// import never creates a second file with the same id.
+func TestImportIntoNewProjectRefusesCrossProjectDuplicateID(t *testing.T) {
+	ctx := context.Background()
+	bundle, idea, memo := seedOptInSource(t, ctx)
+	dstDir := filepath.Join(t.TempDir(), "dst")
+	dst := newTestStore(t, dstDir)
+	seedProject(t, ctx, dst, "other")
+	localIdea := idea
+	localIdea.ProjectID = "other"
+	if _, err := dst.AppendIdea(ctx, localIdea); err != nil {
+		t.Fatalf("AppendIdea: %v", err)
+	}
+	localMemo := memo
+	localMemo.ProjectID = "other"
+	if _, err := dst.AppendMemo(ctx, localMemo); err != nil {
+		t.Fatalf("AppendMemo: %v", err)
+	}
+
+	report, err := Import(ctx, dst, ImportOptions{From: bundle, CreateProjects: true})
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if report.Conflicts != 2 || report.Created != 2 {
+		t.Fatalf("report = %+v, want the idea and memo as conflicts and 2 created", report)
+	}
+	if got, err := dst.GetIdea(ctx, idea.ID); err != nil || got.ProjectID != "other" {
+		t.Fatalf("GetIdea = %+v, %v, want the single copy in other", got, err)
+	}
+	if got, err := dst.GetMemo(ctx, memo.ID); err != nil || got.ProjectID != "other" {
+		t.Fatalf("GetMemo = %+v, %v, want the single copy in other", got, err)
+	}
+}

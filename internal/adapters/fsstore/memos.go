@@ -220,11 +220,14 @@ func (s *Store) AppendMemo(ctx context.Context, memo domain.Memo) (domain.Memo, 
 	return readWrittenMemo(filepath.Join(liveDir, memo.ID+".md"), memo.ProjectID, memo.ID)
 }
 
+// utcOrNow returns at in UTC (now when zero) truncated to whole seconds: rows
+// format revisions as RFC3339 seconds, so a stored fraction (a bundle line)
+// would make every later compare-and-swap fail.
 func utcOrNow(at, now time.Time) time.Time {
 	if at.IsZero() {
-		return now
+		return now.Truncate(time.Second)
 	}
-	return at.UTC()
+	return at.UTC().Truncate(time.Second)
 }
 
 // readWrittenMemo returns a memo as stored, so callers and CAS clients see
@@ -286,6 +289,36 @@ func (s *Store) ListMemos(ctx context.Context, filter ports.MemoFilter) ([]domai
 func (s *Store) duplicateMemoIDs(ctx context.Context) (map[string][]string, error) {
 	return s.duplicateRecordIDs(ctx, memosDir, ports.RecordMemo)
 }
+
+// MemoProblems reports the memo problem rows of the given projects only:
+// unreadable, conflicted or malformed memo files and ids duplicated in another
+// project. Unlike Problems it never scans notes, decisions, attempts, handoffs
+// or ideas, and it computes the duplicate ids once for all projects.
+func (s *Store) MemoProblems(ctx context.Context, projectIDs []string) ([]Problem, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	for _, projectID := range projectIDs {
+		if err := s.requireProject(projectID); err != nil {
+			return nil, err
+		}
+	}
+	duplicates, err := s.duplicateMemoIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	problems := make([]Problem, 0)
+	for _, projectID := range projectIDs {
+		_, projectProblems, err := s.scanMemos(ctx, projectID, false, duplicates)
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, projectProblems...)
+	}
+	return problems, nil
+}
+
+var _ ports.MemoProblemReporter = (*Store)(nil)
 
 // memoProjectIDs resolves the project scope of a filter. An explicit project
 // stays registry-validated so a typo never creates a scope; a global list keeps

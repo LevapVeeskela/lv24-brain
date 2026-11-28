@@ -352,16 +352,10 @@ func (s *Store) AppendIdea(ctx context.Context, idea domain.Idea) (domain.SyncRe
 		completed := now
 		idea.CompletedAt = &completed
 	}
-	if idea.CreatedAt.IsZero() {
-		idea.CreatedAt = now
-	} else {
-		idea.CreatedAt = idea.CreatedAt.UTC()
-	}
-	if idea.UpdatedAt.IsZero() {
-		idea.UpdatedAt = now
-	} else {
-		idea.UpdatedAt = idea.UpdatedAt.UTC()
-	}
+	// Whole seconds, like every row's RFC3339 revision: a stored fraction (a
+	// bundle line) would make every later compare-and-swap fail.
+	idea.CreatedAt = utcOrNow(idea.CreatedAt, now)
+	idea.UpdatedAt = utcOrNow(idea.UpdatedAt, now)
 	if idea.ID == "" {
 		id, err := domain.NewIdeaID(idea.CreatedAt, idea.Title)
 		if err != nil {
