@@ -819,6 +819,7 @@ func (b mcpBackend) AddIdea(ctx context.Context, in mcpserver.IdeaAddInput) (mcp
 		Tags:                in.Tags,
 		Source:              in.Source,
 		Provenance:          b.writeProvenance(),
+		ParseDue:            in.ParseDue,
 	})
 	if err != nil {
 		return mcpserver.IdeaWrite{}, err

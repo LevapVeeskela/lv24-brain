@@ -45,6 +45,10 @@ type IdeaInput struct {
 	// AllowProtected overrides the protected project and glob refusal. MCP
 	// never sets it; the explicit CLI flag does.
 	AllowProtected bool
+	// ParseDue extracts a trailing natural-language due from Title ("Call
+	// Bob fri 9:00") when no explicit due is set; an explicit due wins and
+	// the title stays as typed. See domain.ExtractIdeaWhen.
+	ParseDue bool
 }
 
 // IdeaResult identifies an appended idea and how its project was chosen.
@@ -342,6 +346,11 @@ func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) 
 	}
 	// The file stores RFC3339 second precision; truncating here keeps the
 	// returned row, the CLI JSON and the reopened file the same revision.
+	if input.ParseDue && input.DueAt == nil && strings.TrimSpace(input.DueDate) == "" {
+		if rest, when, ok := domain.ExtractIdeaWhen(input.Title, a.now(), time.Local); ok {
+			input.Title, input.DueAt, input.DueDate = rest, when.DueAt, when.DueDate
+		}
+	}
 	now := a.now().UTC().Truncate(time.Second)
 	idea := domain.Idea{
 		ProjectID:           project.ID,

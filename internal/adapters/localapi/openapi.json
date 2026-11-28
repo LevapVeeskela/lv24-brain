@@ -1885,7 +1885,7 @@
         }
       },
       "post": {
-        "description": "Creates one idea through the shared add use case: project resolution, redaction, write limits, ID allocation and search projection are the CLI's. due_at and due_date are mutually exclusive; send one or neither.",
+        "description": "Creates one idea through the shared add use case: project resolution, redaction, write limits, ID allocation and search projection are the CLI's. due_at and due_date are mutually exclusive; send one or neither. parse_due: true takes a trailing natural-language date from the title when no due is sent.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5114,6 +5114,11 @@
             "type": "string",
             "nullable": true,
             "description": "Optional completion or drop note; reopening via status open clears it."
+          },
+          "parse_due": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true and neither due_at nor due_date is sent, a trailing natural-language date phrase (en + ru: today, tomorrow, a weekday, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H) is removed from the title and becomes the due. Only a trailing phrase is taken; an ambiguous phrase or a title that is only a date leaves the title unchanged and sets no due."
           }
         }
       },

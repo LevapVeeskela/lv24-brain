@@ -51,6 +51,9 @@ type ideaCreateRequest struct {
 	Tags                *[]string          `json:"tags"`
 	Source              *domain.IdeaSource `json:"source"`
 	CompletionNote      string             `json:"completion_note"`
+	// ParseDue extracts a trailing natural-language due from the title when
+	// no due_at/due_date is sent (additive, K3).
+	ParseDue bool `json:"parse_due"`
 }
 
 // ideaPatchRequest is PATCH /v1/ideas/{id}. Omitted means unchanged; the clear
@@ -209,6 +212,7 @@ func (h *Handler) createIdea(w http.ResponseWriter, r *http.Request) {
 		RemindBeforeMinutes: body.RemindBeforeMinutes,
 		Source:              body.Source,
 		CompletionNote:      body.CompletionNote,
+		ParseDue:            body.ParseDue,
 	}
 	if body.Tags != nil {
 		input.Tags = append([]string(nil), (*body.Tags)...)

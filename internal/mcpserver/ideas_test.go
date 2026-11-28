@@ -169,7 +169,7 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 		"action", "id", "title", "body", "project", "all", "status", "priority",
 		"due_at", "due_date", "remind_before_minutes", "tags", "source", "note",
 		"reason", "statuses", "due_before", "due_after", "query", "limit", "max",
-		"scope", "clear",
+		"scope", "clear", "parse_due",
 	} {
 		if _, ok := props[name]; !ok {
 			t.Fatalf("input schema is missing %q", name)
@@ -217,6 +217,25 @@ func TestBrainIdeaAddPassesTheContractArguments(t *testing.T) {
 	}
 	if obj["project_source"] != "explicit" {
 		t.Fatalf("project_source = %v", obj["project_source"])
+	}
+}
+
+func TestBrainIdeaAddPassesParseDue(t *testing.T) {
+	backend := newIdeaFake()
+	result := toolCall(t, backend, "brain_idea", `{"action":"add","project":"alpha","title":"Call Bob fri 9:00","parse_due":true}`)
+	if result["isError"] != false {
+		t.Fatalf("add = %v", result)
+	}
+	if len(backend.adds) != 1 || !backend.adds[0].ParseDue || backend.adds[0].Title != "Call Bob fri 9:00" {
+		t.Fatalf("adds = %+v, want parse_due with the raw title", backend.adds)
+	}
+	toolCall(t, backend, "brain_idea", `{"action":"add","project":"alpha","title":"Plain"}`)
+	if len(backend.adds) != 2 || backend.adds[1].ParseDue {
+		t.Fatalf("omitted parse_due = %+v", backend.adds)
+	}
+	refused := toolCall(t, backend, "brain_idea", `{"action":"update","id":"idea-alpha-1","title":"x","parse_due":true}`)
+	if refused["isError"] != true {
+		t.Fatalf("parse_due on update = %v, want a refusal", refused)
 	}
 }
 
