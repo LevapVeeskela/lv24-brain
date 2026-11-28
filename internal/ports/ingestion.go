@@ -160,6 +160,15 @@ type ConnectionStore interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// ConnectionRecreator is implemented by stores that reserve some ids for new
+// connections only. Recreate is Create for an id that already existed: it
+// keeps every Create check (shape, duplicate id and identity) but skips the
+// new-id reservation, so a delete-and-recreate rewrite of a legacy connection
+// (identity migration and its rollback) cannot lose that connection.
+type ConnectionRecreator interface {
+	Recreate(ctx context.Context, connection domain.Connection) error
+}
+
 // ConnectionLocker serializes runs of one connection across processes (agent,
 // CLI, MCP server). TryLock returns domain.ErrConflict while another holder
 // runs the connection; release is idempotent. A crashed holder's lock must

@@ -33,7 +33,10 @@ type connectionRecord struct {
 	domain.Connection
 }
 
-var _ ports.ConnectionStore = (*ConnectionStore)(nil)
+var (
+	_ ports.ConnectionStore     = (*ConnectionStore)(nil)
+	_ ports.ConnectionRecreator = (*ConnectionStore)(nil)
+)
 
 // NewConnectionStore opens the local/git catalogue under dataDir. A missing
 // file is an empty catalogue; an existing damaged file is never reset.
@@ -84,6 +87,24 @@ func (s *ConnectionStore) Create(ctx context.Context, connection domain.Connecti
 	if err := validateNewConnectionID(connection.ID); err != nil {
 		return err
 	}
+	return s.insert(ctx, connection)
+}
+
+// Recreate implements ports.ConnectionRecreator: Create for an id that already
+// existed, so the create-only reservation (agent) does not apply. The
+// connectors/ and Windows device-name checks still do.
+func (s *ConnectionStore) Recreate(ctx context.Context, connection domain.Connection) error {
+	if err := connection.Validate(); err != nil {
+		return err
+	}
+	if err := validateItemConnectionID(connection.ID); err != nil {
+		return err
+	}
+	return s.insert(ctx, connection)
+}
+
+// insert appends a validated connection, refusing a duplicate id or identity.
+func (s *ConnectionStore) insert(ctx context.Context, connection domain.Connection) error {
 	return s.change(ctx, func(connections []domain.Connection) ([]domain.Connection, error) {
 		for _, existing := range connections {
 			if existing.ID == connection.ID || existing.Identity() == connection.Identity() {

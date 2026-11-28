@@ -635,3 +635,65 @@ func TestFindConnectionByIdentitySpansRawAndMarker(t *testing.T) {
 		t.Fatalf("different account matched: %v %v", ok, err)
 	}
 }
+
+// TestReplaceAccountKeepsLegacyAgentConnection pins that the create-only agent
+// reservation never blocks the identity migration's delete-and-recreate of a
+// connection that already had that id.
+func TestReplaceAccountKeepsLegacyAgentConnection(t *testing.T) {
+	// Arrange: a legacy catalogue entry named agent (Create now refuses that
+	// id, so the entry is renamed on disk) with raw items under connectors/agent.
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	connections, err := fsstore.NewConnectionStore(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connections.Create(ctx, domain.Connection{
+		ID: "legacyx", Provider: "imap", Account: "reader@example.test",
+		BaseURL:  "imaps://imap.example.test:993",
+		Settings: map[string]string{"username": "reader@example.test", "folders": "INBOX"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	catalogue := filepath.Join(dataDir, filepath.FromSlash(fsstore.ConnectionsPath))
+	raw, err := os.ReadFile(catalogue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalogue, []byte(strings.ReplaceAll(string(raw), `"legacyx"`, `"agent"`)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := fsstore.New(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := domain.Item{
+		Ref: domain.ItemRef{ConnectionID: "agent", ExternalID: "msg-1"}, Kind: domain.ItemIssue,
+		Title: "Legacy mail", URL: "https://example.test/msg-1", ProjectID: "demo",
+		ObservedAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+	}.WithHash()
+	if _, err := store.Items().Upsert(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	migrator := app.ConnectionIdentityMigrator{Connections: connections, Credentials: &identitySecrets{values: map[string]string{}}}
+
+	// Act
+	report, err := migrator.Migrate(ctx, true)
+
+	// Assert
+	if err != nil || !report.Applied || identityStatuses(report)["account"] != app.IdentityStatusMoved {
+		t.Fatalf("migrate = %+v, %v", report, err)
+	}
+	stored, err := connections.Get(ctx, "agent")
+	if err != nil || !connectorbuild.IsAccountMarker(stored.Account) || stored.Settings["folders"] != "INBOX" {
+		t.Fatalf("agent connection after migration = %+v, %v", stored, err)
+	}
+	got, err := store.Items().Get(ctx, item.Ref)
+	if err != nil || got.Title != "Legacy mail" {
+		t.Fatalf("agent item after migration = %+v, %v", got, err)
+	}
+	// A genuinely new agent connection is still refused.
+	if err := connections.Create(ctx, domain.Connection{ID: "agent", Provider: "github"}); err == nil {
+		t.Fatal("Create(agent) succeeded")
+	}
+}

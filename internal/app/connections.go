@@ -246,11 +246,17 @@ func (m ConnectionIdentityMigrator) replaceAccount(ctx context.Context, before, 
 	if err := after.Validate(); err != nil {
 		return err
 	}
+	// The id already exists, so the rewrite and its rollback are a re-create,
+	// not a new connection: a create-only reserved id (agent) must survive.
+	create := m.Connections.Create
+	if recreator, ok := m.Connections.(ports.ConnectionRecreator); ok {
+		create = recreator.Recreate
+	}
 	if err := m.Connections.Delete(ctx, before.ID); err != nil {
 		return err
 	}
-	if err := m.Connections.Create(ctx, after); err != nil {
-		if restoreErr := m.Connections.Create(ctx, before); restoreErr != nil {
+	if err := create(ctx, after); err != nil {
+		if restoreErr := create(ctx, before); restoreErr != nil {
 			return fmt.Errorf("identity migration: rewriting connection %q failed and the previous entry could not be restored", before.ID)
 		}
 		return err
