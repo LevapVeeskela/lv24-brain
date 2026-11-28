@@ -201,6 +201,7 @@ var completionTable = []completionCmd{
 		cmdLeaf("rm", boolFlag("json"), valueFlag("config")),
 		cmdLeaf("restore", boolFlag("json"), valueFlag("config")),
 		cmdLeaf("brief", valueFlag("project"), valueFlag("max"), valueFlag("scope"), boolFlag("json"), valueFlag("config")),
+		cmdLeaf("review", valueFlag("project"), valueFlag("stale-days"), boolFlag("json"), valueFlag("config")),
 		cmdLeaf("mute", valueFlag("days"), boolFlag("off"), boolFlag("json"), valueFlag("config")),
 		cmdLeaf("ical", valueFlag("project"), valueFlag("config")),
 	),

@@ -24,10 +24,10 @@ const (
 
 var (
 	ideaActions = []string{
-		"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "propose",
+		"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "review", "propose",
 	}
 	// ideaReadActions are the actions a read-only server keeps.
-	ideaReadActions = []string{"list", "get", "brief"}
+	ideaReadActions = []string{"list", "get", "brief", "review"}
 	// ideaWriteActions are the actions a read-only server refuses.
 	ideaWriteActions  = []string{"add", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "propose"}
 	ideaStatusNames   = []string{"open", "doing", "done", "dropped", "someday"}
@@ -132,6 +132,23 @@ type IdeaBriefQuery struct {
 	Max       int
 }
 
+// IdeaReviewQuery selects the weekly review. An empty ProjectID reviews every
+// project; StaleDays 0 means the engine default.
+type IdeaReviewQuery struct {
+	ProjectID string
+	StaleDays int
+}
+
+// IdeaReview is the weekly review: each idea in its first matching section.
+type IdeaReview struct {
+	StaleDays  int
+	Overdue    []domain.Idea
+	Stale      []domain.Idea
+	Undated    []domain.Idea
+	OldSomeday []domain.Idea
+	Problems   []IdeaProblem
+}
+
 // IdeaWrite is the result of a mutating action.
 type IdeaWrite struct {
 	Idea          domain.Idea
@@ -173,6 +190,8 @@ type IdeaBackend interface {
 	// shape. A non-zero expected is the compare-and-swap revision.
 	SnoozeIdea(ctx context.Context, id, until string, expected time.Time) (domain.Idea, error)
 	IdeaBrief(ctx context.Context, in IdeaBriefQuery) (IdeaBrief, error)
+	// IdeaReview is the read-only weekly review; it never changes a status.
+	IdeaReview(ctx context.Context, in IdeaReviewQuery) (IdeaReview, error)
 }
 
 // ideaArgs is one brain_idea request. Pointer fields distinguish "omitted"
@@ -199,6 +218,7 @@ type ideaArgs struct {
 	Query               *string         `json:"query"`
 	Limit               int             `json:"limit"`
 	Max                 int             `json:"max"`
+	StaleDays           *int            `json:"stale_days"`
 	Scope               *string         `json:"scope"`
 	Clear               []string        `json:"clear"`
 	ParseDue            bool            `json:"parse_due"`
@@ -227,7 +247,7 @@ func (s *Server) ideaTool() tool {
 		Description: "The agent-first TODO layer. Capture only on explicit intent (\"remember this idea\", " +
 			"\"add a todo\", \"don't forget\"); never auto-capture an aside. Tag with the current project or an " +
 			"exact registry id; never invent a project. Mark an idea done only when the user says it is done. " +
-			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief, propose. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
+			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief, review, propose. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
 			"`restore` undoes it; nothing is purged. `propose` suggests an idea the user did not ask for: it lands in the owner's Inbox as a proposal " +
 			"and becomes an idea only when the owner accepts it.",
 		InputSchema: objectSchema([]string{"action"}, map[string]any{
@@ -235,7 +255,7 @@ func (s *Server) ideaTool() tool {
 			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, snooze, drop, rm, restore)."),
 			"title":                 stringProp("Idea title, 1..200 code points (add, update, propose)."),
 			"body":                  stringProp("Markdown body, at most 1 MiB (add, update; 256 KiB for propose)."),
-			"project":               stringProp("Project id, alias or checkout path (add, propose, list, brief; optional for restore). add/propose: target; list: scope, omit to resolve the working directory then personal; brief: ordering project, or the scope with scope=current."),
+			"project":               stringProp("Project id, alias or checkout path (add, propose, list, brief; optional for restore). add/propose: target; list: scope, omit to resolve the working directory then personal; brief: ordering project, or the scope with scope=current; review: one project, omit for every project (a limited server narrows to its single allowed project)."),
 			"all":                   boolProp("List every registered project (list); default false. Refused on a server limited to named projects."),
 			"status":                enumProp("New status (update).", ideaStatusNames),
 			"priority":              enumProp("Priority (add, update, propose).", ideaPriorityNames),
@@ -252,6 +272,7 @@ func (s *Server) ideaTool() tool {
 			"query":                 stringProp("Case-insensitive substring filter (list)."),
 			"limit":                 intProp("Page size for list, default 50, max 200.", 0),
 			"max":                   intProp("Maximum brief items, default 3, range 1..10 (brief).", 0),
+			"stale_days":            intProp("Days without an update before an open or doing idea is stale, default 14, range 1..365 (review).", 14),
 			"scope":                 enumProp("Brief scope: current or all (default all) (brief).", ideaScopes),
 			"due":                   stringProp("Proposed due (propose): a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339; resolved when proposed."),
 			"until":                 stringProp("New due (snooze): a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339. An all-day idea stays all-day; a timed idea keeps its time of day when until has none."),
@@ -287,6 +308,11 @@ func ideaOutputSchema() map[string]any {
 		"open":           intProp("Open and doing ideas (brief).", 0),
 		"due_today":      intProp("Open ideas due today (brief).", 0),
 		"muted":          boolProp("The greeting is muted (brief)."),
+		"stale_days":     intProp("The stale window used (review).", 14),
+		"overdue":        arrayProp("Overdue open or doing ideas, oldest due first (review).", row),
+		"stale":          arrayProp("Open or doing ideas untouched for stale_days, oldest first (review).", row),
+		"undated":        arrayProp("Open or doing ideas without a due (review).", row),
+		"old_someday":    arrayProp("Someday ideas untouched for 30 days (review).", row),
 		"total":          intProp("Matches before the list limit.", 0),
 		"id":             stringProp("Idea id."),
 		"trashed":        boolProp("The idea moved to trash."),
@@ -319,6 +345,9 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	if (args.Until != nil || args.ExpectedUpdatedAt != nil) && action != "snooze" {
 		return toolResult{}, refusalInvalid("until and expected_updated_at are only for snooze")
 	}
+	if args.StaleDays != nil && action != "review" {
+		return toolResult{}, refusalInvalid("stale_days is only for review")
+	}
 	if args.Due != nil && action != "propose" {
 		return toolResult{}, refusalInvalid("due is only for propose; add takes due_at or due_date")
 	}
@@ -349,6 +378,7 @@ var ideaDispatch = map[string]ideaHandler{
 	"rm":      (*Server).ideaTrash,
 	"restore": (*Server).ideaRestore,
 	"brief":   (*Server).ideaBrief,
+	"review":  (*Server).ideaReview,
 	"propose": (*Server).ideaPropose,
 }
 
@@ -451,7 +481,7 @@ func checkIdeaProposeArgs(args ideaArgs) error {
 	if args.ID != "" || args.Status != nil || args.DueAt != nil || args.DueDate != nil ||
 		args.RemindBeforeMinutes != nil || args.Tags != nil || args.Source != nil || args.Note != nil ||
 		args.Reason != nil || len(args.Clear) > 0 || args.All || args.Statuses != nil ||
-		args.Query != nil || args.Limit != 0 || args.Max != 0 || args.Scope != nil ||
+		args.Query != nil || args.Limit != 0 || args.Max != 0 || args.Scope != nil || args.StaleDays != nil ||
 		args.DueBefore != nil || args.DueAfter != nil || args.ParseDue ||
 		args.Until != nil || args.ExpectedUpdatedAt != nil {
 		return refusalInvalid("propose takes only title, due, priority, body and project")
@@ -795,6 +825,71 @@ func (s *Server) ideaBrief(ctx context.Context, backend IdeaBackend, args ideaAr
 	}, nil
 }
 
+// ideaReview serves the read-only weekly review. A named project is resolved
+// under the read policy; an omitted one reviews every project, except on a
+// limited server where it narrows to the single allowed project.
+func (s *Server) ideaReview(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
+	staleDays := 0
+	if args.StaleDays != nil {
+		staleDays = *args.StaleDays
+		if staleDays < app.MinIdeaReviewStaleDays || staleDays > app.MaxIdeaReviewStaleDays {
+			return toolResult{}, refusalInvalidf("stale_days must be between %d and %d",
+				app.MinIdeaReviewStaleDays, app.MaxIdeaReviewStaleDays)
+		}
+	}
+	projectID, err := s.optionalProject(ctx, optionalString(args.Project))
+	if err != nil {
+		return toolResult{}, err
+	}
+	review, err := backend.IdeaReview(ctx, IdeaReviewQuery{ProjectID: projectID, StaleDays: staleDays})
+	if err != nil {
+		return toolResult{}, ideaError(err)
+	}
+	problems := review.Problems
+	if problems == nil {
+		problems = []IdeaProblem{}
+	}
+	out := ideaReviewOutput{
+		StaleDays:  review.StaleDays,
+		Overdue:    ideasview.Rows(review.Overdue, false),
+		Stale:      ideasview.Rows(review.Stale, false),
+		Undated:    ideasview.Rows(review.Undated, false),
+		OldSomeday: ideasview.Rows(review.OldSomeday, false),
+		Problems:   problems,
+	}
+	return toolResult{Text: ideaReviewText(review), Structured: out}, nil
+}
+
+// ideaReviewText is the compact text form: one heading per non-empty section.
+func ideaReviewText(review IdeaReview) string {
+	sections := []struct {
+		label string
+		ideas []domain.Idea
+	}{
+		{"overdue", review.Overdue},
+		{fmt.Sprintf("stale (>= %d days)", review.StaleDays), review.Stale},
+		{"undated", review.Undated},
+		{"old someday", review.OldSomeday},
+	}
+	var lines []string
+	for _, section := range sections {
+		if len(section.ideas) == 0 {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("%s (%d)", section.label, len(section.ideas)))
+		for _, idea := range section.ideas {
+			lines = append(lines, ideaLine(idea, time.Now()))
+		}
+	}
+	if len(review.Problems) > 0 {
+		lines = append(lines, fmt.Sprintf("problems: %d (resolve in git)", len(review.Problems)))
+	}
+	if len(lines) == 0 {
+		return "nothing to review"
+	}
+	return strings.Join(lines, "\n")
+}
+
 // ideaWriteResult renders a mutating action: the idea row with its body and how
 // the project was chosen. An id-addressed write reports explicit, matching the
 // CLI.
@@ -834,6 +929,16 @@ type ideaBriefOutput struct {
 	Open     int             `json:"open"`
 	DueToday int             `json:"due_today"`
 	Muted    bool            `json:"muted"`
+}
+
+// ideaReviewOutput is the weekly review; every section is an array.
+type ideaReviewOutput struct {
+	StaleDays  int             `json:"stale_days"`
+	Overdue    []ideasview.Row `json:"overdue"`
+	Stale      []ideasview.Row `json:"stale"`
+	Undated    []ideasview.Row `json:"undated"`
+	OldSomeday []ideasview.Row `json:"old_someday"`
+	Problems   []IdeaProblem   `json:"problems"`
 }
 
 // ideaTrashOutput is the reversible remove result.

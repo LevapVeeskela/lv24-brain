@@ -45,6 +45,9 @@ type fakeIdeas struct {
 	brief    app.IdeaBriefResult
 	briefErr error
 
+	review    app.IdeaReview
+	reviewErr error
+
 	lastList           app.IdeaListOptions
 	lastAdd            app.IdeaInput
 	lastGetID          string
@@ -57,6 +60,7 @@ type fakeIdeas struct {
 	lastSnoozeUntil    string
 	lastSnoozeExpected time.Time
 	lastBrief          app.IdeaBriefOptions
+	lastReview         app.IdeaReviewOptions
 }
 
 func newFakeIdeas() *fakeIdeas {
@@ -148,6 +152,11 @@ func (f *fakeIdeas) SnoozeIdea(_ context.Context, id, until string, expected tim
 func (f *fakeIdeas) IdeaBrief(_ context.Context, opts app.IdeaBriefOptions) (app.IdeaBriefResult, error) {
 	f.lastBrief = opts
 	return f.brief, f.briefErr
+}
+
+func (f *fakeIdeas) ReviewIdeas(_ context.Context, opts app.IdeaReviewOptions) (app.IdeaReview, error) {
+	f.lastReview = opts
+	return f.review, f.reviewErr
 }
 
 func decodeIdeaJSON(t *testing.T, body []byte) map[string]any {
@@ -1160,5 +1169,63 @@ func TestIdeasSnoozeProtectedAndOversizedMapTo403And413(t *testing.T) {
 		if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != tc.want {
 			t.Fatalf("%s = %d %s, want %d", name, response.Code, response.Body.String(), tc.want)
 		}
+	}
+}
+
+func TestIdeasReviewRouteAndBounds(t *testing.T) {
+	fixture := newFixture(t)
+	item := testIdea("idea-1", "Overdue one")
+	fixture.ideas.review = app.IdeaReview{
+		StaleDays: 30,
+		Overdue:   []domain.Idea{item},
+		Stale:     []domain.Idea{},
+		Undated:   []domain.Idea{},
+		Problems:  nil,
+	}
+
+	response := request(fixture, http.MethodGet, "/v1/ideas/review?project=brain&stale_days=30", "", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("review = %d %s", response.Code, response.Body.String())
+	}
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	if payload["stale_days"] != float64(30) {
+		t.Fatalf("stale_days = %v", payload["stale_days"])
+	}
+	for _, key := range []string{"overdue", "stale", "undated", "old_someday", "problems"} {
+		if _, ok := payload[key].([]any); !ok {
+			t.Fatalf("%s = %#v, want a JSON array", key, payload[key])
+		}
+	}
+	rows := payload["overdue"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != "idea-1" {
+		t.Fatalf("overdue = %v", payload["overdue"])
+	}
+	if _, present := rows[0].(map[string]any)["body"]; present {
+		t.Fatal("review rows must not carry body text")
+	}
+	if got := fixture.ideas.lastReview; got.ProjectID != "brain" || got.StaleDays != 30 {
+		t.Fatalf("review options = %+v", got)
+	}
+	// The literal review path must beat the {id} route.
+	if fixture.ideas.lastGetID != "" {
+		t.Fatalf("review dispatched to the id route as %q", fixture.ideas.lastGetID)
+	}
+
+	// Defaults pass through as zero so the use case applies its own default.
+	if response := request(fixture, http.MethodGet, "/v1/ideas/review", "", nil); response.Code != http.StatusOK {
+		t.Fatalf("default review = %d %s", response.Code, response.Body.String())
+	}
+	if got := fixture.ideas.lastReview; got.ProjectID != "" || got.StaleDays != 0 {
+		t.Fatalf("default review options = %+v", got)
+	}
+	for _, days := range []string{"0", "366", "-1", "abc"} {
+		path := "/v1/ideas/review?stale_days=" + days
+		if response := request(fixture, http.MethodGet, path, "", nil); response.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	if response := request(fixture, http.MethodPost, "/v1/ideas/review", "", nil); response.Code != http.StatusMethodNotAllowed ||
+		response.Header().Get("Allow") != "GET" {
+		t.Fatalf("review post = %d allow %q", response.Code, response.Header().Get("Allow"))
 	}
 }
