@@ -611,40 +611,84 @@ func (s *Store) GetIdea(ctx context.Context, id string) (domain.Idea, error) {
 	return idea, nil
 }
 
+// ideaFileHit is one live file of an idea id: the project directory it was
+// found in and its path.
+type ideaFileHit struct {
+	projectID string
+	path      string
+}
+
+// Test-only hooks; nil in production. ideaMoveGapHook runs inside a
+// cross-project move between publishing the target file and removing the old
+// one. ideaDuplicateSettleHook runs when a lookup sees an id in several
+// projects, before it waits for in-flight writers.
+var (
+	ideaMoveGapHook         func()
+	ideaDuplicateSettleHook func()
+)
+
 // findIdeaFile returns the project and path of a live idea file by id. Every
 // lookup project is checked: an id found in two project directories is a
 // typed ProblemError (a conflict) naming both projects, never the first hit,
 // so get, update and trash cannot silently act on one copy.
+//
+// A cross-project move publishes the target file before it removes the old
+// one, holding the old file's lock, so for a moment the id exists twice.
+// Before reporting a duplicate the lookup waits on every hit's lock and
+// re-scans: an in-flight move settles to one file, and only files that still
+// coexist with no writer holding them are a duplicate.
 func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, error) {
-	projectIDs, err := s.ideaLookupProjectIDs(ctx)
+	hits, err := s.ideaFileHits(ctx, id)
 	if err != nil {
 		return "", "", err
 	}
-	foundProject, foundPath := "", ""
-	var owners []string
+	if len(hits) > 1 {
+		if ideaDuplicateSettleHook != nil {
+			ideaDuplicateSettleHook()
+		}
+		for _, hit := range hits {
+			if err := withFileLock(ctx, hit.path, func() error { return nil }); err != nil {
+				return "", "", err
+			}
+		}
+		if hits, err = s.ideaFileHits(ctx, id); err != nil {
+			return "", "", err
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return "", "", notFound(ports.RecordIdea, id)
+	case 1:
+		return hits[0].projectID, hits[0].path, nil
+	}
+	owners := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		owners = append(owners, hit.projectID)
+	}
+	sort.Strings(owners)
+	return "", "", ideaProblem(hits[0].path, duplicateIdeaReason(owners))
+}
+
+// ideaFileHits stats id.md in every lookup project, in lookup order.
+func (s *Store) ideaFileHits(ctx context.Context, id string) ([]ideaFileHit, error) {
+	projectIDs, err := s.ideaLookupProjectIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var hits []ideaFileHit
 	for _, projectID := range projectIDs {
 		dir, err := s.projectDir(projectID)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
 		path := filepath.Join(dir, ideasDir, id+".md")
 		if _, err := os.Stat(path); err == nil {
-			if foundPath == "" {
-				foundProject, foundPath = projectID, path
-			}
-			owners = append(owners, projectID)
+			hits = append(hits, ideaFileHit{projectID: projectID, path: path})
 		} else if !os.IsNotExist(err) {
-			return "", "", fmt.Errorf("fsstore: stat idea %q: %w", id, err)
+			return nil, fmt.Errorf("fsstore: stat idea %q: %w", id, err)
 		}
 	}
-	if foundPath == "" {
-		return "", "", notFound(ports.RecordIdea, id)
-	}
-	if len(owners) > 1 {
-		sort.Strings(owners)
-		return "", "", ideaProblem(foundPath, duplicateIdeaReason(owners))
-	}
-	return foundProject, foundPath, nil
+	return hits, nil
 }
 
 // ideaMutateAttempts bounds how often MutateIdea re-locates an idea whose file
@@ -779,6 +823,9 @@ func (s *Store) mutateLockedIdea(ctx context.Context, current domain.Idea, curre
 			return domain.Idea{}, fmt.Errorf("fsstore: move idea %q to project %s: %w", id, idea.ProjectID, err)
 		}
 		finalPath = filepath.Join(targetDir, id+".md")
+		if ideaMoveGapHook != nil {
+			ideaMoveGapHook()
+		}
 		if err := removeFile(currentPath); err != nil {
 			return domain.Idea{}, fmt.Errorf("fsstore: idea %q was written to %s but the old file %s could not be removed: %w",
 				id, finalPath, currentPath, err)

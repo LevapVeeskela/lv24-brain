@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,5 +105,91 @@ func TestDuplicateIdeaIDIsProblem(t *testing.T) {
 	after, err := os.ReadFile(betaPath)
 	if err != nil || string(after) != string(raw) {
 		t.Fatalf("beta file was rewritten: %v", err)
+	}
+}
+
+// TestIdeaMoveGapIsNotADuplicate pins the cross-project move race: between
+// publishing the target file and removing the old one the id exists twice.
+// A concurrent GetIdea or MutateIdea that looks it up inside that gap must
+// wait for the move to settle and succeed on the moved file, not refuse with a
+// "resolve the file in git" duplicate problem.
+func TestIdeaMoveGapIsNotADuplicate(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"alpha", "beta"} {
+		if err := store.PutProject(ctx, domain.Project{ID: id, Name: id, Kind: domain.ProjectKindOther}); err != nil {
+			t.Fatalf("PutProject(%s): %v", id, err)
+		}
+	}
+	id := ideaID("2026-11-26", "moving")
+	if _, err := store.AppendIdea(ctx, domain.Idea{
+		ID: id, ProjectID: "alpha", Title: "Moving", Status: domain.IdeaOpen,
+		Priority: domain.IdeaPriorityNormal, CreatedAt: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("AppendIdea: %v", err)
+	}
+
+	settled := make(chan struct{}, 2)
+	ideaDuplicateSettleHook = func() { settled <- struct{}{} }
+	var (
+		once     sync.Once
+		wg       sync.WaitGroup
+		got      domain.Idea
+		getErr   error
+		edited   domain.Idea
+		editErr  error
+		gapError string
+	)
+	ideaMoveGapHook = func() {
+		once.Do(func() {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				got, getErr = store.GetIdea(ctx, id)
+			}()
+			go func() {
+				defer wg.Done()
+				edited, editErr = store.MutateIdea(ctx, id, time.Time{}, func(idea *domain.Idea) error {
+					idea.Title = "Edited during the move"
+					return nil
+				})
+			}()
+			// Both lookups must observe the two files before the move ends.
+			for i := 0; i < 2; i++ {
+				select {
+				case <-settled:
+				case <-time.After(10 * time.Second):
+					gapError = "a concurrent lookup never reached the move gap"
+					return
+				}
+			}
+		})
+	}
+	t.Cleanup(func() { ideaMoveGapHook, ideaDuplicateSettleHook = nil, nil })
+
+	moved, err := store.MutateIdea(ctx, id, time.Time{}, func(idea *domain.Idea) error {
+		idea.ProjectID = "beta"
+		return nil
+	})
+	if err != nil || moved.ProjectID != "beta" {
+		t.Fatalf("move = %+v, %v", moved, err)
+	}
+	wg.Wait()
+	if gapError != "" {
+		t.Fatal(gapError)
+	}
+
+	var problem *domain.ProblemError
+	if errors.As(getErr, &problem) || getErr != nil || got.ProjectID != "beta" {
+		t.Fatalf("GetIdea in the move gap = %+v, %v; want the moved idea", got, getErr)
+	}
+	if errors.As(editErr, &problem) || editErr != nil || edited.ProjectID != "beta" || edited.Title != "Edited during the move" {
+		t.Fatalf("MutateIdea in the move gap = %+v, %v; want success on the moved file", edited, editErr)
+	}
+	if _, err := os.Stat(filepath.Join(store.Root(), "projects", "alpha", "ideas", id+".md")); !os.IsNotExist(err) {
+		t.Fatalf("old file still exists after the move: %v", err)
+	}
+	if final := readIdea(t, store, id); final.ProjectID != "beta" || final.Title != "Edited during the move" {
+		t.Fatalf("final idea = %+v", final)
 	}
 }
