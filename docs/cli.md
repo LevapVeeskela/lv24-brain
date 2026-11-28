@@ -24,6 +24,7 @@ brain status
 | Session context | `open`, `bootstrap`, `context`, `catchup`, `session`, `mcp` |
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
 | Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief`, `mute`, `ical`) |
+| Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
@@ -40,10 +41,41 @@ brain context "add retry to sync push"      # task-shaped context pack
 brain search "checkpoint" --since 7d         # full-text search
 brain review                                # stale knowledge and pending proposals
 brain idea brief                            # today's ideas for the session block
+brain memo add "call the bank" --pin       # personal scratch note
 brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push
 brain record list --as-of 2026-11-01         # historical view
 ```
+
+## Memos
+
+`brain memo` keeps personal scratch notes, one file per memo under `projects/<id>/memos/`. Memos
+are excluded from default search, context and export; only an explicit `memo` kind filter finds
+them. The CLI always writes as the `human` author with source `cli`. Bodies are printed only by
+`memo show` (and by `--json` writes), never logged.
+
+```sh
+brain memo add "call the bank"               # text; project: personal
+brain memo add --project lv24 --title "Retry idea" --pin "backoff on sync push"
+brain memo add --idea <idea-id> --body-file notes.md   # project follows the idea
+echo "from a pipe" | brain memo add -        # - reads stdin
+brain memo add --create-personal "first memo" # confirm creating the personal project
+brain memo list [--project p|all] [--idea id] [--record id] [--pinned] [--trashed] [--query q] [--limit 100] [--json]
+brain memo show <id> [--json]
+brain memo edit <id> [--title t] [--body-file path|-] [--expected-updated-at <rfc3339>] [--json]
+brain memo pin <id>   /   brain memo unpin <id>
+brain memo rm <id>    /   brain memo restore <id>
+```
+
+- Without `--project` or `--idea`, a memo goes to the `personal` project. If it does not exist the
+  command exits 1 and asks for `--create-personal`; the engine never creates it implicitly.
+- `list` shows `showing N of M · --limit 0 for all` when truncated and a `PROBLEMS` section for
+  memo files that cannot be read. `--limit` is `0..2000`.
+- `edit --expected-updated-at` is a compare-and-swap on the `updated_at` that `show --json`
+  prints; a stale value exits 1 and prints the current revision to retry with.
+- Human output verbs: `added memo`, `updated memo`, `trashed memo`, `restored memo`. `--json`
+  prints `{schema, data}` with `data.memo` (writes, `show`), `data.memos` (`list`) or
+  `data.id` and `data.trashed` (`rm`).
 
 ## Exit codes
 
