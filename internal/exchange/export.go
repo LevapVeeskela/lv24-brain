@@ -451,6 +451,7 @@ func ideaToEntry(idea domain.Idea) RecordEntry {
 			RemindBeforeMinutes: idea.RemindBeforeMinutes,
 			CompletionNote:      normalizeLF(idea.CompletionNote),
 			CompletedAt:         idea.CompletedAt,
+			Source:              idea.Source,
 		},
 	}
 }

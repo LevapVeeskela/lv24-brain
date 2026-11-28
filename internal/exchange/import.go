@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // Import reads a bundle and imports curated records.
@@ -264,6 +265,12 @@ func planImport(ctx context.Context, dst Source, opts ImportOptions, stagedDir s
 			actions = append(actions, importAction{kind: "record", status: "quarantined", record: re})
 			continue
 		}
+		if isOptInKind(re.Kind) && !optInImportable(dst, re) {
+			// Decided before anything is written: a line the destination
+			// cannot store is skipped, never a partial apply.
+			actions = append(actions, importAction{kind: "record", status: "skipped", record: re})
+			continue
+		}
 		if !existingProjects[re.ProjectID] {
 			actions = append(actions, importAction{kind: "record", status: "create", record: re})
 			continue
@@ -505,6 +512,8 @@ func findExistingRecord(ctx context.Context, dst Source, projectID, kind, id str
 		}
 		re := stateToEntry(st)
 		return &re, nil
+	case ports.RecordIdea, ports.RecordMemo:
+		return findExistingOptIn(ctx, dst, projectID, kind, id)
 	}
 	return nil, nil
 }
@@ -530,6 +539,20 @@ func createRecord(ctx context.Context, dst Source, re RecordEntry) error {
 	case "state":
 		st := entryToState(re)
 		_, err := dst.PutState(ctx, st)
+		return err
+	case ports.RecordIdea:
+		store, ok := any(dst).(ports.IdeaStore)
+		if !ok {
+			return fmt.Errorf("%w: the destination store has no ideas", domain.ErrUnsupported)
+		}
+		_, err := store.AppendIdea(ctx, entryToIdea(re))
+		return err
+	case ports.RecordMemo:
+		store, ok := any(dst).(ports.MemoStore)
+		if !ok {
+			return fmt.Errorf("%w: the destination store has no memos", domain.ErrUnsupported)
+		}
+		_, err := store.AppendMemo(ctx, entryToMemo(re))
 		return err
 	}
 	return fmt.Errorf("unknown kind %s", re.Kind)
