@@ -49,6 +49,9 @@ type IdeaInput struct {
 	// Bob fri 9:00") when no explicit due is set; an explicit due wins and
 	// the title stays as typed. See domain.ExtractIdeaWhen.
 	ParseDue bool
+	// fromProposal marks the accept path of an idea proposal, the only
+	// writer allowed to set a proposal source.
+	fromProposal bool
 }
 
 // IdeaResult identifies an appended idea and how its project was chosen.
@@ -318,6 +321,10 @@ func (a *App) afterIdeaTrash(ctx context.Context, idea domain.Idea) error {
 // AddIdea resolves the project, redacts, validates the limits, allocates the
 // id and writes one idea file. Nothing is written before every refusal point.
 func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) {
+	if input.Source != nil && strings.TrimSpace(input.Source.Type) == domain.IdeaSourceProposal && !input.fromProposal {
+		return IdeaResult{}, domain.NewValidationError("idea.source.type",
+			"proposal is reserved for accepting an idea proposal; propose the idea instead")
+	}
 	input.redact()
 	store, err := a.ideaStore()
 	if err != nil {

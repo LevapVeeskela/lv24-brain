@@ -74,12 +74,17 @@ const (
 	ProposalDecision ProposalKind = "decision"
 	ProposalAttempt  ProposalKind = "attempt"
 	ProposalNote     ProposalKind = "note"
+	// ProposalIdea is an idea an agent proposed into the owner's Inbox
+	// (brain_idea action=propose). It has no external source item: its
+	// connection is IdeaProposalConnectionID and its fields are the idea
+	// sections (see ValidateIdeaProposalSections).
+	ProposalIdea ProposalKind = "idea"
 )
 
 // Valid reports whether k is a known proposal kind.
 func (k ProposalKind) Valid() bool {
 	switch k {
-	case ProposalDecision, ProposalAttempt, ProposalNote:
+	case ProposalDecision, ProposalAttempt, ProposalNote, ProposalIdea:
 		return true
 	default:
 		return false
@@ -273,6 +278,19 @@ func (p Proposal) Validate() error {
 	}
 	if err := validateProposalRule(p.Rule); err != nil {
 		return err
+	}
+	if p.Kind == ProposalIdea {
+		if p.ConnectionID != IdeaProposalConnectionID {
+			return NewValidationError("proposal.connectionId",
+				fmt.Sprintf("an idea proposal must come from %q", IdeaProposalConnectionID))
+		}
+		fields, err := ParseIdeaProposalSections(p.Sections)
+		if err != nil {
+			return err
+		}
+		if fields.Title != strings.TrimSpace(p.Title) {
+			return NewValidationError("proposal.title", "must match the idea Title section")
+		}
 	}
 	if math.IsNaN(p.Confidence) || math.IsInf(p.Confidence, 0) || p.Confidence < 0 || p.Confidence > 1 {
 		return NewValidationError("proposal.confidence", "must be between 0 and 1")

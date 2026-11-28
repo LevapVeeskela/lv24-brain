@@ -94,6 +94,16 @@ func (a *App) proposalSourceHealth(ctx context.Context, proposal domain.Proposal
 			health.Reason = "marked stale"
 		}
 	}
+	if proposal.Kind == domain.ProposalIdea {
+		// An agent idea proposal has no source connection or item to go
+		// stale, orphaned or local-only, and it does not age out: only an
+		// explicit stale status counts.
+		explicit := proposalSourceHealth{}
+		if proposal.StatusOrPending() == domain.ProposalStale {
+			explicit.Stale, explicit.Reason = true, "marked stale"
+		}
+		return explicit, nil
+	}
 
 	connection := domain.Connection{ID: proposal.ConnectionID}
 	if a.deps.Connections == nil {

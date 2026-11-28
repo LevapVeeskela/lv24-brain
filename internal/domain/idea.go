@@ -115,8 +115,8 @@ type IdeaSource struct {
 	Harness string `json:"harness,omitempty"`
 }
 
-// Idea source types. Session, note, decision and commit sources identify a
-// record or a session; manual and desktop captures may have no id.
+// Idea source types. Session, note, decision, commit and proposal sources
+// identify a record, a session or an Inbox proposal; manual and desktop captures may have no id.
 const (
 	IdeaSourceSession  = "session"
 	IdeaSourceNote     = "note"
@@ -124,12 +124,15 @@ const (
 	IdeaSourceCommit   = "commit"
 	IdeaSourceManual   = "manual"
 	IdeaSourceDesktop  = "desktop"
+	// IdeaSourceProposal marks an idea accepted from an agent proposal; the
+	// id is the proposal id.
+	IdeaSourceProposal = "proposal"
 )
 
 func validIdeaSourceType(value string) bool {
 	switch value {
 	case IdeaSourceSession, IdeaSourceNote, IdeaSourceDecision, IdeaSourceCommit,
-		IdeaSourceManual, IdeaSourceDesktop:
+		IdeaSourceManual, IdeaSourceDesktop, IdeaSourceProposal:
 		return true
 	default:
 		return false

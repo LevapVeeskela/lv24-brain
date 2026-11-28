@@ -366,6 +366,15 @@ returns the same record with `already: true`, a repeated dismissal returns
 again: dismissing a promoted proposal is a no-op receipt (`already: true`,
 `dismissed: false`) and promoting a dismissed one returns `409`.
 
+Agent-proposed ideas (MCP `brain_idea(action=propose)`) use the same routes
+with `kind: idea` (also a valid `kind` filter). Their `connection_id` is
+`agent`, `rule` is `agent-propose`, and they are never stale, orphaned or
+local-only. The body renders the `Title`, `Due` (`YYYY-MM-DD` or RFC3339),
+`Priority` and `Body` sections. Promoting one creates an idea and the receipt
+reports `record_kind: idea` with the idea id; the idea's `source` is
+`{type: proposal, id: <proposal id>}`. `as` cannot convert an idea proposal to
+another kind or another proposal to an idea. Dismissing creates nothing.
+
 ### Catchup
 
 `GET /v1/catchup?project=&since=&include_unreviewed=&limit=` reports what

@@ -184,17 +184,17 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 		"action", "id", "title", "body", "project", "all", "status", "priority",
 		"due_at", "due_date", "remind_before_minutes", "tags", "source", "note",
 		"reason", "statuses", "due_before", "due_after", "query", "limit", "max",
-		"scope", "clear", "parse_due", "until", "expected_updated_at",
+		"scope", "clear", "parse_due", "until", "expected_updated_at", "due",
 	} {
 		if _, ok := props[name]; !ok {
 			t.Fatalf("input schema is missing %q", name)
 		}
 	}
 	actions := props["action"].(map[string]any)["enum"].([]string)
-	if len(actions) != 11 {
-		t.Fatalf("actions = %v, want 11", actions)
+	if len(actions) != 12 {
+		t.Fatalf("actions = %v, want 12", actions)
 	}
-	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief"} {
+	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "propose"} {
 		if !slices.Contains(actions, want) {
 			t.Fatalf("actions are missing %q: %v", want, actions)
 		}

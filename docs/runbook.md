@@ -915,7 +915,7 @@ The 19 tools are (9 annotated read-only; a read-only server lists 12 because the
 - `brain_context` - context for one task: state, review findings, latest handoff, best-matching decisions/attempts/notes and failed attempts to avoid (`query`, optional `project`, `budget`, `kinds`, `since`).
 - `brain_search` - full-text search over notes, decisions, attempts and handoffs (English and Russian word forms match; optional `since`); connector dumps only with `include_dumps` or `kinds` containing `dump`.
 - `brain_record` - read records by id: `get`, `list` (paginated), `relations`, `history` and `links`; ideas are readable with `kinds:["idea"]`.
-- `brain_idea` - the agent-first TODO layer: `add`, `list`, `get`, `update`, `done`, `reopen`, `drop`, `rm`, `restore` and `brief`; `rm` moves to trash and `restore` undoes it.
+- `brain_idea` - the agent-first TODO layer: `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief` and `propose`; `rm` moves to trash and `restore` undoes it; `propose` puts an idea in the owner's Inbox for accept or reject instead of creating it.
 - `brain_memo` - personal scratch memos: `add`, `list`, `get`, `update`, `rm`, `restore`, `pin` and `unpin`; written by the agent as `author=agent`; editing a human memo needs `expected_updated_at`; `rm` moves to trash and there is no purge.
 - `brain_note` - append a dated note; `suggest_topic` proposes a topic key without writing.
 - `brain_decision` - record a decision with its context, alternatives and consequences.

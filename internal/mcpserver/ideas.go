@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -17,16 +18,18 @@ import (
 const (
 	ideaDefaultListLimit = 50
 	ideaMaxListLimit     = 200
+	// ideaProposalMaxBodyBytes is the proposal section cap (256 KiB).
+	ideaProposalMaxBodyBytes = 256 << 10
 )
 
 var (
 	ideaActions = []string{
-		"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief",
+		"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "propose",
 	}
 	// ideaReadActions are the actions a read-only server keeps.
 	ideaReadActions = []string{"list", "get", "brief"}
 	// ideaWriteActions are the actions a read-only server refuses.
-	ideaWriteActions  = []string{"add", "update", "done", "reopen", "snooze", "drop", "rm", "restore"}
+	ideaWriteActions  = []string{"add", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "propose"}
 	ideaStatusNames   = []string{"open", "doing", "done", "dropped", "someday"}
 	ideaPriorityNames = []string{
 		string(domain.IdeaPriorityLow), string(domain.IdeaPriorityNormal), string(domain.IdeaPriorityHigh),
@@ -65,6 +68,29 @@ type IdeaAddInput struct {
 	// ParseDue asks the engine to move a trailing natural-language date from
 	// Title into the due when no due_at/due_date is set (K3).
 	ParseDue bool
+}
+
+// IdeaProposeInput is one brain_idea(action=propose) request: an idea the
+// agent proposes into the owner's Inbox. Due is a phrase, YYYY-MM-DD or RFC3339.
+type IdeaProposeInput struct {
+	ProjectID string
+	Title     string
+	Due       string
+	Priority  string
+	Body      string
+}
+
+// IdeaProposal is the stored Inbox proposal. Already reports that the same
+// content was proposed before (a rejected proposal stays rejected).
+type IdeaProposal struct {
+	Proposal domain.Proposal
+	Already  bool
+}
+
+// IdeaProposer is implemented by backends with an Inbox proposal queue. It is
+// optional: a backend without it refuses propose as unsupported.
+type IdeaProposer interface {
+	ProposeIdea(ctx context.Context, in IdeaProposeInput) (IdeaProposal, error)
 }
 
 // IdeaUpdateInput is one brain_idea mutation of an existing idea. Nil means
@@ -178,6 +204,7 @@ type ideaArgs struct {
 	ParseDue            bool            `json:"parse_due"`
 	Until               *string         `json:"until"`
 	ExpectedUpdatedAt   *string         `json:"expected_updated_at"`
+	Due                 *string         `json:"due"`
 }
 
 // ideaSourceArgs is the small source value object of an idea.
@@ -200,17 +227,18 @@ func (s *Server) ideaTool() tool {
 		Description: "The agent-first TODO layer. Capture only on explicit intent (\"remember this idea\", " +
 			"\"add a todo\", \"don't forget\"); never auto-capture an aside. Tag with the current project or an " +
 			"exact registry id; never invent a project. Mark an idea done only when the user says it is done. " +
-			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
-			"`restore` undoes it; nothing is purged.",
+			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief, propose. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
+			"`restore` undoes it; nothing is purged. `propose` suggests an idea the user did not ask for: it lands in the owner's Inbox as a proposal " +
+			"and becomes an idea only when the owner accepts it.",
 		InputSchema: objectSchema([]string{"action"}, map[string]any{
 			"action":                enumProp("Action to run.", ideaActions),
 			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, snooze, drop, rm, restore)."),
-			"title":                 stringProp("Idea title, 1..200 code points (add, update)."),
-			"body":                  stringProp("Markdown body, at most 1 MiB (add, update)."),
-			"project":               stringProp("Project id, alias or checkout path (add, list, brief; optional for restore). add: target; list: scope, omit to resolve the working directory then personal; brief: ordering project, or the scope with scope=current."),
+			"title":                 stringProp("Idea title, 1..200 code points (add, update, propose)."),
+			"body":                  stringProp("Markdown body, at most 1 MiB (add, update; 256 KiB for propose)."),
+			"project":               stringProp("Project id, alias or checkout path (add, propose, list, brief; optional for restore). add/propose: target; list: scope, omit to resolve the working directory then personal; brief: ordering project, or the scope with scope=current."),
 			"all":                   boolProp("List every registered project (list); default false. Refused on a server limited to named projects."),
 			"status":                enumProp("New status (update).", ideaStatusNames),
-			"priority":              enumProp("Priority (add, update).", ideaPriorityNames),
+			"priority":              enumProp("Priority (add, update, propose).", ideaPriorityNames),
 			"due_at":                stringProp("RFC3339 with an offset; mutually exclusive with due_date (add, update)."),
 			"due_date":              stringProp("YYYY-MM-DD all-day due; mutually exclusive with due_at (add, update)."),
 			"remind_before_minutes": intProp("Reminder lead in minutes, 0..10080 (add, update).", 0),
@@ -225,6 +253,7 @@ func (s *Server) ideaTool() tool {
 			"limit":                 intProp("Page size for list, default 50, max 200.", 0),
 			"max":                   intProp("Maximum brief items, default 3, range 1..10 (brief).", 0),
 			"scope":                 enumProp("Brief scope: current or all (default all) (brief).", ideaScopes),
+			"due":                   stringProp("Proposed due (propose): a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339; resolved when proposed."),
 			"until":                 stringProp("New due (snooze): a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339. An all-day idea stays all-day; a timed idea keeps its time of day when until has none."),
 			"expected_updated_at":   stringProp("RFC3339 updated_at the caller read (snooze); a stale value is refused and writes nothing."),
 			"clear":                 enumArrayProp("Update only: remove due, reminder or tags. Omitted fields are unchanged.", ideaClearNames),
@@ -261,6 +290,8 @@ func ideaOutputSchema() map[string]any {
 		"total":          intProp("Matches before the list limit.", 0),
 		"id":             stringProp("Idea id."),
 		"trashed":        boolProp("The idea moved to trash."),
+		"proposal":       objectProp("The Inbox proposal (propose): id, project_id, kind idea, title, status and sections."),
+		"already":        boolProp("The same content was proposed before; the stored proposal is returned (propose)."),
 	})
 }
 
@@ -287,6 +318,9 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	}
 	if (args.Until != nil || args.ExpectedUpdatedAt != nil) && action != "snooze" {
 		return toolResult{}, refusalInvalid("until and expected_updated_at are only for snooze")
+	}
+	if args.Due != nil && action != "propose" {
+		return toolResult{}, refusalInvalid("due is only for propose; add takes due_at or due_date")
 	}
 	return handler(s, ctx, backend, args)
 }
@@ -315,6 +349,7 @@ var ideaDispatch = map[string]ideaHandler{
 	"rm":      (*Server).ideaTrash,
 	"restore": (*Server).ideaRestore,
 	"brief":   (*Server).ideaBrief,
+	"propose": (*Server).ideaPropose,
 }
 
 func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
@@ -358,6 +393,90 @@ func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs
 		return toolResult{}, ideaError(err)
 	}
 	return ideaWriteResult(result), nil
+}
+
+// ideaPropose writes an idea proposal into the Inbox. It never creates an
+// idea: the owner accepts or rejects it. Every section is validated here, so
+// an invalid proposal is refused before it reaches the queue.
+func (s *Server) ideaPropose(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
+	proposer, ok := backend.(IdeaProposer)
+	if !ok {
+		return toolResult{}, unsupportedBackend("brain_idea(action=propose)", "brain_idea(action=add) when the user asked for the idea")
+	}
+	if err := checkIdeaProposeArgs(args); err != nil {
+		return toolResult{}, err
+	}
+	due := optionalString(args.Due)
+	if due != "" {
+		if _, err := domain.ParseIdeaUntil(due, time.Now(), time.Local); err != nil {
+			return toolResult{}, refusalInvalidf("due %q: want a phrase (tomorrow, fri 9:00), YYYY-MM-DD or RFC3339", due)
+		}
+	}
+	if err := checkIdeaPriority(args.Priority); err != nil {
+		return toolResult{}, err
+	}
+	projectID, err := s.ideaAddProject(ctx, optionalString(args.Project))
+	if err != nil {
+		return toolResult{}, err
+	}
+	result, err := proposer.ProposeIdea(ctx, IdeaProposeInput{
+		ProjectID: projectID,
+		Title:     optionalString(args.Title),
+		Due:       due,
+		Priority:  strings.ToLower(optionalString(args.Priority)),
+		Body:      optionalRaw(args.Body),
+	})
+	if err != nil {
+		return toolResult{}, ideaError(err)
+	}
+	return ideaProposalResult(result), nil
+}
+
+// checkIdeaProposeArgs refuses a missing or oversized title, an oversized body
+// and every argument propose does not take.
+func checkIdeaProposeArgs(args ideaArgs) error {
+	title := optionalString(args.Title)
+	if title == "" {
+		return refusalInvalid("title is required")
+	}
+	if utf8.RuneCountInString(title) > domain.MaxIdeaTitleChars {
+		return refusalInvalidf("title must be at most %d characters", domain.MaxIdeaTitleChars)
+	}
+	if len(optionalRaw(args.Body)) > ideaProposalMaxBodyBytes {
+		return refusalInvalidf("body must be at most %d bytes for propose", ideaProposalMaxBodyBytes)
+	}
+	if args.ID != "" || args.Status != nil || args.DueAt != nil || args.DueDate != nil ||
+		args.RemindBeforeMinutes != nil || args.Tags != nil || args.Source != nil || args.Note != nil ||
+		args.Reason != nil || len(args.Clear) > 0 {
+		return refusalInvalid("propose takes only title, due, priority, body and project")
+	}
+	return nil
+}
+
+// ideaProposalResult renders a propose: the Inbox proposal, never an idea row.
+func ideaProposalResult(result IdeaProposal) toolResult {
+	proposal := result.Proposal
+	sections := make([]map[string]any, 0, len(proposal.Sections))
+	for _, section := range proposal.Sections {
+		sections = append(sections, map[string]any{"heading": section.Heading, "body": section.Body})
+	}
+	row := map[string]any{
+		"id":         proposal.ID,
+		"project_id": proposal.ProjectID,
+		"kind":       string(proposal.Kind),
+		"title":      proposal.Title,
+		"status":     string(proposal.StatusOrPending()),
+		"sections":   sections,
+	}
+	verb := "Proposed"
+	if result.Already {
+		verb = "Already proposed"
+	}
+	return toolResult{
+		Text: fmt.Sprintf("%s idea %q to the Inbox of %s as %s (%s); the owner accepts or rejects it.",
+			verb, proposal.Title, proposal.ProjectID, proposal.ID, proposal.StatusOrPending()),
+		Structured: map[string]any{"proposal": row, "already": result.Already},
+	}
 }
 
 func (s *Server) ideaList(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {

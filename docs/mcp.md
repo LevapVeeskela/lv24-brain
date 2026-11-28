@@ -172,7 +172,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_context` | read | – | task-shaped context pack |
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
-| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief` | the agent-first TODO layer; `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
+| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `propose` | the agent-first TODO layer; `propose` writes an idea proposal to the owner's Inbox instead of an idea (§6.4); `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
 | `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions) |
 | `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`) |
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`) |
@@ -313,6 +313,45 @@ Typed refusals:
 | unknown `phase` | `INVALID_ARGUMENTS` | `plan` or `apply` |
 | plan fingerprint mismatch | `CONFLICT` | re-run `phase=plan` and apply the fresh ops |
 | more than 50 op ids | `INVALID_ARGUMENTS` | apply in batches |
+
+### 6.4 `brain_idea(action=propose)`
+
+`add` is for an idea the user asked to capture. `propose` is for an idea the
+agent suggests on its own: it writes a `kind: idea` proposal to the existing
+Inbox proposal queue and never creates an idea. The owner accepts or rejects it
+in Desktop Inbox or with `brain promote <proposal-id>` /
+`brain promote <proposal-id> --dismiss` (local API:
+`POST /v1/proposals/{project}/{id}/promote` and `.../dismiss`). Nothing is
+accepted automatically.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `title` | yes | Idea title, 1..200 code points. |
+| `due` | no | A phrase (`tomorrow`, `fri 9:00`, `in 3 days`, `завтра`), `YYYY-MM-DD` or RFC3339. Resolved when proposed and stored as `YYYY-MM-DD` (all-day) or RFC3339 (timed). |
+| `priority` | no | `low`, `normal` or `high`; the accepted idea defaults to `normal`. |
+| `body` | no | Markdown, at most 256 KiB. |
+| `project` | no | The target project; omitted means the agent's project (the server's default project, then `personal`). |
+
+Every other argument (`id`, `status`, `due_at`, `due_date`, `tags`,
+`remind_before_minutes`, `source`, `note`, `reason`, `clear`) is refused with
+`INVALID_ARGUMENTS`, as are an empty or oversized title, an unknown priority
+and a due that does not parse; nothing reaches the queue. `due` is refused on
+every other action. `propose` is a write action: a read-only server refuses it
+with `UNSUPPORTED`, and the allowlist and write scope apply to the target
+project exactly as for `add`.
+
+The proposal stores the fields as sections `Title`, `Due`, `Priority` and
+`Body`, redacted like ingested text. Its connection is the reserved `agent`
+and its rule is `agent-propose`; it has no source item, so it is never stale,
+orphaned or local-only and the owner does not need `--force` or `--yes`. The
+id is derived from the content: proposing the same idea again returns the
+stored proposal with `already: true`, and a rejected idea stays rejected.
+
+The result is `{proposal: {id, project_id, kind, title, status, sections}, already}`.
+Accepting creates the idea with `source: {type: proposal, id: <proposal-id>}`;
+a repeated accept returns the same idea. An idea proposal can only be promoted
+as an idea (`as` naming another kind is refused), and `source.type: proposal`
+is reserved for that accept path: a direct `add` with it is refused.
 
 ## 7. Pagination
 
