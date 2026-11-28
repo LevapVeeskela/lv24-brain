@@ -42,6 +42,8 @@ func runIdea(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runIdeaDone(rest, stdout, stderr)
 	case "reopen":
 		return runIdeaReopen(rest, stdout, stderr)
+	case "snooze":
+		return runIdeaSnooze(rest, stdout, stderr)
 	case "drop":
 		return runIdeaDrop(rest, stdout, stderr)
 	case "rm":
@@ -74,6 +76,7 @@ Actions:
   edit     Edit an idea in place
   done     Mark an idea done
   reopen   Reopen a done or dropped idea
+  snooze   Move an idea's due (--until <when>), keeping all-day or timed
   drop     Drop an idea with a reason
   rm       Move an idea to trash
   restore  Restore a trashed idea
@@ -984,6 +987,53 @@ func runIdeaDone(args []string, stdout, stderr io.Writer) int {
 
 func runIdeaReopen(args []string, stdout, stderr io.Writer) int {
 	return ideaSetStatus(args, "reopen", domain.IdeaOpen, "", "", stdout, stderr)
+}
+
+// runIdeaSnooze moves the due of one idea to --until (natural language, ISO
+// date or RFC3339) and keeps its all-day or timed shape.
+func runIdeaSnooze(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("idea snooze", stderr)
+	until := fs.String("until", "", "new due: today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase such as \"fri 9:00\", \"next week\", \"in 3 days\"")
+	expected := fs.String("expected-updated-at", "", "RFC3339 revision read earlier; a stale value refuses the write")
+	asJSON := fs.Bool("json", false, "print JSON")
+	cfgPath := configFlag(fs)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return 2
+	}
+	if !expectArgs("idea snooze", positional, 1, "<id>", stderr) {
+		return 2
+	}
+	if strings.TrimSpace(*until) == "" {
+		fmt.Fprintln(stderr, "brain idea snooze: --until is required")
+		return 2
+	}
+	var revision time.Time
+	if strings.TrimSpace(*expected) != "" {
+		revision, err = time.Parse(time.RFC3339, strings.TrimSpace(*expected))
+		if err != nil {
+			fmt.Fprintf(stderr, "brain idea snooze: --expected-updated-at %q: want RFC3339\n", *expected)
+			return 2
+		}
+	}
+	cfg, application, closeApp, code := newIdeaApp(*cfgPath, stderr, "idea snooze")
+	if code != 0 {
+		return code
+	}
+	defer closeApp()
+	idea, err := application.SnoozeIdea(context.Background(), positional[0], *until, revision)
+	if err != nil {
+		return reportIdeaError(stderr, "idea snooze", cfg.DataDir, err)
+	}
+	if *asJSON {
+		return writeJSONReport(stdout, stderr, "idea snooze", jsonIdeaWrite{Idea: toJSONIdeaRow(idea, true)})
+	}
+	due := idea.DueDate
+	if idea.DueAt != nil {
+		due = idea.DueAt.In(time.Local).Format(time.RFC3339)
+	}
+	fmt.Fprintf(stdout, "snoozed idea %s until %s\n", idea.ID, due)
+	return 0
 }
 
 func runIdeaDrop(args []string, stdout, stderr io.Writer) int {

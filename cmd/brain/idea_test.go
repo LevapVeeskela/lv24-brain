@@ -1039,3 +1039,43 @@ func TestIdeaCLIUsageErrors(t *testing.T) {
 		t.Fatalf("idea add --help exit %d, want 0", code)
 	}
 }
+
+func TestIdeaCLISnooze(t *testing.T) {
+	f := newIdeaFixture(t)
+	f.register("demo")
+	allDay := f.add("demo", "All day", "--due", "2026-12-01")
+	timed := f.add("demo", "Timed", "--due", "2026-12-01", "--at", "15:30")
+
+	out := ideaCLIOK(t, "idea", "snooze", allDay, "--config", f.cfg, "--until", "2026-12-24")
+	if want := "snoozed idea " + allDay + " until 2026-12-24\n"; strings.ReplaceAll(out, "\r\n", "\n") != want {
+		t.Fatalf("snooze output = %q, want %q", out, want)
+	}
+	if row := f.showRow(allDay); row["due_date"] != "2026-12-24" || row["due_at"] != nil {
+		t.Fatalf("all-day row = %#v", row)
+	}
+
+	row := ideaJSONRow(t, ideaJSONData(t, ideaCLIOK(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "2026-12-24", "--json")))
+	got, _ := row["due_at"].(string)
+	parsed, err := time.Parse(time.RFC3339, got)
+	if err != nil || parsed.In(time.Local).Format("2006-01-02 15:04") != "2026-12-24 15:30" || row["due_date"] != "" && row["due_date"] != nil {
+		t.Fatalf("timed row = %#v (%v)", row, err)
+	}
+
+	if code, _, _ := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg); code != 2 {
+		t.Fatalf("missing --until exit %d, want 2", code)
+	}
+	if code, _, _ := ideaCLI(t, "idea", "snooze", "--config", f.cfg, "--until", "tomorrow"); code != 2 {
+		t.Fatalf("missing id exit %d, want 2", code)
+	}
+	if code, _, _ := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "gibberish"); code != 1 {
+		t.Fatalf("bad --until exit %d, want 1", code)
+	}
+	if code, _, stderr := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "tomorrow",
+		"--expected-updated-at", "2020-01-01T00:00:00Z"); code != 1 || stderr == "" {
+		t.Fatalf("stale revision exit %d, %q", code, stderr)
+	}
+	ideaCLIOK(t, "idea", "done", timed, "--config", f.cfg)
+	if code, _, stderr := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "tomorrow"); code != 1 || !strings.Contains(stderr, "cannot snooze") {
+		t.Fatalf("done snooze exit %d, %q", code, stderr)
+	}
+}

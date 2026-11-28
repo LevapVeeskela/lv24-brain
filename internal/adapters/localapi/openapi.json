@@ -2179,6 +2179,56 @@
         }
       }
     },
+    "/v1/ideas/{id}/snooze": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Moves the due of one idea and keeps its shape: an all-day idea stays all-day (due_date becomes the parsed date), a timed idea stays timed and keeps its time of day when until has none, an idea without a due takes the parsed shape. until is a natural-language phrase, YYYY-MM-DD or RFC3339. The reminder lead is unchanged and the idea is never marked done. A done or dropped idea, an empty or unparsable until and a malformed expected_updated_at are 400; an unknown id is 404; a stale expected_updated_at is 409 with error.current_revision and writes nothing, while a problem file is 409 with error.problem.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaSnooze"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The snoozed idea with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaShow"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/memos": {
       "get": {
         "description": "Lists memos (personal notes) from every registered project by default, or from one resolved project. Items carry their body. total counts matches before paging; next_cursor is present only when another page exists and is bound to the query. Unparsable or conflicted active memo files are reported in problems and never dropped; a trashed listing has no problem rows.",
@@ -5119,6 +5169,25 @@
             "type": "boolean",
             "default": false,
             "description": "When true and neither due_at nor due_date is sent, a trailing natural-language date phrase (en + ru: today, tomorrow, a weekday, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H) is removed from the title and becomes the due. Only a trailing phrase is taken; an ambiguous phrase or a title that is only a date leaves the title unchanged and sets no due."
+          }
+        }
+      },
+      "IdeaSnooze": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "until"
+        ],
+        "properties": {
+          "until": {
+            "type": "string",
+            "minLength": 1,
+            "description": "New due: a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339."
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The updated_at the client read; a stale value is 409 and writes nothing."
           }
         }
       },

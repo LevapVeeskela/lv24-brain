@@ -24,6 +24,7 @@ type ideaFake struct {
 	updates  []IdeaUpdateInput
 	trashed  []ideaTrashCall
 	restored []ideaRestoreCall
+	snoozes  []ideaSnoozeCall
 	brief    IdeaBrief
 	ideas    map[string]domain.Idea
 }
@@ -31,6 +32,12 @@ type ideaFake struct {
 type ideaRestoreCall struct {
 	ProjectID string
 	ID        string
+}
+
+type ideaSnoozeCall struct {
+	ID       string
+	Until    string
+	Expected time.Time
 }
 
 type ideaTrashCall struct {
@@ -116,6 +123,14 @@ func (f *ideaFake) RestoreIdea(_ context.Context, projectID, id string) (domain.
 	return domain.Idea{ID: id, ProjectID: project, Title: "First"}, nil
 }
 
+func (f *ideaFake) SnoozeIdea(_ context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	f.snoozes = append(f.snoozes, ideaSnoozeCall{ID: id, Until: until, Expected: expected})
+	if until == "refuse-terminal" {
+		return domain.Idea{}, domain.NewValidationError("idea.status", "cannot snooze a done idea; reopen it first")
+	}
+	return domain.Idea{ID: id, ProjectID: "alpha", Title: "First", Status: domain.IdeaOpen, DueDate: "2026-12-24"}, nil
+}
+
 func (f *ideaFake) IdeaBrief(_ context.Context, in IdeaBriefQuery) (IdeaBrief, error) {
 	f.briefs = append(f.briefs, in)
 	return f.brief, nil
@@ -169,17 +184,17 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 		"action", "id", "title", "body", "project", "all", "status", "priority",
 		"due_at", "due_date", "remind_before_minutes", "tags", "source", "note",
 		"reason", "statuses", "due_before", "due_after", "query", "limit", "max",
-		"scope", "clear", "parse_due",
+		"scope", "clear", "parse_due", "until", "expected_updated_at",
 	} {
 		if _, ok := props[name]; !ok {
 			t.Fatalf("input schema is missing %q", name)
 		}
 	}
 	actions := props["action"].(map[string]any)["enum"].([]string)
-	if len(actions) != 10 {
-		t.Fatalf("actions = %v, want 10", actions)
+	if len(actions) != 11 {
+		t.Fatalf("actions = %v, want 11", actions)
 	}
-	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "drop", "rm", "restore", "brief"} {
+	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief"} {
 		if !slices.Contains(actions, want) {
 			t.Fatalf("actions are missing %q: %v", want, actions)
 		}
@@ -399,6 +414,7 @@ func TestBrainIdeaReadOnlyPolicy(t *testing.T) {
 		`{"action":"add","title":"x"}`,
 		`{"action":"update","id":"idea-alpha-1","title":"y"}`,
 		`{"action":"done","id":"idea-alpha-1"}`,
+		`{"action":"snooze","id":"idea-alpha-1","until":"tomorrow"}`,
 		`{"action":"rm","id":"idea-alpha-1"}`,
 	} {
 		result := policyCall(t, backend, Policy{ReadOnly: true}, "brain_idea", action)
@@ -406,7 +422,7 @@ func TestBrainIdeaReadOnlyPolicy(t *testing.T) {
 			t.Fatalf("%s was not refused: %v", action, result)
 		}
 	}
-	if len(backend.adds)+len(backend.updates)+len(backend.trashed) != 0 {
+	if len(backend.adds)+len(backend.updates)+len(backend.trashed)+len(backend.snoozes) != 0 {
 		t.Fatal("a read-only refusal reached the backend")
 	}
 	if result := policyCall(t, backend, Policy{ReadOnly: true}, "brain_idea", `{"action":"list","project":"alpha"}`); result["isError"] != false {
@@ -678,5 +694,50 @@ func TestIdeaProblemRefusalNotRetryable(t *testing.T) {
 	}
 	if strings.Contains(text, "retryable: true") {
 		t.Fatalf("text claims the refusal is retryable: %q", text)
+	}
+}
+
+func TestBrainIdeaSnooze(t *testing.T) {
+	backend := newIdeaFake()
+	got := toolCall(t, backend, "brain_idea",
+		`{"action":"snooze","id":"idea-alpha-1","until":"tomorrow 9:00","expected_updated_at":"2026-11-26T10:00:00Z"}`)
+	if got["isError"] != false {
+		t.Fatalf("snooze = %v", got)
+	}
+	if len(backend.snoozes) != 1 || backend.snoozes[0].ID != "idea-alpha-1" || backend.snoozes[0].Until != "tomorrow 9:00" ||
+		backend.snoozes[0].Expected.Format(time.RFC3339) != "2026-11-26T10:00:00Z" {
+		t.Fatalf("snooze call = %+v", backend.snoozes)
+	}
+	idea, _ := structured(t, got)["idea"].(map[string]any)
+	if idea["id"] != "idea-alpha-1" || idea["due_date"] != "2026-12-24" {
+		t.Fatalf("snooze result = %v", structured(t, got))
+	}
+
+	for name, args := range map[string]string{
+		"missing id":      `{"action":"snooze","until":"tomorrow"}`,
+		"missing until":   `{"action":"snooze","id":"idea-alpha-1"}`,
+		"blank until":     `{"action":"snooze","id":"idea-alpha-1","until":"  "}`,
+		"bad expected":    `{"action":"snooze","id":"idea-alpha-1","until":"tomorrow","expected_updated_at":"nope"}`,
+		"unknown idea":    `{"action":"snooze","id":"idea-missing-1","until":"tomorrow"}`,
+		"terminal refuse": `{"action":"snooze","id":"idea-alpha-1","until":"refuse-terminal"}`,
+	} {
+		before := len(backend.snoozes)
+		if result := toolCall(t, backend, "brain_idea", args); result["isError"] != true {
+			t.Fatalf("%s was not refused: %v", name, result)
+		}
+		if name != "terminal refuse" && len(backend.snoozes) != before {
+			t.Fatalf("%s reached the backend", name)
+		}
+	}
+}
+
+func TestBrainIdeaSnoozeRespectsTheAllowlist(t *testing.T) {
+	restricted := Policy{Projects: []string{"alpha"}, DefaultProject: "beta", RestrictWrites: true}
+	backend := newIdeaFake()
+	if got := policyCall(t, backend, restricted, "brain_idea", `{"action":"snooze","id":"idea-beta-1","until":"tomorrow"}`); got["isError"] != true {
+		t.Fatalf("snooze on a beta id = %v", got)
+	}
+	if len(backend.snoozes) != 0 {
+		t.Fatalf("refused snooze reached the backend: %+v", backend.snoozes)
 	}
 }

@@ -39,6 +39,8 @@ type fakeIdeas struct {
 	trashErr   error
 	restored   domain.Idea
 	restoreErr error
+	snoozed    domain.Idea
+	snoozeErr  error
 
 	brief    app.IdeaBriefResult
 	briefErr error
@@ -51,6 +53,9 @@ type fakeIdeas struct {
 	lastTrashID        string
 	lastRestoreID      string
 	lastRestoreProject string
+	lastSnoozeID       string
+	lastSnoozeUntil    string
+	lastSnoozeExpected time.Time
 	lastBrief          app.IdeaBriefOptions
 }
 
@@ -64,6 +69,7 @@ func newFakeIdeas() *fakeIdeas {
 		updated:       app.IdeaUpdateResult{Idea: idea},
 		trashed:       idea,
 		restored:      idea,
+		snoozed:       idea,
 		brief:         app.IdeaBriefResult{Ideas: []domain.Idea{}, Text: "## Ideas — 0 open"},
 	}
 }
@@ -132,6 +138,11 @@ func (f *fakeIdeas) TrashIdea(_ context.Context, projectID, id string) (domain.I
 func (f *fakeIdeas) RestoreIdea(_ context.Context, projectID, id string) (domain.Idea, error) {
 	f.lastRestoreProject, f.lastRestoreID = projectID, id
 	return f.restored, f.restoreErr
+}
+
+func (f *fakeIdeas) SnoozeIdea(_ context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	f.lastSnoozeID, f.lastSnoozeUntil, f.lastSnoozeExpected = id, until, expected
+	return f.snoozed, f.snoozeErr
 }
 
 func (f *fakeIdeas) IdeaBrief(_ context.Context, opts app.IdeaBriefOptions) (app.IdeaBriefResult, error) {
@@ -721,6 +732,7 @@ func TestIdeasMethodsAreEnforced(t *testing.T) {
 		"brief post":     {http.MethodPost, "/v1/ideas/brief", "GET"},
 		"item post":      {http.MethodPost, "/v1/ideas/idea-1", "GET, PATCH, DELETE"},
 		"restore get":    {http.MethodGet, "/v1/ideas/idea-1/restore", "POST"},
+		"snooze get":     {http.MethodGet, "/v1/ideas/idea-1/snooze", "POST"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := request(fixture, tc.method, tc.path, "", nil)
@@ -1060,5 +1072,77 @@ func TestIdeasListProblemsFalseQuery(t *testing.T) {
 	}
 	if response := request(fixture, http.MethodGet, "/v1/ideas?problems=maybe", "", nil); response.Code != http.StatusBadRequest {
 		t.Fatalf("problems=maybe = %d, want 400", response.Code)
+	}
+}
+
+// TestIdeasSnooze covers POST /v1/ideas/{id}/snooze: the 200 idea, the 400
+// validation cases, 404, and the 409 shapes (stale revision, problem file).
+func TestIdeasSnooze(t *testing.T) {
+	fixture := newFixture(t)
+	snoozed := testIdea("idea-1", "Snoozed")
+	fixture.ideas.snoozed = snoozed
+
+	response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze",
+		`{"until":"tomorrow 9:00","expected_updated_at":"2026-11-26T10:00:00Z"}`, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("snooze = %d %s", response.Code, response.Body.String())
+	}
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	idea, _ := payload["idea"].(map[string]any)
+	if idea["id"] != "idea-1" || idea["body"] == nil {
+		t.Fatalf("snooze response = %v", payload)
+	}
+	if fixture.ideas.lastSnoozeID != "idea-1" || fixture.ideas.lastSnoozeUntil != "tomorrow 9:00" ||
+		fixture.ideas.lastSnoozeExpected.Format(time.RFC3339) != "2026-11-26T10:00:00Z" {
+		t.Fatalf("snooze input = %q %q %v", fixture.ideas.lastSnoozeID, fixture.ideas.lastSnoozeUntil, fixture.ideas.lastSnoozeExpected)
+	}
+
+	// Without expected_updated_at the write is last-write-wins.
+	request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"2026-12-24"}`, nil)
+	if !fixture.ideas.lastSnoozeExpected.IsZero() {
+		t.Fatalf("expected = %v, want zero", fixture.ideas.lastSnoozeExpected)
+	}
+
+	for name, body := range map[string]string{
+		"missing until":  `{}`,
+		"empty until":    `{"until":"  "}`,
+		"bad expected":   `{"until":"tomorrow","expected_updated_at":"nope"}`,
+		"unknown field":  `{"until":"tomorrow","extra":1}`,
+		"not json":       `nope`,
+		"until not text": `{"until":5}`,
+	} {
+		if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", body, nil); response.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d %s, want 400", name, response.Code, response.Body.String())
+		}
+	}
+
+	fixture.ideas.snoozeErr = domain.NewValidationError("idea.status", "cannot snooze a done idea; reopen it first")
+	if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("terminal snooze = %d %s, want 400", response.Code, response.Body.String())
+	}
+	fixture.ideas.snoozeErr = domain.ErrNotFound
+	if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != http.StatusNotFound {
+		t.Fatalf("missing snooze = %d %s, want 404", response.Code, response.Body.String())
+	}
+
+	fixture.ideas.snoozeErr = domain.NewRevisionConflictError(ports.RecordIdea, "idea-1",
+		time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC))
+	response = request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze",
+		`{"until":"tomorrow","expected_updated_at":"2026-11-26T10:00:00Z"}`, nil)
+	envelope, _ := decodeIdeaJSON(t, response.Body.Bytes())["error"].(map[string]any)
+	if response.Code != http.StatusConflict || envelope["code"] != "conflict" ||
+		envelope["current_revision"] != "2026-11-27T09:00:00Z" || envelope["problem"] != nil {
+		t.Fatalf("stale snooze = %d %v", response.Code, envelope)
+	}
+
+	fixture.ideas.snoozeErr = &domain.ProblemError{
+		Path: "C:/brain-data/projects/brain/ideas/idea-1.md", Kind: ports.RecordIdea, Reason: "git conflict markers",
+	}
+	response = request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil)
+	envelope, _ = decodeIdeaJSON(t, response.Body.Bytes())["error"].(map[string]any)
+	detail, _ := envelope["problem"].(map[string]any)
+	if response.Code != http.StatusConflict || envelope["current_revision"] != nil ||
+		detail["path"] != "projects/brain/ideas/idea-1.md" {
+		t.Fatalf("problem snooze = %d %v", response.Code, envelope)
 	}
 }
