@@ -220,6 +220,52 @@ func TestIdeaCLIAddShowAndFields(t *testing.T) {
 	}
 }
 
+func TestIdeaCLIDueNaturalLanguage(t *testing.T) {
+	f := newIdeaFixture(t)
+	f.register("demo")
+
+	tomorrow := time.Now().In(time.Local).AddDate(0, 0, 1).Format("2006-01-02")
+	row := ideaJSONRow(t, ideaJSONData(t, f.addRaw("demo", "Tomorrow NL", "--due", "tomorrow", "--json")))
+	if row["due_date"] != tomorrow || row["due_at"] != nil {
+		t.Fatalf("--due tomorrow = %v/%v, want all-day %s", row["due_at"], row["due_date"], tomorrow)
+	}
+	inThree := time.Now().In(time.Local).AddDate(0, 0, 3).Format("2006-01-02")
+	row = ideaJSONRow(t, ideaJSONData(t, f.addRaw("demo", "In three days", "--due", "in 3 days", "--json")))
+	if row["due_date"] != inThree || row["title"] != "In three days" {
+		t.Fatalf("--due \"in 3 days\" = %v (title %v), want %s", row["due_date"], row["title"], inThree)
+	}
+	id := f.add("demo", "Edit me")
+	ideaCLIOK(t, "idea", "edit", id, "--config", f.cfg, "--due", "завтра 9:30")
+	edited := f.showRow(id)
+	next := time.Now().In(time.Local).AddDate(0, 0, 1)
+	if want := time.Date(next.Year(), next.Month(), next.Day(), 9, 30, 0, 0, time.Local).Format(time.RFC3339); edited["due_at"] != want {
+		t.Fatalf("edit --due \"завтра 9:30\" = %v, want %s", edited["due_at"], want)
+	}
+}
+
+func TestParseIdeaDueNaturalLanguageFallback(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
+	got, err := parseIdeaDue("next week", "", now)
+	if err != nil || got.Date != now.AddDate(0, 0, 9).Format("2006-01-02") || got.At != nil {
+		t.Fatalf("next week = %+v, %v", got, err)
+	}
+	got, err = parseIdeaDue("mon", "18:00", now)
+	want := time.Date(2026, 11, 30, 18, 0, 0, 0, time.Local)
+	if err != nil || got.At == nil || !got.At.Equal(want) {
+		t.Fatalf("mon --at 18:00 = %+v, %v", got, err)
+	}
+	if _, err := parseIdeaDue("fri 9:00", "18:00", now); err == nil {
+		t.Fatal("a timed phrase with --at must be refused")
+	}
+	if _, err := parseIdeaDue("someday soon", "", now); err == nil {
+		t.Fatal("an unknown phrase must be refused")
+	}
+	got, err = parseIdeaDue("2030-05-08T10:00:00Z", "", now)
+	if err != nil || got.At == nil || got.At.Format(time.RFC3339) != "2030-05-08T10:00:00Z" {
+		t.Fatalf("RFC3339 = %+v, %v", got, err)
+	}
+}
+
 func TestIdeaCLIDueForms(t *testing.T) {
 	f := newIdeaFixture(t)
 	f.register("demo")

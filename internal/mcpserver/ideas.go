@@ -62,6 +62,9 @@ type IdeaAddInput struct {
 	RemindBeforeMinutes *int
 	Tags                []string
 	Source              *domain.IdeaSource
+	// ParseDue asks the engine to move a trailing natural-language date from
+	// Title into the due when no due_at/due_date is set (K3).
+	ParseDue bool
 }
 
 // IdeaUpdateInput is one brain_idea mutation of an existing idea. Nil means
@@ -169,6 +172,7 @@ type ideaArgs struct {
 	Max                 int             `json:"max"`
 	Scope               *string         `json:"scope"`
 	Clear               []string        `json:"clear"`
+	ParseDue            bool            `json:"parse_due"`
 }
 
 // ideaSourceArgs is the small source value object of an idea.
@@ -217,6 +221,7 @@ func (s *Server) ideaTool() tool {
 			"max":                   intProp("Maximum brief items, default 3, range 1..10 (brief).", 0),
 			"scope":                 enumProp("Brief scope: current or all (default all) (brief).", ideaScopes),
 			"clear":                 enumArrayProp("Update only: remove due, reminder or tags. Omitted fields are unchanged.", ideaClearNames),
+			"parse_due":             boolProp("Add only: move a trailing date phrase from the title into the due when no due_at/due_date is sent (\"Call Bob fri 9:00\" -> \"Call Bob\" due Fri 09:00; en + ru: today, tomorrow, weekdays, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H). Only a trailing phrase; an ambiguous or date-only title stays unchanged with no due."),
 		}),
 		OutputSchema: ideaOutputSchema(),
 		Limits: map[string]int{
@@ -269,6 +274,9 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	handler, known := ideaDispatch[action]
 	if !known {
 		return toolResult{}, refusalInvalidf("unknown action %q (%s)", action, strings.Join(ideaActions, ", "))
+	}
+	if args.ParseDue && action != "add" {
+		return toolResult{}, refusalInvalid("parse_due is only for add")
 	}
 	return handler(s, ctx, backend, args)
 }
@@ -333,6 +341,7 @@ func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs
 		RemindBeforeMinutes: args.RemindBeforeMinutes,
 		Tags:                args.Tags,
 		Source:              ideaSource(args.Source),
+		ParseDue:            args.ParseDue,
 	})
 	if err != nil {
 		return toolResult{}, ideaError(err)

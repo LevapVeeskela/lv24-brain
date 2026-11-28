@@ -319,6 +319,26 @@ func TestIdeasCreateMapsTheRequestAndReturnsTheBody(t *testing.T) {
 	}
 }
 
+func TestIdeasCreatePassesParseDue(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.ideas.added = app.IdeaResult{Idea: testIdea("idea-new", "Call Bob"), ProjectSource: app.IdeaProjectExplicit}
+
+	response := request(fixture, http.MethodPost, "/v1/ideas", `{"title":"Call Bob fri 9:00","parse_due":true}`, nil)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", response.Code, response.Body.String())
+	}
+	if got := fixture.ideas.lastAdd; !got.ParseDue || got.Title != "Call Bob fri 9:00" {
+		t.Fatalf("add input = %+v, want parse_due passed with the raw title", got)
+	}
+	response = request(fixture, http.MethodPost, "/v1/ideas", `{"title":"Call Bob fri 9:00"}`, nil)
+	if response.Code != http.StatusCreated || fixture.ideas.lastAdd.ParseDue {
+		t.Fatalf("omitted parse_due = %d, %+v", response.Code, fixture.ideas.lastAdd)
+	}
+	if response := request(fixture, http.MethodPost, "/v1/ideas", `{"title":"x","parse_due":"yes"}`, nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("non-boolean parse_due = %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestIdeasCreateRejectsInvalidBodies(t *testing.T) {
 	fixture := newFixture(t)
 	cases := map[string]string{
@@ -871,6 +891,14 @@ func TestOpenAPIDocumentsTheIdeaSchemas(t *testing.T) {
 		if _, ok := props["completion_note"]; !ok {
 			t.Fatalf("%s is missing completion_note", name)
 		}
+	}
+	createProps, _ := schemaObject("IdeaCreate")["properties"].(map[string]any)
+	if parseDue, _ := createProps["parse_due"].(map[string]any); parseDue["type"] != "boolean" {
+		t.Fatalf("IdeaCreate.parse_due = %v, want a boolean", createProps["parse_due"])
+	}
+	patchProps, _ := schemaObject("IdeaPatch")["properties"].(map[string]any)
+	if _, ok := patchProps["parse_due"]; ok {
+		t.Fatal("parse_due is create-only")
 	}
 
 	page := schemaObject("IdeaPage")

@@ -430,8 +430,15 @@ row in both (`duplicate id in projects a, b`) and is not listed as an idea.
 
 `POST /v1/ideas` creates one idea. `title` is required; `body`, `project`,
 `status`, `priority`, `due_at`, `due_date`, `remind_before_minutes`, `tags`,
-`source` and `completion_note` are optional. `due_at` and `due_date` are
-mutually exclusive; send one or neither. The response is `201` with
+`source`, `completion_note` and `parse_due` are optional. `due_at` and `due_date` are
+mutually exclusive; send one or neither. `parse_due: true` (additive) takes a
+trailing natural-language date phrase off the title when neither due field is
+sent: `"Call Bob fri 9:00"` becomes `"Call Bob"` due Friday 09:00 in the
+engine's local zone. The grammar is en + ru (`today`, `tomorrow`, weekdays,
+`next week`, `in N d|h|w`, `сегодня`, `завтра`, `послезавтра`, `пн..вс`,
+`через N дн|ч|нед`, optional `HH:MM` or `H`). Only a trailing phrase is taken;
+an ambiguous phrase or a title that is only a date leaves the title unchanged
+with no due, and an explicit due always wins. The response is `201` with
 `{idea, project_source}` and the body is included. An unknown `project` is
 `400 validation` (never created), a protected project is `403`, and a field
 over the configured write limit is `413`. `completion_note` is validated like

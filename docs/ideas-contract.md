@@ -637,7 +637,7 @@ brain idea ical [--project ID|auto|all] > ideas.ics
 | Flag | Semantics |
 | --- | --- |
 | `--project ID\|auto\|all` | for `add`/`edit` and the default-scope reads, `auto` is the default and means §7 resolution; an id/alias/path is explicit and must exist. On `list`, `all` lists every registered project; bare `list --all` widens the scope the same way (see `--all`). `brief` is global by default (`--scope all`), so it needs no `--project`. `ical` is global by default; `--project all` is explicit global and `--project auto` opts into §7 resolution |
-| `--due` | `today`/`tomorrow` = all-day local date; `YYYY-MM-DD` = all-day; RFC3339 = timed and keeps the offset |
+| `--due` | `today`/`tomorrow` = all-day local date; `YYYY-MM-DD` = all-day; RFC3339 = timed and keeps the offset; anything else is the natural-language grammar (§ K3 below), e.g. `fri 9:00`, `in 3 days`, `через 2 ч`, `next week` |
 | `--at HH:MM` | upgrades the `--due` date to a timed `due_at` in the machine's local zone; requires a date from `--due` |
 | `--remind` | `2h`, `1d` or plain minutes; written as a concrete integer; `0` means no lead |
 | `--tag` | repeatable; comma-separated values are also accepted; at most 10 total |
@@ -655,6 +655,27 @@ brain idea ical [--project ID|auto|all] > ideas.ics
 | `--scope` on brief | `current` = the resolved project; `all` = global (default) |
 | `--days` on mute | default 7, 1..365 |
 | `--off` on mute | clears the mute |
+
+#### K3 natural-language dates
+
+One engine parser (`domain.ParseIdeaWhen`, pure, en + ru) backs CLI `--due`
+and `parse_due`. Dates are on the machine's local calendar; ISO forms are
+parsed first and keep their exact meaning.
+
+| Form | Example | Result |
+| --- | --- | --- |
+| relative day | `today`, `tomorrow`, `сегодня`, `завтра`, `послезавтра` | all-day, +0/+1/+2 days |
+| weekday | `mon`, `friday`, `пн`..`вс`, `пятницу` | all-day, next occurrence; today's weekday is +7 |
+| next week | `next week` | all-day, the first Monday at least 7 days ahead |
+| day offset | `in 3d`, `in 3 days`, `in 2 weeks`, `через 3 дн`, `через 2 недели` | all-day, +N days / +7N days |
+| hour offset | `in 2h`, `через 2 ч` | timed, now + N hours (seconds dropped); takes no time |
+| time of day | `fri 9:00`, `tomorrow 18:30`, `пт в 9`, `mon at 14` | timed; bare `H` is `H:00`; a past time today stays today |
+| preposition | `on fri`, `by mon`, `в пн`, `до пт`, `к ср`, `на сб` | optional leading word, ignored |
+
+`parse_due` only ever takes a **trailing** phrase (longest match, at most six
+words). It leaves the title unchanged with no due when the title is only a date
+phrase, when another day word stays in the rest (`Move friday meeting to
+monday`), or when an explicit due is sent.
 
 `--due`/`--at` and `--clear-due` are mutually exclusive; the same holds for
 `--remind`/`--clear-remind` and `--tags`/`--clear-tags`.
@@ -790,6 +811,7 @@ tools. Input properties are snake_case.
 | `max` | integer | brief | default 3, range 1..10 |
 | `scope` | enum | brief | `current` or `all` (default `all`) |
 | `clear` | array of enum | update | `due`, `reminder`, `tags`; see below |
+| `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
 
 `clear` is the only way to remove a value in `update`; an omitted field means
 "unchanged". `clear: ["due"]` removes both `due_at` and `due_date`;
@@ -887,7 +909,9 @@ Request:
 ```
 
 All fields except `title` are optional. `due_at` and `due_date` are mutually
-exclusive; send one or neither. `completion_note` is validated like a record
+exclusive; send one or neither. `parse_due: true` (additive) takes a trailing
+natural-language date phrase off the title when neither due is sent (K3 grammar
+below). `completion_note` is validated like a record
 text field and is normally set with `done` or `dropped`; a create with
 `status: done` also stamps `completed_at`. The response is `201` with
 `{"idea": <row with body>, "project_source": "..."}`. Validation errors are

@@ -94,7 +94,9 @@ type ideaDueValue struct {
 
 // parseIdeaDue parses --due and --at. today/tomorrow and YYYY-MM-DD are
 // all-day local dates; RFC3339 is timed and keeps its offset. --at upgrades a
-// date to a timed due in the machine's local zone.
+// date to a timed due in the machine's local zone. Anything else falls back
+// to the natural-language grammar of domain.ParseIdeaWhen (en + ru), so the
+// ISO forms keep their exact meaning.
 func parseIdeaDue(dueValue, atValue string, now time.Time) (ideaDueValue, error) {
 	due := strings.TrimSpace(dueValue)
 	at := strings.TrimSpace(atValue)
@@ -118,14 +120,29 @@ func parseIdeaDue(dueValue, atValue string, now time.Time) (ideaDueValue, error)
 			return finishIdeaDueDate(due, at)
 		}
 	}
+	if when, err := domain.ParseIdeaWhen(due, now, time.Local); err == nil {
+		return finishIdeaDueWhen(when, at)
+	}
 	if at != "" {
 		return ideaDueValue{}, fmt.Errorf("--at needs a date from --due (today, tomorrow or YYYY-MM-DD), not %q", due)
 	}
 	timed, err := time.Parse(time.RFC3339, due)
 	if err != nil {
-		return ideaDueValue{}, fmt.Errorf("--due %q: want today, tomorrow, YYYY-MM-DD or RFC3339", dueValue)
+		return ideaDueValue{}, fmt.Errorf("--due %q: want today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase such as \"fri 9:00\", \"in 3 days\", \"через 2 ч\"", dueValue)
 	}
 	return ideaDueValue{At: &timed}, nil
+}
+
+// finishIdeaDueWhen applies --at to a natural-language due: an all-day phrase
+// takes the time, a timed phrase ("fri 9:00", "in 2h") refuses a second one.
+func finishIdeaDueWhen(when domain.IdeaWhen, at string) (ideaDueValue, error) {
+	if when.DueAt != nil {
+		if at != "" {
+			return ideaDueValue{}, fmt.Errorf("--at %q: --due already has a time of day", at)
+		}
+		return ideaDueValue{At: when.DueAt}, nil
+	}
+	return finishIdeaDueDate(when.DueDate, at)
 }
 
 // finishIdeaDueDate turns a local calendar date into an all-day due or, with
@@ -515,7 +532,7 @@ func runIdeaAdd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("idea add", stderr)
 	project := fs.String("project", "", "project id, alias, checkout path or auto")
 	bodyFile := fs.String("body-file", "", "read the body from this file; - reads stdin")
-	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD or RFC3339")
+	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase (fri 9:00, in 3 days, через 2 ч)")
 	at := fs.String("at", "", "time of day (HH:MM) for --due today/tomorrow/YYYY-MM-DD")
 	remind := fs.String("remind", "", "reminder lead: 2h, 1d or minutes")
 	priority := fs.String("priority", "", "low, normal or high")
@@ -780,7 +797,7 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	})
 	bodyFile := fs.String("body-file", "", "read the new body from this file; - reads stdin")
 	project := fs.String("project", "", "move the idea to this project id, alias or checkout path")
-	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD or RFC3339")
+	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase (fri 9:00, in 3 days, через 2 ч)")
 	at := fs.String("at", "", "time of day (HH:MM) for --due today/tomorrow/YYYY-MM-DD")
 	clearDue := fs.Bool("clear-due", false, "remove both due_at and due_date")
 	remind := fs.String("remind", "", "reminder lead: 2h, 1d or minutes")
