@@ -90,7 +90,11 @@ func (s *Store) Problems(ctx context.Context, projectID string) ([]Problem, erro
 	if err != nil {
 		return nil, err
 	}
-	_, memoProblems, err := s.scanMemos(ctx, projectID, false)
+	duplicateMemos, err := s.duplicateMemoIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, memoProblems, err := s.scanMemos(ctx, projectID, false, duplicateMemos)
 	if err != nil {
 		return nil, err
 	}

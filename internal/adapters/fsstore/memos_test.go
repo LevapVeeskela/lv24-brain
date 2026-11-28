@@ -408,6 +408,80 @@ func TestListMemosFilterByIdeaAndPinned(t *testing.T) {
 	}
 }
 
+func TestDuplicateMemoIDIsProblem(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"alpha", "beta"} {
+		project := domain.Project{ID: id, Name: id, Kind: domain.ProjectKindRepository,
+			CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+		if err := store.PutProject(ctx, project); err != nil {
+			t.Fatalf("PutProject(%s): %v", id, err)
+		}
+	}
+	dup := seedMemo(t, store, domain.Memo{ID: memoID("dup"), ProjectID: "alpha", Body: "alpha copy"})
+	other := seedMemo(t, store, domain.Memo{ID: memoID("other"), ProjectID: "beta", Body: "unique"})
+	alphaPath := memoPath(store, "alpha", dup.ID)
+	betaPath := memoPath(store, "beta", dup.ID)
+	alphaBytes, err := os.ReadFile(alphaPath)
+	if err != nil {
+		t.Fatalf("read alpha copy: %v", err)
+	}
+	betaBytes := []byte(strings.Replace(string(alphaBytes), "project_id: alpha", "project_id: beta", 1))
+	if err := os.WriteFile(betaPath, betaBytes, 0o644); err != nil {
+		t.Fatalf("write beta copy: %v", err)
+	}
+	const wantReason = "duplicate id in projects alpha, beta"
+
+	// Act
+	listed, total, listErr := store.ListMemos(ctx, ports.MemoFilter{})
+	alphaProblems, alphaErr := store.Problems(ctx, "alpha")
+	betaProblems, betaErr := store.Problems(ctx, "beta")
+	_, getErr := store.GetMemo(ctx, dup.ID)
+	_, mutateErr := store.MutateMemo(ctx, dup.ID, time.Time{}, func(memo *domain.Memo) error {
+		memo.Body = "overwrite"
+		return nil
+	})
+	trashAlphaErr := store.TrashMemo(ctx, "alpha", dup.ID)
+	trashBetaErr := store.TrashMemo(ctx, "beta", dup.ID)
+
+	// Assert
+	if listErr != nil || total != 1 || len(listed) != 1 || listed[0].ID != other.ID {
+		t.Fatalf("ListMemos = %+v (total %d), %v; want only the unique memo", listed, total, listErr)
+	}
+	for project, problems := range map[string][]Problem{"alpha": alphaProblems, "beta": betaProblems} {
+		path := memoPath(store, project, dup.ID)
+		found := false
+		for _, problem := range problems {
+			if problem.Kind == ports.RecordMemo && problem.Path == path && problem.Reason == wantReason {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("Problems(%s) = %+v, want a %q row for %s", project, problems, wantReason, path)
+		}
+	}
+	if alphaErr != nil || betaErr != nil {
+		t.Fatalf("Problems errors: %v, %v", alphaErr, betaErr)
+	}
+	for name, err := range map[string]error{"get": getErr, "mutate": mutateErr,
+		"trash alpha": trashAlphaErr, "trash beta": trashBetaErr} {
+		var problem *domain.ProblemError
+		if !errors.As(err, &problem) || problem.Kind != ports.RecordMemo || problem.Reason != wantReason {
+			t.Fatalf("%s on a duplicated memo = %v, want a memo ProblemError %q", name, err, wantReason)
+		}
+	}
+	if got, _ := os.ReadFile(alphaPath); !bytes.Equal(got, alphaBytes) {
+		t.Fatalf("the alpha copy was changed")
+	}
+	if got, _ := os.ReadFile(betaPath); !bytes.Equal(got, betaBytes) {
+		t.Fatalf("the beta copy was changed")
+	}
+	if _, err := os.Stat(filepath.Join(store.Root(), "projects", "alpha", "trash", "memos")); !os.IsNotExist(err) {
+		t.Fatalf("a duplicated memo reached the trash: %v", err)
+	}
+}
+
 func TestRecordIDKindsHaveDirectories(t *testing.T) {
 	for _, kind := range ports.RecordIDKinds() {
 		if dir, ok := recordKindDirs[kind]; !ok || dir == "" {

@@ -2,6 +2,7 @@ package fsstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -161,8 +162,10 @@ func memoKindDir(trashed bool) string {
 
 // scanMemos reads every live or trashed memo of one project. Unparsable files
 // are skipped and returned as problems. The project id is a directory name,
-// not a registry lookup, so a memo of a removed project stays readable.
-func (s *Store) scanMemos(ctx context.Context, projectID string, trashed bool) ([]domain.Memo, []Problem, error) {
+// not a registry lookup, so a memo of a removed project stays readable. An id
+// listed in duplicates is a problem row in every project holding it and is
+// never returned as a memo; trash listings pass nil (a trash copy is not live).
+func (s *Store) scanMemos(ctx context.Context, projectID string, trashed bool, duplicates map[string][]string) ([]domain.Memo, []Problem, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -171,8 +174,9 @@ func (s *Store) scanMemos(ctx context.Context, projectID string, trashed bool) (
 		return nil, nil, err
 	}
 	return scanRecordFiles(ctx, filepath.Join(projectPath, memoKindDir(trashed)), singleFileScan[domain.Memo]{
-		kind: ports.RecordMemo,
-		read: func(path string) (domain.Memo, error) { return readMemoFile(path, projectID, trashed) },
+		kind:     ports.RecordMemo,
+		precheck: duplicatePrecheck(duplicates),
+		read:     func(path string) (domain.Memo, error) { return readMemoFile(path, projectID, trashed) },
 	})
 }
 
@@ -247,9 +251,15 @@ func (s *Store) ListMemos(ctx context.Context, filter ports.MemoFilter) ([]domai
 	if err != nil {
 		return nil, 0, err
 	}
+	var duplicates map[string][]string
+	if !filter.Trashed {
+		if duplicates, err = s.duplicateMemoIDs(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
 	matched := make([]domain.Memo, 0)
 	for _, projectID := range projectIDs {
-		memos, _, err := s.scanMemos(ctx, projectID, filter.Trashed)
+		memos, _, err := s.scanMemos(ctx, projectID, filter.Trashed, duplicates)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -269,6 +279,12 @@ func (s *Store) ListMemos(ctx context.Context, filter ports.MemoFilter) ([]domai
 		page = page[:filter.Limit]
 	}
 	return page, total, nil
+}
+
+// duplicateMemoIDs maps every live memo id stored in more than one project
+// directory to the sorted project ids holding it.
+func (s *Store) duplicateMemoIDs(ctx context.Context) (map[string][]string, error) {
+	return s.duplicateRecordIDs(ctx, memosDir, ports.RecordMemo)
 }
 
 // memoProjectIDs resolves the project scope of a filter. An explicit project
@@ -468,6 +484,12 @@ func (s *Store) TrashMemo(ctx context.Context, projectID, id string) error {
 			return notFound(ports.RecordMemo, id)
 		}
 		return fmt.Errorf("fsstore: stat memo %q: %w", id, err)
+	}
+	// A problem file is never moved: an id stored in a second project is such
+	// a problem too, exactly as TrashIdea refuses it.
+	var problem *domain.ProblemError
+	if _, _, err := s.findMemoFile(ctx, id); errors.As(err, &problem) {
+		return err
 	}
 	if _, err := readMemoFile(path, projectID, false); err != nil {
 		return err

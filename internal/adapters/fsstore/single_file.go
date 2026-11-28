@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,64 @@ func (s *Store) lookupProjectIDs(ctx context.Context, kindDir string) ([]string,
 		seen[name] = struct{}{}
 	}
 	return ids, nil
+}
+
+// duplicateRecordIDs maps every id of kind whose file exists under kindDir in
+// more than one project directory (registered or orphan) to the sorted
+// project ids holding it. An id is globally unique by contract; a second file
+// (a git merge of two machines) must surface as a problem in every project
+// holding it, never be silently shadowed. It costs one directory read per
+// project.
+func (s *Store) duplicateRecordIDs(ctx context.Context, kindDir, kind string) (map[string][]string, error) {
+	projectIDs, err := s.lookupProjectIDs(ctx, kindDir)
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[string][]string)
+	for _, projectID := range projectIDs {
+		if err := contextError(ctx); err != nil {
+			return nil, err
+		}
+		dir, err := s.projectDir(projectID)
+		if err != nil {
+			return nil, err
+		}
+		paths, err := recordPaths(filepath.Join(dir, kindDir))
+		if err != nil {
+			return nil, fmt.Errorf("fsstore: read %s of %s: %w", kindDir, projectID, err)
+		}
+		for _, path := range paths {
+			id := strings.TrimSuffix(filepath.Base(path), ".md")
+			if domain.IsRecordID(kind, id) {
+				owners[id] = append(owners[id], projectID)
+			}
+		}
+	}
+	duplicates := make(map[string][]string)
+	for id, projects := range owners {
+		if len(projects) > 1 {
+			sort.Strings(projects)
+			duplicates[id] = projects
+		}
+	}
+	return duplicates, nil
+}
+
+// duplicateIDReason is the problem reason of a record id (idea or memo) stored
+// in more than one project directory. projects is sorted.
+func duplicateIDReason(projects []string) string {
+	return "duplicate id in projects " + strings.Join(projects, ", ")
+}
+
+// duplicatePrecheck is the scanRecordFiles precheck that turns a file whose id
+// is listed in duplicates into a problem row instead of a record.
+func duplicatePrecheck(duplicates map[string][]string) func(path string) string {
+	return func(path string) string {
+		if projects, ok := duplicates[strings.TrimSuffix(filepath.Base(path), ".md")]; ok {
+			return duplicateIDReason(projects)
+		}
+		return ""
+	}
 }
 
 // recordFileHit is one live file of a record id: the project directory it was
