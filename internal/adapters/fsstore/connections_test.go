@@ -361,6 +361,50 @@ func TestExistingAgentConnectionKeepsItsItems(t *testing.T) {
 	}
 }
 
+// TestConnectionStoreUpdateNeverCreates pins that Update and Patch refuse an
+// unknown id, so neither can be a back door to a new (reserved) connection.
+func TestConnectionStoreUpdateNeverCreates(t *testing.T) {
+	// Arrange
+	store, err := NewConnectionStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Act
+	updateErr := store.Update(ctx, domain.Connection{ID: "agent", Provider: "github"})
+	_, patchErr := store.Patch(ctx, "agent", func(*domain.Connection) error { return nil })
+
+	// Assert
+	if !errors.Is(updateErr, domain.ErrNotFound) || !errors.Is(patchErr, domain.ErrNotFound) {
+		t.Fatalf("Update = %v, Patch = %v; want not found", updateErr, patchErr)
+	}
+	if listed, err := store.List(ctx); err != nil || len(listed) != 0 {
+		t.Fatalf("List = %+v, %v; want empty", listed, err)
+	}
+}
+
+// TestConnectionStoreRecreateSkipsOnlyTheNewIDReservation pins Recreate: the
+// agent id is accepted for a rewrite, the other reserved names and duplicates
+// are not.
+func TestConnectionStoreRecreateSkipsOnlyTheNewIDReservation(t *testing.T) {
+	store, err := NewConnectionStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "github"}); err != nil {
+		t.Fatalf("Recreate(agent) = %v", err)
+	}
+	if err := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "gitlab"}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("duplicate Recreate = %v, want conflict", err)
+	}
+	for _, id := range []string{"runs", "con"} {
+		if err := store.Recreate(ctx, domain.Connection{ID: id, Provider: "github"}); err == nil {
+			t.Fatalf("Recreate(%q) = nil, want a reserved-name error", id)
+		}
+	}
+}
 func TestConnectionStoreRejectsReservedIDs(t *testing.T) {
 	for _, id := range []string{"runs", "agent", "con", "nul", "com1"} {
 		t.Run(id, func(t *testing.T) {
