@@ -782,18 +782,28 @@ go to stderr.
 
 ## 10. MCP `brain_idea`
 
-One action-based tool, matching `brain_record`; total MCP surface becomes 18
-tools. Input properties are snake_case.
+One action-based tool, matching `brain_record`; the 0.28 surface was 18 tools and
+0.29 adds `brain_memo` (19, see [mcp.md](mcp.md)). Input properties are
+snake_case.
 
 ### 10.1 Actions
 
-`add | list | get | update | done | reopen | drop | rm | restore | brief | review`
+`add | list | get | update | done | reopen | snooze | drop | rm | restore | brief | review | propose`
+
+`snooze` and `propose` are 0.29 additions. `snooze` takes `id`, `until` (the
+§9.1 `--due` grammar) and optional `expected_updated_at`; it moves the due,
+keeps all-day vs timed and never completes the idea. `propose` takes `title`
+and optionally `due`, `priority`, `body`, `project`; it writes an idea
+proposal to the owner's Inbox and never an idea. Its connection is the
+reserved id `agent`, which `brain connection add` refuses (create only; a
+connection that already has the id keeps loading). `mcp.md` holds the full
+argument rules.
 
 ### 10.2 Input schema
 
 | Property | Type | Actions | Notes |
 | --- | --- | --- | --- |
-| `action` | enum, required | all | one of the ten names |
+| `action` | enum, required | all | one of the action names above |
 | `id` | string | get, update, done, reopen, drop, rm, restore | globally unique id |
 | `title` | string | add, update | 1..200 code points |
 | `body` | string | add, update | Markdown; 1 MiB cap |
@@ -817,6 +827,8 @@ tools. Input properties are snake_case.
 | `scope` | enum | brief | `current` or `all` (default `all`) |
 | `stale_days` | integer | review | default 14, range 1..365; refused on other actions |
 | `clear` | array of enum | update | `due`, `reminder`, `tags`; see below |
+| `until` | string | snooze | new due, same grammar as `--due` (K3) |
+| `expected_updated_at` | string | snooze | RFC3339 revision read earlier; a stale value is a retryable conflict |
 | `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
 
 `clear` is the only way to remove a value in `update`; an omitted field means

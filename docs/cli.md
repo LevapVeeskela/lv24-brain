@@ -48,11 +48,38 @@ brain sync --push                           # commit, rebase, push
 brain record list --as-of 2026-11-01         # historical view
 ```
 
+## Ideas
+
+`brain idea` is the agent-first TODO layer; the full contract is [ideas-contract.md](ideas-contract.md).
+The 0.29 additions:
+
+```sh
+brain idea add "Call the dentist" --due "fri 9:00"        # natural-language due
+brain idea snooze <id> --until "next week" [--expected-updated-at <rfc3339>] [--json]
+brain idea review [--project p|all] [--stale-days 14] [--json]
+```
+
+- `--due` (on `add` and `edit`; on `list` it is the `today|tomorrow|week|overdue` window) and
+  `snooze --until` accept `today`, `tomorrow`,
+  `YYYY-MM-DD`, RFC3339 or a phrase (en + ru): `fri 9:00`, `in 3 days`, `in 2h`, `через 2 ч`,
+  `next week`. `today`, `tomorrow`, a date and a day phrase are all-day; a clock time or an hour
+  offset is timed. `next week` is the next Monday strictly after today (Saturday gives +2 days, a
+  Monday gives +7). `--at HH:MM` turns a date into a timed due. MCP and the local API reach the
+  same parser through `parse_due` on `add` (a trailing date phrase in the title becomes the due).
+- `snooze` moves the due only: an all-day idea stays all-day, a timed one stays timed, and the
+  status never changes. A stale `--expected-updated-at` refuses the write.
+- `review` is read-only: overdue, stale (open or doing with no update for `--stale-days`, 1..365),
+  undated and old someday ideas, each idea in its first section only.
+- MCP `brain_idea` has the same `snooze` and `review` actions plus `propose`, which queues an idea
+  for the owner's Inbox instead of creating it. The proposal's connection id is the reserved
+  `agent`: `brain connection add` refuses that id; connections that already use it keep
+  loading their items.
+
 ## Memos
 
 `brain memo` keeps personal scratch notes, one file per memo under `projects/<id>/memos/`. Memos
 are excluded from default search, context and export; only an explicit `memo` kind filter finds
-them. The CLI always writes as the `human` author with source `cli`. Bodies are printed only by
+them, and `brain export --include-memos` writes them. The full guide is [memos.md](memos.md). The CLI always writes as the `human` author with source `cli`. Bodies are printed only by
 `memo show` (and by `--json` writes), never logged.
 
 ```sh
@@ -68,6 +95,7 @@ brain memo pin <id>   /   brain memo unpin <id>
 brain memo rm <id>    /   brain memo restore <id>
 ```
 
+- `list` covers every project unless `--project` narrows it.
 - Without `--project` or `--idea`, a memo goes to the `personal` project. If it does not exist the
   command exits 1 and asks for `--create-personal`; the engine never creates it implicitly.
 - `list` shows `showing N of M · --limit 0 for all` when truncated and a `PROBLEMS` section for
