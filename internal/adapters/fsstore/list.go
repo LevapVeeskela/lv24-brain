@@ -82,7 +82,11 @@ func (s *Store) Problems(ctx context.Context, projectID string) ([]Problem, erro
 	if err != nil {
 		return nil, err
 	}
-	_, ideaProblems, err := s.scanIdeas(ctx, projectID)
+	duplicateIdeas, err := s.duplicateIdeaIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, ideaProblems, err := s.scanIdeas(ctx, projectID, duplicateIdeas)
 	if err != nil {
 		return nil, err
 	}

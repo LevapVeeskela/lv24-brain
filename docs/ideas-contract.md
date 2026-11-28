@@ -654,14 +654,21 @@ DROPPED (1)
   [~] ~~Не сейчас~~                        personal
 ```
 
-- `[ ]` open/doing/someday, `[!]` overdue, `[x]` done, `[~]` dropped.
+- `[ ]` open/doing/someday, `[!]` overdue, `[x]` done, `[~]` dropped. A
+  parked someday idea is never `[!]` and its past due shows as a date, not
+  `overdue Nd`.
 - Done and dropped titles are wrapped in `~~...~~`; nothing is deleted.
 - Dropped ideas are listed under their own `DROPPED (n)` section, never under
-  `DONE`.
+  `DONE`; someday ideas under their own `SOMEDAY (n)` section after `OPEN`.
 - `today HH:MM` for timed items, `today` for all-day, `overdue Nd` for past
   days, `high`/`low` for non-normal priority, `Fri` style for the current week.
 - Project chip and reminder chip are shown when set.
-- `brain idea list` adds a `PROBLEMS (n)` section with `path: reason` rows.
+- `brain idea list` adds a `PROBLEMS (n)` section with `path: reason` rows. An
+  id found in two project directories is a problem row in both
+  (`duplicate id in projects a, b`); `show`, `edit` and `rm` refuse it.
+- A list cut by `--limit` ends with `showing N of TOTAL · --limit 0 for all`.
+- `brain idea edit` prints `updated idea <id>`; `brain idea show` starts its
+  metadata block with `id: <id>`.
 - `brain idea show` prints the metadata block, body, source and completion
   note; timestamps are rendered in the machine's local zone.
 - Empty list prints `no ideas` and exits 0.
@@ -997,8 +1004,9 @@ updated_at` for them.
   indexed lookup, never a second bootstrap or a `Findings` pass.
 - Only when the hook input's `source` is `startup` (not `compact`/`resume`).
 - Scope is global but ordered for the current project: up to two items from the
-  current project, then up to one global overdue/today item, then the global
-  count.
+  current project, then up to one global overdue/today item (another project
+  first, the current one only as a fallback), then the global count. Equal due
+  dates are ordered by `created_at`, then id, so the block is stable.
 - Only title, project and due are shown; body text never enters the block.
 - A failure or timeout removes only the block, never the rest of the context.
 - If the greeting is muted, the block is

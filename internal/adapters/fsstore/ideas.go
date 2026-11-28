@@ -293,11 +293,82 @@ func readIdeaFile(path, projectID string) (domain.Idea, error) {
 	return idea, nil
 }
 
+// duplicateIdeaReason is the problem reason of an idea id stored in more than
+// one project directory. projects is sorted.
+func duplicateIdeaReason(projects []string) string {
+	return "duplicate id in projects " + strings.Join(projects, ", ")
+}
+
+// duplicateIdeaIDs maps every idea id whose file exists in more than one
+// project directory (registered or orphan) to the sorted project ids holding
+// it. An id is globally unique by contract; a second file (a git merge of a
+// move on one machine and an edit on another) must surface as a problem, never
+// be silently shadowed. It costs one directory read per project.
+func (s *Store) duplicateIdeaIDs(ctx context.Context) (map[string][]string, error) {
+	projectIDs, err := s.ideaLookupProjectIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[string][]string)
+	for _, projectID := range projectIDs {
+		if err := contextError(ctx); err != nil {
+			return nil, err
+		}
+		dir, err := s.projectDir(projectID)
+		if err != nil {
+			return nil, err
+		}
+		paths, err := recordPaths(filepath.Join(dir, ideasDir))
+		if err != nil {
+			return nil, fmt.Errorf("fsstore: read ideas of %s: %w", projectID, err)
+		}
+		for _, path := range paths {
+			id := strings.TrimSuffix(filepath.Base(path), ".md")
+			if domain.IsRecordID(ports.RecordIdea, id) {
+				owners[id] = append(owners[id], projectID)
+			}
+		}
+	}
+	duplicates := make(map[string][]string)
+	for id, projects := range owners {
+		if len(projects) > 1 {
+			sort.Strings(projects)
+			duplicates[id] = projects
+		}
+	}
+	return duplicates, nil
+}
+
+// IdeaProblems reports the idea problem rows of one project only: unreadable,
+// conflicted or malformed idea files and ids duplicated in another project.
+// Unlike Problems it never scans notes, decisions, attempts or handoffs, so an
+// idea listing stays O(ideas).
+func (s *Store) IdeaProblems(ctx context.Context, projectID string) ([]Problem, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireProject(projectID); err != nil {
+		return nil, err
+	}
+	duplicates, err := s.duplicateIdeaIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, problems, err := s.scanIdeas(ctx, projectID, duplicates)
+	if err != nil {
+		return nil, err
+	}
+	return problems, nil
+}
+
+var _ ports.IdeaProblemReporter = (*Store)(nil)
+
 // scanIdeas reads every idea file of one project. Unparsable files are skipped
 // and returned as problems, so one conflicted idea cannot hide the others. The
 // project id is a directory name, not a registry lookup: an idea of a removed
-// project stays readable.
-func (s *Store) scanIdeas(ctx context.Context, projectID string) ([]domain.Idea, []Problem, error) {
+// project stays readable. An id listed in duplicates is a problem row in every
+// project holding it and is never returned as an idea.
+func (s *Store) scanIdeas(ctx context.Context, projectID string, duplicates map[string][]string) ([]domain.Idea, []Problem, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -325,6 +396,10 @@ func (s *Store) scanIdeas(ctx context.Context, projectID string) ([]domain.Idea,
 		}
 		if info.Size() == 0 {
 			problems = append(problems, Problem{Path: path, Kind: ports.RecordIdea, Reason: emptyRecordReason(info.ModTime())})
+			continue
+		}
+		if projects, ok := duplicates[strings.TrimSuffix(filepath.Base(path), ".md")]; ok {
+			problems = append(problems, Problem{Path: path, Kind: ports.RecordIdea, Reason: duplicateIdeaReason(projects)})
 			continue
 		}
 		idea, readErr := readIdeaFile(path, projectID)
@@ -481,9 +556,13 @@ func (s *Store) ListIdeas(ctx context.Context, filter ports.IdeaFilter) ([]domai
 			return nil, err
 		}
 	}
+	duplicates, err := s.duplicateIdeaIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ideas := make([]domain.Idea, 0)
 	for _, projectID := range projectIDs {
-		projectIdeas, _, err := s.scanIdeas(ctx, projectID)
+		projectIdeas, _, err := s.scanIdeas(ctx, projectID, duplicates)
 		if err != nil {
 			return nil, err
 		}
@@ -511,41 +590,38 @@ func (s *Store) GetIdea(ctx context.Context, id string) (domain.Idea, error) {
 	if !domain.IsRecordID(ports.RecordIdea, id) {
 		return domain.Idea{}, domain.NewValidationError("idea.id", fmt.Sprintf("%q is not an idea id", id))
 	}
-	projectIDs, err := s.ideaLookupProjectIDs(ctx)
+	projectID, path, err := s.findIdeaFile(ctx, id)
 	if err != nil {
 		return domain.Idea{}, err
 	}
-	for _, projectID := range projectIDs {
-		dir, err := s.projectDir(projectID)
-		if err != nil {
-			return domain.Idea{}, err
-		}
-		path := filepath.Join(dir, ideasDir, id+".md")
-		info, statErr := os.Stat(path)
-		if os.IsNotExist(statErr) {
-			continue
-		}
-		if statErr != nil {
-			return domain.Idea{}, fmt.Errorf("fsstore: stat idea %q: %w", id, statErr)
-		}
-		if info.Size() == 0 {
-			return domain.Idea{}, ideaProblem(path, "empty file (interrupted write); not deleted automatically")
-		}
-		idea, readErr := readIdeaFile(path, projectID)
-		if readErr != nil {
-			return domain.Idea{}, fmt.Errorf("fsstore: idea %q: %w", id, readErr)
-		}
-		return idea, nil
+	info, statErr := os.Stat(path)
+	if os.IsNotExist(statErr) {
+		return domain.Idea{}, notFound(ports.RecordIdea, id)
 	}
-	return domain.Idea{}, notFound(ports.RecordIdea, id)
+	if statErr != nil {
+		return domain.Idea{}, fmt.Errorf("fsstore: stat idea %q: %w", id, statErr)
+	}
+	if info.Size() == 0 {
+		return domain.Idea{}, ideaProblem(path, "empty file (interrupted write); not deleted automatically")
+	}
+	idea, readErr := readIdeaFile(path, projectID)
+	if readErr != nil {
+		return domain.Idea{}, fmt.Errorf("fsstore: idea %q: %w", id, readErr)
+	}
+	return idea, nil
 }
 
-// findIdeaFile returns the project and path of a live idea file by id.
+// findIdeaFile returns the project and path of a live idea file by id. Every
+// lookup project is checked: an id found in two project directories is a
+// typed ProblemError (a conflict) naming both projects, never the first hit,
+// so get, update and trash cannot silently act on one copy.
 func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, error) {
 	projectIDs, err := s.ideaLookupProjectIDs(ctx)
 	if err != nil {
 		return "", "", err
 	}
+	foundProject, foundPath := "", ""
+	var owners []string
 	for _, projectID := range projectIDs {
 		dir, err := s.projectDir(projectID)
 		if err != nil {
@@ -553,12 +629,22 @@ func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, er
 		}
 		path := filepath.Join(dir, ideasDir, id+".md")
 		if _, err := os.Stat(path); err == nil {
-			return projectID, path, nil
+			if foundPath == "" {
+				foundProject, foundPath = projectID, path
+			}
+			owners = append(owners, projectID)
 		} else if !os.IsNotExist(err) {
 			return "", "", fmt.Errorf("fsstore: stat idea %q: %w", id, err)
 		}
 	}
-	return "", "", notFound(ports.RecordIdea, id)
+	if foundPath == "" {
+		return "", "", notFound(ports.RecordIdea, id)
+	}
+	if len(owners) > 1 {
+		sort.Strings(owners)
+		return "", "", ideaProblem(foundPath, duplicateIdeaReason(owners))
+	}
+	return foundProject, foundPath, nil
 }
 
 // ideaMutateAttempts bounds how often MutateIdea re-locates an idea whose file
@@ -734,7 +820,12 @@ func (s *Store) TrashIdea(ctx context.Context, projectID, id string) error {
 		return fmt.Errorf("fsstore: stat idea %q: %w", id, err)
 	}
 	// A problem file is never moved or rewritten: it stays in git for manual
-	// resolution and the typed error names its path and reason.
+	// resolution and the typed error names its path and reason. An id stored
+	// in a second project is such a problem too.
+	var problem *domain.ProblemError
+	if _, _, err := s.findIdeaFile(ctx, id); errors.As(err, &problem) {
+		return err
+	}
 	if _, err := readIdeaFile(path, projectID); err != nil {
 		return err
 	}

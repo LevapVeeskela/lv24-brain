@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +76,13 @@ func (f *ideaFake) GetIdea(_ context.Context, id string) (domain.Idea, error) {
 		return domain.Idea{ID: id, ProjectID: "alpha", Title: "First", Body: "the body", Status: domain.IdeaOpen}, nil
 	case "idea-beta-1":
 		return domain.Idea{ID: id, ProjectID: "beta", Title: "Elsewhere", Status: domain.IdeaOpen}, nil
+	case ideaConflictID:
+		// The store reports problem files with their absolute path.
+		return domain.Idea{}, fmt.Errorf("fsstore: idea %q: %w", id, &domain.ProblemError{
+			Path:   filepath.Join(os.TempDir(), "brain-data", "projects", "alpha", "ideas", id+".md"),
+			Kind:   "idea",
+			Reason: "git conflict markers",
+		})
 	default:
 		return domain.Idea{}, fmt.Errorf("idea %q: %w", id, domain.ErrNotFound)
 	}
@@ -612,5 +621,43 @@ func TestBrainRecordReadsIdeasWithoutWriting(t *testing.T) {
 	mutate := toolCall(t, backend, "brain_record", `{"action":"update","project":"alpha","id":"idea-alpha-1"}`)
 	if mutate["isError"] != true || structured(t, mutate)["code"] != RefusalInvalidArguments {
 		t.Fatalf("record mutation = %v", mutate)
+	}
+}
+
+// ideaConflictID is the fake's problem file: an idea with git conflict markers.
+const ideaConflictID = "idea-alpha-conflict"
+
+// TestIdeaProblemRefusalNotRetryable pins the MCP refusal of a problem file:
+// an identical retry cannot succeed, the hint says to resolve the file in git,
+// and the text never leaks the machine's absolute data path.
+func TestIdeaProblemRefusalNotRetryable(t *testing.T) {
+	backend := newIdeaFake()
+
+	result := toolCall(t, backend, "brain_idea", `{"action":"get","id":"`+ideaConflictID+`"}`)
+
+	if result["isError"] != true {
+		t.Fatalf("problem file accepted: %v", result)
+	}
+	refusal := structured(t, result)
+	if refusal["code"] != RefusalConflict || refusal["retryable"] != false {
+		t.Fatalf("refusal = %v, want CONFLICT and retryable false", refusal)
+	}
+	try, _ := refusal["try_instead"].(string)
+	if !strings.Contains(try, "resolve the file in git") {
+		t.Fatalf("try_instead = %q", try)
+	}
+	message, _ := refusal["message"].(string)
+	text := textOf(t, result)
+	for _, out := range []string{message, text} {
+		if !strings.Contains(out, "projects/alpha/ideas/"+ideaConflictID+".md") || !strings.Contains(out, "git conflict markers") {
+			t.Fatalf("refusal lost the relative path or reason: %q", out)
+		}
+		if strings.Contains(out, `:\`) || strings.Contains(out, " /") || strings.HasPrefix(out, "/") ||
+			strings.Contains(out, filepath.ToSlash(os.TempDir())) || strings.Contains(out, os.TempDir()) {
+			t.Fatalf("refusal leaks an absolute path: %q", out)
+		}
+	}
+	if strings.Contains(text, "retryable: true") {
+		t.Fatalf("text claims the refusal is retryable: %q", text)
 	}
 }

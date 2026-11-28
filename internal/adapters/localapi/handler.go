@@ -30,6 +30,17 @@ type apiError struct {
 	// CurrentRevision is set only by a refused state compare-and-swap; it is
 	// the revision the client must send to retry.
 	CurrentRevision string `json:"current_revision,omitempty"`
+	// Problem is set only for a record file the engine cannot read (git
+	// conflict markers, malformed frontmatter, a duplicated idea id). It tells
+	// a client that the 409 needs a manual fix in git, not a refetch and retry.
+	Problem *apiProblem `json:"problem,omitempty"`
+}
+
+// apiProblem is the additive detail of a problem-file 409: the path relative
+// to the data directory (forward slashes) and the reason.
+type apiProblem struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // NewHandler constructs a handler for an already-bound loopback listener.

@@ -1854,6 +1854,15 @@
               "maximum": 1000,
               "default": 100
             }
+          },
+          {
+            "name": "problems",
+            "in": "query",
+            "description": "Additive. false (or 0) skips the problem-row scan, for pollers such as the desktop reminders; problems is then empty. Default true.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
           }
         ],
         "responses": {
@@ -2048,7 +2057,7 @@
         }
       ],
       "get": {
-        "description": "One idea with its body. The id is globally unique, so no project selector is needed. An unknown id is 404; a conflicted or unparsable file is 409 with its path and reason in the message and never a zero idea.",
+        "description": "One idea with its body. The id is globally unique, so no project selector is needed. An unknown id is 404; a conflicted or unparsable file, or an id stored in two projects, is 409 with error.problem {path, reason} (and the same text in the message) and never a zero idea.",
         "responses": {
           "200": {
             "description": "The idea with its body",
@@ -2072,7 +2081,7 @@
         }
       },
       "patch": {
-        "description": "Edits one idea in place. Omitted fields are unchanged; clear_due, clear_reminder and clear_tags are the only way to remove a value. Setting due_at or due_date clears the other and status follows the record transitions. expected_updated_at is the revision read; a stale value returns 409 with error.current_revision and writes nothing. project_source appears only when the request moved the idea.",
+        "description": "Edits one idea in place. Omitted fields are unchanged; clear_due, clear_reminder and clear_tags are the only way to remove a value. Setting due_at or due_date clears the other and status follows the record transitions. expected_updated_at is the revision read; a stale value returns 409 with error.current_revision and writes nothing, while a problem file returns 409 with error.problem. project_source appears only when the request moved the idea.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2115,7 +2124,7 @@
         }
       },
       "delete": {
-        "description": "Moves the idea file to the project trash and never hard-deletes it. The move is reversible with POST /v1/ideas/{id}/restore. An unknown live id is 404; a problem file is 409 and stays untouched.",
+        "description": "Moves the idea file to the project trash and never hard-deletes it. The move is reversible with POST /v1/ideas/{id}/restore. An unknown live id is 404; a problem file is 409 with error.problem and stays untouched.",
         "responses": {
           "200": {
             "description": "The trashed idea id",
@@ -2315,6 +2324,23 @@
                     },
                     "current_revision": {
                       "type": "string"
+                    },
+                    "problem": {
+                      "type": "object",
+                      "description": "Additive. Set on a 409 for a record file the engine cannot read (git conflict markers, malformed frontmatter, an idea id stored in two projects): resolve the file in git; a refetch and retry cannot succeed. Absent on a stale-revision 409, which carries current_revision instead.",
+                      "required": [
+                        "path",
+                        "reason"
+                      ],
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "description": "Path relative to the data directory, forward slashes."
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 }

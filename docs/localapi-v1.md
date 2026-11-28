@@ -50,9 +50,14 @@ parse it. Clients must tolerate future codes by falling back to the HTTP status.
 Method mismatches are always `405` with an `Allow` header (for example
 `Allow: GET, PUT`), never `400`.
 
-A refused state compare-and-swap is the one error that carries structured data:
-`409` with `code: "conflict"` and `error.current_revision` set to the revision
-that is stored now.
+A refused compare-and-swap carries structured data: `409` with
+`code: "conflict"` and `error.current_revision` set to the revision that is
+stored now. A record file the engine cannot read (git conflict markers,
+malformed frontmatter, an idea id stored in two projects) is also `409
+conflict`, but carries the additive `error.problem: {path, reason}` instead,
+with `path` relative to the data directory (forward slashes). Branch on
+`error.problem`: such a file needs a manual fix in git, and a refetch and retry
+cannot succeed.
 
 ## Route table
 
@@ -405,13 +410,16 @@ memory allowlist; the bearer token and loopback rules still apply.
 `GET /v1/ideas` query: `project`, `status` (repeated or comma-separated),
 `tags` (also accepted as `tag`; repeated or comma-separated, exact
 case-insensitive AND), `due_before`, `due_after` (RFC3339; the upper bound is
-exclusive), `q` (case-insensitive substring) and `limit` (default 100, max
-1000). An omitted `project` lists every registered project and omits
+exclusive), `q` (case-insensitive substring), `limit` (default 100, max
+1000) and the additive `problems` (default `true`; `problems=false` or `0`
+skips the problem-row scan for pollers such as the desktop reminders and
+returns an empty `problems`). An omitted `project` lists every registered project and omits
 `project_source`; an explicit selector resolves like every other route and
 reports `project_source: "explicit"`. `total` counts matches before `limit`.
 `problems` carries every unparsable or conflicted idea file (`path`, `kind`,
 `reason`); such a file is reported, never rewritten or dropped, and the other
-ideas stay usable.
+ideas stay usable. An idea id found in two project directories is a problem
+row in both (`duplicate id in projects a, b`) and is not listed as an idea.
 
 `POST /v1/ideas` creates one idea. `title` is required; `body`, `project`,
 `status`, `priority`, `due_at`, `due_date`, `remind_before_minutes`, `tags`,
@@ -425,8 +433,9 @@ a record text field: valid UTF-8, no NUL. It is normally set with `done` or
 stamps `completed_at`.
 
 `GET /v1/ideas/{id}` returns `{idea}` with `body`. An unknown id is `404`; a
-problem file is `409` with its path and reason in the message and is never
-returned as a zero idea.
+problem file (including a duplicated id) is `409` with `error.problem`
+`{path, reason}` and the same text in the message, and is never returned as a
+zero idea.
 
 `PATCH /v1/ideas/{id}` accepts the mutable fields plus `clear_due`,
 `clear_reminder`, `clear_tags`, `project`, `completion_note` and
@@ -444,7 +453,7 @@ when the request moved the idea.
 returns `{"id":"...","trashed":true}`. `POST /v1/ideas/{id}/restore` reverses
 it and returns `{idea}`. A missing live id is `404`; a restore that would
 collide with a live file is `409` and never overwrites it. A problem file stays
-untouched and is `409`.
+untouched and is `409` with `error.problem`; so is a `PATCH` of one.
 
 `GET /v1/ideas/brief?project=&scope=current|all&max=` returns exactly the
 session block the CLI, MCP, API and session hook share:

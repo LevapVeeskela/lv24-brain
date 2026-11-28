@@ -467,9 +467,14 @@ func (a *App) ListIdeas(ctx context.Context, opts IdeaListOptions) (IdeaListResu
 	return result, nil
 }
 
-// ideaProblems returns the idea problem rows of one project. A store without a
-// problem reporter simply reports none.
+// ideaProblems returns the idea problem rows of one project. A store with an
+// idea-only reporter is asked for ideas alone, so the listing (polled by the
+// desktop reminders) never scans notes, decisions, attempts or handoffs; the
+// full reporter is the fallback. A store without either reports none.
 func (a *App) ideaProblems(ctx context.Context, projectID string) ([]ports.RecordProblem, error) {
+	if reporter, ok := a.deps.Store.(ports.IdeaProblemReporter); ok {
+		return reporter.IdeaProblems(ctx, projectID)
+	}
 	reporter, ok := a.deps.Store.(ports.ProblemReporter)
 	if !ok {
 		return nil, nil
