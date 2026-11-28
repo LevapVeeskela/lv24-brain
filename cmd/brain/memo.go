@@ -11,6 +11,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ideasview"
+	"github.com/levapveeskela/lv24-brain/internal/memosview"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
@@ -77,76 +78,18 @@ Run "brain memo <action> --help" for its flags.
 // ---------------------------------------------------------------------------
 // JSON rows
 
-// jsonMemoRow is the snake_case memo row. Body is present only where the
-// contract includes it (show and writes).
-type jsonMemoRow struct {
-	ID             string        `json:"id"`
-	ProjectID      string        `json:"project_id"`
-	Title          string        `json:"title"`
-	EffectiveTitle string        `json:"effective_title"`
-	Body           *string       `json:"body,omitempty"`
-	Author         string        `json:"author"`
-	Harness        string        `json:"harness"`
-	Source         string        `json:"source"`
-	Links          jsonMemoLinks `json:"links"`
-	Pinned         bool          `json:"pinned"`
-	CreatedAt      *string       `json:"created_at"`
-	UpdatedAt      *string       `json:"updated_at"`
-	UpdatedBy      string        `json:"updated_by"`
-	Path           string        `json:"path"`
-}
-
-type jsonMemoLinks struct {
-	Idea   string `json:"idea"`
-	Record string `json:"record"`
-}
+// The memo row and the {memo} envelope are shared with the local API
+// (internal/memosview), so the two frozen surfaces cannot drift.
 
 type jsonMemoList struct {
-	Memos    []jsonMemoRow       `json:"memos"`
+	Memos    []memosview.Row     `json:"memos"`
 	Problems []ideasview.Problem `json:"problems"`
 	Total    int                 `json:"total"`
-}
-
-type jsonMemoWrite struct {
-	Memo jsonMemoRow `json:"memo"`
 }
 
 type jsonMemoRemoved struct {
 	ID      string `json:"id"`
 	Trashed bool   `json:"trashed"`
-}
-
-// memoStoragePath is the stable logical path of a memo, independent of the
-// data directory and the machine's separator.
-func memoStoragePath(memo domain.Memo, trashed bool) string {
-	dir := "memos"
-	if trashed {
-		dir = "trash/memos"
-	}
-	return "projects/" + memo.ProjectID + "/" + dir + "/" + memo.ID + ".md"
-}
-
-func toJSONMemoRow(memo domain.Memo, withBody, trashed bool) jsonMemoRow {
-	var body *string
-	if withBody {
-		body = &memo.Body
-	}
-	return jsonMemoRow{
-		ID:             memo.ID,
-		ProjectID:      memo.ProjectID,
-		Title:          memo.Title,
-		EffectiveTitle: memo.EffectiveTitle(),
-		Body:           body,
-		Author:         string(memo.Author),
-		Harness:        memo.Harness,
-		Source:         string(memo.Source),
-		Links:          jsonMemoLinks{Idea: memo.Links.Idea, Record: memo.Links.Record},
-		Pinned:         memo.Pinned,
-		CreatedAt:      ideasview.Time(memo.CreatedAt),
-		UpdatedAt:      ideasview.Time(memo.UpdatedAt),
-		UpdatedBy:      string(memo.UpdatedBy),
-		Path:           memoStoragePath(memo, trashed),
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -222,7 +165,7 @@ func printMemoDetail(w io.Writer, memo domain.Memo) {
 	}
 	fmt.Fprintf(w, "created: %s\n", memo.CreatedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(w, "updated: %s (by %s)\n", memo.UpdatedAt.UTC().Format(time.RFC3339), memo.UpdatedBy)
-	fmt.Fprintf(w, "path: %s\n", memoStoragePath(memo, false))
+	fmt.Fprintf(w, "path: %s\n", memosview.StoragePath(memo, false))
 	if strings.TrimSpace(memo.Body) != "" {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, strings.TrimRight(memo.Body, "\n"))
@@ -313,7 +256,7 @@ func runMemoAdd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return reportMemoError(stderr, "memo add", cfg.DataDir, err)
 	}
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, "memo add", jsonMemoWrite{Memo: toJSONMemoRow(memo, true, false)})
+		return writeJSONReport(stdout, stderr, "memo add", memosview.Write{Memo: memosview.RowOf(memo, true, false)})
 	}
 	fmt.Fprintf(stdout, "added memo %s\n", memo.ID)
 	return 0
@@ -368,12 +311,8 @@ func runMemoList(args []string, stdout, stderr io.Writer) int {
 		return reportMemoError(stderr, "memo list", cfg.DataDir, err)
 	}
 	if *asJSON {
-		rows := make([]jsonMemoRow, 0, len(result.Memos))
-		for _, memo := range result.Memos {
-			rows = append(rows, toJSONMemoRow(memo, false, *trashed))
-		}
 		return writeJSONReport(stdout, stderr, "memo list", jsonMemoList{
-			Memos:    rows,
+			Memos:    memosview.Rows(result.Memos, false, *trashed),
 			Problems: ideasview.Problems(cfg.DataDir, result.Problems),
 			Total:    result.Total,
 		})
@@ -425,7 +364,7 @@ func runMemoShow(args []string, stdout, stderr io.Writer) int {
 		return reportMemoError(stderr, "memo show", cfg.DataDir, err)
 	}
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, "memo show", jsonMemoWrite{Memo: toJSONMemoRow(memo, true, false)})
+		return writeJSONReport(stdout, stderr, "memo show", memosview.Write{Memo: memosview.RowOf(memo, true, false)})
 	}
 	printMemoDetail(stdout, memo)
 	return 0
@@ -484,7 +423,7 @@ func runMemoEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return reportMemoError(stderr, "memo edit", cfg.DataDir, err)
 	}
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, "memo edit", jsonMemoWrite{Memo: toJSONMemoRow(memo, true, false)})
+		return writeJSONReport(stdout, stderr, "memo edit", memosview.Write{Memo: memosview.RowOf(memo, true, false)})
 	}
 	fmt.Fprintf(stdout, "updated memo %s\n", memo.ID)
 	return 0
@@ -520,7 +459,7 @@ func runMemoPin(args []string, pinned bool, stdout, stderr io.Writer) int {
 		return reportMemoError(stderr, command, cfg.DataDir, err)
 	}
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, command, jsonMemoWrite{Memo: toJSONMemoRow(memo, true, false)})
+		return writeJSONReport(stdout, stderr, command, memosview.Write{Memo: memosview.RowOf(memo, true, false)})
 	}
 	fmt.Fprintf(stdout, "updated memo %s\n", memo.ID)
 	return 0
@@ -574,7 +513,7 @@ func runMemoRestore(args []string, stdout, stderr io.Writer) int {
 		return reportMemoError(stderr, "memo restore", cfg.DataDir, err)
 	}
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, "memo restore", jsonMemoWrite{Memo: toJSONMemoRow(memo, true, false)})
+		return writeJSONReport(stdout, stderr, "memo restore", memosview.Write{Memo: memosview.RowOf(memo, true, false)})
 	}
 	fmt.Fprintf(stdout, "restored memo %s\n", memo.ID)
 	return 0

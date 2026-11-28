@@ -57,7 +57,8 @@ malformed frontmatter, an idea id stored in two projects) is also `409
 conflict`, but carries the additive `error.problem: {path, reason}` instead,
 with `path` relative to the data directory (forward slashes). Branch on
 `error.problem`: such a file needs a manual fix in git, and a refetch and retry
-cannot succeed.
+cannot succeed. A stale memo `PATCH` additionally carries `error.memo`, the
+stored memo, so the client can resolve the conflict without another read.
 
 ## Route table
 
@@ -102,6 +103,12 @@ rename one.
 | `PATCH` | `/v1/ideas/{id}` |
 | `DELETE` | `/v1/ideas/{id}` |
 | `POST` | `/v1/ideas/{id}/restore` |
+| `GET` | `/v1/memos` |
+| `POST` | `/v1/memos` |
+| `GET` | `/v1/memos/{id}` |
+| `PATCH` | `/v1/memos/{id}` |
+| `DELETE` | `/v1/memos/{id}` |
+| `POST` | `/v1/memos/{id}/restore` |
 | `GET` | `/v1/search` |
 | `GET` | `/v1/review` |
 | `POST` | `/v1/review/fix` |
@@ -474,6 +481,53 @@ named explicitly.
 
 Ideas are local/git mode only. A store without the idea capability (server
 mode) returns `400 unsupported` for every ideas route.
+
+## Memo routes (Notes Widget)
+
+Memos are personal scratch notes (`kind: memo`), one file per memo like ideas.
+The routes are additive to `localapi-v1`, use snake_case JSON and follow the
+ideas rules: the id is globally unique, the routes are not bounded by the
+`--projects` memory allowlist, and the bearer token and loopback rules still
+apply. Memo bodies are never logged.
+
+`GET /v1/memos` query: `project`, `idea`, `record`, `pinned` (`1` or `0`;
+omitted lists both), `q` (case-insensitive substring over title and body),
+`status` (`active`, the default, or `trashed`), `limit` (default 100, max 200)
+and `cursor`. The response is `{items, total, next_cursor?, problems}`: `items`
+are memo rows with their body, `total` counts matches before paging, and
+`next_cursor` is present only when another page exists. The cursor is opaque
+and bound to the filters (not to `limit`); reusing it with other filters is
+`400`. `problems` carries every unparsable or conflicted active memo file
+(`path`, `kind`, `reason`); a trashed listing has none.
+
+`POST /v1/memos` body: `body` (required; may be empty when `title` is set),
+`title`, `project_id`, `idea_id`, `record_id`, `pinned` and `create_personal`.
+The memo is written as `author: human`; `source` is `desktop` when the request
+carries `X-Brain-Client: desktop` and `api` otherwise. Without `project_id` the
+memo goes to the anchored idea's project, else to the `personal` project. That
+project is never created implicitly: without `create_personal: true` the
+request is `400 validation` with `memo.project: personal project does not exist;
+confirm creation`. The response is `201` with `{memo}`. Unknown fields are
+`400 invalid_json`; a protected project is `403`; a field over the limit (body
+64 KiB, title 200 characters) is `400 validation` or `413`.
+
+`GET /v1/memos/{id}` returns `{memo}` with the body. An unknown or trashed id is
+`404`; a problem file is `409` with `error.problem` and is never returned as a
+zero memo.
+
+`PATCH /v1/memos/{id}` body: `expected_updated_at` (required, the `updated_at`
+the client read) plus at least one of `title`, `body` and `pinned`. The API
+never overwrites a memo blindly. A stale revision is `409 conflict` with
+`error.current_revision` and `error.memo`, the stored memo, and writes nothing;
+`error.memo` is omitted only when the engine cannot re-read the memo. A
+problem file is `409` with `error.problem`. The response is `200` with `{memo}`.
+
+`DELETE /v1/memos/{id}` moves the file to the project trash and returns `204`
+with no body. There is no purge route. `POST /v1/memos/{id}/restore` reverses
+it and returns `{memo}`; a restore that would collide with a live file is `409`.
+
+Memos are local/git mode only. A store without the memo capability (server
+mode) returns `400 unsupported` for every memo route.
 
 ## Pagination and size caps
 

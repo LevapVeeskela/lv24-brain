@@ -2178,6 +2178,272 @@
           }
         }
       }
+    },
+    "/v1/memos": {
+      "get": {
+        "description": "Lists memos (personal notes) from every registered project by default, or from one resolved project. Items carry their body. total counts matches before paging; next_cursor is present only when another page exists and is bound to the query. Unparsable or conflicted active memo files are reported in problems and never dropped; a trashed listing has no problem rows.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it to list every project. Never created.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idea",
+            "in": "query",
+            "description": "Only memos anchored to this idea id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "record",
+            "in": "query",
+            "description": "Only memos anchored to this record id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pinned",
+            "in": "query",
+            "description": "1 lists only pinned memos, 0 only unpinned; omit it for both.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring over title and body.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "active (default) or trashed.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "trashed"
+              ],
+              "default": "active"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of memos, the problem rows and the pre-paging match count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "description": "Creates one memo as the human author. source is desktop when the request carries X-Brain-Client: desktop, otherwise api. Without project_id the memo goes to idea_id's project, else to the personal project, which is created only when create_personal is true (otherwise 400 validation memo.project). Body and title are redacted on write; a memo needs a body or a title.",
+        "parameters": [
+          {
+            "name": "X-Brain-Client",
+            "in": "header",
+            "description": "desktop marks the memo source as desktop; any other value or none is api.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The created memo with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoWrite"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/memos/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "get": {
+        "description": "One live memo with its body. The id is globally unique. An unknown or trashed id is 404; a conflicted or unparsable file is 409 with error.problem {path, reason} and never a zero memo.",
+        "responses": {
+          "200": {
+            "description": "The memo with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoWrite"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "patch": {
+        "description": "Edits title, body or pinned as the human author. expected_updated_at is required (the updated_at the client read): a stale value is 409 with error.current_revision and error.memo (the stored memo) and writes nothing. error.memo is omitted only when the re-read fails. A problem file is 409 with error.problem.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The edited memo with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoWrite"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "description": "Moves the memo file to the project trash and never hard-deletes it; there is no purge route. Reversible with POST /v1/memos/{id}/restore. An unknown live id is 404; a problem file is 409 with error.problem and stays untouched.",
+        "responses": {
+          "204": {
+            "description": "The memo was moved to the trash"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/memos/{id}/restore": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Restores one trashed memo and returns it with its body. A missing trashed id is 404; a live file with the same id is 409 and is never overwritten.",
+        "responses": {
+          "200": {
+            "description": "The restored memo with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoWrite"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2341,6 +2607,10 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "memo": {
+                      "$ref": "#/components/schemas/Memo",
+                      "description": "Additive. Set only on a stale-revision 409 of PATCH /v1/memos/{id}: the stored memo, so a client can resolve the conflict without another read. Omitted when the re-read fails."
                     }
                   }
                 }
@@ -4925,6 +5195,225 @@
             "type": "string",
             "nullable": true,
             "description": "Optional completion or drop note; reopening via status open clears it."
+          }
+        }
+      },
+      "Memo": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "title",
+          "effective_title",
+          "author",
+          "harness",
+          "source",
+          "links",
+          "pinned",
+          "created_at",
+          "updated_at",
+          "updated_by",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "Empty when the memo has no explicit title."
+          },
+          "effective_title": {
+            "type": "string",
+            "description": "The title, or one derived from the first body line."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown, redacted on write, at most 64 KiB."
+          },
+          "author": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "harness": {
+            "type": "string",
+            "description": "The agent harness of an agent memo; empty otherwise."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "desktop",
+              "cli",
+              "mcp",
+              "api"
+            ]
+          },
+          "links": {
+            "type": "object",
+            "required": [
+              "idea",
+              "record"
+            ],
+            "properties": {
+              "idea": {
+                "type": "string"
+              },
+              "record": {
+                "type": "string"
+              }
+            }
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "The compare-and-swap token PATCH expects as expected_updated_at."
+          },
+          "updated_by": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "Logical storage path, forward slashes; under trash/memos for a trashed memo."
+          }
+        }
+      },
+      "MemoPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "problems"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Memo"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Matches before paging."
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Present only when another page exists."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoProblem"
+            }
+          }
+        }
+      },
+      "MemoProblem": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "memo"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "MemoWrite": {
+        "type": "object",
+        "required": [
+          "memo"
+        ],
+        "properties": {
+          "memo": {
+            "$ref": "#/components/schemas/Memo"
+          }
+        }
+      },
+      "MemoCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "idea_id": {
+            "type": "string"
+          },
+          "record_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "description": "May be empty when title is set."
+          },
+          "pinned": {
+            "type": "boolean",
+            "default": false
+          },
+          "create_personal": {
+            "type": "boolean",
+            "default": false,
+            "description": "Confirms creating the personal project when the memo lands there and it does not exist yet."
+          }
+        }
+      },
+      "MemoPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_updated_at"
+        ],
+        "properties": {
+          "expected_updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
           }
         }
       }
