@@ -913,6 +913,11 @@ func (b mcpBackend) RestoreIdea(ctx context.Context, projectID, id string) (doma
 	return b.app.RestoreIdea(ctx, projectID, id)
 }
 
+// SnoozeIdea implements mcpserver.IdeaBackend.
+func (b mcpBackend) SnoozeIdea(ctx context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	return b.app.SnoozeIdea(ctx, id, until, expected)
+}
+
 // IdeaBrief implements mcpserver.IdeaBackend.
 func (b mcpBackend) IdeaBrief(ctx context.Context, in mcpserver.IdeaBriefQuery) (mcpserver.IdeaBrief, error) {
 	result, err := b.app.IdeaBrief(ctx, app.IdeaBriefOptions{

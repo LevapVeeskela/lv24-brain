@@ -23,7 +23,7 @@ brain status
 | Start and onboard | `init`, `onboard`, `doctor`, `config`, `discover`, `project`, `agents` |
 | Session context | `open`, `bootstrap`, `context`, `catchup`, `session`, `mcp` |
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
-| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief`, `mute`, `ical`) |
+| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |

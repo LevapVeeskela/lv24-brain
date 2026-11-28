@@ -31,6 +31,7 @@ type IdeaService interface {
 	UpdateIdea(context.Context, app.IdeaUpdateInput) (app.IdeaUpdateResult, error)
 	TrashIdea(context.Context, string, string) (domain.Idea, error)
 	RestoreIdea(context.Context, string, string) (domain.Idea, error)
+	SnoozeIdea(context.Context, string, string, time.Time) (domain.Idea, error)
 	IdeaBrief(context.Context, app.IdeaBriefOptions) (app.IdeaBriefResult, error)
 }
 
@@ -75,6 +76,13 @@ type ideaPatchRequest struct {
 	CompletionNote      *string   `json:"completion_note"`
 }
 
+// ideaSnoozeRequest is POST /v1/ideas/{id}/snooze. until is a natural-language
+// phrase, an ISO date or RFC3339.
+type ideaSnoozeRequest struct {
+	Until             string  `json:"until"`
+	ExpectedUpdatedAt *string `json:"expected_updated_at"`
+}
+
 // ideas serves GET and POST /v1/ideas.
 func (h *Handler) ideas(w http.ResponseWriter, r *http.Request) {
 	if h.opts.Ideas == nil {
@@ -100,11 +108,15 @@ func (h *Handler) ideaRoute(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 	if len(parts) == 2 {
-		if parts[1] != "restore" {
+		if parts[1] != "restore" && parts[1] != "snooze" {
 			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 			return
 		}
 		if !method(w, r, http.MethodPost) {
+			return
+		}
+		if parts[1] == "snooze" {
+			h.snoozeIdea(w, r, parts[0])
 			return
 		}
 		h.restoreIdea(w, r, parts[0])
@@ -381,6 +393,38 @@ func (h *Handler) restoreIdea(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	writeJSON(w, http.StatusOK, ideasview.Show{Idea: ideasview.RowOf(idea, true)})
+}
+
+// snoozeIdea moves the due of one idea and keeps its all-day or timed shape.
+// expected_updated_at makes the write a compare-and-swap, as for PATCH.
+func (h *Handler) snoozeIdea(w http.ResponseWriter, r *http.Request, id string) {
+	if h.opts.Ideas == nil {
+		unavailable(w)
+		return
+	}
+	var body ideaSnoozeRequest
+	if !h.decode(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.Until) == "" {
+		writeError(w, http.StatusBadRequest, "validation", "until is required: a phrase, YYYY-MM-DD or RFC3339")
+		return
+	}
+	var expected time.Time
+	if body.ExpectedUpdatedAt != nil {
+		parsed, err := time.Parse(time.RFC3339, *body.ExpectedUpdatedAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation", "expected_updated_at must be an RFC3339 timestamp")
+			return
+		}
+		expected = parsed
+	}
+	idea, err := h.opts.Ideas.SnoozeIdea(r.Context(), id, body.Until, expected)
+	if err != nil {
+		h.writeIdeaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ideasview.Write{Idea: ideasview.RowOf(idea, true)})
 }
 
 // ideasBrief serves GET /v1/ideas/brief: the same capped session block the CLI,

@@ -172,7 +172,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_context` | read | – | task-shaped context pack |
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
-| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief` | the agent-first TODO layer; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
+| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief` | the agent-first TODO layer; `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
 | `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions) |
 | `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`) |
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`) |

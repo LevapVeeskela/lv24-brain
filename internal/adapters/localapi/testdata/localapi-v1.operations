@@ -41,6 +41,7 @@ POST /v1/digest
 POST /v1/engine/update
 POST /v1/ideas
 POST /v1/ideas/{id}/restore
+POST /v1/ideas/{id}/snooze
 POST /v1/memos
 POST /v1/memos/{id}/restore
 POST /v1/merge/apply

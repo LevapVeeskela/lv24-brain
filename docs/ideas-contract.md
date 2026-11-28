@@ -620,6 +620,7 @@ brain idea edit <id> [--title TEXT] [--body-file -|PATH] [--project ID]
                      [--priority low|normal|high] [--tags a,b] [--clear-tags] [--json]
 brain idea done <id> [--note TEXT] [--json]
 brain idea reopen <id> [--json]
+brain idea snooze <id> --until <when> [--expected-updated-at RFC3339] [--json]
 brain idea drop <id> [--reason TEXT] [--json]
 brain idea rm <id>
 brain idea restore <id>

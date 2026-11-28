@@ -690,6 +690,68 @@ func applyIdeaSchedule(idea *domain.Idea, input IdeaUpdateInput) error {
 	return nil
 }
 
+// SnoozeIdea moves the due of one live idea to until (a natural-language
+// phrase, an ISO date or RFC3339) and keeps its shape: an all-day idea stays
+// all-day, a timed idea stays timed and keeps its time of day when until
+// carries none, an idea without a due takes the parsed shape. Done and
+// dropped ideas are refused; open, doing and someday keep their status. A
+// non-zero expected is the compare-and-swap revision. It never completes an
+// idea and leaves the reminder lead untouched.
+func (a *App) SnoozeIdea(ctx context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	store, err := a.ideaStore()
+	if err != nil {
+		return domain.Idea{}, err
+	}
+	id = strings.TrimSpace(id)
+	if err := domain.ValidateRequired("idea.id", id); err != nil {
+		return domain.Idea{}, err
+	}
+	when, err := domain.ParseIdeaUntil(until, a.now(), time.Local)
+	if err != nil {
+		return domain.Idea{}, err
+	}
+	idea, err := store.MutateIdea(ctx, id, expected, func(idea *domain.Idea) error {
+		if idea.Status.Terminal() {
+			return domain.NewValidationError("idea.status",
+				fmt.Sprintf("cannot snooze a %s idea; reopen it first", idea.Status))
+		}
+		applyIdeaSnooze(idea, when, time.Local)
+		return idea.Validate()
+	})
+	if err != nil {
+		return domain.Idea{}, err
+	}
+	if err := a.afterIdeaWrite(ctx, idea); err != nil {
+		return idea, err
+	}
+	return idea, nil
+}
+
+// applyIdeaSnooze writes the parsed due onto idea under the shape rule.
+func applyIdeaSnooze(idea *domain.Idea, when domain.IdeaWhen, loc *time.Location) {
+	switch {
+	case idea.DueDate != "":
+		// All-day stays all-day: a timed target contributes its local date.
+		if when.DueAt != nil {
+			idea.DueDate = when.DueAt.In(loc).Format(domain.IdeaDateLayout)
+		} else {
+			idea.DueDate = when.DueDate
+		}
+	case idea.DueAt != nil && when.DueAt == nil:
+		// Timed stays timed: the new date keeps the old local time of day.
+		old := idea.DueAt.In(loc)
+		day, err := time.ParseInLocation(domain.IdeaDateLayout, when.DueDate, loc)
+		if err != nil {
+			idea.DueAt, idea.DueDate = nil, when.DueDate
+			return
+		}
+		moved := time.Date(day.Year(), day.Month(), day.Day(), old.Hour(), old.Minute(), 0, 0, loc)
+		idea.DueAt = &moved
+	default:
+		idea.DueAt, idea.DueDate = when.DueAt, when.DueDate
+	}
+}
+
 // TrashIdea moves one idea to its project's trash. The id is global; an empty
 // project, or the project the stored idea names, uses the stored idea as the
 // authority. A different explicit project still resolves through the registry

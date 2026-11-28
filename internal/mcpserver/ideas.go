@@ -21,12 +21,12 @@ const (
 
 var (
 	ideaActions = []string{
-		"add", "list", "get", "update", "done", "reopen", "drop", "rm", "restore", "brief",
+		"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief",
 	}
 	// ideaReadActions are the actions a read-only server keeps.
 	ideaReadActions = []string{"list", "get", "brief"}
 	// ideaWriteActions are the actions a read-only server refuses.
-	ideaWriteActions  = []string{"add", "update", "done", "reopen", "drop", "rm", "restore"}
+	ideaWriteActions  = []string{"add", "update", "done", "reopen", "snooze", "drop", "rm", "restore"}
 	ideaStatusNames   = []string{"open", "doing", "done", "dropped", "someday"}
 	ideaPriorityNames = []string{
 		string(domain.IdeaPriorityLow), string(domain.IdeaPriorityNormal), string(domain.IdeaPriorityHigh),
@@ -143,6 +143,9 @@ type IdeaBackend interface {
 	UpdateIdea(ctx context.Context, in IdeaUpdateInput) (IdeaWrite, error)
 	TrashIdea(ctx context.Context, projectID, id string) (domain.Idea, error)
 	RestoreIdea(ctx context.Context, projectID, id string) (domain.Idea, error)
+	// SnoozeIdea moves the due of one live idea, keeping its all-day or timed
+	// shape. A non-zero expected is the compare-and-swap revision.
+	SnoozeIdea(ctx context.Context, id, until string, expected time.Time) (domain.Idea, error)
 	IdeaBrief(ctx context.Context, in IdeaBriefQuery) (IdeaBrief, error)
 }
 
@@ -173,6 +176,8 @@ type ideaArgs struct {
 	Scope               *string         `json:"scope"`
 	Clear               []string        `json:"clear"`
 	ParseDue            bool            `json:"parse_due"`
+	Until               *string         `json:"until"`
+	ExpectedUpdatedAt   *string         `json:"expected_updated_at"`
 }
 
 // ideaSourceArgs is the small source value object of an idea.
@@ -195,11 +200,11 @@ func (s *Server) ideaTool() tool {
 		Description: "The agent-first TODO layer. Capture only on explicit intent (\"remember this idea\", " +
 			"\"add a todo\", \"don't forget\"); never auto-capture an aside. Tag with the current project or an " +
 			"exact registry id; never invent a project. Mark an idea done only when the user says it is done. " +
-			"Actions: add, list, get, update, done, reopen, drop, rm, restore, brief. `rm` moves to trash and " +
+			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
 			"`restore` undoes it; nothing is purged.",
 		InputSchema: objectSchema([]string{"action"}, map[string]any{
 			"action":                enumProp("Action to run.", ideaActions),
-			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, drop, rm, restore)."),
+			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, snooze, drop, rm, restore)."),
 			"title":                 stringProp("Idea title, 1..200 code points (add, update)."),
 			"body":                  stringProp("Markdown body, at most 1 MiB (add, update)."),
 			"project":               stringProp("Project id, alias or checkout path (add, list, brief; optional for restore). add: target; list: scope, omit to resolve the working directory then personal; brief: ordering project, or the scope with scope=current."),
@@ -220,6 +225,8 @@ func (s *Server) ideaTool() tool {
 			"limit":                 intProp("Page size for list, default 50, max 200.", 0),
 			"max":                   intProp("Maximum brief items, default 3, range 1..10 (brief).", 0),
 			"scope":                 enumProp("Brief scope: current or all (default all) (brief).", ideaScopes),
+			"until":                 stringProp("New due (snooze): a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339. An all-day idea stays all-day; a timed idea keeps its time of day when until has none."),
+			"expected_updated_at":   stringProp("RFC3339 updated_at the caller read (snooze); a stale value is refused and writes nothing."),
 			"clear":                 enumArrayProp("Update only: remove due, reminder or tags. Omitted fields are unchanged.", ideaClearNames),
 			"parse_due":             boolProp("Add only: move a trailing date phrase from the title into the due when no due_at/due_date is sent (\"Call Bob fri 9:00\" -> \"Call Bob\" due Fri 09:00; en + ru: today, tomorrow, weekdays, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H). Only a trailing phrase; an ambiguous or date-only title stays unchanged with no due."),
 		}),
@@ -278,6 +285,9 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	if args.ParseDue && action != "add" {
 		return toolResult{}, refusalInvalid("parse_due is only for add")
 	}
+	if (args.Until != nil || args.ExpectedUpdatedAt != nil) && action != "snooze" {
+		return toolResult{}, refusalInvalid("until and expected_updated_at are only for snooze")
+	}
 	return handler(s, ctx, backend, args)
 }
 
@@ -301,6 +311,7 @@ var ideaDispatch = map[string]ideaHandler{
 	"drop": func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
 		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaDropped), true)
 	},
+	"snooze":  (*Server).ideaSnooze,
 	"rm":      (*Server).ideaTrash,
 	"restore": (*Server).ideaRestore,
 	"brief":   (*Server).ideaBrief,
@@ -514,6 +525,32 @@ func (s *Server) ideaSetStatus(ctx context.Context, backend IdeaBackend, args id
 		return toolResult{}, ideaError(err)
 	}
 	return ideaWriteResult(result), nil
+}
+
+func (s *Server) ideaSnooze(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
+	id, err := requireText("id", args.ID)
+	if err != nil {
+		return toolResult{}, err
+	}
+	until, err := requireText("until", optionalString(args.Until))
+	if err != nil {
+		return toolResult{}, err
+	}
+	var expected time.Time
+	if raw := strings.TrimSpace(optionalString(args.ExpectedUpdatedAt)); raw != "" {
+		expected, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return toolResult{}, refusalInvalid("expected_updated_at must be an RFC3339 timestamp")
+		}
+	}
+	if _, err := s.checkIdeaLiveWrite(ctx, backend, id); err != nil {
+		return toolResult{}, err
+	}
+	idea, err := backend.SnoozeIdea(ctx, id, until, expected)
+	if err != nil {
+		return toolResult{}, ideaError(err)
+	}
+	return ideaWriteResult(IdeaWrite{Idea: idea}), nil
 }
 
 func (s *Server) ideaTrash(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {

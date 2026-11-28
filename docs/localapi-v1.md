@@ -103,6 +103,7 @@ rename one.
 | `PATCH` | `/v1/ideas/{id}` |
 | `DELETE` | `/v1/ideas/{id}` |
 | `POST` | `/v1/ideas/{id}/restore` |
+| `POST` | `/v1/ideas/{id}/snooze` |
 | `GET` | `/v1/memos` |
 | `POST` | `/v1/memos` |
 | `GET` | `/v1/memos/{id}` |
@@ -468,6 +469,17 @@ returns `{"id":"...","trashed":true}`. `POST /v1/ideas/{id}/restore` reverses
 it and returns `{idea}`. A missing live id is `404`; a restore that would
 collide with a live file is `409` and never overwrites it. A problem file stays
 untouched and is `409` with `error.problem`; so is a `PATCH` of one.
+
+`POST /v1/ideas/{id}/snooze` takes `{until, expected_updated_at?}` and moves the
+due, keeping its shape. `until` is a natural-language phrase (`tomorrow`,
+`fri 9:00`, `next week`, `in 3 days`, `завтра`), `YYYY-MM-DD` or RFC3339. An
+all-day idea stays all-day (its `due_date` becomes the parsed date); a timed
+idea stays timed and keeps its time of day when `until` has none; an idea with
+no due takes the parsed shape. The reminder lead is unchanged and the status is
+never changed to `done`. A `done` or `dropped` idea, an empty or unparsable
+`until` and a malformed `expected_updated_at` are `400`; an unknown id is `404`;
+a stale `expected_updated_at` is `409` with `error.current_revision`, and a
+problem file is `409` with `error.problem`. The response is `{idea}`.
 
 `GET /v1/ideas/brief?project=&scope=current|all&max=` returns exactly the
 session block the CLI, MCP, API and session hook share:
