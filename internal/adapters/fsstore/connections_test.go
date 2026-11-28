@@ -330,6 +330,37 @@ func TestConnectionsConcurrentWritersAndCancellation(t *testing.T) {
 	}
 }
 
+// TestExistingAgentConnectionKeepsItsItems pins that the agent reservation is
+// create-only: a connection directory named agent that already exists on disk
+// is still listed, and its items are still written and read.
+func TestExistingAgentConnectionKeepsItsItems(t *testing.T) {
+	// Arrange: items land under connectors/agent/ without ConnectionStore.Create.
+	store := newTestStore(t)
+	item := testItem(domain.IdeaProposalConnectionID, "issue/1", "Legacy agent item")
+	if _, err := store.Items().Upsert(context.Background(), item); err != nil {
+		t.Fatalf("Upsert into an existing agent connection: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store.root, connectorsDir, "agent", itemsDir)); err != nil {
+		t.Fatalf("agent items dir: %v", err)
+	}
+	reopened, err := New(store.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	ids, listErr := reopened.Items().Connections(context.Background())
+	got, getErr := reopened.Items().Get(context.Background(), item.Ref)
+
+	// Assert
+	if listErr != nil || len(ids) != 1 || ids[0] != "agent" {
+		t.Fatalf("Connections = %v, %v; want [agent]", ids, listErr)
+	}
+	if getErr != nil || got.Title != "Legacy agent item" {
+		t.Fatalf("Get = %+v, %v", got, getErr)
+	}
+}
+
 func TestConnectionStoreRejectsReservedIDs(t *testing.T) {
 	for _, id := range []string{"runs", "agent", "con", "nul", "com1"} {
 		t.Run(id, func(t *testing.T) {

@@ -95,6 +95,9 @@ func TestBrainIdeaProposeRefusesInvalidSections(t *testing.T) {
 		"remind":        `{"action":"propose","title":"x","remind_before_minutes":10}`,
 		"note":          `{"action":"propose","title":"x","note":"n"}`,
 		"clear":         `{"action":"propose","title":"x","clear":["due"]}`,
+		"parse_due":     `{"action":"propose","title":"x","parse_due":true}`,
+		"until":         `{"action":"propose","title":"x","until":"tomorrow"}`,
+		"expected":      `{"action":"propose","title":"x","expected_updated_at":"2026-11-26T10:00:00Z"}`,
 	} {
 		result := toolCall(t, backend, "brain_idea", args)
 		if result["isError"] != true || structured(t, result)["code"] != RefusalInvalidArguments {
