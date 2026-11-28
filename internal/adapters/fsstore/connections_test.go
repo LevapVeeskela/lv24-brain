@@ -331,7 +331,7 @@ func TestConnectionsConcurrentWritersAndCancellation(t *testing.T) {
 }
 
 func TestConnectionStoreRejectsReservedIDs(t *testing.T) {
-	for _, id := range []string{"runs", "con", "nul", "com1"} {
+	for _, id := range []string{"runs", "agent", "con", "nul", "com1"} {
 		t.Run(id, func(t *testing.T) {
 			// Arrange
 			store, err := NewConnectionStore(t.TempDir())

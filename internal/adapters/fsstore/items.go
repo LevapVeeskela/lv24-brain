@@ -62,9 +62,13 @@ const localOnlyIgnore = "# lv24-brain: local-only connection; nothing in this di
 // and stay machine-local even here, as do lock and temporary files.
 const sharedIgnore = "# lv24-brain: shared items; checkpoints, lock and temporary files stay machine-local.\n*.lock\n.tmp-*\ncheckpoints/\n"
 
-// reservedConnectionIDs are connectors/ entries used by other features: a
-// connection with such an ID would mix its items with them.
-var reservedConnectionIDs = map[string]struct{}{connectorRunsDir: {}}
+// reservedConnectionIDs are connection IDs used by other features: runs is a
+// connectors/ entry (a connection would mix its items with run records) and
+// agent is the synthetic source of every agent idea proposal.
+var reservedConnectionIDs = map[string]struct{}{
+	connectorRunsDir:                {},
+	domain.IdeaProposalConnectionID: {},
+}
 
 // ItemStore is the filesystem raw zone (ports.ItemStore). Writes of one
 // connection serialize on connectors/<id>/items.lock; every file is replaced
@@ -612,7 +616,7 @@ func validateItemConnectionID(connectionID string) error {
 		return err
 	}
 	if _, reserved := reservedConnectionIDs[connectionID]; reserved {
-		return domain.NewValidationError("connection.id", fmt.Sprintf("%q is reserved under connectors/", connectionID))
+		return domain.NewValidationError("connection.id", fmt.Sprintf("%q is a reserved connection id", connectionID))
 	}
 	if isWindowsReservedName(connectionID) {
 		return domain.NewValidationError("connection.id", "is a reserved file name")

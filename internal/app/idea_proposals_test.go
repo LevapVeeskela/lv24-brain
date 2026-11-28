@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/app"
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 func (f *promoteFixture) ideas(t *testing.T) []domain.Idea {
@@ -249,5 +252,46 @@ func TestAddIdeaRefusesAForgedProposalSource(t *testing.T) {
 	}
 	if ideas := f.ideas(t); len(ideas) != 0 {
 		t.Fatalf("ideas = %+v", ideas)
+	}
+}
+
+func TestProposeIdeaRefusesProtectedTargets(t *testing.T) {
+	ctx := context.Background()
+	for name, limits := range map[string]config.LimitsConfig{
+		"protected project":          {ProtectedProjects: []string{"demo"}},
+		"protected glob":             {ProtectedGlobs: []string{"projects/demo/ideas/**"}},
+		"protected canonical id":     {ProtectedProjects: []string{"demo"}},
+		"protected glob by alias id": {ProtectedGlobs: []string{"projects/demo/**"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			dataDir := t.TempDir()
+			store, err := fsstore.New(dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.PutProject(ctx, domain.Project{ID: "demo", Name: "Demo", Aliases: []string{"dm"}}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Default()
+			cfg.Mode = config.ModeLocal
+			cfg.DataDir = dataDir
+			cfg.Limits = limits
+			guarded := app.New(cfg, app.Dependencies{Store: store, Proposals: store})
+			selector := "demo"
+			if strings.Contains(name, "canonical") || strings.Contains(name, "alias") {
+				selector = "dm"
+			}
+
+			// Act
+			_, err = guarded.ProposeIdea(ctx, app.IdeaProposalInput{ProjectID: selector, Title: "Dark theme"})
+
+			// Assert
+			protectedError(t, err)
+			proposals, listErr := store.List(ctx, "demo", ports.ProposalListOptions{})
+			if listErr != nil || len(proposals) != 0 {
+				t.Fatalf("a protected proposal was stored: %+v, %v", proposals, listErr)
+			}
+		})
 	}
 }

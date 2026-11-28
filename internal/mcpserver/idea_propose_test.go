@@ -83,6 +83,18 @@ func TestBrainIdeaProposeRefusesInvalidSections(t *testing.T) {
 		"due_date":      `{"action":"propose","title":"x","due_date":"2026-12-03"}`,
 		"source":        `{"action":"propose","title":"x","source":{"type":"manual"}}`,
 		"id":            `{"action":"propose","id":"idea-alpha-1","title":"x"}`,
+		"wide title":    `{"action":"propose","title":"` + strings.Repeat("界", 180) + `"}`,
+		"all":           `{"action":"propose","title":"x","all":true}`,
+		"statuses":      `{"action":"propose","title":"x","statuses":["open"]}`,
+		"query":         `{"action":"propose","title":"x","query":"q"}`,
+		"limit":         `{"action":"propose","title":"x","limit":5}`,
+		"max":           `{"action":"propose","title":"x","max":3}`,
+		"scope":         `{"action":"propose","title":"x","scope":"all"}`,
+		"due_before":    `{"action":"propose","title":"x","due_before":"2026-12-01T00:00:00Z"}`,
+		"due_after":     `{"action":"propose","title":"x","due_after":"2026-12-01T00:00:00Z"}`,
+		"remind":        `{"action":"propose","title":"x","remind_before_minutes":10}`,
+		"note":          `{"action":"propose","title":"x","note":"n"}`,
+		"clear":         `{"action":"propose","title":"x","clear":["due"]}`,
 	} {
 		result := toolCall(t, backend, "brain_idea", args)
 		if result["isError"] != true || structured(t, result)["code"] != RefusalInvalidArguments {

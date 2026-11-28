@@ -326,23 +326,27 @@ accepted automatically.
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `title` | yes | Idea title, 1..200 code points. |
+| `title` | yes | Idea title, 1..200 code points and at most 512 bytes in UTF-8. |
 | `due` | no | A phrase (`tomorrow`, `fri 9:00`, `in 3 days`, `завтра`), `YYYY-MM-DD` or RFC3339. Resolved when proposed and stored as `YYYY-MM-DD` (all-day) or RFC3339 (timed). |
 | `priority` | no | `low`, `normal` or `high`; the accepted idea defaults to `normal`. |
 | `body` | no | Markdown, at most 256 KiB. |
 | `project` | no | The target project; omitted means the agent's project (the server's default project, then `personal`). |
 
 Every other argument (`id`, `status`, `due_at`, `due_date`, `tags`,
-`remind_before_minutes`, `source`, `note`, `reason`, `clear`) is refused with
+`remind_before_minutes`, `source`, `note`, `reason`, `clear`, `all`,
+`statuses`, `query`, `limit`, `max`, `scope`, `due_before`, `due_after`,
+`parse_due`, `until`, `expected_updated_at`) is refused with
 `INVALID_ARGUMENTS`, as are an empty or oversized title, an unknown priority
 and a due that does not parse; nothing reaches the queue. `due` is refused on
 every other action. `propose` is a write action: a read-only server refuses it
 with `UNSUPPORTED`, and the allowlist and write scope apply to the target
-project exactly as for `add`.
+project exactly as for `add`. A protected project (`limits.protected_projects`
+or a matching `limits.protected_globs` entry, checked for the selector and the
+resolved id) is refused, because its proposal could never be accepted.
 
 The proposal stores the fields as sections `Title`, `Due`, `Priority` and
 `Body`, redacted like ingested text. Its connection is the reserved `agent`
-and its rule is `agent-propose`; it has no source item, so it is never stale,
+(no configured connection may use that id) and its rule is `agent-propose`; it has no source item, so it is never stale,
 orphaned or local-only and the owner does not need `--force` or `--yes`. The
 id is derived from the content: proposing the same idea again returns the
 stored proposal with `already: true`, and a rejected idea stays rejected.

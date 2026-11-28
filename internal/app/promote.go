@@ -304,7 +304,7 @@ func promoteTarget(proposal domain.Proposal, opts PromoteOptions) (domain.Propos
 	}
 	if !kind.Valid() {
 		return "", "", domain.NewValidationError("promote.as",
-			fmt.Sprintf("unknown kind %q (use decision, attempt or note)", kind))
+			fmt.Sprintf("unknown kind %q (use decision, attempt, note or idea)", kind))
 	}
 	// An idea proposal only becomes an idea, and only an idea proposal does:
 	// the two shapes carry different fields.

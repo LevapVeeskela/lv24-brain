@@ -27,8 +27,11 @@ const (
 	// ProposalHashPrefix prefixes every Proposal.PayloadHash value.
 	ProposalHashPrefix = "sha256:"
 
+	// MaxProposalTitleBytes bounds Proposal.Title in UTF-8 bytes.
+	MaxProposalTitleBytes = 512
+
 	maxProposalRuleLength           = 64
-	maxProposalTitleLength          = 512
+	maxProposalTitleLength          = MaxProposalTitleBytes
 	maxProposalBodyBytes            = 256 << 10
 	maxProposalSections             = 16
 	maxProposalSectionHeadingLength = 128
