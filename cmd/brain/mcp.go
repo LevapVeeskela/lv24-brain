@@ -953,6 +953,22 @@ func (b mcpBackend) IdeaBrief(ctx context.Context, in mcpserver.IdeaBriefQuery) 
 	}, nil
 }
 
+// IdeaReview implements mcpserver.IdeaBackend.
+func (b mcpBackend) IdeaReview(ctx context.Context, in mcpserver.IdeaReviewQuery) (mcpserver.IdeaReview, error) {
+	result, err := b.app.ReviewIdeas(ctx, app.IdeaReviewOptions{ProjectID: in.ProjectID, StaleDays: in.StaleDays})
+	if err != nil {
+		return mcpserver.IdeaReview{}, err
+	}
+	return mcpserver.IdeaReview{
+		StaleDays:  result.StaleDays,
+		Overdue:    result.Overdue,
+		Stale:      result.Stale,
+		Undated:    result.Undated,
+		OldSomeday: result.OldSomeday,
+		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+	}, nil
+}
+
 // AddMemo implements mcpserver.MemoBackend. A memo written over MCP is always
 // author agent from source mcp.
 func (b mcpBackend) AddMemo(ctx context.Context, in mcpserver.MemoAddInput) (domain.Memo, error) {

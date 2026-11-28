@@ -98,6 +98,17 @@ type Brief struct {
 	Muted    bool   `json:"muted"`
 }
 
+// WeeklyReview is the GET /v1/ideas/review response and the CLI review data
+// shape. Each idea appears in one section only; every section is an array.
+type WeeklyReview struct {
+	StaleDays  int       `json:"stale_days"`
+	Overdue    []Row     `json:"overdue"`
+	Stale      []Row     `json:"stale"`
+	Undated    []Row     `json:"undated"`
+	OldSomeday []Row     `json:"old_someday"`
+	Problems   []Problem `json:"problems"`
+}
+
 // RowOf maps one idea to the single row shape shared by the CLI and the local
 // API. Timestamps use RFC3339: due_at keeps its stored offset, the others are
 // rendered in UTC.

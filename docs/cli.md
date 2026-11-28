@@ -23,7 +23,7 @@ brain status
 | Start and onboard | `init`, `onboard`, `doctor`, `config`, `discover`, `project`, `agents` |
 | Session context | `open`, `bootstrap`, `context`, `catchup`, `session`, `mcp` |
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
-| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `mute`, `ical`) |
+| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
@@ -41,6 +41,7 @@ brain context "add retry to sync push"      # task-shaped context pack
 brain search "checkpoint" --since 7d         # full-text search
 brain review                                # stale knowledge and pending proposals
 brain idea brief                            # today's ideas for the session block
+brain idea review [--stale-days 14]         # weekly review: overdue, stale, undated, old someday (read-only)
 brain memo add "call the bank" --pin       # personal scratch note
 brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push

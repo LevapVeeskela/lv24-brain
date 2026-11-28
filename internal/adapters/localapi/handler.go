@@ -168,6 +168,8 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.ideasBrief(w, r)
 	case path == "/v1/ideas/ical":
 		h.ideasCalendar(w, r)
+	case path == "/v1/ideas/review":
+		h.ideasReview(w, r)
 	case strings.HasPrefix(path, "/v1/ideas/"):
 		h.ideaRoute(w, r, strings.TrimPrefix(path, "/v1/ideas/"))
 	case path == "/v1/memos":

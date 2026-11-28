@@ -52,6 +52,8 @@ func runIdea(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runIdeaRestore(rest, stdout, stderr)
 	case "brief":
 		return runIdeaBrief(rest, stdout, stderr)
+	case "review":
+		return runIdeaReview(rest, stdout, stderr)
 	case "mute":
 		return runIdeaMute(rest, stdout, stderr)
 	case "ical":
@@ -81,6 +83,7 @@ Actions:
   rm       Move an idea to trash
   restore  Restore a trashed idea
   brief    Render the capped session brief
+  review   Weekly review: overdue, stale, undated and old someday ideas
   mute     Mute or unmute the session greeting
   ical     Export dated ideas as an iCalendar file
 
@@ -1164,6 +1167,89 @@ func runIdeaBrief(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, result.Text)
 	return 0
+}
+
+// runIdeaReview prints the read-only weekly review. It never changes a status:
+// acting on a row is an explicit snooze, edit, drop or done.
+func runIdeaReview(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("idea review", stderr)
+	project := fs.String("project", "", "project id, alias or checkout path; default or all reviews every project")
+	staleDays := fs.Int("stale-days", app.DefaultIdeaReviewStaleDays, "days without an update before an open or doing idea is stale (1..365)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	cfgPath := configFlag(fs)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) > 0 {
+		fmt.Fprintf(stderr, "brain idea review: unexpected arguments: %s\n", strings.Join(positional, " "))
+		return 2
+	}
+	if *staleDays < app.MinIdeaReviewStaleDays || *staleDays > app.MaxIdeaReviewStaleDays {
+		fmt.Fprintf(stderr, "brain idea review: --stale-days must be between %d and %d\n",
+			app.MinIdeaReviewStaleDays, app.MaxIdeaReviewStaleDays)
+		return 2
+	}
+	selector, _, err := ideaProjectSelector(*project, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "brain idea review: %v\n", err)
+		return 2
+	}
+	cfg, application, closeApp, code := newIdeaApp(*cfgPath, stderr, "idea review")
+	if code != 0 {
+		return code
+	}
+	defer closeApp()
+	review, err := application.ReviewIdeas(context.Background(), app.IdeaReviewOptions{
+		ProjectID: selector,
+		StaleDays: *staleDays,
+	})
+	if err != nil {
+		return reportIdeaError(stderr, "idea review", cfg.DataDir, err)
+	}
+	if *asJSON {
+		return writeJSONReport(stdout, stderr, "idea review", ideasview.WeeklyReview{
+			StaleDays:  review.StaleDays,
+			Overdue:    ideasview.Rows(review.Overdue, false),
+			Stale:      ideasview.Rows(review.Stale, false),
+			Undated:    ideasview.Rows(review.Undated, false),
+			OldSomeday: ideasview.Rows(review.OldSomeday, false),
+			Problems:   toJSONIdeaProblems(cfg.DataDir, review.Problems),
+		})
+	}
+	printIdeaReview(stdout, review, cfg.DataDir, time.Now())
+	return 0
+}
+
+// printIdeaReview renders the review sections in their fixed order, each in
+// the list row style, then the problem rows. Empty sections are omitted.
+func printIdeaReview(w io.Writer, review app.IdeaReview, dataDir string, now time.Time) {
+	if len(review.Overdue)+len(review.Stale)+len(review.Undated)+len(review.OldSomeday)+len(review.Problems) == 0 {
+		fmt.Fprintln(w, "nothing to review")
+		return
+	}
+	printed := false
+	printSection := func(label string, section []domain.Idea) {
+		if len(section) == 0 {
+			return
+		}
+		if printed {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "%s (%d)\n", label, len(section))
+		printIdeaRows(w, section, now)
+		printed = true
+	}
+	printSection("OVERDUE", review.Overdue)
+	printSection(fmt.Sprintf("STALE %d+ days", review.StaleDays), review.Stale)
+	printSection("UNDATED", review.Undated)
+	printSection(fmt.Sprintf("OLD SOMEDAY %d+ days", app.IdeaReviewSomedayDays), review.OldSomeday)
+	if len(review.Problems) > 0 {
+		if printed {
+			fmt.Fprintln(w)
+		}
+		printIdeaProblems(w, dataDir, review.Problems)
+	}
 }
 
 func runIdeaMute(args []string, stdout, stderr io.Writer) int {

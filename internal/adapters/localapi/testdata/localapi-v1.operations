@@ -10,6 +10,7 @@ GET /v1/hooks
 GET /v1/ideas
 GET /v1/ideas/brief
 GET /v1/ideas/ical
+GET /v1/ideas/review
 GET /v1/ideas/{id}
 GET /v1/journal
 GET /v1/memos

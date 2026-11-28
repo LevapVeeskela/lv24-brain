@@ -33,6 +33,7 @@ type IdeaService interface {
 	RestoreIdea(context.Context, string, string) (domain.Idea, error)
 	SnoozeIdea(context.Context, string, string, time.Time) (domain.Idea, error)
 	IdeaBrief(context.Context, app.IdeaBriefOptions) (app.IdeaBriefResult, error)
+	ReviewIdeas(context.Context, app.IdeaReviewOptions) (app.IdeaReview, error)
 }
 
 // The idea row, problem row and response envelopes are shared with the CLI
@@ -465,6 +466,39 @@ func (h *Handler) ideasBrief(w http.ResponseWriter, r *http.Request) {
 		Open:     result.Open,
 		DueToday: result.DueToday,
 		Muted:    result.Muted,
+	})
+}
+
+// ideasReview serves GET /v1/ideas/review: the read-only weekly review. An
+// omitted project reviews every project; stale_days is 1..365 (default 14).
+func (h *Handler) ideasReview(w http.ResponseWriter, r *http.Request) {
+	if h.opts.Ideas == nil {
+		unavailable(w)
+		return
+	}
+	if !method(w, r, http.MethodGet) {
+		return
+	}
+	staleDays, ok := h.queryBoundedInt(w, r, "stale_days", 0,
+		app.MinIdeaReviewStaleDays, app.MaxIdeaReviewStaleDays)
+	if !ok {
+		return
+	}
+	result, err := h.opts.Ideas.ReviewIdeas(r.Context(), app.IdeaReviewOptions{
+		ProjectID: queryText(r, "project"),
+		StaleDays: staleDays,
+	})
+	if err != nil {
+		h.writeIdeaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ideasview.WeeklyReview{
+		StaleDays:  result.StaleDays,
+		Overdue:    ideasview.Rows(result.Overdue, false),
+		Stale:      ideasview.Rows(result.Stale, false),
+		Undated:    ideasview.Rows(result.Undated, false),
+		OldSomeday: ideasview.Rows(result.OldSomeday, false),
+		Problems:   ideasview.Problems(h.opts.DataDir, result.Problems),
 	})
 }
 

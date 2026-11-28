@@ -25,7 +25,9 @@ type ideaFake struct {
 	trashed  []ideaTrashCall
 	restored []ideaRestoreCall
 	snoozes  []ideaSnoozeCall
+	reviews  []IdeaReviewQuery
 	brief    IdeaBrief
+	review   IdeaReview
 	ideas    map[string]domain.Idea
 }
 
@@ -136,6 +138,11 @@ func (f *ideaFake) IdeaBrief(_ context.Context, in IdeaBriefQuery) (IdeaBrief, e
 	return f.brief, nil
 }
 
+func (f *ideaFake) IdeaReview(_ context.Context, in IdeaReviewQuery) (IdeaReview, error) {
+	f.reviews = append(f.reviews, in)
+	return f.review, nil
+}
+
 // ListRecords and GetRecord let the record tool read ideas without writing
 // them; they are the read-only half of the contract.
 func (f *ideaFake) ListRecords(_ context.Context, query RecordQuery) ([]RecordSummary, error) {
@@ -184,17 +191,17 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 		"action", "id", "title", "body", "project", "all", "status", "priority",
 		"due_at", "due_date", "remind_before_minutes", "tags", "source", "note",
 		"reason", "statuses", "due_before", "due_after", "query", "limit", "max",
-		"scope", "clear", "parse_due", "until", "expected_updated_at", "due",
+		"scope", "stale_days", "clear", "parse_due", "until", "expected_updated_at", "due",
 	} {
 		if _, ok := props[name]; !ok {
 			t.Fatalf("input schema is missing %q", name)
 		}
 	}
 	actions := props["action"].(map[string]any)["enum"].([]string)
-	if len(actions) != 12 {
-		t.Fatalf("actions = %v, want 12", actions)
+	if len(actions) != 13 {
+		t.Fatalf("actions = %v, want 13", actions)
 	}
-	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "propose"} {
+	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "review", "propose"} {
 		if !slices.Contains(actions, want) {
 			t.Fatalf("actions are missing %q: %v", want, actions)
 		}
@@ -739,5 +746,77 @@ func TestBrainIdeaSnoozeRespectsTheAllowlist(t *testing.T) {
 	}
 	if len(backend.snoozes) != 0 {
 		t.Fatalf("refused snooze reached the backend: %+v", backend.snoozes)
+	}
+}
+
+func TestBrainIdeaReview(t *testing.T) {
+	backend := newIdeaFake()
+	backend.review = IdeaReview{
+		StaleDays: 7,
+		Overdue:   []domain.Idea{{ID: "idea-alpha-1", ProjectID: "alpha", Title: "Late", Status: domain.IdeaOpen, DueDate: "2020-01-01"}},
+		Undated:   []domain.Idea{{ID: "idea-alpha-2", ProjectID: "alpha", Title: "Loose", Status: domain.IdeaOpen}},
+	}
+
+	result := toolCall(t, backend, "brain_idea", `{"action":"review","project":"alpha","stale_days":7}`)
+	if result["isError"] != false {
+		t.Fatalf("review = %v", result)
+	}
+	obj := structured(t, result)
+	if obj["stale_days"] != float64(7) {
+		t.Fatalf("stale_days = %v", obj["stale_days"])
+	}
+	for _, key := range []string{"overdue", "stale", "undated", "old_someday", "problems"} {
+		if _, ok := obj[key].([]any); !ok {
+			t.Fatalf("%s = %#v, want a JSON array", key, obj[key])
+		}
+	}
+	if len(obj["overdue"].([]any)) != 1 || len(obj["undated"].([]any)) != 1 {
+		t.Fatalf("review = %v", obj)
+	}
+	if len(backend.reviews) != 1 || backend.reviews[0].ProjectID != "alpha" || backend.reviews[0].StaleDays != 7 {
+		t.Fatalf("review query = %+v", backend.reviews)
+	}
+
+	// An omitted project and stale_days reach the backend as the defaults.
+	if got := toolCall(t, backend, "brain_idea", `{"action":"review"}`); got["isError"] != false {
+		t.Fatalf("default review = %v", got)
+	}
+	if last := backend.reviews[len(backend.reviews)-1]; last.ProjectID != "" || last.StaleDays != 0 {
+		t.Fatalf("default review query = %+v", last)
+	}
+	for _, args := range []string{
+		`{"action":"review","stale_days":0,"id":"x"}`,
+		`{"action":"review","stale_days":366}`,
+		`{"action":"review","stale_days":-1}`,
+	} {
+		if got := toolCall(t, backend, "brain_idea", args); got["isError"] != true ||
+			structured(t, got)["code"] != RefusalInvalidArguments {
+			t.Fatalf("%s accepted: %v", args, got)
+		}
+	}
+}
+
+func TestBrainIdeaReviewPolicy(t *testing.T) {
+	// A read-only server keeps review: it never writes.
+	backend := newIdeaFake()
+	if got := policyCall(t, backend, Policy{ReadOnly: true}, "brain_idea", `{"action":"review"}`); got["isError"] != false {
+		t.Fatalf("read-only review = %v", got)
+	}
+	// Under a project allowlist a named project outside the list is refused,
+	// an allowed project works, and an omitted project narrows to the single
+	// allowed project (never a global read), like list.
+	limited := newIdeaFake()
+	policy := Policy{Projects: []string{"alpha"}}
+	if got := policyCall(t, limited, policy, "brain_idea", `{"action":"review"}`); got["isError"] != false {
+		t.Fatalf("review without a project under one allowed project = %v", got)
+	}
+	if got := policyCall(t, limited, policy, "brain_idea", `{"action":"review","project":"beta"}`); got["isError"] != true {
+		t.Fatalf("review outside the allowlist = %v", got)
+	}
+	if got := policyCall(t, limited, policy, "brain_idea", `{"action":"review","project":"alpha"}`); got["isError"] != false {
+		t.Fatalf("review inside the allowlist = %v", got)
+	}
+	if len(limited.reviews) != 2 || limited.reviews[0].ProjectID != "alpha" || limited.reviews[1].ProjectID != "alpha" {
+		t.Fatalf("review queries = %+v", limited.reviews)
 	}
 }

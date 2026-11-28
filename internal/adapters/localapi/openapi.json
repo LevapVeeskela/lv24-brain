@@ -1978,6 +1978,49 @@
         }
       }
     },
+    "/v1/ideas/review": {
+      "get": {
+        "description": "The read-only weekly review of ideas. Each idea appears only in the first matching section, in this order: overdue (open or doing, past due), stale (open or doing, not updated for stale_days), undated (open or doing, no due) and old_someday (someday, not updated for 30 days). Done and dropped ideas never appear and the review never changes a status. Order: overdue by due, oldest first; the other sections by updated_at, oldest first; ties by created_at then id. Rows carry no body. problems lists idea files the store skipped.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omitted reviews every project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stale_days",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365,
+              "default": 14
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The weekly review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/ideas/ical": {
       "get": {
         "description": "Exports dated ideas as one iCalendar file through the shared renderer: DTSTART;VALUE=DATE for all-day ideas, a UTC DTSTART for timed ideas, and VALARM from the lead time. This is a file export, not a live subscription. Done ideas are omitted unless include_done=1; explicit status values override the default and include_done; dropped ideas are terminal and never exported.",
@@ -5075,6 +5118,53 @@
           },
           "muted": {
             "type": "boolean"
+          }
+        }
+      },
+      "IdeaReview": {
+        "type": "object",
+        "required": [
+          "stale_days",
+          "overdue",
+          "stale",
+          "undated",
+          "old_someday",
+          "problems"
+        ],
+        "properties": {
+          "stale_days": {
+            "type": "integer",
+            "description": "The stale window used."
+          },
+          "overdue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            }
+          },
+          "stale": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            }
+          },
+          "undated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            }
+          },
+          "old_someday": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdeaProblem"
+            }
           }
         }
       },

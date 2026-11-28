@@ -28,6 +28,7 @@ document and every surface in one change.
 - [14. Problem rows and conflicts](#14-problem-rows-and-conflicts)
 - [15. Limits, redaction, privacy](#15-limits-redaction-privacy)
 - [16. Compatibility and non-goals](#16-compatibility-and-non-goals)
+- [18. Weekly review (K6)](#18-weekly-review-k6)
 
 ## 1. Record model
 
@@ -625,6 +626,7 @@ brain idea drop <id> [--reason TEXT] [--json]
 brain idea rm <id>
 brain idea restore <id>
 brain idea brief [--project ID|all] [--max N] [--scope current|all] [--json]
+brain idea review [--project ID|all] [--stale-days N] [--json]
 brain idea mute [--days N] [--off]
 brain idea ical [--project ID|auto|all] > ideas.ics
 ```
@@ -738,6 +740,8 @@ Data shapes (snake_case, same field names as ยง11):
 - `brief`: `{"text": "...", "ideas": [<row>], "open": N, "due_today": N, "muted": bool}`.
   `ideas` is exactly the set of item lines rendered in `text`; the 700-character
   budget may drop items, and dropped items are absent from both.
+- `review`: `{"stale_days": N, "overdue": [<row>], "stale": [<row>], "undated": [<row>], "old_someday": [<row>], "problems": [{"path","kind","reason"}]}`;
+  every section is always an array, and rows omit `body` (ง18.1).
 - `rm`: `{"id": "...", "trashed": true}`.
 - `mute`: `{"muted_until": "RFC3339"|null}`.
 
@@ -783,7 +787,7 @@ tools. Input properties are snake_case.
 
 ### 10.1 Actions
 
-`add | list | get | update | done | reopen | drop | rm | restore | brief`
+`add | list | get | update | done | reopen | drop | rm | restore | brief | review`
 
 ### 10.2 Input schema
 
@@ -811,6 +815,7 @@ tools. Input properties are snake_case.
 | `limit` | integer | list | default 50, max 200 |
 | `max` | integer | brief | default 3, range 1..10 |
 | `scope` | enum | brief | `current` or `all` (default `all`) |
+| `stale_days` | integer | review | default 14, range 1..365; refused on other actions |
 | `clear` | array of enum | update | `due`, `reminder`, `tags`; see below |
 | `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
 
@@ -831,6 +836,11 @@ is a validation error.
   `body`.
 - `brief`: `{"text": "...", "ideas": [...], "open": N, "due_today": N, "muted": bool}`;
   the same function that renders the session block.
+- `review`: `{"stale_days": N, "overdue": [...], "stale": [...], "undated": [...], "old_someday": [...], "problems": [...]}`
+  (ง18.1). `review` is a read action: a read-only server keeps it. `project`
+  limits it to one project; omitted it reviews every project, except on a
+  server limited to named projects, where it narrows to the single allowed
+  project (several allowed projects require `project`).
 - `rm`: `{"id": "...", "trashed": true}`.
 - Errors use the existing MCP refusal format; unknown project and unknown id are
   separate refusals, never a silent empty result.
@@ -863,9 +873,10 @@ Routes use snake_case JSON and the existing error envelope
 | `DELETE` | `/v1/ideas/{id}` | move to trash (soft delete) |
 | `POST` | `/v1/ideas/{id}/restore` | restore from trash |
 | `GET` | `/v1/ideas/brief` | capped session brief |
+| `GET` | `/v1/ideas/review` | weekly review sections |
 | `GET` | `/v1/ideas/ical` | `.ics` file export |
 
-The literal `brief` and `ical` paths are matched before `{id}`. An idea id is
+The literal `brief`, `review` and `ical` paths are matched before `{id}`. An idea id is
 globally unique; `project` is a resolver, not part of the identity.
 
 ### 11.1 `GET /v1/ideas`
@@ -971,6 +982,12 @@ Query: `project`, `scope` (`current|all`, default `all`), `max` (default 3,
 
 The response is exactly the block the session hook prints (ยง13), so CLI, MCP and
 the desktop cannot drift. Body text never enters `text`.
+
+### 11.6a `GET /v1/ideas/review`
+
+Query: `project` (omitted reviews every project), `stale_days` (1..365, default
+14; anything else is `400`). The response is the `review` shape of ง9.3 and the
+rules of ง18.1. The route is read-only.
 
 ### 11.7 `GET /v1/ideas/ical`
 
@@ -1182,3 +1199,50 @@ A change to any surface must keep these true:
    `Limit`, and the same filter is exposed by MCP/API list inputs.
 9. An idea of a project removed from the registry is still readable by its
    global id and appears in the global list; no registry entry is invented.
+
+## 18. Weekly review (K6)
+
+`brain idea review`, MCP `brain_idea` action `review` and `GET /v1/ideas/review`
+share one use case. It is read-only: it never changes a status, never marks
+anything done and never writes a file; acting on a row is an explicit snooze,
+edit, drop or done by the owner.
+
+### 18.1 Sections
+
+Each idea appears only in the first section it matches, in this order. Done and
+dropped ideas never appear.
+
+| Section | Contains | Rule |
+| --- | --- | --- |
+| `overdue` | open and doing | due state `overdue` by the shared due rule (ง5; someday is never overdue) |
+| `stale` | open and doing, not overdue | `updated_at` at least `stale_days` ago (default 14, range 1..365) |
+| `undated` | open and doing, not overdue or stale | no `due_at` and no `due_date` |
+| `old_someday` | someday | `updated_at` at least 30 days ago (fixed; not tied to `stale_days`) |
+
+`updated_at` falls back to `created_at` when absent; an idea with neither is
+never reported as stale. An open idea with a future due that is fresh appears
+in no section.
+
+Order inside a section is stable: `overdue` by due instant, oldest first; every
+other section by `updated_at`, oldest first. Ties break on `created_at`, then
+id. `problems` are the idea files the store skipped, as in `list`.
+
+### 18.2 Human output
+
+```
+OVERDUE (2)
+  [!] overdue 8d Ship the release notes  alpha
+  [!] overdue 2d Renew the certificate   beta
+
+STALE 14+ days (1)
+  [ ] 2026-12-30 Try the new parser  alpha
+
+UNDATED (1)
+  ...
+OLD SOMEDAY 30+ days (1)
+  ...
+```
+
+Empty sections are omitted; an empty review prints `nothing to review`.
+`--project` omitted or `all` reviews every project; `--stale-days` outside 1..365
+is a usage error (exit 2).

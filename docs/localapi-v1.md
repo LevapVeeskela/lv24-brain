@@ -98,6 +98,7 @@ rename one.
 | `GET` | `/v1/ideas` |
 | `POST` | `/v1/ideas` |
 | `GET` | `/v1/ideas/brief` |
+| `GET` | `/v1/ideas/review` |
 | `GET` | `/v1/ideas/ical` |
 | `GET` | `/v1/ideas/{id}` |
 | `PATCH` | `/v1/ideas/{id}` |
@@ -419,7 +420,7 @@ lines (commit branch/head/subject only) and `quarantined_count`.
 
 The ideas routes are additive to `localapi-v1` and use snake_case JSON. An idea
 id is globally unique; `project` is a resolver, not part of the identity. The
-literal `/v1/ideas/brief` and `/v1/ideas/ical` paths are matched before
+literal `/v1/ideas/brief`, `/v1/ideas/review` and `/v1/ideas/ical` paths are matched before
 `/v1/ideas/{id}`. Because the Ideas page, the session brief and the session hook
 are global by design, these routes are not bounded by the agent's `--projects`
 memory allowlist; the bearer token and loopback rules still apply.
@@ -494,6 +495,16 @@ problem file is `409` with `error.problem`. The response is `{idea}`.
 session block the CLI, MCP, API and session hook share:
 `{text, ideas, open, due_today, muted}`. `max` is 1–10 (default 3) and the
 700-character budget is fixed. Body text never enters `text`.
+
+`GET /v1/ideas/review?project=&stale_days=` (additive, engine 0.29) returns the
+read-only weekly review `{stale_days, overdue, stale, undated, old_someday,
+problems}`; every section is an array of idea rows without bodies. Each idea
+appears only in the first section it matches: `overdue` (open or doing, past
+due by the shared due rule), `stale` (open or doing, `updated_at` at least
+`stale_days` ago), `undated` (open or doing, no due) and `old_someday` (someday,
+untouched for 30 days). `project` omitted reviews every project; `stale_days` is
+1-365 (default 14), anything else is `400`. The route never changes a status;
+done and dropped ideas never appear.
 
 `GET /v1/ideas/ical?project=&include_done=1&status=&tags=&q=` returns
 `Content-Type: text/calendar; charset=utf-8` with one `VEVENT` per dated idea:

@@ -1,0 +1,15 @@
+OVERDUE (2)
+  [!] overdue 8d Ship the release notes  alpha
+  [!] overdue 2d Renew the certificate   beta
+
+STALE 14+ days (1)
+  [ ] 2026-12-30 Try the new parser  alpha
+
+UNDATED (1)
+  [ ] Sketch the dashboard  beta
+
+OLD SOMEDAY 30+ days (1)
+  [ ] Rewrite the importer  alpha
+
+PROBLEMS (1)
+  projects/alpha/ideas/broken.md: git conflict markers
