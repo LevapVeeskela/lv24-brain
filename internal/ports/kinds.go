@@ -34,6 +34,14 @@ func RetrievalExcludedKinds() []string {
 	return []string{RecordIdea, RecordMemo}
 }
 
+// DefaultSearchExcludedKinds lists the retrieval-excluded kinds that a search
+// without an explicit kind filter also leaves out. Ideas stay in a plain
+// search (they are curated records with their own planning rows); memos are
+// personal by default and need --kind memo.
+func DefaultSearchExcludedKinds() []string {
+	return withoutKinds(RetrievalExcludedKinds(), RecordIdea)
+}
+
 // ExportDefaultKinds lists the kinds an exchange export writes by default.
 func ExportDefaultKinds() []string {
 	return withoutKinds(RecordKinds(), RetrievalExcludedKinds()...)
