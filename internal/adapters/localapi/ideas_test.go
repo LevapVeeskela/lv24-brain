@@ -960,3 +960,77 @@ func TestPatchIdeaConcurrentCAS(t *testing.T) {
 		t.Fatalf("200s = %d, 409s = %d; want 1 and %d", ok, conflicts, writers-1)
 	}
 }
+
+// TestIdeasProblemFieldOn409 pins the additive error.problem field: a problem
+// file is a 409 like a stale revision, but it carries {path, reason} with a
+// data-dir-relative path and no current_revision, so a client can tell
+// "resolve in git" from "refetch and retry" without parsing the message.
+func TestIdeasProblemFieldOn409(t *testing.T) {
+	fixture := newFixture(t)
+	problem := &domain.ProblemError{
+		Path:   "C:/brain-data/projects/brain/ideas/idea-2.md",
+		Kind:   ports.RecordIdea,
+		Reason: "git conflict markers",
+	}
+	fixture.ideas.getErr = fmt.Errorf("fsstore: idea %q: %w", "idea-2", problem)
+	fixture.ideas.updateErr = problem
+	fixture.ideas.trashErr = problem
+	for _, call := range []struct {
+		method string
+		body   string
+	}{
+		{http.MethodGet, ""},
+		{http.MethodPatch, `{"title":"x"}`},
+		{http.MethodDelete, ""},
+	} {
+		response := request(fixture, call.method, "/v1/ideas/idea-2", call.body, nil)
+		if response.Code != http.StatusConflict {
+			t.Fatalf("%s problem file = %d %s", call.method, response.Code, response.Body.String())
+		}
+		payload := decodeIdeaJSON(t, response.Body.Bytes())
+		envelope, _ := payload["error"].(map[string]any)
+		if envelope["code"] != "conflict" {
+			t.Fatalf("%s code = %v", call.method, envelope["code"])
+		}
+		if _, ok := envelope["current_revision"]; ok {
+			t.Fatalf("%s a problem file must not carry current_revision: %v", call.method, envelope)
+		}
+		detail, _ := envelope["problem"].(map[string]any)
+		if detail["path"] != "projects/brain/ideas/idea-2.md" || detail["reason"] != "git conflict markers" {
+			t.Fatalf("%s error.problem = %v", call.method, envelope["problem"])
+		}
+	}
+
+	// A stale revision stays a plain conflict without the problem field.
+	fixture.ideas.updateErr = domain.NewRevisionConflictError(ports.RecordIdea, "idea-2",
+		time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC))
+	response := request(fixture, http.MethodPatch, "/v1/ideas/idea-2", `{"title":"x"}`, nil)
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	envelope, _ := payload["error"].(map[string]any)
+	if response.Code != http.StatusConflict || envelope["current_revision"] == nil || envelope["problem"] != nil {
+		t.Fatalf("stale revision = %d %v", response.Code, envelope)
+	}
+}
+
+// TestIdeasListProblemsFalseQuery maps problems=false onto SkipProblems; an
+// omitted or true value keeps the problem scan.
+func TestIdeasListProblemsFalseQuery(t *testing.T) {
+	fixture := newFixture(t)
+	for query, skip := range map[string]bool{
+		"":                false,
+		"?problems=true":  false,
+		"?problems=false": true,
+		"?problems=0":     true,
+	} {
+		response := request(fixture, http.MethodGet, "/v1/ideas"+query, "", nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("list%s = %d %s", query, response.Code, response.Body.String())
+		}
+		if fixture.ideas.lastList.SkipProblems != skip {
+			t.Fatalf("list%s SkipProblems = %v, want %v", query, fixture.ideas.lastList.SkipProblems, skip)
+		}
+	}
+	if response := request(fixture, http.MethodGet, "/v1/ideas?problems=maybe", "", nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("problems=maybe = %d, want 400", response.Code)
+	}
+}

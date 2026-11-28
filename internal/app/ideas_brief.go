@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -137,6 +138,7 @@ func (a *App) IdeaBrief(ctx context.Context, opts IdeaBriefOptions) (IdeaBriefRe
 		result.Ideas = list.Ideas
 	}
 	now := a.now()
+	sortIdeaBriefOrder(result.Ideas)
 	result.Open = len(result.Ideas)
 	result.DueToday = ideaDueTodayCount(result.Ideas, now)
 	if currentProjectID != "" {
@@ -222,8 +224,9 @@ func ideaPointerLine(idea domain.Idea, now time.Time) string {
 }
 
 // selectIdeaBriefItems picks the block items in the contract order: up to two
-// from the current project, then one global overdue/today item, then the next
-// items in store order until max. Duplicates are never picked twice.
+// from the current project, then one global overdue/today item (another
+// project first), then the next items in brief order until max. Duplicates are
+// never picked twice.
 func selectIdeaBriefItems(ideas []domain.Idea, currentProjectID string, max int, now time.Time) []domain.Idea {
 	selected := make([]domain.Idea, 0, max)
 	used := make(map[string]bool, max)
@@ -247,17 +250,26 @@ func selectIdeaBriefItems(ideas []domain.Idea, currentProjectID string, max int,
 			fromCurrent++
 		}
 	}
-	for _, idea := range ideas {
-		if len(selected) >= max {
-			break
+	// The global slot prefers an overdue/today item of another project, so a
+	// current project that dominates the order cannot hide the rest of the
+	// workspace; only when no other project qualifies does it fall back.
+	takeGlobal := func(skipCurrent bool) bool {
+		for _, idea := range ideas {
+			if len(selected) >= max {
+				return true
+			}
+			if used[idea.ID] || (skipCurrent && idea.ProjectID == currentProjectID) {
+				continue
+			}
+			if ideaDueOnOrBeforeToday(idea, now) {
+				take(idea)
+				return true
+			}
 		}
-		if used[idea.ID] {
-			continue
-		}
-		if ideaDueOnOrBeforeToday(idea, now) {
-			take(idea)
-			break
-		}
+		return false
+	}
+	if !takeGlobal(currentProjectID != "") && currentProjectID != "" {
+		takeGlobal(false)
 	}
 	for _, idea := range ideas {
 		if len(selected) >= max {
@@ -314,6 +326,60 @@ func ideaBriefLine(idea domain.Idea, now time.Time) string {
 	return line
 }
 
+// ideaBriefStatusRank and ideaBriefPriorityRank mirror the store's list order.
+var (
+	ideaBriefStatusRank = map[domain.IdeaStatus]int{
+		domain.IdeaOpen: 0, domain.IdeaDoing: 1, domain.IdeaSomeday: 2, domain.IdeaDone: 3, domain.IdeaDropped: 4,
+	}
+	ideaBriefPriorityRank = map[domain.IdeaPriority]int{
+		domain.IdeaPriorityHigh: 0, domain.IdeaPriorityNormal: 1, "": 1, domain.IdeaPriorityLow: 2,
+	}
+)
+
+// sortIdeaBriefOrder is the deterministic brief order: the store's status, due
+// and priority order, with ties broken by created_at (oldest first) and then
+// the id. updated_at, which a bulk import or a sync makes arbitrary, never
+// decides the order of the greeting.
+func sortIdeaBriefOrder(ideas []domain.Idea) {
+	sort.SliceStable(ideas, func(i, j int) bool {
+		left, right := ideas[i], ideas[j]
+		if ideaBriefStatusRank[left.Status] != ideaBriefStatusRank[right.Status] {
+			return ideaBriefStatusRank[left.Status] < ideaBriefStatusRank[right.Status]
+		}
+		leftDue, leftDated := ideaBriefDueInstant(left)
+		rightDue, rightDated := ideaBriefDueInstant(right)
+		if leftDated != rightDated {
+			return leftDated
+		}
+		if leftDated && !leftDue.Equal(rightDue) {
+			return leftDue.Before(rightDue)
+		}
+		if ideaBriefPriorityRank[left.Priority] != ideaBriefPriorityRank[right.Priority] {
+			return ideaBriefPriorityRank[left.Priority] < ideaBriefPriorityRank[right.Priority]
+		}
+		if !left.CreatedAt.Equal(right.CreatedAt) {
+			return left.CreatedAt.Before(right.CreatedAt)
+		}
+		return left.ID < right.ID
+	})
+}
+
+// ideaBriefDueInstant is the effective due instant of the store order: the
+// timed instant, or 09:00 local on an all-day date.
+func ideaBriefDueInstant(idea domain.Idea) (time.Time, bool) {
+	if idea.DueAt != nil && !idea.DueAt.IsZero() {
+		return *idea.DueAt, true
+	}
+	if idea.DueDate == "" {
+		return time.Time{}, false
+	}
+	date, err := time.ParseInLocation(domain.IdeaDateLayout, idea.DueDate, time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Date(date.Year(), date.Month(), date.Day(), 9, 0, 0, 0, time.Local), true
+}
+
 // ideaDueTodayCount counts non-terminal ideas whose effective due falls on the
 // machine's local calendar date.
 func ideaDueTodayCount(ideas []domain.Idea, now time.Time) int {
@@ -347,7 +413,7 @@ func ideaDueOnOrBeforeToday(idea domain.Idea, now time.Time) bool {
 }
 
 // IdeaMarker renders the checkbox of the contract: [!] overdue, [x] done,
-// [~] dropped and [ ] otherwise.
+// [~] dropped and [ ] otherwise. A parked someday idea is never [!].
 func IdeaMarker(idea domain.Idea, now time.Time) string {
 	switch idea.Status {
 	case domain.IdeaDone:
@@ -370,9 +436,11 @@ func IdeaDueLabel(idea domain.Idea, now time.Time) (string, bool) {
 	}
 	now = now.In(time.Local)
 	today := localIdeaDate(now)
+	// A parked someday idea keeps its date but is never labelled overdue.
+	parked := idea.Status == domain.IdeaSomeday
 	if idea.DueAt != nil && !idea.DueAt.IsZero() {
 		due := idea.DueAt.In(time.Local)
-		if due.Before(now) {
+		if due.Before(now) && !parked {
 			return overdueIdeaLabel(due, now), true
 		}
 		return futureIdeaLabel(due, today, true), true
@@ -380,7 +448,7 @@ func IdeaDueLabel(idea domain.Idea, now time.Time) (string, bool) {
 	if idea.DueDate != "" {
 		date, err := time.ParseInLocation(domain.IdeaDateLayout, idea.DueDate, time.Local)
 		if err == nil {
-			if idea.DueDate < today {
+			if idea.DueDate < today && !parked {
 				return overdueIdeaLabel(date, now), true
 			}
 			return futureIdeaLabel(date, today, false), true
@@ -428,8 +496,9 @@ func overdueIdeaLabel(due time.Time, now time.Time) string {
 
 // ideaOverdue reports whether a non-terminal idea is past its effective due.
 // An all-day idea due today is not overdue; a timed idea due earlier today is.
+// A someday idea is parked (the icebox) and is never overdue.
 func ideaOverdue(idea domain.Idea, now time.Time) bool {
-	if idea.Status.Terminal() {
+	if idea.Status.Terminal() || idea.Status == domain.IdeaSomeday {
 		return false
 	}
 	if idea.DueAt != nil && !idea.DueAt.IsZero() {

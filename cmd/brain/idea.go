@@ -459,7 +459,7 @@ func printIdeaDetail(w io.Writer, idea domain.Idea) {
 	if priority == "" {
 		priority = domain.IdeaPriorityNormal
 	}
-	fmt.Fprintf(w, "idea %s\n", idea.ID)
+	fmt.Fprintf(w, "id: %s\n", idea.ID)
 	fmt.Fprintf(w, "title: %s\n", idea.Title)
 	fmt.Fprintf(w, "project: %s\n", idea.ProjectID)
 	fmt.Fprintf(w, "status: %s\n", status)
@@ -685,24 +685,29 @@ func runIdeaList(args []string, stdout, stderr io.Writer) int {
 			ProjectSource: result.ProjectSource,
 		})
 	}
-	printIdeaList(stdout, ideas, result.Problems, cfg.DataDir, now)
+	printIdeaList(stdout, ideas, total, result.Problems, cfg.DataDir, now)
 	return 0
 }
 
-// printIdeaList renders the OPEN, DONE and DROPPED sections plus the problem
-// rows. Dropped ideas stay visible but never hide under the DONE heading.
-func printIdeaList(w io.Writer, ideas []domain.Idea, problems []ports.RecordProblem, dataDir string, now time.Time) {
+// printIdeaList renders the OPEN, SOMEDAY, DONE and DROPPED sections plus the
+// problem rows. Dropped ideas stay visible but never hide under the DONE
+// heading, and parked someday ideas never mix with the actionable ones. total
+// is the match count before --limit; a truncated list ends with a footer that
+// says so.
+func printIdeaList(w io.Writer, ideas []domain.Idea, total int, problems []ports.RecordProblem, dataDir string, now time.Time) {
 	if len(ideas) == 0 && len(problems) == 0 {
 		fmt.Fprintln(w, "no ideas")
 		return
 	}
-	var active, doneIdeas, droppedIdeas []domain.Idea
+	var active, somedayIdeas, doneIdeas, droppedIdeas []domain.Idea
 	for _, idea := range ideas {
 		switch idea.Status {
 		case domain.IdeaDone:
 			doneIdeas = append(doneIdeas, idea)
 		case domain.IdeaDropped:
 			droppedIdeas = append(droppedIdeas, idea)
+		case domain.IdeaSomeday:
+			somedayIdeas = append(somedayIdeas, idea)
 		default:
 			active = append(active, idea)
 		}
@@ -720,6 +725,7 @@ func printIdeaList(w io.Writer, ideas []domain.Idea, problems []ports.RecordProb
 		printed = true
 	}
 	printSection("OPEN", active)
+	printSection("SOMEDAY", somedayIdeas)
 	printSection("DONE", doneIdeas)
 	printSection("DROPPED", droppedIdeas)
 	if len(problems) > 0 {
@@ -727,6 +733,13 @@ func printIdeaList(w io.Writer, ideas []domain.Idea, problems []ports.RecordProb
 			fmt.Fprintln(w)
 		}
 		printIdeaProblems(w, dataDir, problems)
+		printed = true
+	}
+	if total > len(ideas) {
+		if printed {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "showing %d of %d · --limit 0 for all\n", len(ideas), total)
 	}
 }
 
@@ -893,7 +906,7 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			ProjectSource: projectSource,
 		})
 	}
-	fmt.Fprintf(stdout, "idea %s\n", result.Idea.ID)
+	fmt.Fprintf(stdout, "updated idea %s\n", result.Idea.ID)
 	return 0
 }
 

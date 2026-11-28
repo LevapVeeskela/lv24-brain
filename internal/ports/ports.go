@@ -41,6 +41,14 @@ type ProblemReporter interface {
 	Problems(ctx context.Context, projectID string) ([]RecordProblem, error)
 }
 
+// IdeaProblemReporter is implemented by stores that can report the idea
+// problem rows of one project without scanning the other record kinds. An idea
+// listing (polled by the desktop reminders) then costs O(ideas), not
+// O(all records).
+type IdeaProblemReporter interface {
+	IdeaProblems(ctx context.Context, projectID string) ([]RecordProblem, error)
+}
+
 // LockInspector is implemented by stores whose writes guard shared files with
 // lock files. StaleLocks reports locks that no longer have a live owner: a
 // dead process past its TTL, a lock pulled from another host, or one left by a

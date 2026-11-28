@@ -143,15 +143,22 @@ func (h *Handler) listIdeas(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	skipProblems, ok := h.ideaProblemsQuery(w, r)
+	if !ok {
+		return
+	}
 	project := queryText(r, "project")
 	result, err := h.opts.Ideas.ListIdeas(r.Context(), app.IdeaListOptions{
-		ProjectID: project,
-		All:       project == "",
-		Statuses:  statuses,
-		Tags:      ideaQueryValues(r, "tags", "tag"),
-		DueBefore: dueBefore,
-		DueAfter:  dueAfter,
-		Query:     queryText(r, "q"),
+		// problems=false skips the problem-row scan for pollers (the desktop
+		// reminders); the default keeps it.
+		SkipProblems: skipProblems,
+		ProjectID:    project,
+		All:          project == "",
+		Statuses:     statuses,
+		Tags:         ideaQueryValues(r, "tags", "tag"),
+		DueBefore:    dueBefore,
+		DueAfter:     dueAfter,
+		Query:        queryText(r, "q"),
 		// The store limit would hide matches from total; the handler caps the
 		// page after counting.
 		Limit: 0,
@@ -497,6 +504,17 @@ func ideaStatusFilter(w http.ResponseWriter, r *http.Request) ([]domain.IdeaStat
 	return statuses, true
 }
 
+// ideaProblemsQuery reads the additive problems flag of the list route. It
+// defaults to true (the problem rows are reported); problems=false (or 0, no)
+// skips the scan. The result is SkipProblems.
+func (h *Handler) ideaProblemsQuery(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	if queryText(r, "problems") == "" {
+		return false, true
+	}
+	include, ok := h.queryFlag(w, r, "problems")
+	return !include, ok
+}
+
 // ideaQueryTime parses an optional RFC3339 bound. The store treats due_after as
 // inclusive and due_before as exclusive.
 func ideaQueryTime(w http.ResponseWriter, r *http.Request, name string) (time.Time, bool) {
@@ -554,8 +572,13 @@ func (h *Handler) writeIdeaError(w http.ResponseWriter, err error) {
 	var duplicate *domain.DuplicateError
 	switch {
 	case errors.As(err, &problem):
-		message := ideasview.RelativePath(h.opts.DataDir, problem.Path) + ": " + problem.Reason
-		writeError(w, http.StatusConflict, "conflict", h.redact(message))
+		path := ideasview.RelativePath(h.opts.DataDir, problem.Path)
+		reason := h.redact(problem.Reason)
+		writeJSON(w, http.StatusConflict, errorEnvelope{Error: apiError{
+			Code:    "conflict",
+			Message: h.redact(path + ": " + problem.Reason),
+			Problem: &apiProblem{Path: h.redact(path), Reason: reason},
+		}})
 	case errors.As(err, &revision):
 		writeErrorRevision(w, h.redact(revision.Error()), revision.CurrentRevision())
 	case errors.As(err, &limit):
