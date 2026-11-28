@@ -35,7 +35,7 @@ func TestParseIdeaWhenEnRu(t *testing.T) {
 		{text: "пн", date: "2026-11-30"},
 		{text: "через 3 дн", date: "2026-12-01"},
 		{text: "in 2h", at: at(2026, 11, 28, 12, 0)},
-		{text: "next week", date: "2026-12-07"},
+		{text: "next week", date: "2026-11-30"},
 		{text: "сб", date: "2026-12-05"},
 		// Relative days.
 		{text: "today", date: "2026-11-28"},
@@ -82,8 +82,8 @@ func TestParseIdeaWhenEnRu(t *testing.T) {
 		{text: "через 1 нед", date: "2026-12-05"},
 		{text: "через 2 недели", date: "2026-12-12"},
 		{text: "через 4 дня", date: "2026-12-02"},
-		{text: "  next   week  ", date: "2026-12-07"},
-		{text: "next week 10:00", at: at(2026, 12, 7, 10, 0)},
+		{text: "  next   week  ", date: "2026-11-30"},
+		{text: "next week 10:00", at: at(2026, 11, 30, 10, 0)},
 	}
 	if len(cases) < 25 {
 		t.Fatalf("only %d cases", len(cases))
@@ -107,6 +107,40 @@ func TestParseIdeaWhenEnRu(t *testing.T) {
 				t.Fatalf("ParseIdeaWhen(%q) = %s, want %s", tc.text, got, tc.at)
 			}
 		})
+	}
+}
+
+func TestParseIdeaWhenNextWeekIsNextMonday(t *testing.T) {
+	_, loc := ideaWhenClock(t)
+	monday := time.Date(2026, 11, 30, 10, 0, 0, 0, loc)
+	for text, want := range map[string]string{"next week": "2026-12-07", "mon": "2026-12-07", "пн": "2026-12-07"} {
+		when, err := domain.ParseIdeaWhen(text, monday, loc)
+		if err != nil || when.DueDate != want {
+			t.Fatalf("on a Monday %q = %+v, %v; want %s (today+7)", text, when, err, want)
+		}
+	}
+}
+
+func TestParseIdeaWhenHourOffsetIsExactAcrossDST(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	// 2026-11-01 02:00 EDT falls back to 01:00 EST. 00:30 EDT plus 2h of
+	// elapsed time is 01:30 EST, not the wall-clock 02:30.
+	now := time.Date(2026, 11, 1, 0, 30, 45, 0, loc)
+	when, err := domain.ParseIdeaWhen("in 2h", now, loc)
+	if err != nil || when.DueAt == nil {
+		t.Fatalf("in 2h = %+v, %v", when, err)
+	}
+	if got, want := when.DueAt.Sub(now.Truncate(time.Minute)), 2*time.Hour; got != want {
+		t.Fatalf("elapsed = %v, want %v", got, want)
+	}
+	if got := when.DueAt.Format(time.RFC3339); got != "2026-11-01T01:30:00-05:00" {
+		t.Fatalf("in 2h = %s, want 2026-11-01T01:30:00-05:00", got)
+	}
+	if when.DueAt.Location() != loc {
+		t.Fatalf("location = %v, want %v", when.DueAt.Location(), loc)
 	}
 }
 
@@ -152,7 +186,14 @@ func TestExtractIdeaWhenTrailingOnly(t *testing.T) {
 		// Only the trailing phrase; a leading or middle phrase is left alone.
 		{title: "Tomorrow buy milk", ok: false},
 		{title: "Ship release in 2h", ok: true, rest: "Ship release", at: time.Date(2026, 11, 28, 12, 0, 0, 0, loc).Format(time.RFC3339)},
-		{title: "Plan the sprint next week", ok: true, rest: "Plan the sprint", date: "2026-12-07"},
+		{title: "Plan the sprint next week", ok: true, rest: "Plan the sprint", date: "2026-11-30"},
+		// Trailing punctuation is not part of the phrase and is not left behind.
+		{title: "Call Bob tomorrow.", ok: true, rest: "Call Bob", date: "2026-11-29"},
+		{title: "Ship it fri 9:00!", ok: true, rest: "Ship it", at: time.Date(2026, 12, 4, 9, 0, 0, 0, loc).Format(time.RFC3339)},
+		{title: "Купить молоко, завтра;", ok: true, rest: "Купить молоко", date: "2026-11-29"},
+		// Documents current behaviour: a bare English abbreviation at the end is
+		// read as a weekday ("sun" = Sunday); the day-word rule does not block it.
+		{title: "Enjoy the sun", ok: true, rest: "Enjoy the", date: "2026-11-29"},
 		{title: "Позвонить маме завтра в 9", ok: true, rest: "Позвонить маме", at: time.Date(2026, 11, 29, 9, 0, 0, 0, loc).Format(time.RFC3339)},
 		{title: "Сдать отчёт через 3 дн", ok: true, rest: "Сдать отчёт", date: "2026-12-01"},
 		{title: "Review PR on fri", ok: true, rest: "Review PR", date: "2026-12-04"},

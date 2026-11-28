@@ -102,7 +102,7 @@ func parseIdeaDue(dueValue, atValue string, now time.Time) (ideaDueValue, error)
 	at := strings.TrimSpace(atValue)
 	if due == "" {
 		if at != "" {
-			return ideaDueValue{}, fmt.Errorf("--at %q needs a date from --due (today, tomorrow or YYYY-MM-DD)", at)
+			return ideaDueValue{}, fmt.Errorf("--at %q needs a date from --due (today, tomorrow, YYYY-MM-DD or an all-day phrase such as mon, next week, in 3 days)", at)
 		}
 		return ideaDueValue{}, nil
 	}
@@ -124,7 +124,7 @@ func parseIdeaDue(dueValue, atValue string, now time.Time) (ideaDueValue, error)
 		return finishIdeaDueWhen(when, at)
 	}
 	if at != "" {
-		return ideaDueValue{}, fmt.Errorf("--at needs a date from --due (today, tomorrow or YYYY-MM-DD), not %q", due)
+		return ideaDueValue{}, fmt.Errorf("--at needs a date from --due (today, tomorrow, YYYY-MM-DD or an all-day phrase such as mon, next week, in 3 days), not %q", due)
 	}
 	timed, err := time.Parse(time.RFC3339, due)
 	if err != nil {
@@ -533,7 +533,7 @@ func runIdeaAdd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	project := fs.String("project", "", "project id, alias, checkout path or auto")
 	bodyFile := fs.String("body-file", "", "read the body from this file; - reads stdin")
 	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase (fri 9:00, in 3 days, через 2 ч)")
-	at := fs.String("at", "", "time of day (HH:MM) for --due today/tomorrow/YYYY-MM-DD")
+	at := fs.String("at", "", "time of day (HH:MM) for a --due date: today, tomorrow, YYYY-MM-DD or an all-day phrase (mon, next week, in 3 days)")
 	remind := fs.String("remind", "", "reminder lead: 2h, 1d or minutes")
 	priority := fs.String("priority", "", "low, normal or high")
 	var tagFlags repeatedFlag
@@ -798,7 +798,7 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	bodyFile := fs.String("body-file", "", "read the new body from this file; - reads stdin")
 	project := fs.String("project", "", "move the idea to this project id, alias or checkout path")
 	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase (fri 9:00, in 3 days, через 2 ч)")
-	at := fs.String("at", "", "time of day (HH:MM) for --due today/tomorrow/YYYY-MM-DD")
+	at := fs.String("at", "", "time of day (HH:MM) for a --due date: today, tomorrow, YYYY-MM-DD or an all-day phrase (mon, next week, in 3 days)")
 	clearDue := fs.Bool("clear-due", false, "remove both due_at and due_date")
 	remind := fs.String("remind", "", "reminder lead: 2h, 1d or minutes")
 	clearRemind := fs.Bool("clear-remind", false, "remove the reminder lead")
