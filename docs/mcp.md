@@ -317,8 +317,10 @@ Typed refusals:
 ## 7. Pagination
 
 The list-like actions take `limit` (page size) and `cursor`, and return `page`,
-`page_size`, `has_more` and `next_cursor` next to their items. Ordering is
-stable, so a walk over the pages neither repeats nor skips a row.
+`page_size`, `has_more` and `next_cursor` next to their items, except
+`brain_memo(action=list)`, which has its own, weaker contract (see the memo
+bullet below). Ordering is stable, so a walk over the pages neither repeats nor
+skips a row.
 
 | Action | Default page | Max page | Largest offset served |
 |---|---|---|---|
@@ -335,7 +337,7 @@ stable, so a walk over the pages neither repeats nor skips a row.
   sets. Cursors issued before 0.17 for the journal still decode.
 - `brain_memo(action=list)` is the exception to the two rules above: it returns
   only `memos`, `problems`, `total` and `next_cursor` (no `page`, `page_size`
-  or `has_more`; `next_cursor` is empty on the last page), and its cursor is a
+  or `has_more`; `next_cursor` is always present and is the empty string on the last page), and its cursor is a
   plain decimal offset that is not bound to the action or the query. A cursor
   from another query is accepted and simply continues at that offset; only a
   non-numeric cursor is refused. Re-send the same filters with each page.
