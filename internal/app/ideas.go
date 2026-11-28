@@ -282,6 +282,13 @@ func (a *App) ideaProjectCandidates(ctx context.Context, selector string) ([]str
 // depends on the index: a failure is reported as "written but not indexed" and
 // marks the projection dirty, so the next search repairs it and the idea file
 // is never lost. A store without an index (or a nil one) is a no-op.
+//
+// Index updates run after the store has released the record's file lock: the
+// lock serializes the Markdown writes only, so two concurrent writers can
+// upsert in either order and the row may briefly hold the older copy until the
+// next write. That is acceptable because the index is derived state, never the
+// source of truth: a failed update marks it dirty and the next search rebuilds
+// it from the Markdown files, and `brain index` rebuilds it on demand.
 func (a *App) afterIdeaWrite(ctx context.Context, idea domain.Idea) error {
 	if a.deps.Index == nil {
 		return nil
@@ -557,21 +564,35 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 		return mutateErr
 	})
 	if err != nil {
-		return IdeaUpdateResult{}, err
+		if idea.ID == "" {
+			return IdeaUpdateResult{}, err
+		}
+		// The store committed the write but could not read it back: the
+		// returned idea is the written copy. Refresh the index from it so the
+		// projection does not stay stale, and still report the failure.
+		// An index failure is secondary to the read-back failure reported here.
+		_ = a.refreshIdeaIndex(ctx, originalProjectID, idea, moved)
+		return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}, err
 	}
+	result := IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}
+	if err := a.refreshIdeaIndex(ctx, originalProjectID, idea, moved); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+// refreshIdeaIndex projects an updated idea into the search index: the old
+// project's key is dropped when the idea moved, then the row is upserted.
+func (a *App) refreshIdeaIndex(ctx context.Context, originalProjectID string, idea domain.Idea, moved bool) error {
 	if moved {
 		// The store renamed the file into the new project; the old project's
 		// index key would otherwise keep returning the idea and a later trash
 		// would leave it behind.
 		if err := a.deleteIdeaIndexKey(ctx, originalProjectID, idea.ID); err != nil {
-			return IdeaUpdateResult{Idea: idea, Moved: true, ProjectSource: projectSource},
-				fmt.Errorf("idea %s was moved but the search index update failed: %w", idea.ID, err)
+			return fmt.Errorf("idea %s was moved but the search index update failed: %w", idea.ID, err)
 		}
 	}
-	if err := a.afterIdeaWrite(ctx, idea); err != nil {
-		return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}, err
-	}
-	return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}, nil
+	return a.afterIdeaWrite(ctx, idea)
 }
 
 // applyIdeaUpdate applies input to the freshly stored idea under the store
@@ -732,7 +753,11 @@ func (a *App) SnoozeIdea(ctx context.Context, id, until string, expected time.Ti
 		return a.enforceUpdateLimits(idea.ProjectID, ports.RecordIdea, idea.ID, ideaWriteContent(*idea))
 	})
 	if err != nil {
-		return domain.Idea{}, err
+		if idea.ID != "" {
+			// Written but not read back, exactly as in UpdateIdea.
+			_ = a.afterIdeaWrite(ctx, idea)
+		}
+		return idea, err
 	}
 	if err := a.afterIdeaWrite(ctx, idea); err != nil {
 		return idea, err

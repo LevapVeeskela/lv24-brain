@@ -70,6 +70,9 @@ type IdeaStore interface {
 	// mutate on the fresh copy, validates, advances updated_at and writes the
 	// result in place or moves it when ProjectID changed. It returns the idea
 	// as stored. An error from mutate aborts the write and is returned as is.
+	// When the write committed but the file cannot be read back, it returns
+	// the idea as written together with the error, so the caller can still
+	// refresh derived state; on every other error the idea is zero.
 	MutateIdea(ctx context.Context, id string, expectedUpdatedAt time.Time, mutate func(*domain.Idea) error) (domain.Idea, error)
 	// TrashIdea moves a live idea to projects/<project>/trash/ideas/. The
 	// project directory must exist; an orphan idea is trashable through its

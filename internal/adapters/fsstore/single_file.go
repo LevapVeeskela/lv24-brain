@@ -257,6 +257,10 @@ func scanRecordFiles[T any](ctx context.Context, dir string, scan singleFileScan
 	return items, problems, nil
 }
 
+// recordReadBackHook is a test-only hook, nil in production. It runs after a
+// committed write of an idea or memo, before the file is read back.
+var recordReadBackHook func(path string)
+
 // interruptedWriteReason is the problem reason of a zero-byte record file
 // found by a direct lookup.
 const interruptedWriteReason = "empty file (interrupted write); not deleted automatically"
@@ -294,7 +298,9 @@ func mutateRecordFile[T any](ctx context.Context, kind, id string, attempts int,
 			return applyErr
 		})
 		if err != nil {
-			return zero, err
+			// stored is non-zero only when apply committed the write and then
+			// failed to read it back; the caller still sees the written copy.
+			return stored, err
 		}
 		if !vanished {
 			return stored, nil

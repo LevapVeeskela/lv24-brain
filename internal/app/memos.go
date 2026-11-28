@@ -183,7 +183,7 @@ func (a *App) AddMemo(ctx context.Context, input MemoInput) (domain.Memo, error)
 	}
 	stored, err := store.AppendMemo(ctx, memo)
 	if err != nil {
-		return domain.Memo{}, err
+		return a.writtenMemoFailure(ctx, stored, err)
 	}
 	if err := a.afterMemoWrite(ctx, stored); err != nil {
 		return stored, err
@@ -308,7 +308,7 @@ func (a *App) UpdateMemo(ctx context.Context, input MemoUpdateInput) (domain.Mem
 		return a.applyMemoUpdate(memo, input)
 	})
 	if err != nil {
-		return domain.Memo{}, err
+		return a.writtenMemoFailure(ctx, memo, err)
 	}
 	if err := a.afterMemoWrite(ctx, memo); err != nil {
 		return memo, err
@@ -413,6 +413,18 @@ func (a *App) finishMemoRestore(ctx context.Context, id string) (domain.Memo, er
 		return memo, err
 	}
 	return memo, nil
+}
+
+// writtenMemoFailure handles a store error. A non-zero memo means the store
+// committed the write but could not read it back: the index is still
+// refreshed from the written copy and the error is reported with it.
+func (a *App) writtenMemoFailure(ctx context.Context, written domain.Memo, err error) (domain.Memo, error) {
+	if written.ID == "" {
+		return domain.Memo{}, err
+	}
+	// An index failure is secondary to the read-back failure reported here.
+	_ = a.afterMemoWrite(ctx, written)
+	return written, err
 }
 
 // afterMemoWrite projects a written memo into the search index, where only an
