@@ -562,9 +562,16 @@ func ideaPatchEmpty(body ideaPatchRequest) bool {
 }
 
 // writeIdeaError maps the idea use-case errors onto the existing envelope.
-// Problem files and revoked revisions are conflicts with structured detail;
-// write limits stay 413 and a protected project stays 403.
 func (h *Handler) writeIdeaError(w http.ResponseWriter, err error) {
+	h.writeRecordFileError(w, err, "idea")
+}
+
+// writeRecordFileError maps the one-file-per-record use-case errors (ideas,
+// memos) onto the existing envelope. Problem files and revoked revisions are
+// conflicts with structured detail; write limits stay 413 and a protected
+// project stays 403. noun names the resource in the 404 and unsupported
+// messages.
+func (h *Handler) writeRecordFileError(w http.ResponseWriter, err error, noun string) {
 	var problem *domain.ProblemError
 	var revision *domain.RevisionConflictError
 	var limit *domain.LimitError
@@ -590,13 +597,13 @@ func (h *Handler) writeIdeaError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrValidation):
 		writeError(w, http.StatusBadRequest, "validation", h.redact(err.Error()))
 	case errors.Is(err, domain.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "idea not found")
+		writeError(w, http.StatusNotFound, "not_found", noun+" not found")
 	case errors.Is(err, domain.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", "resource is busy or conflicts with existing data")
 	case errors.Is(err, domain.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "the engine refuses this write")
 	case errors.Is(err, domain.ErrUnsupported):
-		writeError(w, http.StatusBadRequest, "unsupported", "the engine cannot serve ideas in the current mode")
+		writeError(w, http.StatusBadRequest, "unsupported", "the engine cannot serve "+noun+"s in the current mode")
 	case errors.Is(err, app.ErrNotImplemented):
 		unavailable(w)
 	default:

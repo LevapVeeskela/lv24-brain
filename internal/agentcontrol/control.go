@@ -127,10 +127,14 @@ func (c *Control) Start(ctx context.Context, runtime daemon.Runtime) (int, error
 	// The concrete app implements the idea use cases too; the assertion keeps
 	// the narrow MemoryApp contract for callers that only serve memory.
 	var ideaService localapi.IdeaService
+	var memoService localapi.MemoService
 	if c.opts.App != nil {
 		memory = newMemoryService(c.opts.App, c.opts.Now)
 		if ideas, ok := c.opts.App.(localapi.IdeaService); ok {
 			ideaService = ideas
+		}
+		if memos, ok := c.opts.App.(localapi.MemoService); ok {
+			memoService = memos
 		}
 	}
 	var syncService localapi.SyncService
@@ -164,6 +168,7 @@ func (c *Control) Start(ctx context.Context, runtime daemon.Runtime) (int, error
 		Status:       "running",
 		Memory:       memory,
 		Ideas:        ideaService,
+		Memos:        memoService,
 		DataDir:      c.opts.DataDir,
 		Sync:         syncService,
 		Merge:        mergeService,

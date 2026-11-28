@@ -213,6 +213,10 @@ func contractPath(path string) string {
 		return "/v1/ideas/idea-contract-1"
 	case "/v1/ideas/{id}/restore":
 		return "/v1/ideas/idea-contract-1/restore"
+	case "/v1/memos/{id}":
+		return "/v1/memos/memo-2026-11-28-contract-01abc"
+	case "/v1/memos/{id}/restore":
+		return "/v1/memos/memo-2026-11-28-contract-01abc/restore"
 	case "/v1/quarantine":
 		return "/v1/quarantine?project=brain"
 	case "/v1/quarantine/{id}/review":
@@ -264,6 +268,10 @@ func contractBody(method, path string) string {
 		return `{"title":"smoke"}`
 	case method == http.MethodPatch && path == "/v1/ideas/{id}":
 		return `{"title":"smoke"}`
+	case method == http.MethodPost && path == "/v1/memos":
+		return `{"body":"smoke"}`
+	case method == http.MethodPatch && path == "/v1/memos/{id}":
+		return `{"expected_updated_at":"2026-11-28T09:00:00Z","body":"smoke"}`
 	case method == http.MethodPost && path == "/v1/records/{id}/review":
 		return `{"reviewed":true}`
 	case method == http.MethodPost && path == "/v1/projects/{id}/state/review":
