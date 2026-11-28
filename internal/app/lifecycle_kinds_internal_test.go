@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/levapveeskela/lv24-brain/internal/ports"
@@ -14,12 +15,17 @@ func TestKindListsHaveNoDrift(t *testing.T) {
 		}
 	}
 	for _, kind := range ports.RecordKinds() {
-		wantOK := kind != ports.RecordState
+		// A memo has its own verbs and no record lifecycle.
+		wantOK := kind != ports.RecordState && kind != ports.RecordMemo
 		if err := validateRecordKind(kind); (err == nil) != wantOK {
 			t.Errorf("validateRecordKind(%q) err = %v, want ok = %v", kind, err, wantOK)
 		}
 	}
-	if err := validateRecordKind("bogus"); err == nil {
-		t.Error("validateRecordKind(bogus) = nil, want error")
+	err := validateRecordKind("bogus")
+	if err == nil {
+		t.Fatal("validateRecordKind(bogus) = nil, want error")
+	}
+	if want := "(" + strings.Join(ports.LifecycleRecordKinds(), ", ") + ")"; !strings.Contains(err.Error(), want) {
+		t.Errorf("validateRecordKind(bogus) = %q, want the registry list %s", err, want)
 	}
 }

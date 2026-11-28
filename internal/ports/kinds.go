@@ -9,7 +9,7 @@ const RecordState = "state"
 // RecordKinds lists every curated record kind. This is the one place to add a
 // kind; the narrower lists below derive from it or from the domain.
 func RecordKinds() []string {
-	return []string{RecordState, RecordNote, RecordDecision, RecordAttempt, RecordHandoff, RecordIdea}
+	return []string{RecordState, RecordNote, RecordDecision, RecordAttempt, RecordHandoff, RecordIdea, RecordMemo}
 }
 
 // RecordIDKinds lists the kinds whose ids are prefixed with the kind and that
@@ -20,15 +20,18 @@ func RecordIDKinds() []string {
 }
 
 // LifecycleRecordKinds lists the kinds a record lifecycle command accepts:
-// every curated kind except state.
+// every curated kind except state and memo. A memo is personal scratch text
+// with its own verbs (brain memo rm|restore|pin); it has no review, validity
+// or supersede lifecycle.
 func LifecycleRecordKinds() []string {
-	return withoutKinds(RecordKinds(), RecordState)
+	return withoutKinds(RecordKinds(), RecordState, RecordMemo)
 }
 
 // RetrievalExcludedKinds lists curated kinds that default retrieval and
-// context assembly leave out.
+// context assembly leave out. Memos are personal by default, so an export
+// leaves them out too unless a kind is requested explicitly.
 func RetrievalExcludedKinds() []string {
-	return []string{RecordIdea}
+	return []string{RecordIdea, RecordMemo}
 }
 
 // ExportDefaultKinds lists the kinds an exchange export writes by default.
