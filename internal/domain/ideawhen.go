@@ -78,7 +78,8 @@ var (
 // loc (the machine zone when nil). The grammar is an optional preposition,
 // then one day part — today, tomorrow, сегодня, завтра, послезавтра, a
 // weekday (the next occurrence; today's weekday means a week ahead),
-// "next week" (the first Monday at least seven days ahead), or "in N d|w" /
+// "next week" (the next Monday strictly after today, the weekday rule for
+// Monday), or "in N d|w" /
 // "через N дн|нед" — and an optional time (HH:MM or a bare hour H). "in N h" /
 // "через N ч" is a timed due N hours from now and takes no time. A day part
 // alone is an all-day date; with a time it is timed in loc, even when that
@@ -112,8 +113,9 @@ func parseIdeaWhenTokens(tokens []string, now time.Time, loc *time.Location) (Id
 			if len(rest) > 0 {
 				return IdeaWhen{}, fmt.Errorf("an hour offset takes no time of day")
 			}
-			due := now.Add(time.Duration(amount) * time.Hour)
-			due = time.Date(due.Year(), due.Month(), due.Day(), due.Hour(), due.Minute(), 0, 0, loc)
+			// Absolute arithmetic stays exact across DST; only the display
+			// zone is loc.
+			due := now.Add(time.Duration(amount) * time.Hour).Truncate(time.Minute).In(loc)
 			return IdeaWhen{DueAt: &due}, nil
 		}
 		if unit == ideaWhenWeeks {
@@ -121,21 +123,25 @@ func parseIdeaWhenTokens(tokens []string, now time.Time, loc *time.Location) (Id
 		}
 		return finishIdeaWhen(now, amount, rest, loc)
 	case head == "next" && len(tokens) > 1 && tokens[1] == "week":
-		weekAhead := now.AddDate(0, 0, 7).Weekday()
-		offset := 7 + (int(time.Monday)-int(weekAhead)+7)%7
-		return finishIdeaWhen(now, offset, tokens[2:], loc)
+		return finishIdeaWhen(now, ideaWhenWeekdayOffset(now, time.Monday), tokens[2:], loc)
 	}
 	if offset, ok := ideaWhenRelativeDays[head]; ok {
 		return finishIdeaWhen(now, offset, tokens[1:], loc)
 	}
 	if weekday, ok := ideaWhenWeekdays[head]; ok {
-		offset := (int(weekday) - int(now.Weekday()) + 7) % 7
-		if offset == 0 {
-			offset = 7
-		}
-		return finishIdeaWhen(now, offset, tokens[1:], loc)
+		return finishIdeaWhen(now, ideaWhenWeekdayOffset(now, weekday), tokens[1:], loc)
 	}
 	return IdeaWhen{}, fmt.Errorf("want today, tomorrow, a weekday, next week or in N d|h|w")
+}
+
+// ideaWhenWeekdayOffset is the day offset of the next weekday strictly after
+// today: 1..7, so today's weekday is a week ahead.
+func ideaWhenWeekdayOffset(now time.Time, weekday time.Weekday) int {
+	offset := (int(weekday) - int(now.Weekday()) + 7) % 7
+	if offset == 0 {
+		offset = 7
+	}
+	return offset
 }
 
 // parseIdeaWhenAmount reads "N unit" or "Nunit" and returns the tokens after it.
@@ -240,7 +246,8 @@ func ExtractIdeaWhen(title string, now time.Time, loc *time.Location) (string, I
 	longest := min(len(fields), ideaWhenMaxPhraseTokens)
 	for n := longest; n >= 1; n-- {
 		first := len(fields) - n
-		when, err := ParseIdeaWhen(strings.Join(fields[first:], " "), now, loc)
+		phrase := strings.TrimRight(strings.Join(fields[first:], " "), ideaWhenTrailingPunct)
+		when, err := ParseIdeaWhen(phrase, now, loc)
 		if err != nil {
 			continue
 		}
@@ -254,6 +261,10 @@ func ExtractIdeaWhen(title string, now time.Time, loc *time.Location) (string, I
 	}
 	return title, IdeaWhen{}, false
 }
+
+// ideaWhenTrailingPunct is stripped from the end of a candidate phrase, so
+// "Call Bob tomorrow." extracts.
+const ideaWhenTrailingPunct = ".,;:!"
 
 // ideaWhenFields splits on white space and keeps each field's byte offset.
 func ideaWhenFields(text string) ([]int, []string) {

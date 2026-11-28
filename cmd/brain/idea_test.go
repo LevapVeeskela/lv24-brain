@@ -246,7 +246,7 @@ func TestIdeaCLIDueNaturalLanguage(t *testing.T) {
 func TestParseIdeaDueNaturalLanguageFallback(t *testing.T) {
 	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
 	got, err := parseIdeaDue("next week", "", now)
-	if err != nil || got.Date != now.AddDate(0, 0, 9).Format("2006-01-02") || got.At != nil {
+	if err != nil || got.Date != now.AddDate(0, 0, 2).Format("2006-01-02") || got.At != nil {
 		t.Fatalf("next week = %+v, %v", got, err)
 	}
 	got, err = parseIdeaDue("mon", "18:00", now)

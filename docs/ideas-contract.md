@@ -666,14 +666,14 @@ parsed first and keep their exact meaning.
 | --- | --- | --- |
 | relative day | `today`, `tomorrow`, `сегодня`, `завтра`, `послезавтра` | all-day, +0/+1/+2 days |
 | weekday | `mon`, `friday`, `пн`..`вс`, `пятницу` | all-day, next occurrence; today's weekday is +7 |
-| next week | `next week` | all-day, the first Monday at least 7 days ahead |
+| next week | `next week` | all-day, the next Monday strictly after today (Sat → +2, Mon → +7) |
 | day offset | `in 3d`, `in 3 days`, `in 2 weeks`, `через 3 дн`, `через 2 недели` | all-day, +N days / +7N days |
-| hour offset | `in 2h`, `через 2 ч` | timed, now + N hours (seconds dropped); takes no time |
+| hour offset | `in 2h`, `через 2 ч` | timed, now + N hours of elapsed time (exact across DST, seconds dropped); takes no time |
 | time of day | `fri 9:00`, `tomorrow 18:30`, `пт в 9`, `mon at 14` | timed; bare `H` is `H:00`; a past time today stays today |
 | preposition | `on fri`, `by mon`, `в пн`, `до пт`, `к ср`, `на сб` | optional leading word, ignored |
 
 `parse_due` only ever takes a **trailing** phrase (longest match, at most six
-words). It leaves the title unchanged with no due when the title is only a date
+words; trailing `.,;:!` is ignored, so `Call Bob tomorrow.` extracts). It leaves the title unchanged with no due when the title is only a date
 phrase, when another day word stays in the rest (`Move friday meeting to
 monday`), or when an explicit due is sent.
 

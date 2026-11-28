@@ -344,13 +344,13 @@ func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) 
 	if !priority.Valid() {
 		return IdeaResult{}, domain.NewValidationError("idea.priority", fmt.Sprintf("unknown priority %q", priority))
 	}
-	// The file stores RFC3339 second precision; truncating here keeps the
-	// returned row, the CLI JSON and the reopened file the same revision.
 	if input.ParseDue && input.DueAt == nil && strings.TrimSpace(input.DueDate) == "" {
 		if rest, when, ok := domain.ExtractIdeaWhen(input.Title, a.now(), time.Local); ok {
 			input.Title, input.DueAt, input.DueDate = rest, when.DueAt, when.DueDate
 		}
 	}
+	// The file stores RFC3339 second precision; truncating here keeps the
+	// returned row, the CLI JSON and the reopened file the same revision.
 	now := a.now().UTC().Truncate(time.Second)
 	idea := domain.Idea{
 		ProjectID:           project.ID,
