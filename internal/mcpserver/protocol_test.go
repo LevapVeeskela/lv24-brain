@@ -240,7 +240,7 @@ func TestProtocolModernToolsListNeedsNoHandshake(t *testing.T) {
 		t.Fatalf("_meta = %v", result["_meta"])
 	}
 	if got := len(toolNames(t, result)); got != 19 {
-		t.Fatalf("tools = %d, want 18", got)
+		t.Fatalf("tools = %d, want 19", got)
 	}
 }
 
