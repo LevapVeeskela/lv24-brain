@@ -3,9 +3,11 @@ package fsstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -786,5 +788,110 @@ func TestIdeaQueryMatchesTitleBodyAndTags(t *testing.T) {
 	byBody, err := store.ListIdeas(ctx, ports.IdeaFilter{ProjectID: project.ID, Query: "calendar"})
 	if err != nil || len(byBody) != 1 || byBody[0].Title != "Beta" {
 		t.Fatalf("query over body = %+v, %v", byBody, err)
+	}
+}
+
+// seedMutateIdea stores one idea for the concurrent MutateIdea tests and
+// returns it as read back, so its updated_at is the stored revision.
+func seedMutateIdea(t *testing.T, store *Store, slug string) domain.Idea {
+	t.Helper()
+	project := seedProject(t, store)
+	idea := domain.Idea{
+		ID: ideaID("2026-11-26", slug), ProjectID: project.ID, Title: "Seed",
+		Status: domain.IdeaOpen, Priority: domain.IdeaPriorityNormal,
+		CreatedAt: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC),
+	}
+	if _, err := store.AppendIdea(context.Background(), idea); err != nil {
+		t.Fatalf("AppendIdea: %v", err)
+	}
+	return readIdea(t, store, idea.ID)
+}
+
+func TestMutateIdeaConcurrentCASOneWins(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	seeded := seedMutateIdea(t, store, "cas")
+
+	const writers = 12
+	start := make(chan struct{})
+	errs := make([]error, writers)
+	var wg sync.WaitGroup
+	for n := 0; n < writers; n++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			<-start
+			_, errs[n] = store.MutateIdea(ctx, seeded.ID, seeded.UpdatedAt, func(idea *domain.Idea) error {
+				idea.Title = fmt.Sprintf("Writer %d", n)
+				return nil
+			})
+		}(n)
+	}
+	close(start)
+	wg.Wait()
+
+	wins, conflicts := 0, 0
+	for n, err := range errs {
+		var conflict *domain.RevisionConflictError
+		switch {
+		case err == nil:
+			wins++
+		case errors.As(err, &conflict):
+			conflicts++
+		default:
+			t.Fatalf("writer %d: unexpected error %v", n, err)
+		}
+	}
+	if wins != 1 || conflicts != writers-1 {
+		t.Fatalf("wins = %d, conflicts = %d; want 1 and %d", wins, conflicts, writers-1)
+	}
+	final := readIdea(t, store, seeded.ID)
+	if !final.UpdatedAt.After(seeded.UpdatedAt) || !strings.HasPrefix(final.Title, "Writer ") {
+		t.Fatalf("final idea = %+v, want one writer's title and a newer revision", final)
+	}
+}
+
+func TestMutateIdeaConcurrentFieldsMerge(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	seeded := seedMutateIdea(t, store, "merge")
+
+	const rounds = 10
+	for round := 0; round < rounds; round++ {
+		title := fmt.Sprintf("Title %d", round)
+		priority := domain.IdeaPriorityHigh
+		if round%2 == 1 {
+			priority = domain.IdeaPriorityLow
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var errA, errB error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, errA = store.MutateIdea(ctx, seeded.ID, time.Time{}, func(idea *domain.Idea) error {
+				idea.Title = title
+				return nil
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, errB = store.MutateIdea(ctx, seeded.ID, time.Time{}, func(idea *domain.Idea) error {
+				idea.Priority = priority
+				return nil
+			})
+		}()
+		close(start)
+		wg.Wait()
+		if errA != nil || errB != nil {
+			t.Fatalf("round %d: title err = %v, priority err = %v", round, errA, errB)
+		}
+		final := readIdea(t, store, seeded.ID)
+		if final.Title != title || final.Priority != priority {
+			t.Fatalf("round %d: final title %q priority %q; want %q and %q (a field was lost)",
+				round, final.Title, final.Priority, title, priority)
+		}
 	}
 }
