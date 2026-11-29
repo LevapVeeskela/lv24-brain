@@ -236,6 +236,109 @@ func TestAppendOperations(t *testing.T) {
 	}
 }
 
+// TestAppendOperationsSendProvenance verifies that every create call carries
+// the record's provenance, so an agent write keeps its session and harness
+// through a server store.
+func TestAppendOperationsSendProvenance(t *testing.T) {
+	provenance := domain.Provenance{
+		Origin:   domain.OriginAgent,
+		Reviewed: true,
+		Trust:    domain.TrustStated,
+		Session:  "ses_http",
+		Harness:  "opencode",
+	}
+	cases := []struct {
+		name   string
+		path   string
+		append func(context.Context, *Client) error
+	}{
+		{"note", "/v1/projects/p1/notes", func(ctx context.Context, c *Client) error {
+			_, err := c.AppendNote(ctx, domain.Note{ProjectID: "p1", Body: "body", Provenance: provenance})
+			return err
+		}},
+		{"decision", "/v1/projects/p1/decisions", func(ctx context.Context, c *Client) error {
+			_, err := c.AppendDecision(ctx, domain.Decision{ProjectID: "p1", Title: "title", Provenance: provenance})
+			return err
+		}},
+		{"attempt", "/v1/projects/p1/attempts", func(ctx context.Context, c *Client) error {
+			_, err := c.AppendAttempt(ctx, domain.Attempt{ProjectID: "p1", Title: "title", Provenance: provenance})
+			return err
+		}},
+		{"handoff", "/v1/projects/p1/handoffs", func(ctx context.Context, c *Client) error {
+			_, err := c.AppendHandoff(ctx, domain.Handoff{ProjectID: "p1", Summary: "summary", Provenance: provenance})
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body map[string]any
+			client := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requireAuth(t, r)
+				if r.Method != http.MethodPost || r.URL.Path != tc.path {
+					t.Fatalf("request = %s %s, want POST %s", r.Method, r.URL.Path, tc.path)
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				writeJSON(t, w, http.StatusCreated, `{"id":"x1","projectId":"p1","revision":1,"createdAt":"2026-11-05T10:00:00Z"}`)
+			}))
+			if err := tc.append(context.Background(), client); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+			sent, ok := body["provenance"].(map[string]any)
+			if !ok {
+				t.Fatalf("provenance not sent: %v", body)
+			}
+			for key, want := range map[string]any{
+				"origin":   "agent",
+				"reviewed": true,
+				"trust":    "stated",
+				"session":  "ses_http",
+				"harness":  "opencode",
+			} {
+				if sent[key] != want {
+					t.Fatalf("provenance[%q] = %v, want %v; body = %v", key, sent[key], want, sent)
+				}
+			}
+		})
+	}
+}
+
+// TestAppendOmitsProvenanceWithoutAttribution verifies that a write carrying no
+// session attribution keeps the previous request body shape: no provenance
+// object is sent for a zero value or for the plain human default the app
+// normalizes every human write to.
+func TestAppendOmitsProvenanceWithoutAttribution(t *testing.T) {
+	cases := []struct {
+		name       string
+		provenance domain.Provenance
+	}{
+		{"zero value", domain.Provenance{}},
+		{"normalized human", domain.Provenance{
+			Origin: domain.OriginHuman, Reviewed: true, Trust: domain.TrustVerified,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body map[string]any
+			client := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requireAuth(t, r)
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				writeJSON(t, w, http.StatusCreated, `{"id":"n1","projectId":"p1","revision":1,"createdAt":"2026-11-05T10:00:00Z"}`)
+			}))
+			note := domain.Note{ProjectID: "p1", Body: "body", Provenance: tc.provenance}
+			if _, err := client.AppendNote(context.Background(), note); err != nil {
+				t.Fatalf("AppendNote: %v", err)
+			}
+			if _, ok := body["provenance"]; ok {
+				t.Fatalf("write without attribution sent a provenance object: %v", body)
+			}
+		})
+	}
+}
+
 func TestCurrentRevision(t *testing.T) {
 	client := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requireAuth(t, r)

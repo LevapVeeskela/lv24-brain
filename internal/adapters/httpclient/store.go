@@ -85,10 +85,11 @@ type putStateRequest struct {
 }
 
 type noteRequest struct {
-	Title     string   `json:"title"`
-	Body      string   `json:"body"`
-	Tags      []string `json:"tags"`
-	Permalink string   `json:"permalink"`
+	Title      string             `json:"title"`
+	Body       string             `json:"body"`
+	Tags       []string           `json:"tags"`
+	Permalink  string             `json:"permalink"`
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 type decisionRequest struct {
@@ -102,21 +103,38 @@ type decisionRequest struct {
 	// Revision is the record revision the update was based on; zero makes
 	// the server write unconditionally. Create requests leave it out.
 	Revision int64 `json:"revision,omitempty"`
+	// Provenance is sent on create only; updates keep the stored provenance.
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 type attemptRequest struct {
-	Title      string `json:"title"`
-	Hypothesis string `json:"hypothesis"`
-	Result     string `json:"result"`
-	Reason     string `json:"reason"`
-	Permalink  string `json:"permalink"`
+	Title      string             `json:"title"`
+	Hypothesis string             `json:"hypothesis"`
+	Result     string             `json:"result"`
+	Reason     string             `json:"reason"`
+	Permalink  string             `json:"permalink"`
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 type handoffRequest struct {
-	Summary    string `json:"summary"`
-	GitContext string `json:"gitContext"`
-	NextAction string `json:"nextAction"`
-	Permalink  string `json:"permalink"`
+	Summary    string             `json:"summary"`
+	GitContext string             `json:"gitContext"`
+	NextAction string             `json:"nextAction"`
+	Permalink  string             `json:"permalink"`
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
+}
+
+// provenanceForRequest returns the provenance to send with a create request, or
+// nil when the record carries no session attribution. A write with no session or
+// harness (a human write, a legacy record) keeps the previous request body
+// shape and lets the server apply its human default; a write that names its
+// session sends the whole provenance so origin, review state and trust travel
+// with it and the server stores exactly what the writer chose.
+func provenanceForRequest(p domain.Provenance) *domain.Provenance {
+	if p.Session == "" && p.Harness == "" && p.LastSession == "" && p.LastHarness == "" {
+		return nil
+	}
+	return &p
 }
 
 // GetProject loads a project by ID.
@@ -220,10 +238,11 @@ func (c *Client) AppendNote(ctx context.Context, note domain.Note) (domain.SyncR
 	}
 	var record noteRecord
 	body := noteRequest{
-		Title:     note.Title,
-		Body:      note.Body,
-		Tags:      note.Tags,
-		Permalink: note.Permalink,
+		Title:      note.Title,
+		Body:       note.Body,
+		Tags:       note.Tags,
+		Permalink:  note.Permalink,
+		Provenance: provenanceForRequest(note.Provenance),
 	}
 	if err := c.do(ctx, http.MethodPost, projectPath(note.ProjectID, "notes"), nil, body, &record); err != nil {
 		return domain.SyncRevision{}, err
@@ -245,6 +264,7 @@ func (c *Client) AppendDecision(ctx context.Context, decision domain.Decision) (
 		Consequences: decision.Consequences,
 		Evidence:     decision.Evidence,
 		Permalink:    decision.Permalink,
+		Provenance:   provenanceForRequest(decision.Provenance),
 	}
 	if err := c.do(ctx, http.MethodPost, projectPath(decision.ProjectID, "decisions"), nil, body, &record); err != nil {
 		return domain.SyncRevision{}, err
@@ -264,6 +284,7 @@ func (c *Client) AppendAttempt(ctx context.Context, attempt domain.Attempt) (dom
 		Result:     attempt.Result,
 		Reason:     attempt.Reason,
 		Permalink:  attempt.Permalink,
+		Provenance: provenanceForRequest(attempt.Provenance),
 	}
 	if err := c.do(ctx, http.MethodPost, projectPath(attempt.ProjectID, "attempts"), nil, body, &record); err != nil {
 		return domain.SyncRevision{}, err
@@ -282,6 +303,7 @@ func (c *Client) AppendHandoff(ctx context.Context, handoff domain.Handoff) (dom
 		GitContext: handoff.GitContext,
 		NextAction: handoff.NextAction,
 		Permalink:  handoff.Permalink,
+		Provenance: provenanceForRequest(handoff.Provenance),
 	}
 	if err := c.do(ctx, http.MethodPost, projectPath(handoff.ProjectID, "handoffs"), nil, body, &record); err != nil {
 		return domain.SyncRevision{}, err
