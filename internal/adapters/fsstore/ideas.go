@@ -286,26 +286,18 @@ func (s *Store) duplicateIdeaIDs(ctx context.Context) (map[string][]string, erro
 	return s.duplicateRecordIDs(ctx, ideasDir, ports.RecordIdea)
 }
 
-// IdeaProblems reports the idea problem rows of one project only: unreadable,
-// conflicted or malformed idea files and ids duplicated in another project.
-// Unlike Problems it never scans notes, decisions, attempts or handoffs, so an
-// idea listing stays O(ideas).
-func (s *Store) IdeaProblems(ctx context.Context, projectID string) ([]Problem, error) {
-	if err := contextError(ctx); err != nil {
-		return nil, err
-	}
-	if err := s.requireProject(projectID); err != nil {
-		return nil, err
-	}
-	duplicates, err := s.duplicateIdeaIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_, problems, err := s.scanIdeas(ctx, projectID, duplicates)
-	if err != nil {
-		return nil, err
-	}
-	return problems, nil
+// IdeaProblems reports the idea problem rows of the given projects only:
+// unreadable, conflicted or malformed idea files and ids duplicated in another
+// project. Unlike Problems it never scans notes, decisions, attempts, handoffs
+// or memos, and it computes the duplicate ids once for all projects, so an
+// idea listing stays O(ideas). An empty projectIDs means every lookup project,
+// orphan idea directories included, matching a global ListIdeas.
+func (s *Store) IdeaProblems(ctx context.Context, projectIDs []string) ([]Problem, error) {
+	return s.singleFileProblems(ctx, projectIDs, ideasDir, s.duplicateIdeaIDs,
+		func(projectID string, duplicates map[string][]string) ([]Problem, error) {
+			_, problems, err := s.scanIdeas(ctx, projectID, duplicates)
+			return problems, err
+		})
 }
 
 var _ ports.IdeaProblemReporter = (*Store)(nil)

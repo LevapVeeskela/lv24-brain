@@ -41,18 +41,28 @@ type ProblemReporter interface {
 	Problems(ctx context.Context, projectID string) ([]RecordProblem, error)
 }
 
+// MultiProblemReporter is a ProblemReporter that reports several projects in
+// one call, in the given order, sharing the cross-project work (duplicate id
+// detection) instead of repeating it per project. Doctor prefers it.
+type MultiProblemReporter interface {
+	ProblemsFor(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
+}
+
 // IdeaProblemReporter is implemented by stores that can report the idea
-// problem rows of one project without scanning the other record kinds. An idea
-// listing (polled by the desktop reminders) then costs O(ideas), not
-// O(all records).
+// problem rows of several projects without scanning the other record kinds.
+// Duplicate idea ids are computed once per call, so an idea listing (polled
+// by the desktop reminders) costs O(ideas), not O(all records) per project.
+// An empty projectIDs means every project directory holding ideas, orphan
+// (unregistered) ones included.
 type IdeaProblemReporter interface {
-	IdeaProblems(ctx context.Context, projectID string) ([]RecordProblem, error)
+	IdeaProblems(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
 }
 
 // MemoProblemReporter is implemented by stores that can report the memo
 // problem rows of several projects without scanning the other record kinds.
 // Duplicate memo ids are computed once per call, so a memo listing costs
-// O(memos), not O(all records) per project.
+// O(memos), not O(all records) per project. An empty projectIDs means every
+// project directory holding memos, orphan ones included.
 type MemoProblemReporter interface {
 	MemoProblems(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
 }

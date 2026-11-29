@@ -452,18 +452,13 @@ func (a *App) ListIdeas(ctx context.Context, opts IdeaListOptions) (IdeaListResu
 		Limit:     opts.Limit,
 	}
 	result := IdeaListResult{}
+	// nil problem scope is every project directory holding ideas: an
+	// all-projects listing shows orphan ideas, so it reports their problem
+	// rows (and orphan duplicates) too.
 	var projectIDs []string
-	if opts.All {
+	if !opts.All {
 		// All is not a project resolution: there is no single project_source,
 		// so ProjectSource stays empty and the JSON omits it.
-		projects, err := a.deps.Store.ListProjects(ctx)
-		if err != nil {
-			return IdeaListResult{}, err
-		}
-		for _, project := range projects {
-			projectIDs = append(projectIDs, project.ID)
-		}
-	} else {
 		project, source, err := a.resolveIdeaProject(ctx, opts.ProjectID)
 		if err != nil {
 			return IdeaListResult{}, err
@@ -480,36 +475,55 @@ func (a *App) ListIdeas(ctx context.Context, opts IdeaListOptions) (IdeaListResu
 	if opts.SkipProblems {
 		return result, nil
 	}
-	for _, projectID := range projectIDs {
-		problems, err := a.ideaProblems(ctx, projectID)
-		if err != nil {
-			return IdeaListResult{}, err
-		}
-		result.Problems = append(result.Problems, problems...)
+	problems, err := a.kindProblems(ctx, projectIDs, ports.RecordIdea)
+	if err != nil {
+		return IdeaListResult{}, err
 	}
+	result.Problems = problems
 	return result, nil
 }
 
-// ideaProblems returns the idea problem rows of one project. A store with an
-// idea-only reporter is asked for ideas alone, so the listing (polled by the
-// desktop reminders) never scans notes, decisions, attempts or handoffs; the
-// full reporter is the fallback. A store without either reports none.
-func (a *App) ideaProblems(ctx context.Context, projectID string) ([]ports.RecordProblem, error) {
-	if reporter, ok := a.deps.Store.(ports.IdeaProblemReporter); ok {
-		return reporter.IdeaProblems(ctx, projectID)
+// kindProblems returns the idea or memo problem rows of the listed projects;
+// nil means every project directory holding that kind, orphans included. A
+// store with a kind-only reporter is asked once, so a listing (polled by the
+// desktop reminders, every Notes keystroke) never scans notes, decisions,
+// attempts or handoffs and computes duplicate ids once. The full per-project
+// reporter is the fallback over the registered projects; a store without
+// either reports none.
+func (a *App) kindProblems(ctx context.Context, projectIDs []string, kind string) ([]ports.RecordProblem, error) {
+	if kind == ports.RecordIdea {
+		if reporter, ok := a.deps.Store.(ports.IdeaProblemReporter); ok {
+			return reporter.IdeaProblems(ctx, projectIDs)
+		}
+	}
+	if kind == ports.RecordMemo {
+		if reporter, ok := a.deps.Store.(ports.MemoProblemReporter); ok {
+			return reporter.MemoProblems(ctx, projectIDs)
+		}
 	}
 	reporter, ok := a.deps.Store.(ports.ProblemReporter)
 	if !ok {
 		return nil, nil
 	}
-	problems, err := reporter.Problems(ctx, projectID)
-	if err != nil {
-		return nil, err
+	if projectIDs == nil {
+		projects, err := a.deps.Store.ListProjects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, project := range projects {
+			projectIDs = append(projectIDs, project.ID)
+		}
 	}
-	out := make([]ports.RecordProblem, 0, len(problems))
-	for _, problem := range problems {
-		if problem.Kind == ports.RecordIdea {
-			out = append(out, problem)
+	out := make([]ports.RecordProblem, 0)
+	for _, projectID := range projectIDs {
+		problems, err := reporter.Problems(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		for _, problem := range problems {
+			if problem.Kind == kind {
+				out = append(out, problem)
+			}
 		}
 	}
 	return out, nil

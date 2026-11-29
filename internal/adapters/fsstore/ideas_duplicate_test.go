@@ -66,7 +66,7 @@ func TestDuplicateIdeaIDIsProblem(t *testing.T) {
 		if !found {
 			t.Fatalf("%s: duplicate id not reported: %+v", project, problems)
 		}
-		ideaProblems, err := store.IdeaProblems(ctx, project)
+		ideaProblems, err := store.IdeaProblems(ctx, []string{project})
 		if err != nil || len(ideaProblems) != 1 || ideaProblems[0].Reason != want {
 			t.Fatalf("IdeaProblems(%s) = %+v, %v", project, ideaProblems, err)
 		}

@@ -159,6 +159,44 @@ func (s *Store) duplicateRecordIDs(ctx context.Context, kindDir, kind string) (m
 	return duplicates, nil
 }
 
+// singleFileProblems is the kind-only problem report of ideas and memos. An
+// explicit project id must be registered; an empty list scans every lookup
+// project of kindDir, orphan directories included. The duplicate ids are
+// computed once for the whole call, not once per project.
+func (s *Store) singleFileProblems(ctx context.Context, projectIDs []string, kindDir string,
+	duplicateIDs func(context.Context) (map[string][]string, error),
+	scan func(projectID string, duplicates map[string][]string) ([]Problem, error)) ([]Problem, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	if len(projectIDs) == 0 {
+		lookup, err := s.lookupProjectIDs(ctx, kindDir)
+		if err != nil {
+			return nil, err
+		}
+		projectIDs = lookup
+	} else {
+		for _, projectID := range projectIDs {
+			if err := s.requireProject(projectID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	duplicates, err := duplicateIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	problems := make([]Problem, 0)
+	for _, projectID := range projectIDs {
+		found, err := scan(projectID, duplicates)
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, found...)
+	}
+	return problems, nil
+}
+
 // duplicateIDReason is the problem reason of a record id (idea or memo) stored
 // in more than one project directory. projects is sorted.
 func duplicateIDReason(projects []string) string {
