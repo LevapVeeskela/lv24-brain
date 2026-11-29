@@ -595,7 +595,9 @@ git commit -m "feat(read): expose session attribution on records"
 **Files:**
 - Modify: `internal/app/topic_write.go` (`prepareTopicNote`, `prepareTopicDecision`,
   `prepareTopicAttempt`, `prepareTopicHandoff`)
-- Test: `internal/app/topic_write_test.go` (or the existing topic test file)
+- Modify: `internal/adapters/fsstore/topic.go` (merge the incoming last pair into the stored
+  provenance in the four replace paths)
+- Test: `internal/app/topic_upsert_test.go` (or the existing topic test file)
 
 **Interfaces:**
 - Consumes: `domain.Provenance.LastSession`, `LastHarness` (Task 0).

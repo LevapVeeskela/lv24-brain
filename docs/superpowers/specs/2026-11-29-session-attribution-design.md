@@ -240,6 +240,9 @@ documented compatibility change in the profile contract (§7).
 - On a content-changing topic upsert (not the `Already` path), set
   `next.Provenance.LastSession`/`LastHarness` from the writer's provenance. A human write sets
   both to empty, which truthfully records that the last body was human.
+- The fsstore replace path re-renders the stored provenance, so it merges the incoming last pair
+  into `current.Provenance` (creator fields from disk, `LastSession`/`LastHarness` from the
+  upsert) before rendering. App-only stamping does not reach disk.
 - `HistoryEntry` keeps `At` + `Body`; previous bodies carry no attribution (documented).
 - Applies to notes, decisions, attempts and handoffs. Non-topic edits (`brain record edit`) keep
   provenance as today and do not update the last pair.
