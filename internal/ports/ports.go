@@ -41,6 +41,13 @@ type ProblemReporter interface {
 	Problems(ctx context.Context, projectID string) ([]RecordProblem, error)
 }
 
+// TrashLocator is implemented by stores that keep trashed one-file records
+// (ideas and memos). TrashedRecordProject reports the project whose trash
+// holds id of kind, so a not-found lookup can say "in the trash" instead.
+type TrashLocator interface {
+	TrashedRecordProject(ctx context.Context, kind, id string) (projectID string, found bool, err error)
+}
+
 // MultiProblemReporter is a ProblemReporter that reports several projects in
 // one call, in the given order, sharing the cross-project work (duplicate id
 // detection) instead of repeating it per project. Doctor prefers it.

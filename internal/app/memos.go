@@ -273,6 +273,19 @@ func clampMemoLimit(limit int) int {
 	return limit
 }
 
+// TrashedRecordProject reports the project whose trash holds the idea or memo
+// id. A store without trash lookup reports not found.
+func (a *App) TrashedRecordProject(ctx context.Context, kind, id string) (string, bool, error) {
+	if err := a.requireStore(); err != nil {
+		return "", false, err
+	}
+	locator, ok := a.deps.Store.(ports.TrashLocator)
+	if !ok {
+		return "", false, nil
+	}
+	return locator.TrashedRecordProject(ctx, kind, strings.TrimSpace(id))
+}
+
 // GetMemo finds one live memo by its globally unique id. A problem file
 // returns the typed domain.ProblemError.
 func (a *App) GetMemo(ctx context.Context, id string) (domain.Memo, error) {

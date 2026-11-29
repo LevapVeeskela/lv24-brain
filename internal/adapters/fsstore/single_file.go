@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // Shared primitives of the one-file-per-record kinds (ideas and memos): each
@@ -242,6 +243,43 @@ func (s *Store) recordFileHits(ctx context.Context, kindDir, kind, id string) ([
 		}
 	}
 	return hits, nil
+}
+
+var _ ports.TrashLocator = (*Store)(nil)
+
+// TrashedRecordProject reports the project whose trash holds the idea or memo
+// id: projects/<id>/trash/<kindDir>/<id>.md or <id>-N.md, registered or orphan
+// projects alike. It only reads directory listings.
+func (s *Store) TrashedRecordProject(ctx context.Context, kind, id string) (string, bool, error) {
+	var kindDir string
+	switch kind {
+	case ports.RecordIdea:
+		kindDir = ideasDir
+	case ports.RecordMemo:
+		kindDir = memosDir
+	default:
+		return "", false, nil
+	}
+	if !domain.IsRecordID(kind, id) {
+		return "", false, nil
+	}
+	trashKindDir := filepath.Join(trashDir, kindDir)
+	projectIDs, err := s.lookupProjectIDs(ctx, trashKindDir)
+	if err != nil {
+		return "", false, err
+	}
+	for _, projectID := range projectIDs {
+		dir, err := s.projectDir(projectID)
+		if err != nil {
+			return "", false, err
+		}
+		if _, err := findTrashedRecord(filepath.Join(dir, trashKindDir), kind, id); err == nil {
+			return projectID, true, nil
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return "", false, err
+		}
+	}
+	return "", false, nil
 }
 
 // singleFileScan configures scanRecordFiles for one kind.
