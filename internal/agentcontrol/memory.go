@@ -337,7 +337,9 @@ func (s *memoryService) searchOne(ctx context.Context, query localapi.SearchQuer
 	return result, nil
 }
 
-// validateSearchKinds accepts curated kinds only.
+// validateSearchKinds accepts curated kinds only. Idea and memo are
+// intentionally excluded; kind_registry_test.go fails when a new kind in
+// ports.RecordKinds has no decision here.
 func validateSearchKinds(kinds []string) error {
 	for _, kind := range kinds {
 		switch kind {

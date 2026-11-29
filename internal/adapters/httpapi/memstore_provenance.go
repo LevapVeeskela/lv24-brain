@@ -81,6 +81,9 @@ func (m *MemoryStore) UpdateRecordProvenance(ctx context.Context, kind, id strin
 	return domain.SyncRevision{}, domain.ErrNotFound
 }
 
+// recordMemoryKind maps the kinds this store keeps provenance for. State, idea
+// and memo are intentionally excluded; kind_registry_test.go fails when a new
+// kind in ports.RecordKinds has no decision here.
 func recordMemoryKind(kind string) (string, bool) {
 	switch kind {
 	case ports.RecordNote, ports.RecordDecision, ports.RecordAttempt, ports.RecordHandoff:
