@@ -125,16 +125,16 @@ type handoffRequest struct {
 }
 
 // provenanceForRequest returns the provenance to send with a create request, or
-// nil when the record carries no session attribution. A write with no session or
-// harness (a human write, a legacy record) keeps the previous request body
-// shape and lets the server apply its human default; a write that names its
-// session sends the whole provenance so origin, review state and trust travel
-// with it and the server stores exactly what the writer chose.
+// nil when it is the plain human default. Any other provenance is sent, so a
+// connector, import or session-less agent write keeps its origin, review state
+// and trust instead of being flattened to human by the server; a human write
+// keeps the previous request body shape.
 func provenanceForRequest(p domain.Provenance) *domain.Provenance {
-	if p.Session == "" && p.Harness == "" && p.LastSession == "" && p.LastHarness == "" {
+	normalized := p.Normalized()
+	if normalized == (domain.Provenance{}.Normalized()) {
 		return nil
 	}
-	return &p
+	return &normalized
 }
 
 // GetProject loads a project by ID.

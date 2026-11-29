@@ -597,12 +597,16 @@ The four create endpoints (`POST /v1/projects/{project}/notes`, `/decisions`,
 `reviewed`, `trust`, `session`, `harness`, `lastSession` and `lastHarness`.
 Project write access is the only gate: a client that may create a record also
 chooses its provenance, matching the local model where the writing process sets
-its own origin, trust and attribution. Values are validated (`origin` and
-`trust` enums; bounded session and harness; no control characters or surrounding
-whitespace), and an invalid object is refused with `400` instead of being stored
-or replaced by the default. An absent object keeps the historical default,
-human/reviewed/verified, so an old client is unaffected. Update endpoints keep
-the stored provenance and ignore a new one in the body. The HTTP store client
-sends a record's provenance only when it names a session or harness, so a plain
-human write keeps the previous request body.
+its own origin, trust and attribution. A write-capable client can therefore set
+`reviewed: true` (and any origin or trust) on a record it creates; quarantine is
+not a defence against a client already allowed to write the project. Values are
+validated (`origin` and `trust` enums; bounded session and harness; no control
+characters or surrounding whitespace), and an invalid object is refused with
+`400` instead of being stored or replaced by the default. An absent object (or an
+explicit `null` or `{}`) keeps the historical default, human/reviewed/verified,
+so an old client is unaffected. Update endpoints keep the stored provenance and
+ignore a new one in the body. The HTTP store client sends a record's provenance
+whenever it differs from the normalized human default, so connector, import and
+session-less agent writes keep their origin, review state and trust, while a
+plain human write keeps the previous request body.
 

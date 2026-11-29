@@ -194,6 +194,104 @@ func TestCreateRecordRejectsInvalidProvenance(t *testing.T) {
 	}
 }
 
+// TestCreateRecordNullAndEmptyProvenanceUseHumanDefault verifies that an
+// explicit null or empty provenance object means the human/reviewed/verified
+// default, exactly like an absent object, on every create endpoint.
+func TestCreateRecordNullAndEmptyProvenanceUseHumanDefault(t *testing.T) {
+	ts, _, _ := newTestServer(t, nil)
+	admin := loginAs(t, ts.URL, adminLogin, adminPassword)
+	createProvenanceProject(t, ts.URL, admin.AccessToken, "provnull")
+
+	want := domain.Provenance{
+		Origin:   domain.OriginHuman,
+		Reviewed: true,
+		Trust:    domain.TrustVerified,
+	}
+	values := []struct {
+		name  string
+		value any
+	}{
+		{"null", nil},
+		{"empty object", map[string]any{}},
+	}
+	kinds := []struct {
+		name string
+		path string
+		body func(provenance any) map[string]any
+	}{
+		{"note", "/v1/projects/provnull/notes", func(provenance any) map[string]any {
+			return map[string]any{"title": "Note", "body": "body", "provenance": provenance}
+		}},
+		{"decision", "/v1/projects/provnull/decisions", func(provenance any) map[string]any {
+			return map[string]any{"title": "Decision", "provenance": provenance}
+		}},
+		{"attempt", "/v1/projects/provnull/attempts", func(provenance any) map[string]any {
+			return map[string]any{"title": "Attempt", "provenance": provenance}
+		}},
+		{"handoff", "/v1/projects/provnull/handoffs", func(provenance any) map[string]any {
+			return map[string]any{"summary": "Handoff", "provenance": provenance}
+		}},
+	}
+	for _, value := range values {
+		for _, kind := range kinds {
+			t.Run(value.name+"/"+kind.name, func(t *testing.T) {
+				payload := createRecord(t, ts.URL, admin.AccessToken, kind.path, kind.body(value.value))
+				if got := decodeProvenance(t, payload); got != want {
+					t.Fatalf("provenance = %+v, want %+v; body = %s", got, want, payload)
+				}
+			})
+		}
+	}
+}
+
+// TestCreateRecordLastWriterAttributionRoundTrip verifies that the last-writer
+// attribution of a created record survives the server round-trip, so an
+// imported topic record keeps both the creator and the last body writer.
+func TestCreateRecordLastWriterAttributionRoundTrip(t *testing.T) {
+	ts, _, _ := newTestServer(t, nil)
+	admin := loginAs(t, ts.URL, adminLogin, adminPassword)
+	createProvenanceProject(t, ts.URL, admin.AccessToken, "provlast")
+
+	sent := map[string]any{
+		"origin":      "import",
+		"reviewed":    true,
+		"trust":       "inferred",
+		"session":     "ses_creator",
+		"harness":     "claude",
+		"lastSession": "ses_editor",
+		"lastHarness": "opencode",
+	}
+	want := domain.Provenance{
+		Origin:      domain.OriginImport,
+		Reviewed:    true,
+		Trust:       domain.TrustInferred,
+		Session:     "ses_creator",
+		Harness:     "claude",
+		LastSession: "ses_editor",
+		LastHarness: "opencode",
+	}
+	cases := []struct {
+		name string
+		path string
+		body map[string]any
+	}{
+		{"note", "/v1/projects/provlast/notes", map[string]any{
+			"title": "Imported note", "body": "body", "provenance": sent,
+		}},
+		{"decision", "/v1/projects/provlast/decisions", map[string]any{
+			"title": "Imported decision", "provenance": sent,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := createRecord(t, ts.URL, admin.AccessToken, tc.path, tc.body)
+			if got := decodeProvenance(t, payload); got != want {
+				t.Fatalf("provenance = %+v, want %+v; body = %s", got, want, payload)
+			}
+		})
+	}
+}
+
 // TestUpdateKeepsStoredProvenance verifies that update endpoints ignore a
 // provenance object in the body and keep the provenance stored on the record.
 func TestUpdateKeepsStoredProvenance(t *testing.T) {

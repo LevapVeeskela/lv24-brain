@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -304,11 +305,57 @@ func TestAppendOperationsSendProvenance(t *testing.T) {
 	}
 }
 
-// TestAppendOmitsProvenanceWithoutAttribution verifies that a write carrying no
-// session attribution keeps the previous request body shape: no provenance
-// object is sent for a zero value or for the plain human default the app
-// normalizes every human write to.
-func TestAppendOmitsProvenanceWithoutAttribution(t *testing.T) {
+// TestAppendSendsProvenanceWithoutSession verifies that a non-human provenance
+// is sent even when the record names no session: a connector or session-less
+// agent write keeps its origin, review state and trust instead of being
+// flattened to the human default by the server.
+func TestAppendSendsProvenanceWithoutSession(t *testing.T) {
+	cases := []struct {
+		name       string
+		provenance domain.Provenance
+		want       map[string]any
+	}{
+		{
+			name:       "connector record",
+			provenance: domain.Provenance{Origin: domain.OriginConnector, Reviewed: true, Trust: domain.TrustStated},
+			want:       map[string]any{"origin": "connector", "reviewed": true, "trust": "stated"},
+		},
+		{
+			name:       "unreviewed agent record",
+			provenance: domain.Provenance{Origin: domain.OriginAgent},
+			// reviewed is omitted because it is false.
+			want: map[string]any{"origin": "agent", "trust": "verified"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body map[string]any
+			client := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requireAuth(t, r)
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				writeJSON(t, w, http.StatusCreated, `{"id":"n1","projectId":"p1","revision":1,"createdAt":"2026-11-05T10:00:00Z"}`)
+			}))
+			note := domain.Note{ProjectID: "p1", Body: "body", Provenance: tc.provenance}
+			if _, err := client.AppendNote(context.Background(), note); err != nil {
+				t.Fatalf("AppendNote: %v", err)
+			}
+			sent, ok := body["provenance"].(map[string]any)
+			if !ok {
+				t.Fatalf("provenance not sent: %v", body)
+			}
+			if !reflect.DeepEqual(sent, tc.want) {
+				t.Fatalf("provenance = %v, want %v", sent, tc.want)
+			}
+		})
+	}
+}
+
+// TestAppendOmitsHumanDefaultProvenance verifies that a human write keeps the
+// previous request body shape: no provenance object is sent for a zero value or
+// for the plain human default the app normalizes every human write to.
+func TestAppendOmitsHumanDefaultProvenance(t *testing.T) {
 	cases := []struct {
 		name       string
 		provenance domain.Provenance
@@ -333,7 +380,7 @@ func TestAppendOmitsProvenanceWithoutAttribution(t *testing.T) {
 				t.Fatalf("AppendNote: %v", err)
 			}
 			if _, ok := body["provenance"]; ok {
-				t.Fatalf("write without attribution sent a provenance object: %v", body)
+				t.Fatalf("human write sent a provenance object: %v", body)
 			}
 		})
 	}
