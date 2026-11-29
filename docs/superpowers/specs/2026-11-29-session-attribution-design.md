@@ -195,10 +195,8 @@ documented compatibility change in the profile contract (§7).
 
   ```text
   ## Session attribution
-  MCP: pass session_id="<id>" and harness="<hook>" to brain_note, brain_decision, brain_attempt
-  and brain_handoff (required).
-  CLI: add --session "<id>" --harness "<hook>" to brain note, brain decision, brain attempt and
-  brain handoff.
+  MCP: pass session_id="<id>" and harness="<hook>" to brain_note, brain_decision, brain_attempt and brain_handoff (required).
+  CLI: add --session "<id>" --harness "<hook>" to brain note, brain decision, brain attempt and brain handoff.
   ```
 
 - `AutoCaptureProvenance` takes `(session, harness)`; `sessionEnd` passes
