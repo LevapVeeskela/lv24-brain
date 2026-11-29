@@ -347,8 +347,8 @@ creator pair and records the latest writer in `last_session`/`last_harness`
 returns the attribution fields when present (`omitempty`, next to `origin`,
 `reviewed` and `trust`), and `brain record show` prints them.
 
-`brain_state` and `brain_idea` are out of scope: they keep their current
-provenance and carry no session. Ideas already record their own
+`brain_state` and `brain_idea` are outside the session/harness pair: they keep
+their current provenance. Ideas already record their own
 `source {type, id, harness}`.
 
 ## 7. Pagination
@@ -409,9 +409,9 @@ not serve one profile's list to another.
 
 Agent writes carry `origin: agent`; the four record writes also carry the
 `session_id`/`harness` pair (§6.4), while `brain_state` and `brain_idea` stay
-unattributed. With `security.quarantine_agent: true` they are unreviewed and
-stay out of `brain_open`/`brain_context` until `brain_judge(action=review)`
-clears them.
+outside that pair (ideas record their own `source.harness`). With
+`security.quarantine_agent: true` they are unreviewed and stay out of
+`brain_open`/`brain_context` until `brain_judge(action=review)` clears them.
 
 ## 9. Least-privilege profiles
 
@@ -580,11 +580,13 @@ Translation rules that matter to a client:
   `brain_note(subtype=type)`. `project_choice_reason`, `recovery_token` and
   `org` are dropped and echoed in `ignored_fields`.
 - Writing aliases map `session_id` to the record's `session` and set
-  `harness: engram`: `mem_save` (note, decision or attempt), `mem_capture_passive`
-  (note), and `mem_session_summary`, `mem_session_finalize` and
-  `mem_session_end` (handoff). A write through any of them without `session_id`
-  is refused with the same actionable error as the native tools, because the
-  alias could not otherwise attribute the write.
+  `harness: engram`: `mem_save` (note, decision or attempt), `mem_update` and
+  `mem_capture_passive` (note), and `mem_session_summary`,
+  `mem_session_finalize` and `mem_session_end` (handoff). A write through any of
+  them without `session_id` is refused with the same actionable error as the
+  native tools, because the alias could not otherwise attribute the write. The
+  one exception is `mem_session_end` with an empty summary: it closes the
+  synthetic session without writing and needs no pair.
 - `mem_search` accepts `match_mode=all|any` (the native `match_mode`),
   `response_format=compact|full`, `scope`, `all_projects`, `types`/`type` and
   `since`. Hits carry `type` and `content` next to the native fields.

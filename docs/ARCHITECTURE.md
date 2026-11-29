@@ -136,7 +136,7 @@ atomic, and a damaged daily notes file is moved to `<date>.md.corrupt-<n>` rathe
 notes.
 
 Provenance keys are `origin`, `reviewed`, `trust`, `session`, `harness`, `last_session` and
-`last_harness`; the attribution pair is written only when the writer supplied it (MCP
+`last_harness`; the attribution pair is written only when a source supplied it (MCP
 `session_id`/`harness`, CLI `--session`/`--harness`, or the session-end hook). This decision was
 written through MCP and later evolved under its `topic_key`:
 
@@ -144,8 +144,9 @@ written through MCP and later evolved under its `topic_key`:
 ---
 project_id: demo
 kind: decision
-updated_at: 2026-11-29T10:00:00Z
+updated_at: 2026-11-30T09:00:00Z
 schema_version: 1
+created_at: 2026-11-29T10:00:00Z
 origin: agent
 session: ses_01jcs6example
 harness: opencode
