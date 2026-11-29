@@ -547,8 +547,11 @@ memo goes to the anchored idea's project, else to the `personal` project. That
 project is never created implicitly: without `create_personal: true` the
 request is `400 validation` with `memo.project: personal project does not exist;
 confirm creation`. The response is `201` with `{memo}`. Unknown fields are
-`400 invalid_json`; a protected project is `403`; a field over the limit (body
-64 KiB, title 200 characters) is `400 validation` or `413`.
+`400 invalid_json`; a protected project is `403`. A field over the memo limits
+(body 64 KiB, title 200 characters) is `400 validation`. Only an operator who
+lowers `limits.max_body_bytes` or `limits.max_title_chars` below those caps
+gets `413 limit_exceeded`, as for ideas; `413 body_too_large` is the request
+body cap (1 MiB) alone. `PATCH` follows the same rules.
 
 `GET /v1/memos/{id}` returns `{memo}` with the body. An unknown or trashed id is
 `404`; a problem file is `409` with `error.problem` and is never returned as a

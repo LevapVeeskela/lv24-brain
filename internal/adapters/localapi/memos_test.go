@@ -2,6 +2,7 @@ package localapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -505,5 +506,53 @@ func TestMemoRoutesEndToEnd(t *testing.T) {
 	response = request(fixture, http.MethodGet, "/v1/memos", "", nil)
 	if items, _ := decodeIdeaJSON(t, response.Body.Bytes())["items"].([]any); response.Code != http.StatusOK || len(items) != 1 {
 		t.Fatalf("active list = %d %s", response.Code, response.Body.String())
+	}
+}
+
+// TestMemoSchemaRequiresBody pins that every memo response carries body: the
+// Memo schema lists it as required, and a memo whose body is empty (a
+// title-only memo) still serializes the key on a list page and a single read.
+func TestMemoSchemaRequiresBody(t *testing.T) {
+	// Arrange
+	raw, err := os.ReadFile("openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required []string `json:"required"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newFixture(t)
+	titleOnly := testMemo("memo-2026-11-28-title-only-01abc", "Title only")
+	titleOnly.Body = ""
+	fixture.memos.list = app.MemoListResult{Memos: []domain.Memo{titleOnly}, Total: 1}
+	fixture.memos.got = titleOnly
+
+	// Act
+	list := request(fixture, http.MethodGet, "/v1/memos", "", nil)
+	get := request(fixture, http.MethodGet, "/v1/memos/"+titleOnly.ID, "", nil)
+
+	// Assert
+	required := false
+	for _, field := range document.Components.Schemas["Memo"].Required {
+		required = required || field == "body"
+	}
+	if !required {
+		t.Fatalf("openapi Memo.required lacks body")
+	}
+	items, _ := decodeIdeaJSON(t, list.Body.Bytes())["items"].([]any)
+	row, _ := items[0].(map[string]any)
+	if _, ok := row["body"]; !ok {
+		t.Fatalf("list row lacks body: %v", row)
+	}
+	memo, _ := decodeIdeaJSON(t, get.Body.Bytes())["memo"].(map[string]any)
+	if _, ok := memo["body"]; !ok {
+		t.Fatalf("get memo lacks body: %v", memo)
 	}
 }
