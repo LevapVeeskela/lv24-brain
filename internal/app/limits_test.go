@@ -641,3 +641,26 @@ func TestProtectedGlobMatchesRealRecordFileName(t *testing.T) {
 		t.Fatalf("UpdateIdea under idea-* glob = %v, want ProtectedError", err)
 	}
 }
+
+// The early protection check of a memo uses its effective title (the first
+// body line when the title is empty), so a glob that matches only that slug
+// refuses the write before the personal project is created.
+func TestMemoEffectiveTitleGlobRefusedBeforePersonalIsCreated(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	fixture := newLimitsFixture(t, config.LimitsConfig{ProtectedGlobs: []string{"projects/personal/memos/*-call-the-bank-*"}})
+
+	// Act
+	_, err := fixture.app.AddMemo(ctx, app.MemoInput{
+		Body: "Call the bank\nabout the card", Author: domain.MemoAuthorHuman, Source: "cli", CreatePersonal: true,
+	})
+
+	// Assert
+	var protectedErr *domain.ProtectedError
+	if !errors.As(err, &protectedErr) {
+		t.Fatalf("AddMemo = %v, want ProtectedError", err)
+	}
+	if _, ok, lookupErr := fixture.app.LookupProject(ctx, "personal"); lookupErr != nil || ok {
+		t.Fatalf("personal was created before the refusal (ok=%v err=%v)", ok, lookupErr)
+	}
+}
