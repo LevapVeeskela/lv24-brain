@@ -469,7 +469,8 @@ var (
 // one, holding the old file's lock, so for a moment the id exists twice.
 // Before reporting a duplicate the lookup waits on every hit's lock and
 // re-scans: an in-flight move settles to one file, and only files that still
-// coexist with no writer holding them are a duplicate.
+// coexist with no writer holding them are a duplicate. The wait never creates
+// a lock file, so a read (GetIdea) stays read-only.
 func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, error) {
 	hits, err := s.ideaFileHits(ctx, id)
 	if err != nil {
@@ -480,7 +481,7 @@ func (s *Store) findIdeaFile(ctx context.Context, id string) (string, string, er
 			ideaDuplicateSettleHook()
 		}
 		for _, hit := range hits {
-			if err := withFileLock(ctx, hit.path, func() error { return nil }); err != nil {
+			if err := waitFileUnlocked(ctx, hit.path); err != nil {
 				return "", "", err
 			}
 		}

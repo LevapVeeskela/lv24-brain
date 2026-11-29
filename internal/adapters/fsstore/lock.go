@@ -38,6 +38,10 @@ var (
 	fileLockRetryMax = 100 * time.Millisecond
 )
 
+// lockCreateHook is a test-only hook, nil in production. It runs after a lock
+// file was created.
+var lockCreateHook func(lockPath string)
+
 // errLockTimeout reports that a live holder kept a lock past fileLockTimeout.
 var errLockTimeout = errors.New("fsstore: lock timed out")
 
@@ -102,6 +106,9 @@ func acquireFileLockPath(ctx context.Context, lockPath string) (func(), error) {
 	for {
 		file, openErr := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if openErr == nil {
+			if lockCreateHook != nil {
+				lockCreateHook(lockPath)
+			}
 			// The payload is small and only read while the file exists; the
 			// lock is not a durability record, so it is not fsynced. A crash
 			// makes the lock stale, which is exactly what the TTL handles.
@@ -137,6 +144,48 @@ func acquireFileLockPath(ctx context.Context, lockPath string) (func(), error) {
 		if backoff > fileLockRetryMax {
 			backoff = fileLockRetryMax
 		}
+	}
+}
+
+// waitFileUnlocked waits until no live writer holds the lock of target, the
+// way acquireFileLock would, but without creating, writing or removing any
+// file: it is the wait of a read-only lookup. A stale lock (a dead or foreign
+// owner) counts as released and is left for the next writer to break. It
+// gives up with errLockTimeout after fileLockTimeout.
+func waitFileUnlocked(ctx context.Context, target string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lockPath := target + lockFileSuffix
+	deadline := time.Now().Add(fileLockTimeout)
+	backoff := fileLockRetryMin
+	for {
+		data, err := os.ReadFile(lockPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err == nil {
+			info, statErr := os.Stat(lockPath)
+			if errors.Is(statErr, fs.ErrNotExist) {
+				return nil
+			}
+			if statErr == nil && lockStale(decodeFileLock(data, info.ModTime()), info.ModTime(), time.Now()) {
+				return nil
+			}
+		}
+		// A lock being written or deleted (Windows reports "access denied"
+		// meanwhile) is busy, exactly as for acquireFileLock.
+		if time.Now().After(deadline) {
+			return fmt.Errorf("fsstore: wait for lock %s after %s: %w", lockPath, fileLockTimeout, errLockTimeout)
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, fileLockRetryMax)
 	}
 }
 
