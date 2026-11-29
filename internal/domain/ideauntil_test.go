@@ -38,3 +38,19 @@ func TestParseIdeaUntil(t *testing.T) {
 		}
 	}
 }
+
+// TestParseIdeaUntilFormReportsTheGrammar pins the form each input matches,
+// which the CLI --at rules depend on.
+func TestParseIdeaUntilFormReportsTheGrammar(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	for in, want := range map[string]IdeaUntilForm{
+		"2026-12-24":                IdeaUntilDate,
+		"tomorrow":                  IdeaUntilPhrase,
+		"fri 9:00":                  IdeaUntilPhrase,
+		"2026-12-24T08:15:00+03:00": IdeaUntilInstant,
+	} {
+		if _, got, err := ParseIdeaUntilForm(in, now, time.UTC); err != nil || got != want {
+			t.Fatalf("%q form = %v, %v; want %v", in, got, err, want)
+		}
+	}
+}
