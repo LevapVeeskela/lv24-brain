@@ -520,3 +520,35 @@ func TestAppendMemoRefusesIDDateMismatch(t *testing.T) {
 		t.Fatalf("AppendMemo(matching date) = %v", err)
 	}
 }
+
+// TestMemoFileKindIsRequired pins the kind check of readMemoFile: a memo file
+// without a kind, or with another kind, is a problem row, never a memo.
+func TestMemoFileKindIsRequired(t *testing.T) {
+	for name, kindLine := range map[string]string{"missing": "", "other": "kind: note\n"} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			store := newTestStore(t)
+			project := seedProject(t, store)
+			id := memoID("kindless")
+			path := memoPath(store, project.ID, id)
+			raw := "---\nproject_id: " + project.ID + "\n" + kindLine +
+				"updated_at: 2026-11-28T10:00:00Z\nschema_version: 1\nid: " + id +
+				"\nauthor: human\nsource: cli\npinned: false\ncreated_at: 2026-11-28T10:00:00Z\nupdated_by: human\n---\nbody\n"
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("create memos dir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+				t.Fatalf("write memo: %v", err)
+			}
+
+			// Act
+			_, err := store.GetMemo(context.Background(), id)
+
+			// Assert
+			var problem *domain.ProblemError
+			if !errors.As(err, &problem) || !strings.Contains(problem.Reason, "kind") {
+				t.Fatalf("GetMemo = %v, want a kind ProblemError", err)
+			}
+		})
+	}
+}
