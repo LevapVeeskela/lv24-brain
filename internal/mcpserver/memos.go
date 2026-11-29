@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,6 +101,7 @@ type memoArgs struct {
 	Idea              *string `json:"idea"`
 	Record            *string `json:"record"`
 	Harness           *string `json:"harness"`
+	SessionID         *string `json:"session_id"`
 	Pinned            *bool   `json:"pinned"`
 	ExpectedUpdatedAt *string `json:"expected_updated_at"`
 	CreatePersonal    bool    `json:"create_personal"`
@@ -144,7 +146,7 @@ func (s *Server) memoTool() tool {
 			"a stale value is refused with the current one, so re-read and retry. A memo without a project goes " +
 			"to the personal project, which is created only with create_personal=true. `rm` moves to trash and " +
 			"`restore` undoes it; nothing is purged over MCP.",
-		InputSchema: objectSchema([]string{"action"}, map[string]any{
+		InputSchema: objectSchema([]string{"action"}, withOptionalAttribution(map[string]any{
 			"action":              enumProp("Action to run.", memoActions),
 			"id":                  stringProp("Globally unique memo id (get, update, rm, restore, pin, unpin)."),
 			"title":               stringProp("Memo title, at most 200 code points; may be empty when there is a body (add, update)."),
@@ -152,7 +154,6 @@ func (s *Server) memoTool() tool {
 			"project":             stringProp("Project id, alias or checkout path (add, list; optional for restore). Omit on add to use the idea's project, else personal."),
 			"idea":                stringProp("Idea id the memo is anchored to (add; filter on list)."),
 			"record":              stringProp("Record id the memo is anchored to (add; filter on list)."),
-			"harness":             stringProp("Agent harness that wrote the memo, for example opencode (add; at most 64 bytes)."),
 			"pinned":              boolProp("add: create the memo pinned; update: set the pin; list: keep only pinned (true) or unpinned (false) memos."),
 			"expected_updated_at": stringProp("RFC3339 updated_at the caller read; required to edit (update, pin, unpin) a memo written by a human."),
 			"create_personal":     boolProp("Confirm creating the personal project when it does not exist (add)."),
@@ -160,7 +161,7 @@ func (s *Server) memoTool() tool {
 			"trashed":             boolProp("List the trash instead of live memos (list)."),
 			"limit":               intProp("Page size for list, default 50, max 200.", 0),
 			"cursor":              stringProp("next_cursor of the previous list page (list)."),
-		}),
+		}, "Optional agent harness that wrote the memo, for example opencode (write actions; at most 64 bytes); add stores it on the memo.")),
 		OutputSchema: memoOutputSchema(),
 		Limits: map[string]int{
 			"list_limit":  memoMaxListLimit,
@@ -205,6 +206,9 @@ func (s *Server) memo(ctx context.Context, raw json.RawMessage) (toolResult, err
 	handler, known := memoDispatch[action]
 	if !known {
 		return toolResult{}, refusalInvalidf("unknown action %q (%s)", action, strings.Join(memoActions, ", "))
+	}
+	if _, _, err := optionalAttribution("brain_memo", action, slices.Contains(memoWriteActions, action), args.SessionID, args.Harness); err != nil {
+		return toolResult{}, err
 	}
 	return handler(s, ctx, backend, args)
 }

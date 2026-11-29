@@ -24,11 +24,15 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Unreleased (0.29, in development)
 
-Engine 0.29 is built on `feat/0.29-notes` and is not released or tagged; the shipped state above is
+Engine 0.29 is built on `release/0.29` (session attribution + notes) and is not released or tagged; the shipped state above is
 still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desktop`. Pair engine
 0.29 with desktop 1.9: desktop 1.8 against engine 0.29 sees Inbox proposals of the new kind `idea`
 (from `brain_idea(action=propose)`), a kind it predates, so upgrade the desktop with the engine.
 
+- **Session attribution.** Records carry `session`/`harness` (and `last_session`/`last_harness` after a
+  `topic_key` upsert). MCP `brain_note(action=record)`, `brain_decision`, `brain_attempt` and
+  `brain_handoff` require `session_id` + `harness`; `brain_idea` and `brain_memo` writes accept them
+  optionally. CLI `--session`/`--harness`, session hooks, Postgres migration 0011 (schema 11).
 - **Memos.** A personal scratch-note kind (`projects/<id>/memos/`): CLI `brain memo`, MCP
   `brain_memo` (the 19th tool), local API `/v1/memos`. Personal by default, excluded from context
   and default search, reversible trash with no purge, compare-and-swap edits. See [memos.md](memos.md).

@@ -143,6 +143,30 @@ func (p Provenance) Validate() error {
 	return nil
 }
 
+// MaxAttributionSessionBytes and MaxAttributionHarnessBytes are the limits
+// of an attribution pair, shared by the surfaces that accept it optionally
+// (brain_idea and brain_memo writes) with the record writes that require it.
+const (
+	MaxAttributionSessionBytes = maxProvenanceSessionBytes
+	MaxAttributionHarnessBytes = maxProvenanceHarnessBytes
+)
+
+// ValidateAttribution checks an optional session/harness pair with the same
+// rules as a record's provenance. An empty value is valid and means unknown.
+func ValidateAttribution(session, harness string) error {
+	if session != "" {
+		if err := validateProvenanceAttribution("session", session, maxProvenanceSessionBytes); err != nil {
+			return err
+		}
+	}
+	if harness != "" {
+		if err := validateProvenanceAttribution("harness", harness, maxProvenanceHarnessBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // validateProvenanceAttribution rejects an attribution value that cannot be
 // stored verbatim. Surrounding whitespace is rejected rather than trimmed: a
 // value that differs from what the harness reported is not the same session.

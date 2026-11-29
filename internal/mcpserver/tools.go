@@ -1476,6 +1476,41 @@ func requireAttribution(sessionID, harness string) error {
 	return nil
 }
 
+// optionalAttribution checks the session-start pair a brain_idea or brain_memo
+// write may carry. Unlike the record writes the pair is optional there in 0.29;
+// a value that is sent is trimmed like requireAttribution's and validated with
+// the record limits (256-byte session, 64-byte harness), and read actions
+// refuse it so a misplaced argument is not silently ignored.
+func optionalAttribution(tool, action string, write bool, sessionID, harness *string) (string, string, error) {
+	if sessionID == nil && harness == nil {
+		return "", "", nil
+	}
+	if !write {
+		return "", "", refusalInvalidf("session_id and harness are only for %s write actions, not %s", tool, action)
+	}
+	session, name := optionalString(sessionID), optionalString(harness)
+	if err := domain.ValidateAttribution(session, name); err != nil {
+		var validation *domain.ValidationError
+		if errors.As(err, &validation) {
+			field := validation.Field
+			if field == "session" {
+				field = "session_id"
+			}
+			return "", "", refusalInvalidf("%s %s", field, validation.Message)
+		}
+		return "", "", refusalInvalid(err.Error())
+	}
+	return session, name, nil
+}
+
+// withOptionalAttribution documents the optional pair of brain_idea and
+// brain_memo writes.
+func withOptionalAttribution(properties map[string]any, harnessDescription string) map[string]any {
+	properties["session_id"] = stringProp("Optional session id printed by the session-start context (write actions; at most 256 bytes). Accepted and validated; not required for idea and memo writes.")
+	properties["harness"] = stringProp(harnessDescription)
+	return properties
+}
+
 // optionalProject resolves an optional project selector; an empty selector
 // means "every project" when the policy has no allowlist, the only allowed
 // project when it has one, and a refusal when it has several.

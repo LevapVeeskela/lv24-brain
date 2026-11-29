@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -225,6 +226,10 @@ type ideaArgs struct {
 	Until               *string         `json:"until"`
 	ExpectedUpdatedAt   *string         `json:"expected_updated_at"`
 	Due                 *string         `json:"due"`
+	// SessionID and Harness are the optional session-start pair of a write
+	// action (0.29): validated like a record write's, never required.
+	SessionID *string `json:"session_id"`
+	Harness   *string `json:"harness"`
 }
 
 // ideaSourceArgs is the small source value object of an idea.
@@ -250,7 +255,7 @@ func (s *Server) ideaTool() tool {
 			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief, review, propose. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
 			"`restore` undoes it; nothing is purged. `propose` suggests an idea the user did not ask for: it lands in the owner's Inbox as a proposal " +
 			"and becomes an idea only when the owner accepts it.",
-		InputSchema: objectSchema([]string{"action"}, map[string]any{
+		InputSchema: objectSchema([]string{"action"}, withOptionalAttribution(map[string]any{
 			"action":                enumProp("Action to run.", ideaActions),
 			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, snooze, drop, rm, restore)."),
 			"title":                 stringProp("Idea title, 1..200 code points (add, update, propose)."),
@@ -279,7 +284,7 @@ func (s *Server) ideaTool() tool {
 			"expected_updated_at":   stringProp("RFC3339 updated_at the caller read (snooze); a stale value is refused and writes nothing."),
 			"clear":                 enumArrayProp("Update only: remove due, reminder or tags. Omitted fields are unchanged.", ideaClearNames),
 			"parse_due":             boolProp("Add only: move a trailing date phrase from the title into the due when no due_at/due_date is sent (\"Call Bob fri 9:00\" -> \"Call Bob\" due Fri 09:00; en + ru: today, tomorrow, weekdays, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H). Only a trailing phrase; an ambiguous or date-only title stays unchanged with no due."),
-		}),
+		}, "Optional agent harness printed by the session-start context (write actions; at most 64 bytes). On add with a source it fills source.harness; a different source.harness is refused.")),
 		OutputSchema: ideaOutputSchema(),
 		Limits: map[string]int{
 			"list_limit":            ideaMaxListLimit,
@@ -351,6 +356,9 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	if args.Due != nil && action != "propose" {
 		return toolResult{}, refusalInvalid("due is only for propose; add takes due_at or due_date")
 	}
+	if _, _, err := optionalAttribution("brain_idea", action, slices.Contains(ideaWriteActions, action), args.SessionID, args.Harness); err != nil {
+		return toolResult{}, err
+	}
 	return handler(s, ctx, backend, args)
 }
 
@@ -403,6 +411,10 @@ func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs
 	if err := checkIdeaPriority(args.Priority); err != nil {
 		return toolResult{}, err
 	}
+	source, err := ideaSourceWithHarness(ideaSource(args.Source), optionalString(args.Harness))
+	if err != nil {
+		return toolResult{}, err
+	}
 	projectID, err := s.ideaAddProject(ctx, optionalString(args.Project))
 	if err != nil {
 		return toolResult{}, err
@@ -416,7 +428,7 @@ func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs
 		DueDate:             dueDate,
 		RemindBeforeMinutes: args.RemindBeforeMinutes,
 		Tags:                args.Tags,
-		Source:              ideaSource(args.Source),
+		Source:              source,
 		ParseDue:            args.ParseDue,
 	})
 	if err != nil {
@@ -484,7 +496,7 @@ func checkIdeaProposeArgs(args ideaArgs) error {
 		args.Query != nil || args.Limit != 0 || args.Max != 0 || args.Scope != nil || args.StaleDays != nil ||
 		args.DueBefore != nil || args.DueAfter != nil || args.ParseDue ||
 		args.Until != nil || args.ExpectedUpdatedAt != nil {
-		return refusalInvalid("propose takes only title, due, priority, body and project")
+		return refusalInvalid("propose takes only title, due, priority, body and project (plus the optional session_id and harness)")
 	}
 	return nil
 }
@@ -1094,6 +1106,21 @@ func ideaSource(source *ideaSourceArgs) *domain.IdeaSource {
 		return nil
 	}
 	return &domain.IdeaSource{Type: source.Type, ID: source.ID, Harness: source.Harness}
+}
+
+// ideaSourceWithHarness maps the optional top-level harness of add onto the
+// idea source. It only fills a source the caller sent: an idea without a source
+// stays without one, and a source.harness that disagrees is refused rather than
+// silently overwritten.
+func ideaSourceWithHarness(source *domain.IdeaSource, harness string) (*domain.IdeaSource, error) {
+	if source == nil || harness == "" {
+		return source, nil
+	}
+	if source.Harness != "" && source.Harness != harness {
+		return nil, refusalInvalidf("harness %q and source.harness %q disagree; send one of them", harness, source.Harness)
+	}
+	source.Harness = harness
+	return source, nil
 }
 
 // optionalString dereferences an optional argument; nil and empty both mean

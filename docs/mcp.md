@@ -172,8 +172,8 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_context` | read | – | task-shaped context pack |
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
-| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `propose` | the agent-first TODO layer; `propose` writes an idea proposal to the owner's Inbox instead of an idea (§6.5); `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block; `review` (`project`, `stale_days` 1..365, default 14) is the read-only weekly review: overdue, stale, undated and old someday ideas, each idea in its first section only, and it never changes a status (`list`/`get`/`brief`/`review` are the read actions) |
-| `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions) |
+| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `propose` | the agent-first TODO layer; `propose` writes an idea proposal to the owner's Inbox instead of an idea (§6.5); `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block; `review` (`project`, `stale_days` 1..365, default 14) is the read-only weekly review: overdue, stale, undated and old someday ideas, each idea in its first section only, and it never changes a status (`list`/`get`/`brief`/`review` are the read actions); writes accept optional `session_id`/`harness` (§6.4) |
+| `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions); writes accept optional `session_id`/`harness` (§6.4) |
 | `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`); `record` requires `session_id` and `harness` |
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`); requires `session_id` and `harness` |
 | `brain_attempt` | append | – | record an attempt and its reason; requires `session_id` and `harness` |
@@ -348,9 +348,20 @@ creator pair and records the latest writer in `last_session`/`last_harness`
 returns the attribution fields when present (`omitempty`, next to `origin`,
 `reviewed` and `trust`), and `brain record show` prints them.
 
-`brain_state` and `brain_idea` are outside the session/harness pair: they keep
-their current provenance. Ideas already record their own
-`source {type, id, harness}`.
+`brain_state` is outside the session/harness pair and keeps its current
+provenance. `brain_idea` and `brain_memo` writes accept the pair as optional
+arguments in 0.29; only the four record writes above require it:
+
+| Tool | Write actions | `session_id` | `harness` |
+|---|---|---|---|
+| `brain_idea` | `add`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `propose` | optional, validated, not stored | optional; on `add` with a `source` it fills `source.harness` (a different `source.harness` is refused); not stored otherwise |
+| `brain_memo` | `add`, `update`, `rm`, `restore`, `pin`, `unpin` | optional, validated, not stored | optional; `add` stores it as the memo `harness` |
+
+The limits are the record limits: `session_id` at most 256 bytes and `harness`
+at most 64 bytes of printable UTF-8; values are trimmed. A value over the
+limit, the pair on a read action (`list`, `get`, `brief`, `review`) and any
+other unknown argument are refused with `INVALID_ARGUMENTS`. An idea proposal
+has no provenance field, so `propose` validates the pair and does not store it.
 
 ### 6.5 `brain_idea(action=propose)`
 
@@ -461,8 +472,8 @@ differs from a writable server. That is why the tool list is
 not serve one profile's list to another.
 
 Agent writes carry `origin: agent`; the four record writes also carry the
-`session_id`/`harness` pair (§6.4), while `brain_state` and `brain_idea` stay
-outside that pair (ideas record their own `source.harness`). With
+`session_id`/`harness` pair (§6.4), `brain_idea` and `brain_memo` writes accept
+it optionally, and `brain_state` stays outside it. With
 `security.quarantine_agent: true` they are unreviewed and stay out of
 `brain_open`/`brain_context` until `brain_judge(action=review)` clears them.
 

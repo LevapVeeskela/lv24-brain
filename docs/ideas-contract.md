@@ -837,6 +837,8 @@ argument rules.
 | `until` | string | snooze | new due, same grammar as `--due` (K3) |
 | `expected_updated_at` | string | snooze | RFC3339 revision read earlier; a stale value is a retryable conflict |
 | `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
+| `session_id` | string | write actions | optional session-start id (0.29), at most 256 bytes; validated, not stored; refused on read actions |
+| `harness` | string | write actions | optional harness (0.29), at most 64 bytes; on add with `source` it fills `source.harness` (a different value is refused); refused on read actions |
 
 `clear` is the only way to remove a value in `update`; an omitted field means
 "unchanged". `clear: ["due"]` removes both `due_at` and `due_date`;

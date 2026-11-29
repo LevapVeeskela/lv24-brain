@@ -853,7 +853,8 @@ func (b mcpBackend) AddIdea(ctx context.Context, in mcpserver.IdeaAddInput) (mcp
 		RemindBeforeMinutes: in.RemindBeforeMinutes,
 		Tags:                in.Tags,
 		Source:              in.Source,
-// brain_idea is out of scope for required session attribution.
+		// brain_idea writes accept the attribution pair only optionally (0.29);
+		// the idea keeps its pre-0.29 provenance and records source.harness.
 		Provenance: b.unattributedProvenance(),
 		ParseDue:   in.ParseDue,
 	})
