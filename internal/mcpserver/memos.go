@@ -258,9 +258,24 @@ func (s *Server) memoAddProject(ctx context.Context, selector, ideaID string) (s
 		return idea.ProjectID, nil
 	}
 	if err := s.checkMemoWriteProject(memoPersonalProject); err != nil {
-		return "", err
+		return "", personalScopeHint(err, s.policy.DefaultProject)
 	}
 	return "", nil
+}
+
+// personalScopeHint rewrites the hint of a write-scope refusal of an add that
+// named no project: the caller most likely meant the checkout's project, so
+// the hint says to pass it before suggesting --allow-write.
+func personalScopeHint(err error, defaultProject string) error {
+	var refused *RefusalError
+	if defaultProject == "" || !errors.As(err, &refused) || refused.Code != RefusalUnsupported {
+		return err
+	}
+	hinted := *refused
+	hinted.TryInstead = fmt.Sprintf("pass project=%q to write the memo to this checkout's project; "+
+		"without a project it goes to %s, which is outside the write scope (or start brain mcp with --allow-write)",
+		defaultProject, memoPersonalProject)
+	return &hinted
 }
 
 func (s *Server) checkMemoWriteProject(projectID string) error {
