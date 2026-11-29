@@ -565,3 +565,41 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(raw)
 }
+
+// Memos honour the configured limits.max_body_bytes and max_title_chars like
+// ideas: the stricter of the domain cap and the config cap wins, on create and
+// on update, and a refused write leaves the stored memo unchanged.
+func TestMemoHonoursConfiguredLimits(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	fixture := newLimitsFixture(t, config.LimitsConfig{MaxBodyBytes: 10, MaxTitleChars: 5})
+	input := app.MemoInput{ProjectID: "p", Author: domain.MemoAuthorHuman, Source: "cli"}
+	var limitErr *domain.LimitError
+
+	// Act / Assert: create
+	longBody := input
+	longBody.Body = "eleven byte"
+	if _, err := fixture.app.AddMemo(ctx, longBody); !errors.As(err, &limitErr) || limitErr.ConfigKey != "limits.max_body_bytes" {
+		t.Fatalf("AddMemo(11-byte body) = %v, want a limits.max_body_bytes LimitError", err)
+	}
+	longTitle := input
+	longTitle.Title, longTitle.Body = "sixsix", "ok"
+	if _, err := fixture.app.AddMemo(ctx, longTitle); !errors.As(err, &limitErr) || limitErr.ConfigKey != "limits.max_title_chars" {
+		t.Fatalf("AddMemo(6-char title) = %v, want a limits.max_title_chars LimitError", err)
+	}
+	fits := input
+	fits.Title, fits.Body = "five5", "ten bytes!"
+	memo, err := fixture.app.AddMemo(ctx, fits)
+	if err != nil {
+		t.Fatalf("AddMemo(at the caps) = %v", err)
+	}
+
+	// Act / Assert: update
+	body := "eleven byte"
+	if _, err := fixture.app.UpdateMemo(ctx, app.MemoUpdateInput{ID: memo.ID, Body: &body, Author: domain.MemoAuthorHuman}); !errors.As(err, &limitErr) {
+		t.Fatalf("UpdateMemo(11-byte body) = %v, want a LimitError", err)
+	}
+	if stored, err := fixture.app.GetMemo(ctx, memo.ID); err != nil || stored.Body != "ten bytes!" {
+		t.Fatalf("a refused update changed the memo: %+v, %v", stored, err)
+	}
+}

@@ -77,6 +77,18 @@ func ideaWriteContent(idea domain.Idea) writeContent {
 	}
 }
 
+// memoWriteContent is the bounded part of a memo. The domain caps (64 KiB
+// body, 200-code-point title) always apply; the configured limits apply on
+// top, so the stricter of the two wins.
+func memoWriteContent(memo domain.Memo) writeContent {
+	return writeContent{
+		titleField: "memo.title",
+		title:      memo.Title,
+		bodyField:  "memo.body",
+		body:       []string{memo.Body},
+	}
+}
+
 // recordWriteContent returns the bounded content of whichever record is set.
 func recordWriteContent(record Record) writeContent {
 	switch {
