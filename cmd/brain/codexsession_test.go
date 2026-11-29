@@ -119,3 +119,40 @@ func TestCodexStaleCheckpointIsFlushedByTheNextStart(t *testing.T) {
 		t.Fatalf("handoff = %s", raw)
 	}
 }
+
+// A checkpoint belongs to the session that produced it. Flushing it at the next
+// start must attribute the handoff to that session, not to the one that
+// happened to flush it.
+func TestCodexCheckpointKeepsTheProducingSession(t *testing.T) {
+	cfgPath, dataDir, checkout := codexFixture(t)
+	if code, _, stderr := runWithInputForTest(t, codexInput(t, map[string]string{
+		"session_id": "old", "cwd": checkout, "hook_event_name": "Stop", "last_assistant_message": "Left without SessionEnd.",
+	}), "session", "end", "--hook", "codex", "--config", cfgPath); code != 0 {
+		t.Fatalf("stop: %s", stderr)
+	}
+	checkpoints, _ := filepath.Glob(filepath.Join(dataDir, "index", "sessions", "codex-*.json"))
+	if len(checkpoints) != 1 {
+		t.Fatalf("checkpoints = %v", checkpoints)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(checkpoints[0], past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, _, stderr := runWithInputForTest(t, codexInput(t, map[string]string{
+		"session_id": "new", "cwd": checkout, "hook_event_name": "SessionStart",
+	}), "session", "start", "--hook", "codex", "--config", cfgPath); code != 0 {
+		t.Fatalf("start: %s", stderr)
+	}
+	files := handoffFiles(t, dataDir)
+	if len(files) != 1 {
+		t.Fatalf("stale checkpoint not flushed: %v", files)
+	}
+	raw, _ := os.ReadFile(files[0])
+	if !strings.Contains(string(raw), "session: old") {
+		t.Fatalf("handoff is not attributed to the checkpoint session:\n%s", raw)
+	}
+	if strings.Contains(string(raw), "session: new") {
+		t.Fatalf("handoff was attributed to the flushing session:\n%s", raw)
+	}
+}

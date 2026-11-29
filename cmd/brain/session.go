@@ -96,6 +96,10 @@ func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	started := time.Now()
 	if opts.hook != "" {
 		opts.input = readHookInput(stdin)
+		// Normalize the id once, here: Provenance.Validate rejects surrounding
+		// whitespace, so a padded id must never reach a write. Everything
+		// downstream (log, block, provenance) sees the trimmed value.
+		opts.input.SessionID = strings.TrimSpace(opts.input.SessionID)
 		if opts.cwd == "" {
 			opts.cwd = strings.TrimSpace(opts.input.Cwd)
 		}
@@ -225,9 +229,15 @@ func sessionStart(ctx context.Context, opts sessionOptions, stdout io.Writer) er
 				text = strings.TrimRight(text, "\n") + "\n\n" + block + "\n"
 			}
 		}
-		return writeStartContext(opts, stdout, text)
+		return writeStartContext(opts, stdout, appendSessionAttribution(text, opts))
 	}
 	if errors.Is(err, errNotRegistered) && opts.hook != "" {
+		// No project context, but the agent still learns the attribution pair
+		// so writes with an explicit project= selector stay attributed. A hook
+		// without a session id stays silent, as before.
+		if block := sessionAttributionBlock(opts.hook, opts.input.SessionID); block != "" {
+			return writeStartContext(opts, stdout, block+"\n")
+		}
 		return nil
 	}
 	if err != nil {
@@ -289,7 +299,32 @@ func sessionContext(ctx context.Context, a *app.App, target app.Resolved, opts s
 	}
 	b.WriteString("\nKeep the brain current: `brain state set` when the goal or next step changes; " +
 		"`brain note` / `brain decision` / `brain attempt` for findings; `brain handoff` at the end.\n")
-	return b.String(), nil
+	return appendSessionAttribution(b.String(), opts), nil
+}
+
+// sessionAttributionBlock tells the agent the exact session_id/harness pair to
+// pass to agent writes. It is one line per instruction and empty when either
+// value is unknown (a manual run, or a hook that sent no session id).
+func sessionAttributionBlock(hook, sessionID string) string {
+	hook = strings.TrimSpace(hook)
+	sessionID = strings.TrimSpace(sessionID)
+	if hook == "" || sessionID == "" {
+		return ""
+	}
+	return fmt.Sprintf("## Session attribution\n"+
+		"MCP: pass session_id=%q and harness=%q to brain_note, brain_decision, brain_attempt and brain_handoff (required).\n"+
+		"CLI: add --session %q --harness %q to brain note, brain decision, brain attempt and brain handoff.",
+		sessionID, hook, sessionID, hook)
+}
+
+// appendSessionAttribution appends the block (after a blank line) when the
+// hook supplied a pair, and returns the text unchanged otherwise.
+func appendSessionAttribution(text string, opts sessionOptions) string {
+	block := sessionAttributionBlock(opts.hook, opts.input.SessionID)
+	if block == "" {
+		return text
+	}
+	return strings.TrimRight(text, "\n") + "\n\n" + block + "\n"
 }
 
 // sessionSourceIsStartup reports whether the hook asked for a fresh session

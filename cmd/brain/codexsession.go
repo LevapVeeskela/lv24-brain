@@ -107,6 +107,11 @@ func flushCheckpoint(ctx context.Context, opts sessionOptions, path string, stdo
 		return err
 	}
 	flush := opts
+	if checkpoint.SessionID != "" {
+		// The checkpoint belongs to the session that produced it; the flush
+		// run belongs to whichever session happened to start next.
+		flush.input.SessionID = checkpoint.SessionID
+	}
 	flush.input.LastAssistantMessage = checkpoint.Message
 	if checkpoint.Cwd != "" {
 		flush.cwd = checkpoint.Cwd

@@ -152,6 +152,39 @@ test("start context runs once per session and is appended on every call", async 
   assert.equal(second[0].text, "base\n\nBrain: project context");
 });
 
+test("the start hook receives the session id as JSON on stdin", async () => {
+  const { spawn, calls } = fakeSpawn(exitsWith("Brain: project context"));
+  const { ctx, handlers } = fakeCtx();
+  createServer(ctx, { ...BASE_DEPS, spawn });
+
+  await handlers.context(contextInput("ses_start", baseSystem()));
+
+  const [call] = startCalls(calls);
+  assert.deepEqual(call.options.stdio, ["pipe", "pipe", "ignore"]);
+  assert.deepEqual(stdinJSON(call), {
+    session_id: "ses_start",
+    cwd: DIRECTORY,
+    hook_event_name: "SessionStart",
+    source: "startup",
+  });
+});
+
+test("a stdin write failure never breaks the start context", async () => {
+  const { spawn } = fakeSpawn((child) => {
+    child.stdin.end = () => {
+      throw new Error("EPIPE");
+    };
+    exitsWith("Brain: project context")(child);
+  });
+  const { ctx, handlers } = fakeCtx();
+  createServer(ctx, { ...BASE_DEPS, spawn });
+
+  const system = baseSystem();
+  await assert.doesNotReject(handlers.context(contextInput("s1", system)));
+
+  assert.equal(system[0].text, "base\n\nBrain: project context");
+});
+
 test("each session gets its own start run", async () => {
   const { spawn, calls } = fakeSpawn(exitsWith("ctx"));
   const { ctx, handlers } = fakeCtx();

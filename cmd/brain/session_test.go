@@ -208,3 +208,184 @@ func TestSessionHookLogRecordsRuns(t *testing.T) {
 		t.Errorf("only the first stderr line may be logged: %q", last.Error)
 	}
 }
+
+// sessionAttributionWant is the exact block from the design: one line per
+// instruction, quoting the pair the agent must pass.
+func sessionAttributionWant(sessionID, harness string) string {
+	return "## Session attribution\n" +
+		`MCP: pass session_id="` + sessionID + `" and harness="` + harness +
+		`" to brain_note, brain_decision, brain_attempt and brain_handoff (required).` + "\n" +
+		`CLI: add --session "` + sessionID + `" --harness "` + harness +
+		`" to brain note, brain decision, brain attempt and brain handoff.`
+}
+
+// The start context names the exact pair for every hook protocol, so an agent
+// can attribute its writes without guessing.
+func TestSessionAttributionStartBlock(t *testing.T) {
+	cfgPath, _, checkout := codexFixture(t)
+
+	for _, harness := range []string{"claude", "codex"} {
+		sessionID := "s_" + harness
+		input := codexInput(t, map[string]string{
+			"session_id": sessionID, "cwd": checkout,
+			"hook_event_name": "SessionStart", "source": "startup",
+		})
+		code, stdout, stderr := runWithInputForTest(t, input, "session", "start", "--hook", harness, "--config", cfgPath)
+		if code != 0 {
+			t.Fatalf("%s start exit %d: %s", harness, code, stderr)
+		}
+		var out claudeStartOutput
+		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+			t.Fatalf("%s decode %q: %v", harness, stdout, err)
+		}
+		text := out.HookSpecificOutput.AdditionalContext
+		if want := sessionAttributionWant(sessionID, harness); !strings.Contains(text, want) {
+			t.Fatalf("%s context has no attribution block, want\n%s\ngot\n%s", harness, want, text)
+		}
+	}
+
+	// OpenCode reads the start context as plain text.
+	input := codexInput(t, map[string]string{
+		"session_id": "s_opencode", "cwd": checkout,
+		"hook_event_name": "SessionStart", "source": "startup",
+	})
+	code, stdout, stderr := runWithInputForTest(t, input, "session", "start", "--hook", "opencode", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("opencode start exit %d: %s", code, stderr)
+	}
+	if want := sessionAttributionWant("s_opencode", "opencode"); !strings.Contains(stdout, want) {
+		t.Fatalf("opencode context has no attribution block, want\n%s\ngot\n%s", want, stdout)
+	}
+}
+
+// A hook without a session id and a manual run (no hook) keep the old context.
+func TestSessionAttributionAbsentWithoutAPair(t *testing.T) {
+	cfgPath, _, checkout := codexFixture(t)
+
+	input := codexInput(t, map[string]string{
+		"cwd": checkout, "hook_event_name": "SessionStart", "source": "startup",
+	})
+	code, stdout, stderr := runWithInputForTest(t, input, "session", "start", "--hook", "claude", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("hook start exit %d: %s", code, stderr)
+	}
+	if strings.Contains(stdout, "## Session attribution") {
+		t.Fatalf("a hook without a session id got the block: %s", stdout)
+	}
+
+	code, stdout, stderr = runForTest(t, "session", "start", "--cwd", checkout, "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("manual start exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "Company Brain: demo") || strings.Contains(stdout, "## Session attribution") {
+		t.Fatalf("manual start context = %s", stdout)
+	}
+}
+
+// A padded hook session id is normalized once, so it renders trimmed and the
+// handoff write does not fail strict provenance validation.
+func TestSessionAttributionTrimsHookSessionID(t *testing.T) {
+	cfgPath, dataDir, checkout := codexFixture(t)
+	const padded = "  claude-padded  "
+
+	start := codexInput(t, map[string]string{
+		"session_id": padded, "cwd": checkout,
+		"hook_event_name": "SessionStart", "source": "startup",
+	})
+	code, stdout, stderr := runWithInputForTest(t, start, "session", "start", "--hook", "claude", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("start exit %d: %s", code, stderr)
+	}
+	var out claudeStartOutput
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("decode %q: %v", stdout, err)
+	}
+	if want := sessionAttributionWant("claude-padded", "claude"); !strings.Contains(out.HookSpecificOutput.AdditionalContext, want) {
+		t.Fatalf("padded session id was not trimmed in the block:\n%s", out.HookSpecificOutput.AdditionalContext)
+	}
+
+	end := codexInput(t, map[string]string{
+		"session_id": padded, "cwd": checkout, "hook_event_name": "SessionEnd",
+		"last_assistant_message": "Done: the padded id was trimmed.",
+	})
+	if code, _, stderr := runWithInputForTest(t, end, "session", "end", "--hook", "claude", "--config", cfgPath); code != 0 {
+		t.Fatalf("end exit %d: %s", code, stderr)
+	}
+	files := handoffFiles(t, dataDir)
+	if len(files) != 1 {
+		t.Fatalf("padded session id lost the handoff: %v", files)
+	}
+	raw, _ := os.ReadFile(files[0])
+	if !strings.Contains(string(raw), "session: claude-padded") {
+		t.Fatalf("handoff has no trimmed session: %s", raw)
+	}
+}
+
+// A workspace root has no single project, but the agent still learns the pair.
+func TestSessionAttributionAtWorkspaceRoot(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfgPath := filepath.Join(dataDir, "brain.yaml")
+	workspace := filepath.Join(root, "workspace")
+	alpha := filepath.Join(workspace, "alpha")
+	beta := filepath.Join(workspace, "beta")
+	for _, dir := range []string{alpha, beta} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, _, stderr := runForTest(t, "init", "--mode", "local", "--data-dir", dataDir); code != 0 {
+		t.Fatalf("init: %s", stderr)
+	}
+	for _, step := range [][]string{
+		{"note", "--create", "--config", cfgPath, "--project", "alpha", "--title", "Seed", "--body", "x"},
+		{"project", "set", "alpha", "--add-path", alpha, "--config", cfgPath},
+		{"project", "set", "beta", "--add-path", beta, "--config", cfgPath},
+	} {
+		if code, _, stderr := runForTest(t, step...); code != 0 {
+			t.Fatalf("%v: %s", step, stderr)
+		}
+	}
+	text := runClaudeSessionStart(t, cfgPath, workspace, map[string]string{
+		"session_id": "ws1", "source": "startup",
+	})
+	if !strings.Contains(text, "alpha") || !strings.Contains(text, "beta") {
+		t.Fatalf("workspace overview is missing:\n%s", text)
+	}
+	if want := sessionAttributionWant("ws1", "claude"); !strings.Contains(text, want) {
+		t.Fatalf("workspace context has no attribution block, want\n%s\ngot\n%s", want, text)
+	}
+}
+
+// An unregistered cwd gets the block alone: no project context, but the pair
+// stays available for writes that select a project explicitly.
+func TestSessionAttributionForUnregisteredCwd(t *testing.T) {
+	cfgPath, _, _ := codexFixture(t)
+	unrelated := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.MkdirAll(unrelated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	text := runClaudeSessionStart(t, cfgPath, unrelated, map[string]string{"session_id": "u1"})
+	if got, want := strings.TrimSpace(text), sessionAttributionWant("u1", "claude"); got != want {
+		t.Fatalf("unregistered context = %q, want only the block %q", got, want)
+	}
+
+	// OpenCode prints the same block as plain text.
+	input := codexInput(t, map[string]string{"session_id": "u2", "cwd": unrelated})
+	code, stdout, stderr := runWithInputForTest(t, input, "session", "start", "--hook", "opencode", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("opencode start exit %d: %s", code, stderr)
+	}
+	if got, want := strings.TrimSpace(stdout), sessionAttributionWant("u2", "opencode"); got != want {
+		t.Fatalf("opencode unregistered context = %q, want %q", got, want)
+	}
+
+	// Without a session id the unregistered start stays silent.
+	code, stdout, _ = runWithInputForTest(t, codexInput(t, map[string]string{"cwd": unrelated}),
+		"session", "start", "--hook", "claude", "--config", cfgPath)
+	if code != 0 || stdout != "" {
+		t.Fatalf("unregistered start without a session id = %d %q", code, stdout)
+	}
+}
