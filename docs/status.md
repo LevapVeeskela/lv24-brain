@@ -25,7 +25,9 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Unreleased (0.29, in development)
 
 Engine 0.29 is built on `feat/0.29-notes` and is not released or tagged; the shipped state above is
-still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desktop`.
+still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desktop`. Pair engine
+0.29 with desktop 1.9: desktop 1.8 against engine 0.29 sees Inbox proposals of the new kind `idea`
+(from `brain_idea(action=propose)`), a kind it predates, so upgrade the desktop with the engine.
 
 - **Memos.** A personal scratch-note kind (`projects/<id>/memos/`): CLI `brain memo`, MCP
   `brain_memo` (the 19th tool), local API `/v1/memos`. Personal by default, excluded from context
