@@ -211,9 +211,10 @@ external text cannot become "truth" in an agent's context on its own.
   `origin: connector, reviewed: true, trust: stated` because promotion is the
   review; an importer writes `origin: import` and may set `reviewed: false`.
   MCP record writes, CLI writes with `--session`/`--harness` and session-hook
-  captures also carry `session` and `harness`; a content-changing `topic_key`
-  upsert keeps the creator pair and records the last writer in `last_session` /
-  `last_harness`. Project state (`state.md`) carries the same keys:
+  captures also carry `session` and `harness` when the hook supplies an id; a
+  content-changing `topic_key` upsert keeps the creator pair and records the
+  last writer in `last_session` / `last_harness`. Project state (`state.md`)
+  carries the same `origin`/`reviewed`/`trust` keys:
   `brain state set` writes
   `origin: human, reviewed: true, trust: verified` and MCP `brain_state set`
   writes `origin: agent, trust: stated` (reviewed unless
