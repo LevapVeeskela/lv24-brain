@@ -41,6 +41,13 @@ type ProblemReporter interface {
 	Problems(ctx context.Context, projectID string) ([]RecordProblem, error)
 }
 
+// TrashedIdeaLister is implemented by stores that can read the trashed ideas
+// of one project (one copy per id, the most recent). Promotion uses it so a
+// trashed idea still counts as the record an accepted proposal created.
+type TrashedIdeaLister interface {
+	ListTrashedIdeas(ctx context.Context, projectID string) ([]domain.Idea, error)
+}
+
 // TrashLocator is implemented by stores that keep trashed one-file records
 // (ideas and memos). TrashedRecordProject reports the project whose trash
 // holds id of kind, so a not-found lookup can say "in the trash" instead.
