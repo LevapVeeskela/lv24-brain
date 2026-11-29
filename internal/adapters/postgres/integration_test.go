@@ -1476,3 +1476,105 @@ func TestSearchFullTextMigrationIsIdempotent(t *testing.T) {
 		t.Fatal("generated search_tsv does not match the note title")
 	}
 }
+
+// TestRecordAttributionRoundTrip stores the creator and last-writer pair on one
+// record of each kind and reads it back from PostgreSQL. A record written
+// without attribution must read empty strings, so old clients stay valid.
+func TestRecordAttributionRoundTrip(t *testing.T) {
+	store := newTestStore(t)
+	ctx := WithActor(testContext(t), "member")
+	project := mustProject(t, ctx, store, "p1")
+	attribution := domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
+		Session: "ses_1", Harness: "opencode", LastSession: "ses_2", LastHarness: "claude",
+	}
+
+	if _, _, err := store.CreateNote(ctx, domain.Note{
+		ID: "note_attr", ProjectID: project.ID, Body: "agent text", Provenance: attribution,
+	}); err != nil {
+		t.Fatalf("CreateNote: %v", err)
+	}
+	if _, _, err := store.CreateDecision(ctx, domain.Decision{
+		ID: "decision_attr", ProjectID: project.ID, Title: "Agent decision", Provenance: attribution,
+	}); err != nil {
+		t.Fatalf("CreateDecision: %v", err)
+	}
+	if _, _, err := store.CreateAttempt(ctx, domain.Attempt{
+		ID: "attempt_attr", ProjectID: project.ID, Title: "Agent attempt", Provenance: attribution,
+	}); err != nil {
+		t.Fatalf("CreateAttempt: %v", err)
+	}
+	if _, _, err := store.CreateHandoff(ctx, domain.Handoff{
+		ID: "handoff_attr", ProjectID: project.ID, Summary: "agent handoff", Provenance: attribution,
+	}); err != nil {
+		t.Fatalf("CreateHandoff: %v", err)
+	}
+
+	records := map[string]domain.Provenance{}
+	note, err := store.GetNote(ctx, "note_attr")
+	if err != nil {
+		t.Fatalf("GetNote: %v", err)
+	}
+	records["note"] = note.Provenance
+	decision, err := store.GetDecision(ctx, "decision_attr")
+	if err != nil {
+		t.Fatalf("GetDecision: %v", err)
+	}
+	records["decision"] = decision.Provenance
+	attempt, err := store.GetAttempt(ctx, "attempt_attr")
+	if err != nil {
+		t.Fatalf("GetAttempt: %v", err)
+	}
+	records["attempt"] = attempt.Provenance
+	handoff, err := store.GetHandoff(ctx, "handoff_attr")
+	if err != nil {
+		t.Fatalf("GetHandoff: %v", err)
+	}
+	records["handoff"] = handoff.Provenance
+	for kind, got := range records {
+		if got != attribution {
+			t.Fatalf("%s provenance = %+v, want %+v", kind, got, attribution)
+		}
+	}
+
+	// A write without attribution stays explicitly empty on every kind.
+	if _, _, err := store.CreateNote(ctx, domain.Note{ID: "note_plain", ProjectID: project.ID, Body: "owner text"}); err != nil {
+		t.Fatalf("CreateNote plain: %v", err)
+	}
+	if _, _, err := store.CreateDecision(ctx, domain.Decision{ID: "decision_plain", ProjectID: project.ID, Title: "Owner decision"}); err != nil {
+		t.Fatalf("CreateDecision plain: %v", err)
+	}
+	if _, _, err := store.CreateAttempt(ctx, domain.Attempt{ID: "attempt_plain", ProjectID: project.ID, Title: "Owner attempt"}); err != nil {
+		t.Fatalf("CreateAttempt plain: %v", err)
+	}
+	if _, _, err := store.CreateHandoff(ctx, domain.Handoff{ID: "handoff_plain", ProjectID: project.ID, Summary: "owner handoff"}); err != nil {
+		t.Fatalf("CreateHandoff plain: %v", err)
+	}
+	plainNote, err := store.GetNote(ctx, "note_plain")
+	if err != nil {
+		t.Fatalf("GetNote plain: %v", err)
+	}
+	plainDecision, err := store.GetDecision(ctx, "decision_plain")
+	if err != nil {
+		t.Fatalf("GetDecision plain: %v", err)
+	}
+	plainAttempt, err := store.GetAttempt(ctx, "attempt_plain")
+	if err != nil {
+		t.Fatalf("GetAttempt plain: %v", err)
+	}
+	plainHandoff, err := store.GetHandoff(ctx, "handoff_plain")
+	if err != nil {
+		t.Fatalf("GetHandoff plain: %v", err)
+	}
+	plain := map[string]domain.Provenance{
+		"note":     plainNote.Provenance,
+		"decision": plainDecision.Provenance,
+		"attempt":  plainAttempt.Provenance,
+		"handoff":  plainHandoff.Provenance,
+	}
+	for kind, got := range plain {
+		if got.Session != "" || got.Harness != "" || got.LastSession != "" || got.LastHarness != "" {
+			t.Fatalf("%s gained attribution without a write: %+v", kind, got)
+		}
+	}
+}

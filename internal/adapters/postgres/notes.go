@@ -10,7 +10,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
-const noteColumns = `id, project_id, title, body, tags, permalink, origin, reviewed, trust, revision, created_at, updated_at, created_by`
+const noteColumns = `id, project_id, title, body, tags, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by`
 
 // NoteRecord is a note plus its current server revision.
 type NoteRecord struct {
@@ -55,10 +55,11 @@ func (s *Store) CreateNote(ctx context.Context, note domain.Note) (NoteRecord, d
 		record.Revision = revisionID
 		if _, err := tx.Exec(
 			ctx,
-			`INSERT INTO notes (id, project_id, title, body, tags, permalink, origin, reviewed, trust, revision, created_at, updated_at, created_by)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			`INSERT INTO notes (id, project_id, title, body, tags, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 			note.ID, note.ProjectID, note.Title, note.Body, note.Tags, note.Permalink,
 			note.Provenance.Origin, note.Provenance.Reviewed, note.Provenance.Trust,
+			note.Provenance.Session, note.Provenance.Harness, note.Provenance.LastSession, note.Provenance.LastHarness,
 			revisionID, note.CreatedAt, note.UpdatedAt, record.CreatedBy,
 		); err != nil {
 			return mapPgError("create note", err)
@@ -213,7 +214,9 @@ func scanNote(row rowScanner) (NoteRecord, error) {
 	var record NoteRecord
 	if err := row.Scan(
 		&record.ID, &record.ProjectID, &record.Title, &record.Body, &record.Tags,
-		&record.Permalink, &record.Origin, &record.Reviewed, &record.Trust, &record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.CreatedBy,
+		&record.Permalink, &record.Origin, &record.Reviewed, &record.Trust,
+		&record.Session, &record.Harness, &record.LastSession, &record.LastHarness,
+		&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.CreatedBy,
 	); err != nil {
 		return NoteRecord{}, err
 	}

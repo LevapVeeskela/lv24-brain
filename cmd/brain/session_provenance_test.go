@@ -51,9 +51,9 @@ func TestSessionEndWritesAgentProvenance(t *testing.T) {
 		"session", "end", "--hook", "claude", "--config", cfgPath); code != 0 {
 		t.Fatalf("session end: %s", stderr)
 	}
-	assertProvenanceFile(t, filepath.Join(dataDir, "projects", "demo", "handoffs"), "origin: agent", "trust: stated")
+	assertProvenanceFile(t, filepath.Join(dataDir, "projects", "demo", "handoffs"), "origin: agent", "trust: stated", "session: ses_trusted", "harness: claude")
 	assertNoReviewedFalse(t, filepath.Join(dataDir, "projects", "demo", "handoffs"))
-	assertProvenanceFile(t, filepath.Join(dataDir, "projects", "demo", "decisions"), "origin: agent", "trust: stated")
+	assertProvenanceFile(t, filepath.Join(dataDir, "projects", "demo", "decisions"), "origin: agent", "trust: stated", "session: ses_trusted", "harness: claude")
 	assertNoReviewedFalse(t, filepath.Join(dataDir, "projects", "demo", "decisions"))
 
 	// security.quarantine_agent: the same capture is unreviewed. The OpenCode
@@ -72,7 +72,7 @@ func TestSessionEndWritesAgentProvenance(t *testing.T) {
 	if code, _, stderr := runForTest(t, "session", "end", "--hook", "opencode", "--cwd", quarantinedCheckout, "--config", cfgPath); code != 0 {
 		t.Fatalf("opencode session end: %s", stderr)
 	}
-	assertProvenanceFile(t, filepath.Join(dataDir, "projects", "strict", "handoffs"), "origin: agent", "trust: stated", "reviewed: false")
+	assertProvenanceFile(t, filepath.Join(dataDir, "projects", "strict", "handoffs"), "origin: agent", "trust: stated", "reviewed: false", "harness: opencode")
 }
 
 // assertProvenanceFile checks that the single Markdown file in dir contains

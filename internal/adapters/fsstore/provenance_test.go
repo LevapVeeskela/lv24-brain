@@ -73,6 +73,116 @@ func TestLegacyFrontmatterDefaultsToHumanReviewed(t *testing.T) {
 	if len(notes) != 1 || notes[0].Origin != domain.OriginHuman || !notes[0].Reviewed || notes[0].Trust != domain.TrustVerified {
 		t.Fatalf("legacy note provenance = %+v", notes)
 	}
+	if decision.Session != "" || decision.Harness != "" || decision.LastSession != "" || decision.LastHarness != "" {
+		t.Fatalf("legacy decision gained attribution: %+v", decision.Provenance)
+	}
+	if notes[0].Session != "" || notes[0].Harness != "" || notes[0].LastSession != "" || notes[0].LastHarness != "" {
+		t.Fatalf("legacy note gained attribution: %+v", notes[0].Provenance)
+	}
+}
+
+// TestProvenanceAttributionRoundTrip stores the creator and last-writer pair on
+// one record of each kind and reads it back. Notes keep provenance in the
+// per-entry marker; decisions, attempts and handoffs keep it in frontmatter.
+func TestProvenanceAttributionRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	project := seedProject(t, store)
+	attribution := domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
+		Session: "ses_1", Harness: "opencode", LastSession: "ses_2", LastHarness: "claude",
+	}
+
+	if _, err := store.AppendNote(ctx, domain.Note{
+		ProjectID: project.ID, Title: "Attributed note", Body: "agent text",
+		Provenance: attribution, CreatedAt: testClock,
+	}); err != nil {
+		t.Fatalf("AppendNote: %v", err)
+	}
+	notes, err := store.ListNotes(ctx, project.ID)
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("ListNotes = %+v, %v", notes, err)
+	}
+	if notes[0].Provenance != attribution {
+		t.Fatalf("note provenance = %+v, want %+v", notes[0].Provenance, attribution)
+	}
+	notesPath, err := findNoteFile(filepath.Join(store.root, projectsDir, project.ID, notesDir), notes[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notesRaw, err := os.ReadFile(notesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"session":"ses_1"`, `"harness":"opencode"`, `"lastSession":"ses_2"`, `"lastHarness":"claude"`} {
+		if !strings.Contains(string(notesRaw), want) {
+			t.Fatalf("note marker misses %q:\n%s", want, notesRaw)
+		}
+	}
+
+	if _, err := store.AppendDecision(ctx, domain.Decision{
+		ProjectID: project.ID, Title: "Attributed decision", Status: domain.DecisionProposed,
+		Context: "agent text", Provenance: attribution, CreatedAt: testClock,
+	}); err != nil {
+		t.Fatalf("AppendDecision: %v", err)
+	}
+	decisions, err := store.ListDecisions(ctx, project.ID)
+	if err != nil || len(decisions) != 1 {
+		t.Fatalf("ListDecisions = %+v, %v", decisions, err)
+	}
+	if decisions[0].Provenance != attribution {
+		t.Fatalf("decision provenance = %+v, want %+v", decisions[0].Provenance, attribution)
+	}
+	assertRecordAttribution(t, filepath.Join(store.root, projectsDir, project.ID, decisionsDir), ports.RecordDecision, decisions[0].ID)
+
+	if _, err := store.AppendAttempt(ctx, domain.Attempt{
+		ProjectID: project.ID, Title: "Attributed attempt", Reason: "why",
+		Provenance: attribution, CreatedAt: testClock,
+	}); err != nil {
+		t.Fatalf("AppendAttempt: %v", err)
+	}
+	attempts, err := store.ListAttempts(ctx, project.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("ListAttempts = %+v, %v", attempts, err)
+	}
+	if attempts[0].Provenance != attribution {
+		t.Fatalf("attempt provenance = %+v, want %+v", attempts[0].Provenance, attribution)
+	}
+	assertRecordAttribution(t, filepath.Join(store.root, projectsDir, project.ID, attemptsDir), ports.RecordAttempt, attempts[0].ID)
+
+	if _, err := store.AppendHandoff(ctx, domain.Handoff{
+		ProjectID: project.ID, Summary: "agent handoff",
+		Provenance: attribution, CreatedAt: testClock,
+	}); err != nil {
+		t.Fatalf("AppendHandoff: %v", err)
+	}
+	handoffs, err := store.ListHandoffs(ctx, project.ID)
+	if err != nil || len(handoffs) != 1 {
+		t.Fatalf("ListHandoffs = %+v, %v", handoffs, err)
+	}
+	if handoffs[0].Provenance != attribution {
+		t.Fatalf("handoff provenance = %+v, want %+v", handoffs[0].Provenance, attribution)
+	}
+	assertRecordAttribution(t, filepath.Join(store.root, projectsDir, project.ID, handoffsDir), ports.RecordHandoff, handoffs[0].ID)
+}
+
+// assertRecordAttribution checks the raw frontmatter of a decision, attempt or
+// handoff written with the round-trip attribution pair.
+func assertRecordAttribution(t *testing.T, dir, kind, id string) {
+	t.Helper()
+	path, err := findRecordPath(dir, kind, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"session: ses_1", "harness: opencode", "last_session: ses_2", "last_harness: claude"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("%s misses %q:\n%s", path, want, raw)
+		}
+	}
 }
 
 func TestRecordProvenanceRoundTrip(t *testing.T) {
@@ -203,7 +313,10 @@ func TestReviewRecordClearsQuarantineAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 	project := seedProject(t, store)
-	agent := domain.Provenance{Origin: domain.OriginAgent, Reviewed: false}
+	agent := domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: false,
+		Session: "ses_1", Harness: "opencode", LastSession: "ses_2", LastHarness: "claude",
+	}
 	if _, err := store.AppendNote(ctx, domain.Note{
 		ProjectID: project.ID, Title: "Agent note", Body: "agent body", Provenance: agent, CreatedAt: testClock,
 	}); err != nil {
@@ -227,6 +340,10 @@ func TestReviewRecordClearsQuarantineAndIsIdempotent(t *testing.T) {
 	if notes[0].Quarantined() || !notes[0].Reviewed || notes[0].Trust != domain.TrustStated {
 		t.Fatalf("note after review = %+v", notes[0].Provenance)
 	}
+	if notes[0].Session != "ses_1" || notes[0].Harness != "opencode" ||
+		notes[0].LastSession != "ses_2" || notes[0].LastHarness != "claude" {
+		t.Fatalf("review lost note attribution: %+v", notes[0].Provenance)
+	}
 	if notes[0].Body != "agent body" {
 		t.Fatalf("note body changed by review: %q", notes[0].Body)
 	}
@@ -247,6 +364,10 @@ func TestReviewRecordClearsQuarantineAndIsIdempotent(t *testing.T) {
 	decisions, err = store.ListDecisions(ctx, project.ID)
 	if err != nil || len(decisions) != 1 || decisions[0].Quarantined() || !decisions[0].Reviewed {
 		t.Fatalf("decision after review = %+v, %v", decisions, err)
+	}
+	if decisions[0].Session != "ses_1" || decisions[0].Harness != "opencode" ||
+		decisions[0].LastSession != "ses_2" || decisions[0].LastHarness != "claude" {
+		t.Fatalf("review lost decision attribution: %+v", decisions[0].Provenance)
 	}
 	if !decisions[0].UpdatedAt.Equal(testClock) {
 		t.Fatalf("review changed updated_at: %v", decisions[0].UpdatedAt)
