@@ -379,3 +379,27 @@ func TestMemoAddIdeaWithMismatchedProject(t *testing.T) {
 		t.Fatalf("a memo was written: %#v", rows)
 	}
 }
+
+// TestMemoAddOversizedBodyFailsFast pins the CLI read cap: a body file far
+// over the 64 KiB memo limit stops at the cap (just above 64 KiB) with a clear
+// message instead of reading megabytes first.
+func TestMemoAddOversizedBodyFailsFast(t *testing.T) {
+	// Arrange
+	f := newIdeaFixture(t)
+	f.register("demo")
+	bodyPath := filepath.Join(t.TempDir(), "big.md")
+	if err := os.WriteFile(bodyPath, []byte(strings.Repeat("x", 200<<10)), 0o600); err != nil {
+		t.Fatalf("write body: %v", err)
+	}
+
+	// Act
+	code, _, stderr := ideaCLI(t, "memo", "add", "--config", f.cfg, "--project", "demo", "--body-file", bodyPath)
+
+	// Assert
+	if code == 0 {
+		t.Fatalf("oversized body accepted")
+	}
+	if !strings.Contains(stderr, "larger than") || !strings.Contains(stderr, "65536") {
+		t.Fatalf("stderr = %q, want the read-cap message naming the 65536-byte memo limit", stderr)
+	}
+}
