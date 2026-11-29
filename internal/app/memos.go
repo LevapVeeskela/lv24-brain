@@ -153,7 +153,11 @@ func (a *App) AddMemo(ctx context.Context, input MemoInput) (domain.Memo, error)
 	if !input.Author.Valid() {
 		return domain.Memo{}, domain.NewValidationError("memo.author", fmt.Sprintf("must be human or agent, got %q", input.Author))
 	}
-	if err := a.checkProtectedSelector(memoProjectSelector(input), ports.RecordMemo, strings.TrimSpace(input.Title), false); err != nil {
+	// The effective title (the first body line when the title is empty) is
+	// the slug of the file name, so a title glob is caught before personal
+	// can be created.
+	effectiveTitle := domain.Memo{Title: input.Title, Body: input.Body}.EffectiveTitle()
+	if err := a.checkProtectedSelector(memoProjectSelector(input), ports.RecordMemo, effectiveTitle, false); err != nil {
 		return domain.Memo{}, err
 	}
 	project, err := a.resolveMemoProject(ctx, input)
