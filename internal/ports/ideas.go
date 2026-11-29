@@ -80,6 +80,7 @@ type IdeaStore interface {
 	TrashIdea(ctx context.Context, projectID, id string) error
 	// RestoreIdea moves a trashed idea back. The project must be registered.
 	// ErrNotFound when the trash has no such idea; ErrConflict when a live
-	// file already uses the id.
+	// file already uses the id. A trash file that is not a valid idea, or an
+	// id live in another project, is a domain.ProblemError and nothing moves.
 	RestoreIdea(ctx context.Context, projectID, id string) error
 }

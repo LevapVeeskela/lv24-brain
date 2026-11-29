@@ -72,6 +72,7 @@ type MemoStore interface {
 	// RestoreMemo moves a trashed memo back. The project must be registered.
 	// ErrNotFound when the trash has no such memo; ErrTargetExists (a
 	// conflict) when a live file already uses the id, and then neither file
-	// is touched.
+	// is touched. A trash file that is not a valid memo, or an id live in
+	// another project, is a domain.ProblemError and nothing moves.
 	RestoreMemo(ctx context.Context, projectID, id string) error
 }

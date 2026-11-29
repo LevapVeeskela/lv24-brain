@@ -538,5 +538,9 @@ func (s *Store) RestoreMemo(ctx context.Context, projectID, id string) error {
 	if err != nil {
 		return err
 	}
-	return restoreRecordFile(filepath.Join(projectDir, memoKindDir(true)), filepath.Join(projectDir, memosDir), ports.RecordMemo, id)
+	guard := s.restoreGuard(ctx, memosDir, ports.RecordMemo, projectID, id, func(path string) error {
+		_, err := readMemoFile(path, projectID, true)
+		return err
+	})
+	return restoreRecordFile(filepath.Join(projectDir, memoKindDir(true)), filepath.Join(projectDir, memosDir), ports.RecordMemo, id, guard)
 }
