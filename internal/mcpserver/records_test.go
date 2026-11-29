@@ -15,6 +15,8 @@ type recordFake struct {
 	query       RecordQuery
 	statusCalls []string
 	supersedes  []string
+	// quarantined makes the fake detail an unreviewed agent write.
+	quarantined bool
 }
 
 func (f *recordFake) ListRecords(_ context.Context, query RecordQuery) ([]RecordSummary, error) {
@@ -26,14 +28,19 @@ func (f *recordFake) GetRecord(_ context.Context, projectID, id string) (RecordD
 	if id != "decision-alpha-1" {
 		return RecordDetail{}, fmt.Errorf("record %q: not found", id)
 	}
+	provenance := domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
+		Session: "ses_creator", Harness: "opencode",
+		LastSession: "ses_writer", LastHarness: "claude",
+	}
+	if f.quarantined {
+		provenance.Reviewed = false
+		provenance.Trust = domain.TrustVerified
+	}
 	return RecordDetail{
 		Kind: "decision", ID: id, ProjectID: projectID, Title: "Use fsstore", Status: "proposed", Context: "Need persistence",
-		Provenance: domain.Provenance{
-			Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
-			Session: "ses_creator", Harness: "opencode",
-			LastSession: "ses_writer", LastHarness: "claude",
-		},
-		Links: []RecordLink{{Field: "evidence", Ref: "note-alpha-1", ProjectID: projectID, ID: "note-alpha-1", State: "found", Kind: "note", Title: "cache"}},
+		Provenance: ProvenanceViewOf(provenance),
+		Links:      []RecordLink{{Field: "evidence", Ref: "note-alpha-1", ProjectID: projectID, ID: "note-alpha-1", State: "found", Kind: "note", Title: "cache"}},
 	}, nil
 }
 
@@ -126,6 +133,7 @@ func TestMCPServerRecordGetCarriesProvenance(t *testing.T) {
 	}
 	for field, want := range map[string]any{
 		"origin": "agent", "reviewed": true, "trust": "stated",
+		"quarantined": false, "needs_review": false,
 		"session": "ses_creator", "harness": "opencode",
 		"lastSession": "ses_writer", "lastHarness": "claude",
 	} {
@@ -139,6 +147,34 @@ func TestMCPServerRecordGetCarriesProvenance(t *testing.T) {
 		"session: ses_creator", "harness: opencode",
 		"last_session: ses_writer", "last_harness: claude",
 	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text missing %q in:\n%s", want, text)
+		}
+	}
+}
+
+// TestMCPServerRecordGetMarksAQuarantinedRecord proves the detail view emits
+// the review booleans explicitly: a quarantined record says reviewed=false
+// instead of omitting the field, so a consumer cannot read it as reviewed.
+func TestMCPServerRecordGetMarksAQuarantinedRecord(t *testing.T) {
+	got := callTool(t, &recordFake{quarantined: true}, "brain_record", `{"id":"decision-alpha-1","project":"alpha"}`)
+	if got["isError"] == true {
+		t.Fatalf("brain_record error: %+v", got)
+	}
+	provenance, ok := got["structuredContent"].(map[string]any)["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("detail has no provenance block: %+v", got["structuredContent"])
+	}
+	for _, field := range []string{"reviewed", "quarantined", "needs_review"} {
+		if _, present := provenance[field]; !present {
+			t.Fatalf("quarantined detail omits %q: %v", field, provenance)
+		}
+	}
+	if provenance["reviewed"] != false || provenance["quarantined"] != true || provenance["needs_review"] != true {
+		t.Fatalf("quarantined provenance = %v, want reviewed=false quarantined/needs_review=true", provenance)
+	}
+	text := textOf(t, got)
+	for _, want := range []string{"reviewed: no", "quarantined: yes", "needs_review: yes"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("text missing %q in:\n%s", want, text)
 		}

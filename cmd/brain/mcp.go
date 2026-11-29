@@ -452,7 +452,10 @@ func (g graphStoreWriter) Close() error { return closeGraphIndex(g.GraphWriter) 
 // review. The session-start pair is required: the MCP surface refuses a write
 // without it, and this check is defence in depth for any other caller.
 func (b mcpBackend) writeProvenance(session, harness string) (domain.Provenance, error) {
-	if strings.TrimSpace(session) == "" || strings.TrimSpace(harness) == "" {
+	// Trim like the CLI and the session hooks, so a padded value is the same
+	// session the hook printed instead of a validation failure.
+	session, harness = strings.TrimSpace(session), strings.TrimSpace(harness)
+	if session == "" || harness == "" {
 		return domain.Provenance{}, domain.NewValidationError("provenance", "session and harness are required for agent writes")
 	}
 	return domain.Provenance{

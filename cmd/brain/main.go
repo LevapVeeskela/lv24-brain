@@ -1354,7 +1354,7 @@ func runNote(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "note", err)
 	}
-	provenance, _, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
 	if err != nil {
 		fmt.Fprintf(stderr, "brain note: %v\n", err)
 		return 2
@@ -1437,7 +1437,7 @@ func runDecision(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "decision", err)
 	}
-	provenance, _, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
 	if err != nil {
 		fmt.Fprintf(stderr, "brain decision: %v\n", err)
 		return 2
@@ -1521,7 +1521,7 @@ func runAttempt(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "attempt", err)
 	}
-	provenance, _, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
 	if err != nil {
 		fmt.Fprintf(stderr, "brain attempt: %v\n", err)
 		return 2
@@ -1601,7 +1601,7 @@ func runHandoff(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "handoff", err)
 	}
-	provenance, _, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
 	if err != nil {
 		fmt.Fprintf(stderr, "brain handoff: %v\n", err)
 		return 2

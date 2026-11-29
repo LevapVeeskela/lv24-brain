@@ -51,10 +51,44 @@ type RecordDetail struct {
 	// included.
 	Relations []RecordRelation `json:"relations"`
 	// Provenance is the authorship, review state, trust and session
-	// attribution of the record. Origin, review and trust always carry their
-	// documented defaults; the attribution fields stay empty for records that
-	// predate them or were written without a session.
-	Provenance domain.Provenance `json:"provenance"`
+	// attribution of the record. The view always emits the review booleans, so
+	// a quarantined record is explicit instead of looking defaulted; the
+	// attribution fields stay empty for records that predate them or were
+	// written without a session.
+	Provenance ProvenanceView `json:"provenance"`
+}
+
+// ProvenanceView is the authorship, review state, trust and session
+// attribution of a record as a reader sees it. The stored domain.Provenance
+// omits reviewed when it is false, which a client applying "absent means
+// reviewed" would misread; this view always emits reviewed, quarantined and
+// needs_review, and folds origin and trust to their documented defaults.
+type ProvenanceView struct {
+	Origin      string `json:"origin"`
+	Reviewed    bool   `json:"reviewed"`
+	Trust       string `json:"trust"`
+	Quarantined bool   `json:"quarantined"`
+	NeedsReview bool   `json:"needs_review"`
+	Session     string `json:"session,omitempty"`
+	Harness     string `json:"harness,omitempty"`
+	LastSession string `json:"lastSession,omitempty"`
+	LastHarness string `json:"lastHarness,omitempty"`
+}
+
+// ProvenanceViewOf folds a stored provenance to its documented defaults and
+// reports its review state explicitly.
+func ProvenanceViewOf(provenance domain.Provenance) ProvenanceView {
+	return ProvenanceView{
+		Origin:      string(provenance.Origin.Effective()),
+		Reviewed:    provenance.ReviewedState(),
+		Trust:       string(provenance.Trust.Effective()),
+		Quarantined: provenance.Quarantined(),
+		NeedsReview: provenance.NeedsReview(),
+		Session:     provenance.Session,
+		Harness:     provenance.Harness,
+		LastSession: provenance.LastSession,
+		LastHarness: provenance.LastHarness,
+	}
 }
 
 // RecordRelation is one typed relation of a record.
@@ -236,7 +270,17 @@ func (s *Server) recordTool() tool {
 			"updated_at":   stringProp("RFC3339 last update."),
 			"links":        arrayProp("Outgoing [[id]] references, resolved.", objectProp("One resolved reference.")),
 			"backlinks":    arrayProp("Records of the same project that reference this one.", objectProp("One backlink.")),
-			"provenance":   objectProp("Authorship, review state, trust and session attribution: origin, reviewed, trust, session, harness, lastSession, lastHarness. The attribution fields are absent when the record has none."),
+			"provenance": outputObject(map[string]any{
+				"origin":       stringProp("human, agent, connector or import."),
+				"reviewed":     boolProp("Reviewed state; always present, false for a quarantined record."),
+				"trust":        stringProp("verified, stated or inferred."),
+				"quarantined":  boolProp("True when the record is excluded from trusted context."),
+				"needs_review": boolProp("True when an explicit review clears the quarantine."),
+				"session":      stringProp("Session that created the record; absent when it has no attribution."),
+				"harness":      stringProp("Harness that created the record, for example opencode, claude or codex."),
+				"lastSession":  stringProp("Session that wrote the current body of a topic record; absent when the last write was human or predates 0.29."),
+				"lastHarness":  stringProp("Harness that wrote the current body of a topic record."),
+			}, "origin", "reviewed", "trust", "quarantined", "needs_review"),
 		}), "project_id"),
 		Limits:      limitsOf(pageLimitsFor("brain_records")),
 		ReadActions: []string{"get", "list", "relations", "history", "links"},
@@ -620,19 +664,30 @@ func summaryLine(record RecordSummary) string {
 }
 
 // ProvenanceLines renders the authorship, review state, trust and session
-// attribution of a record as `<label>: <value>` lines. Origin, review and trust
-// fold to their documented defaults, so a record that predates provenance reads
-// as a reviewed human write; session, harness and the last-writer pair appear
-// only when the record carries them.
-func ProvenanceLines(provenance domain.Provenance) []string {
-	reviewed := "no"
-	if provenance.ReviewedState() {
-		reviewed = "yes"
+// attribution of a record as `<label>: <value>` lines. A hand-built view with
+// no origin reads as a reviewed human write, and the quarantine lines appear
+// only when a record is quarantined or needs a review; session, harness and the
+// last-writer pair appear only when the record carries them.
+func ProvenanceLines(provenance ProvenanceView) []string {
+	origin := provenance.Origin
+	if origin == "" {
+		origin = string(domain.OriginHuman)
 	}
+	trust := provenance.Trust
+	if trust == "" {
+		trust = string(domain.TrustVerified)
+	}
+	reviewed := provenance.Reviewed || origin == string(domain.OriginHuman)
 	lines := []string{
-		"origin: " + string(provenance.Origin.Effective()),
-		"reviewed: " + reviewed,
-		"trust: " + string(provenance.Trust.Effective()),
+		"origin: " + origin,
+		"reviewed: " + yesNo(reviewed),
+		"trust: " + trust,
+	}
+	if provenance.Quarantined {
+		lines = append(lines, "quarantined: yes")
+	}
+	if provenance.NeedsReview {
+		lines = append(lines, "needs_review: yes")
 	}
 	for _, field := range [][2]string{
 		{"session", provenance.Session},
@@ -645,6 +700,14 @@ func ProvenanceLines(provenance domain.Provenance) []string {
 		}
 	}
 	return lines
+}
+
+// yesNo is the human spelling of a boolean flag.
+func yesNo(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
 }
 
 // detailText renders the non-empty fields of a record, one per line.

@@ -858,7 +858,8 @@ func (s *Server) noteTool() tool {
 		Name:        "brain_note",
 		Annotations: appendOnlyAnnotations("Record a note"),
 		Description: "Append a dated note to the project's knowledge base. Pass topic_key to evolve one topic: an existing note with that key is updated in place and the previous body is kept under History. " +
-			"action=suggest_topic returns the topic key a title would produce without writing anything.",
+			"A record write requires the session_id and harness pair printed by the session-start context; without it the write is refused. " +
+			"action=suggest_topic returns the topic key a title would produce without writing anything, so it needs no attribution.",
 		InputSchema: objectSchema(nil, withAttribution(map[string]any{
 			"action":    enumProp("record appends or evolves a note (default); suggest_topic only computes a topic key.", []string{"record", "suggest_topic"}),
 			"text":      stringProp("Note body; required with action=record."),

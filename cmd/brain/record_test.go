@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/mcpserver"
 )
 
@@ -213,6 +213,7 @@ func TestRecordShowPrintsSessionAttribution(t *testing.T) {
 	}
 	for field, want := range map[string]any{
 		"origin": "agent", "reviewed": true, "trust": "stated",
+		"quarantined": false, "needs_review": false,
 		"session": "ses_readback", "harness": "claude",
 	} {
 		if provenance[field] != want {
@@ -222,6 +223,56 @@ func TestRecordShowPrintsSessionAttribution(t *testing.T) {
 	for _, field := range []string{"lastSession", "lastHarness"} {
 		if value, ok := provenance[field]; ok {
 			t.Fatalf("record without a topic upsert carries %q = %v (block %v)", field, value, provenance)
+		}
+	}
+}
+
+// TestRecordShowJSONMarksAQuarantinedRecord proves the review state survives
+// the JSON projection: a reviewed record says so, and a quarantined one emits
+// reviewed=false plus quarantined/needs_review=true instead of looking
+// defaulted.
+func TestRecordShowJSONMarksAQuarantinedRecord(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+	reviewed := strings.Fields(recordCLIOK(t, "note", "--create", "--config", cfg, "--project", "demo",
+		"--title", "Owner note", "--body", "owner text",
+		"--session", "ses_owner", "--harness", "opencode"))[1]
+
+	loaded, err := config.Load(cfg)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	loaded.Security.QuarantineAgent = true
+	if err := config.Save(cfg, loaded); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	quarantined := strings.Fields(recordCLIOK(t, "note", "--config", cfg, "--project", "demo",
+		"--title", "Agent note", "--body", "agent text",
+		"--session", "ses_quarantined", "--harness", "claude"))[1]
+
+	for record, want := range map[string]map[string]any{
+		reviewed:    {"reviewed": true, "quarantined": false, "needs_review": false, "origin": "agent"},
+		quarantined: {"reviewed": false, "quarantined": true, "needs_review": true, "origin": "agent"},
+	} {
+		shown := recordJSONData(t, recordCLIOK(t, "record", "show", record, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
+		provenance, ok := shown["record"].(map[string]any)["provenance"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no provenance block: %v", record, shown["record"])
+		}
+		for field, value := range want {
+			if provenance[field] != value {
+				t.Fatalf("%s provenance[%q] = %v, want %v (block %v)", record, field, provenance[field], value, provenance)
+			}
+		}
+	}
+
+	human := recordCLIOK(t, "record", "show", quarantined, "--project", "demo", "--config", cfg)
+	for _, want := range []string{"reviewed: no", "quarantined: yes", "needs_review: yes"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("quarantined show missing %q in:\n%s", want, human)
 		}
 	}
 }
@@ -287,14 +338,16 @@ func TestPrintRecordDetailProvenance(t *testing.T) {
 	var attributed strings.Builder
 	printRecordDetail(&attributed, mcpserver.RecordDetail{
 		Kind: "note", ID: "note-2",
-		Provenance: domain.Provenance{
-			Origin: domain.OriginAgent, Reviewed: false, Trust: domain.TrustStated,
+		Provenance: mcpserver.ProvenanceView{
+			Origin: "agent", Reviewed: false, Trust: "stated",
+			Quarantined: true, NeedsReview: true,
 			Session: "ses_creator", Harness: "opencode",
 			LastSession: "ses_writer", LastHarness: "claude",
 		},
 	})
 	for _, want := range []string{
 		"origin: agent", "reviewed: no", "trust: stated",
+		"quarantined: yes", "needs_review: yes",
 		"session: ses_creator", "harness: opencode",
 		"last_session: ses_writer", "last_harness: claude",
 	} {

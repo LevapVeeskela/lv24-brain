@@ -109,6 +109,31 @@ func TestMCPWriteProvenanceRequiresAttribution(t *testing.T) {
 	}
 }
 
+// TestMCPWriteProvenanceTrimsAttribution proves the MCP write trims the pair
+// like the CLI and the session hooks: a padded value is the session the hook
+// printed instead of a validation failure, and a blank value is still refused.
+func TestMCPWriteProvenanceTrimsAttribution(t *testing.T) {
+	ctx := context.Background()
+	backend, store := newProvenanceBackend(t, false)
+	if _, err := backend.Note(ctx, mcpserver.NoteInput{
+		ProjectID: "demo", Body: "padded attribution", SessionID: " ses_1 ", Harness: " opencode ",
+	}); err != nil {
+		t.Fatalf("padded pair refused: %v", err)
+	}
+	notes, err := store.ListNotes(ctx, "demo")
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("ListNotes = %+v, %v", notes, err)
+	}
+	if notes[0].Session != "ses_1" || notes[0].Harness != "opencode" {
+		t.Fatalf("stored attribution = %+v, want the trimmed pair", notes[0].Provenance)
+	}
+	if _, err := backend.Note(ctx, mcpserver.NoteInput{
+		ProjectID: "demo", Body: "blank session", SessionID: "   ", Harness: "opencode",
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("blank session: err = %v, want a validation error", err)
+	}
+}
+
 func TestQuarantineAgentConfigMakesMCPWritesUnreviewed(t *testing.T) {
 	ctx := context.Background()
 	backend, store := newProvenanceBackend(t, true)

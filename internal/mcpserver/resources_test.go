@@ -211,11 +211,11 @@ func TestResourcesExcludeQuarantinedRecordsUnlessAsked(t *testing.T) {
 // predates attribution stays readable with the folded defaults only.
 func TestResourcesRecordCarriesProvenance(t *testing.T) {
 	backend := newResourceFake()
-	backend.detail.Provenance = domain.Provenance{
+	backend.detail.Provenance = ProvenanceViewOf(domain.Provenance{
 		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
 		Session: "ses_creator", Harness: "opencode",
 		LastSession: "ses_writer", LastHarness: "claude",
-	}
+	})
 	server := newProfileServer(t, backend, ProfileLV24, false, Policy{})
 	record, refusal := resourceRead(t, server, "memory://record/note-alpha-1?project=alpha")
 	if refusal != nil {

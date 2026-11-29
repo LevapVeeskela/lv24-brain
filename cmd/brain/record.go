@@ -951,7 +951,7 @@ func toRecordDetail(record app.Record) mcpserver.RecordDetail {
 		CreatedAt:  summary.CreatedAt,
 		UpdatedAt:  summary.UpdatedAt,
 		Relations:  toMCPRelations(record.Relations()),
-		Provenance: record.Provenance().Normalized(),
+		Provenance: mcpserver.ProvenanceViewOf(record.Provenance()),
 	}
 	switch {
 	case record.Note != nil:

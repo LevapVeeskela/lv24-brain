@@ -16,16 +16,16 @@ import (
 // The returned provenance is not normalized; the app fills the default trust
 // (verified) on write. quarantine follows security.quarantine_agent: an agent
 // write stays unreviewed when the owner quarantines agent content.
-func agentProvenanceFromFlags(session, harness string, quarantine bool) (domain.Provenance, bool, error) {
+func agentProvenanceFromFlags(session, harness string, quarantine bool) (domain.Provenance, error) {
 	session = strings.TrimSpace(session)
 	harness = strings.TrimSpace(harness)
 	if session == "" && harness == "" {
-		return domain.Provenance{}, false, nil
+		return domain.Provenance{}, nil
 	}
 	if session == "" || harness == "" {
-		return domain.Provenance{}, false, errors.New("pass both --session and --harness")
+		return domain.Provenance{}, errors.New("pass both --session and --harness")
 	}
 	return domain.Provenance{
 		Origin: domain.OriginAgent, Reviewed: !quarantine, Session: session, Harness: harness,
-	}, true, nil
+	}, nil
 }
