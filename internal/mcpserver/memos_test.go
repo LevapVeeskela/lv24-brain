@@ -404,3 +404,12 @@ func TestMemoAddWithoutProjectUnderWriteScopeHintsProject(t *testing.T) {
 		t.Fatalf("a refused add reached the backend")
 	}
 }
+
+// TestCapabilitiesAdvertiseMemos pins the memos feature flag: it mirrors
+// ideas, true on the native profile that serves brain_memo.
+func TestCapabilitiesAdvertiseMemos(t *testing.T) {
+	capabilities := CapabilityReport("test-version", DefaultProfile(), Policy{})
+	if capabilities.Features["memos"] != true || capabilities.Features["ideas"] != true {
+		t.Fatalf("features = %v, want ideas and memos true", capabilities.Features)
+	}
+}
