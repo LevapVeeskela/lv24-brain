@@ -180,11 +180,13 @@ Only these four record tools are in scope. `brain_state` and `brain_idea` share
 are explicitly documented as unattributed. Ideas already carry their own
 `source {type, id, harness}`, which this change does not touch.
 
-Legacy Engram aliases (`internal/mcpserver/profile.go`): writing aliases (`mem_save`,
-`mem_session_summary`, `mem_capture_passive`) map their `session_id` argument to `Session` and set
-`Harness` to the alias family (`engram`); `session_id` stops being listed as dropped. A legacy
-client that omits `session_id` is refused with the same actionable error (owner decision Q4).
-This is a documented compatibility change in the profile contract (§7).
+Legacy Engram aliases (`internal/mcpserver/profile.go`): every writing alias — `mem_save`,
+`mem_update`, `mem_capture_passive`, `mem_session_summary`, `mem_session_finalize`,
+`mem_session_end` — maps its `session_id` argument to `Session` and sets `Harness` to the alias
+family (`engram`); `session_id` stops being listed as dropped. A legacy client that omits
+`session_id` is refused with the same actionable error (owner decision Q4). `mem_session_end`
+with an empty summary remains the documented no-op and does not require the pair. This is a
+documented compatibility change in the profile contract (§7).
 
 ### 5.4 Session hooks and the OpenCode plugin
 

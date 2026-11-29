@@ -350,9 +350,11 @@ short comment that they are out of scope).
 
 In `internal/mcpserver/profile.go`, `saveAlias` reads `session_id` with `a.text("session_id")`, sets
 `native.set("session_id", session)` and `native.set("harness", "engram")`, and stops listing
-`session_id` as unsupported. Apply the same mapping to the `mem_session_summary` and
-`mem_capture_passive` translation functions; harness is `engram` for all profile aliases. Remove
-the "dropped sessions" note from the schema descriptions and update the compatibility note.
+`session_id` as unsupported. Apply the same mapping to `mem_update`, `mem_session_summary`,
+`mem_session_finalize`, `mem_capture_passive` and `mem_session_end`; harness is `engram` for all
+profile aliases. `mem_session_end` with an empty summary stays a no-op and does not require the
+pair. Remove the "dropped sessions" notes from the schema descriptions and update the
+compatibility note.
 
 - [ ] **Step 6: Run the touched packages**
 
