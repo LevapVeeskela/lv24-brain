@@ -5373,6 +5373,7 @@
           "project_id",
           "title",
           "effective_title",
+          "body",
           "author",
           "harness",
           "source",
