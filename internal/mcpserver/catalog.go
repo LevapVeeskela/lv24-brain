@@ -434,11 +434,13 @@ func (s *Server) featureFlags() map[string]any {
 		"resources":       true,
 		"prompts":         false,
 		"ideas":           false,
+		"memos":           false,
 	}
-	// The idea layer is native-only: a migration vocabulary keeps its own
-	// names and does not silently gain brain_idea.
+	// The idea and memo layers are native-only: a migration vocabulary keeps
+	// its own names and does not silently gain brain_idea or brain_memo.
 	if s.profile.Name == ProfileLV24 {
 		features["ideas"] = true
+		features["memos"] = true
 	}
 	switch s.profile.Name {
 	case ProfileEngram:

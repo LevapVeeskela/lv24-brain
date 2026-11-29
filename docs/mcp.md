@@ -186,7 +186,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_prompt` | destructive | `save`, `search`, `discard` | opt-in local-only prompt zone |
 | `brain_code` | mixed | `status` (default), `search`, `node`, `explore`, `impact`, `index`, `sync` | query or index one checkout's code graph |
 | `brain_graph` | read | `stats` (default), `neighbors`, `path`, `communities`, `god_nodes`, `cycles`, `diff`, `pr_impact`, `surprises` | graph counts, neighbours, communities, degree ranking, path, import cycles, index deltas, local-diff impact and surprising cross-community edges |
-| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints |
+| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas` and `features.memos` are true on the native profile, which serves `brain_idea` and `brain_memo` |
 
 The write postures are exact: **9 read, 6 non-destructive writes, 3
 destructive** (`brain_state`, `brain_judge`, `brain_prompt`). `brain_projects`
