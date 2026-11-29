@@ -81,6 +81,29 @@ func TestProvenanceAttributionValidation(t *testing.T) {
 	}
 }
 
+// TestProvenanceAttributionLimits pins the byte limits and the UTF-8 rule: the
+// exact limit is accepted, one byte over is rejected.
+func TestProvenanceAttributionLimits(t *testing.T) {
+	for name, p := range map[string]Provenance{
+		"max session": {Session: strings.Repeat("s", 256)},
+		"max harness": {Harness: strings.Repeat("h", 64)},
+	} {
+		if err := p.Validate(); err != nil {
+			t.Fatalf("%s: exact limit rejected: %v", name, err)
+		}
+	}
+	for name, p := range map[string]Provenance{
+		"session over":      {Session: strings.Repeat("s", 257)},
+		"harness over":      {Harness: strings.Repeat("h", 65)},
+		"last harness over": {LastHarness: strings.Repeat("l", 65)},
+		"invalid utf8":      {Session: string([]byte{0xff, 0xfe})},
+	} {
+		if err := p.Validate(); err == nil {
+			t.Fatalf("%s: expected validation error", name)
+		}
+	}
+}
+
 func TestProvenanceAttributionSurvivesNormalize(t *testing.T) {
 	in := Provenance{Origin: OriginAgent, Session: "ses_1", Harness: "codex",
 		LastSession: "ses_2", LastHarness: "claude"}
