@@ -79,7 +79,8 @@ brain idea review [--project p|all] [--stale-days 14] [--json]
 
 `brain memo` keeps personal scratch notes, one file per memo under `projects/<id>/memos/`. Memos
 are excluded from default search, context and export; only an explicit `memo` kind filter finds
-them, and `brain export --include-memos` writes them. The full guide is [memos.md](memos.md). The CLI always writes as the `human` author with source `cli`. Bodies are printed only by
+them, and `brain export --include-memos` writes them. The full guide is [memos.md](memos.md).
+The CLI always writes as the `human` author with source `cli`. Bodies are printed only by
 `memo show` (and by `--json` writes), never logged.
 
 ```sh
@@ -104,7 +105,12 @@ brain memo rm <id>    /   brain memo restore <id>
   prints; a stale value exits 1 and prints the current revision to retry with.
 - Human output verbs: `added memo`, `updated memo`, `trashed memo`, `restored memo`. `--json`
   prints `{schema, data}` with `data.memo` (writes, `show`), `data.memos` (`list`) or
-  `data.id` and `data.trashed` (`rm`).
+  `data.id` and `data.trashed` (`rm`). `data.memo` includes the full `body`, so `--json`
+  output of `show` and of every write carries the memo text; list rows omit it.
+- `show` of a trashed id exits 1 and names the restore command (`brain memo restore <id>`);
+  `brain idea show` does the same for a trashed idea.
+- `add` and `edit` read a `--body-file` or stdin up to just above 64 KiB and stop there; a
+  memo body is at most 65536 bytes.
 
 ## Exit codes
 
