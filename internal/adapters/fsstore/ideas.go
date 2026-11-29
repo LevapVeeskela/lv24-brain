@@ -271,7 +271,10 @@ func readIdeaFileAs(path, projectID string, trashed bool) (domain.Idea, error) {
 		ReviewSchedule:      review,
 		Relations:           relations,
 		CreatedAt:           frontmatter.CreatedAt.UTC(),
-		UpdatedAt:           frontmatter.UpdatedAt.UTC(),
+		// The revision is whole seconds, like the RFC3339 token clients read
+		// back: a fraction in an older or hand-written file would make every
+		// compare-and-swap fail.
+		UpdatedAt: frontmatter.UpdatedAt.UTC().Truncate(time.Second),
 	}
 	idea.Provenance = idea.Provenance.Normalized()
 	if idea.ProjectID == "" {
