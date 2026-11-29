@@ -193,3 +193,38 @@ func TestIdeaMoveGapIsNotADuplicate(t *testing.T) {
 		t.Fatalf("final idea = %+v", final)
 	}
 }
+
+// TestIdeaProblemsIgnoresOtherKinds pins the idea-only scan: a conflicted
+// note and decision next to a good idea are full-scan problems, but
+// IdeaProblems reports none of them.
+func TestIdeaProblemsIgnoresOtherKinds(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	ctx := context.Background()
+	idea := seedMutateIdea(t, store, "good")
+	conflict := []byte("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n")
+	for _, rel := range []string{"notes/2026-11-28.md", "decisions/decision-2026-11-28-conflicted.md"} {
+		path := filepath.Join(store.Root(), "projects", idea.ProjectID, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("create %s: %v", rel, err)
+		}
+		if err := os.WriteFile(path, conflict, 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	// Act
+	ideaProblems, ideaErr := store.IdeaProblems(ctx, []string{idea.ProjectID})
+	allProblems, allErr := store.Problems(ctx, idea.ProjectID)
+
+	// Assert
+	if ideaErr != nil || len(ideaProblems) != 0 {
+		t.Fatalf("IdeaProblems = %+v, %v; want none", ideaProblems, ideaErr)
+	}
+	if allErr != nil || len(allProblems) != 2 {
+		t.Fatalf("Problems = %+v, %v; want the note and the decision (control)", allProblems, allErr)
+	}
+	if listed := readIdea(t, store, idea.ID); listed.ID != idea.ID {
+		t.Fatalf("good idea unreadable: %+v", listed)
+	}
+}
