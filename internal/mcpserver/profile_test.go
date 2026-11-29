@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
@@ -558,6 +559,11 @@ func TestEngramWriteAliasesMapSessionAttribution(t *testing.T) {
 			landed: func(b *fakeBackend) int { return len(b.decisions) },
 		},
 		{
+			alias: "mem_save attempt", base: `{"content":"cache miss","type":"attempt"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.attempts[0].SessionID, b.attempts[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.attempts) },
+		},
+		{
 			alias: "mem_session_summary", base: `{"summary":"session summary"}`,
 			got:    func(b *fakeBackend) (string, string) { return b.handoffs[0].SessionID, b.handoffs[0].Harness },
 			landed: func(b *fakeBackend) int { return len(b.handoffs) },
@@ -637,5 +643,85 @@ func TestEngramSessionEndEmptySummaryIsANoOp(t *testing.T) {
 				t.Fatalf("no-op result = %v", got)
 			}
 		})
+	}
+}
+
+// handoffReplayFake serves one stored handoff so mem_session_finalize can match
+// an identical latest handoff through RecordBackend, without a real store.
+type handoffReplayFake struct {
+	fakeBackend
+	handoff RecordDetail
+}
+
+var _ RecordBackend = (*handoffReplayFake)(nil)
+
+func (f *handoffReplayFake) ListRecords(_ context.Context, query RecordQuery) ([]RecordSummary, error) {
+	return []RecordSummary{{
+		Kind: "handoff", ID: f.handoff.ID, ProjectID: query.ProjectID, Title: f.handoff.Title,
+	}}, nil
+}
+
+func (f *handoffReplayFake) GetRecord(_ context.Context, projectID, id string) (RecordDetail, error) {
+	if id != f.handoff.ID {
+		return RecordDetail{}, fmt.Errorf("record %q: not found", id)
+	}
+	detail := f.handoff
+	detail.ProjectID = projectID
+	if detail.Links == nil {
+		detail.Links = []RecordLink{}
+	}
+	return detail, nil
+}
+
+// SetDecisionStatus and Supersede complete RecordBackend; the replay path never
+// calls them.
+func (f *handoffReplayFake) SetDecisionStatus(_ context.Context, projectID, id, status string) (RecordSummary, error) {
+	return RecordSummary{Kind: "decision", ID: id, ProjectID: projectID, Status: status}, nil
+}
+
+func (f *handoffReplayFake) Supersede(_ context.Context, projectID, oldID, newID string) (RecordSummary, error) {
+	return RecordSummary{Kind: "decision", ID: oldID, ProjectID: projectID, Status: "superseded"}, nil
+}
+
+// TestEngramSessionFinalizeReplayNeedsNoAttribution pins the replay carve-out in
+// the writing-alias contract: finalize is idempotent by project and summary, so
+// replaying the identical latest handoff returns it without requiring
+// session_id and without writing a second handoff.
+func TestEngramSessionFinalizeReplayNeedsNoAttribution(t *testing.T) {
+	summary := "final summary of the session"
+	backend := &handoffReplayFake{handoff: RecordDetail{
+		Kind: "handoff", ID: "handoff-alpha-1", Title: "Final handoff", Body: summary,
+	}}
+	server := newProfileServer(t, backend, ProfileEngram, false, Policy{})
+
+	result := profileCall(t, server, "mem_session_finalize", fmt.Sprintf(`{"summary":%q}`, summary))
+	if result["isError"] == true {
+		t.Fatalf("replay without session_id was refused: %v", result)
+	}
+	got := structured(t, result)
+	if got["id"] != "handoff-alpha-1" || got["project_id"] != "alpha" || got["replayed"] != true {
+		t.Fatalf("replay result = %v", got)
+	}
+	if len(backend.handoffs) != 0 {
+		t.Fatalf("replay wrote %d handoffs", len(backend.handoffs))
+	}
+}
+
+// TestEngramSuggestTopicKeyNeedsNoAttribution pins the other read carve-out:
+// the alias computes a topic key, writes nothing and never demands session_id.
+func TestEngramSuggestTopicKeyNeedsNoAttribution(t *testing.T) {
+	backend := &fakeBackend{}
+	server := newProfileServer(t, backend, ProfileEngram, false, Policy{})
+
+	result := profileCall(t, server, "mem_suggest_topic_key", `{"title":"Cache fix"}`)
+	if result["isError"] == true {
+		t.Fatalf("mem_suggest_topic_key without session_id was refused: %v", result)
+	}
+	got := structured(t, result)
+	if got["action"] != "suggest_topic" || got["topic_key"] != "cache-fix" {
+		t.Fatalf("suggest topic = %v", got)
+	}
+	if len(backend.notes) != 0 {
+		t.Fatal("mem_suggest_topic_key wrote a note")
 	}
 }

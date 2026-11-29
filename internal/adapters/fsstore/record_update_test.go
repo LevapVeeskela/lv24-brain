@@ -219,6 +219,92 @@ func onlyHandoff(t *testing.T, store *Store, projectID, id string) domain.Handof
 	return domain.Handoff{}
 }
 
+// TestUpdateRecordTextPreservesAttribution pins record editing against the
+// topic provenance merge. A text edit goes through the same replace path as a
+// topic upsert, which takes the last-writer pair from the incoming record; an
+// edit that echoes the stored record must therefore leave all four attribution
+// fields on disk exactly as they were.
+func TestUpdateRecordTextPreservesAttribution(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	project := seedProject(t, store)
+	created := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	attribution := domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
+		Session: "ses_a", Harness: "opencode", LastSession: "ses_b", LastHarness: "claude",
+	}
+
+	t.Run("edit echoes the stored attribution", func(t *testing.T) {
+		original := domain.Note{
+			ProjectID: project.ID, ID: "note-attributed", Title: "Attributed",
+			Body: "first body", Provenance: attribution, CreatedAt: created,
+		}
+		if _, err := store.AppendNote(ctx, original); err != nil {
+			t.Fatal(err)
+		}
+		before := onlyNote(t, store, project.ID, original.ID)
+		if before.Provenance != attribution {
+			t.Fatalf("stored provenance = %+v, want %+v", before.Provenance, attribution)
+		}
+
+		next := before
+		next.Body = "second body"
+		setStoreClock(store, testClock.Add(time.Minute))
+		if err := store.UpdateRecordText(ctx, ports.RecordTextUpdate{Note: &next, ExpectedUpdatedAt: before.UpdatedAt}); err != nil {
+			t.Fatalf("UpdateRecordText: %v", err)
+		}
+		after := onlyNote(t, store, project.ID, original.ID)
+		if after.Body != "second body" {
+			t.Fatalf("body = %q, want the edited text", after.Body)
+		}
+		if after.Session != "ses_a" || after.Harness != "opencode" {
+			t.Fatalf("creator pair = %q/%q, want ses_a/opencode", after.Session, after.Harness)
+		}
+		if after.LastSession != "ses_b" || after.LastHarness != "claude" {
+			t.Fatalf("last writer = %q/%q, want ses_b/claude", after.LastSession, after.LastHarness)
+		}
+		if after.Origin != domain.OriginAgent || !after.Reviewed || after.Trust != domain.TrustStated {
+			t.Fatalf("origin/review/trust = %+v", after.Provenance)
+		}
+	})
+
+	// A zero provenance means a human write (domain.Provenance documents the
+	// zero value as human/reviewed/verified), so an edit that carries no writer
+	// attribution must keep the stored creator pair, origin, review state and
+	// trust and record only that the body is no longer the agent's.
+	t.Run("zero-provenance edit keeps the creator pair", func(t *testing.T) {
+		original := domain.Note{
+			ProjectID: project.ID, ID: "note-human-edit", Title: "Human edit",
+			Body: "agent body", Provenance: attribution, CreatedAt: created,
+		}
+		if _, err := store.AppendNote(ctx, original); err != nil {
+			t.Fatal(err)
+		}
+		before := onlyNote(t, store, project.ID, original.ID)
+
+		next := domain.Note{
+			ProjectID: project.ID, ID: original.ID, Title: "Human edit", Body: "human body",
+		}
+		setStoreClock(store, testClock.Add(2*time.Minute))
+		if err := store.UpdateRecordText(ctx, ports.RecordTextUpdate{Note: &next, ExpectedUpdatedAt: before.UpdatedAt}); err != nil {
+			t.Fatalf("UpdateRecordText: %v", err)
+		}
+		after := onlyNote(t, store, project.ID, original.ID)
+		if after.Body != "human body" {
+			t.Fatalf("body = %q, want the edited text", after.Body)
+		}
+		if after.Session != "ses_a" || after.Harness != "opencode" {
+			t.Fatalf("creator pair = %q/%q, want ses_a/opencode", after.Session, after.Harness)
+		}
+		if after.Origin != domain.OriginAgent || !after.Reviewed || after.Trust != domain.TrustStated {
+			t.Fatalf("origin/review/trust = %+v", after.Provenance)
+		}
+		if after.LastSession != "" || after.LastHarness != "" {
+			t.Fatalf("last writer = %q/%q, want the human edit cleared", after.LastSession, after.LastHarness)
+		}
+	})
+}
+
 func TestUpdateRecordTextRejectsAmbiguousUpdate(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
