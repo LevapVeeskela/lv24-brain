@@ -1409,6 +1409,45 @@ brain update --rollback                 # restore brain(.exe).previous
 - Before ordinary commands the CLI performs a notify-only daily check. Set
   `BRAIN_NO_UPDATE=1` to disable it.
 
+### Upgrade to 0.29
+
+Engine 0.29.0 adds memos, ideas snooze/review/propose and natural-language due dates, and session
+attribution on agent-written records. Data schema stays 1 and the local index stays at schema 11,
+so there is no local reindex. Server mode moves Postgres to schema 11 (migration
+`0011_record_attribution.sql`, additive columns with empty defaults). Pair engine 0.29 with desktop
+1.9.
+
+```sh
+brain update --yes                          # on every machine
+brain doctor
+brain mcp --list-tools --json                # 19 tools, 12 with --read-only
+brain idea review --json                     # weekly review, read-only
+brain memo add "first memo" --create-personal   # only if you want the personal project
+```
+
+1. **Restart every MCP host.** The tool list and schemas are read at startup; `brain_memo` is the
+   19th tool.
+2. **Agents must pass the session pair.** MCP `brain_note(action=record)`, `brain_decision`,
+   `brain_attempt` and `brain_handoff`, and the writing Engram aliases (`mem_save`, `mem_update`,
+   `mem_capture_passive`, `mem_session_summary`, `mem_session_finalize`, `mem_session_end`), now
+   refuse a write without `session_id` and `harness` (`INVALID_ARGUMENTS`). The session-start hook
+   prints the values; a client that never received them passes its parent session's pair. CLI
+   writes stay human unless `--session`/`--harness` are added. `brain_idea` and `brain_memo`
+   writes accept the pair optionally, and their read actions refuse it.
+3. **Server mode:** take a backup and set `BRAIN_DATABASE_BACKUP_CONFIRMED=1` so the server applies
+   migration 0011 on start (see [deploy.md](deploy.md)). Memos and ideas stay local/git only.
+4. **Protected globs:** `limits.protected_globs` entries are matched against the real file name
+   (`<kind>-<date>-<slug>-<ulid>.md`). A glob anchored at the slug start, such as
+   `projects/*/ideas/call-*`, no longer matches creates; rewrite it as `projects/*/ideas/idea-*`
+   (or `memo-*`).
+5. A CLI or MCP client that holds a fractional `updated_at` from a hand-edited file may see one CAS
+   conflict after the upgrade, because idea and memo timestamps are now read as whole seconds.
+   Re-read the item and retry.
+6. **Upgrade the desktop with the engine.** Desktop 1.8 against engine 0.29 shows Inbox proposals of
+   the new kind `idea`, a kind it predates; desktop 1.9 handles them.
+
+No data migration and no new environment variable are required in local and git modes.
+
 ### Upgrade to 0.28
 
 Engine 0.28.0 adds Ideas, an agent-first TODO layer. Data schema stays 1 and

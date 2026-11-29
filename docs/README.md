@@ -25,7 +25,7 @@ Chinese). This page indexes the repository docs by audience.
 | [pypi.md](pypi.md) | The thin PyPI launcher and its release runbook |
 | [migration.md](migration.md) | Importing a legacy Company Brain `.brain` directory |
 | [import-engram.md](import-engram.md) | Importing engram memories into brain records |
-| [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29, unreleased) |
+| [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
 | [exchange.md](exchange.md) | LV24 Exchange Format (LvEF v1) for portable knowledge |
 | [mcp.md](mcp.md) | MCP contract: 19 tools, resources, refusal codes, pagination |
 | [search.md](search.md) | Search, ranking, support tiers and progressive disclosure |
@@ -74,9 +74,9 @@ Chinese). This page indexes the repository docs by audience.
 
 ## Release notes
 
-Every release from 0.15 to 0.28.0 has a note under `docs/release-*.md`. The indexed table is in
+Every release from 0.15 to 0.29.0 has a note under `docs/release-*.md`. The indexed table is in
 [status.md](status.md#release-history); the latest is
-[release-0.28.0.md](release-0.28.0.md).
+[release-0.29.0.md](release-0.29.0.md).
 
 ## Conventions
 

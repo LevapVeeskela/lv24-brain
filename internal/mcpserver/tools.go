@@ -1476,11 +1476,12 @@ func requireAttribution(sessionID, harness string) error {
 	return nil
 }
 
-// optionalAttribution checks the session-start pair a brain_idea or brain_memo
-// write may carry. Unlike the record writes the pair is optional there in 0.29;
-// a value that is sent is trimmed like requireAttribution's and validated with
-// the record limits (256-byte session, 64-byte harness), and read actions
-// refuse it so a misplaced argument is not silently ignored.
+// optionalAttribution checks the session-start pair that a brain_idea or
+// brain_memo write may carry. The four record writes require the pair; these
+// tools accept it optionally. A value that is sent is trimmed the same way
+// requireAttribution trims it and is validated against the record limits
+// (256-byte session, 64-byte harness). Read actions refuse the pair, so a
+// misplaced argument is not silently ignored.
 func optionalAttribution(tool, action string, write bool, sessionID, harness *string) (string, string, error) {
 	if sessionID == nil && harness == nil {
 		return "", "", nil

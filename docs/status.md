@@ -1,6 +1,6 @@
 # Project status and release history
 
-Last verified: 2026-11-27. This page is the single home for release state, shipped capability,
+Last verified: 2026-11-29. This page is the single home for release state, shipped capability,
 known gaps and the roadmap. The product front door is [../README.md](../README.md); the system
 design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -8,26 +8,27 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Item | Value |
 |---|---|
-| Engine version | `0.28.0` (`v0.28.0` tag) |
-| Repository HEAD | `3bdb872` — "release: 0.28.0" (`v0.28.0`); this docs commit follows on `main` |
-| npm | `lv24-brain@0.28.0` (registry check, 2026-11-27) |
-| PyPI launcher | `lv24-brain==0.28.0` (registry check, 2026-11-27) |
-| GitHub Release | [v0.28.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.28.0) (published 2026-11-27) |
+| Engine version | `0.29.0` (release commit; `v0.29.0` tag pending) |
+| Repository HEAD | this release commit — "release: 0.29.0" (2026-11-29) |
+| npm | `lv24-brain@0.28.0` is the latest published (registry check, 2026-11-27); 0.29.0 not published yet |
+| PyPI launcher | `lv24-brain==0.28.0` is the latest published (registry check, 2026-11-27); 0.29.0 not published yet |
+| GitHub Release | [v0.28.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.28.0) is the latest (published 2026-11-27); v0.29.0 pending |
 | Go | 1.27 (`go.mod`) |
 | Data schema | 1 (Markdown + YAML frontmatter) |
 | Local index schema | 11 (SQLite FTS5) |
 | Postgres schema | 11 (server mode) |
 | MCP profile | `lv24`, 19 tools plus `memory://` resources |
-| Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.28.0` (`linux/amd64`, `linux/arm64`; published 2026-11-27) |
+| Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.28.0` (`linux/amd64`, `linux/arm64`; published 2026-11-27); `:0.29.0` pending |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
 | License | Apache-2.0 |
 
-## Unreleased (0.29, in development)
+## Released 0.29.0
 
-Engine 0.29 is built on `release/0.29` (session attribution + notes) and is not released or tagged; the shipped state above is
-still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desktop`. Pair engine
-0.29 with desktop 1.9: desktop 1.8 against engine 0.29 sees Inbox proposals of the new kind `idea`
-(from `brain_idea(action=propose)`), a kind it predates, so upgrade the desktop with the engine.
+Engine 0.29.0 ships session attribution, memos and the ideas follow-ups; the notes are in
+[release-0.29.0.md](release-0.29.0.md). The pairing desktop 1.9.0 ("Notes widget") lives in
+`lv24-brain-desktop`. Pair engine 0.29 with desktop 1.9: desktop 1.8 against engine 0.29 sees Inbox
+proposals of the new kind `idea` (from `brain_idea(action=propose)`), a kind it predates, so upgrade
+the desktop with the engine.
 
 - **Session attribution.** Records carry `session`/`harness` (and `last_session`/`last_harness` after a
   `topic_key` upsert). MCP `brain_note(action=record)`, `brain_decision`, `brain_attempt` and
@@ -55,8 +56,8 @@ still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desk
 
 | Area | State |
 |---|---|
-| CLI | `init`, `doctor`, `onboard`, `open`, `project`, `bootstrap`, `context`, `note`, `decision`, `attempt`, `handoff`, `idea`, `status`, `review`, `duplicates`, `consolidate`, `promote`, `sync`, `index`, `search`, `get`, `timeline`, `eval`, `journal`, `event`, `hooks`, `config`, `discover`, `graphs`, `code`, `agents`, `state`, `record`, `prompt`, `relation`, `links`, `catchup`, `digest`, `session`, `mcp`, `connector`, `connection`, `agent`, `migrate`, `export`, `import`, `secret`, `login`, `logout`, `password`, `token`, `serve`, `update`, `completion`. `brain help` is authoritative; the docs site has the [CLI reference](https://brain.lv24.by/reference/cli/). |
-| Storage | `fsstore`: Markdown + YAML frontmatter, atomic writes, `registry.json`, per-project state/notes/decisions/attempts/handoffs/ideas, machine-local proposals, local raw zone. Data schema 1. |
+| CLI | `init`, `doctor`, `onboard`, `open`, `project`, `bootstrap`, `context`, `note`, `decision`, `attempt`, `handoff`, `idea`, `memo`, `status`, `review`, `duplicates`, `consolidate`, `promote`, `sync`, `index`, `search`, `get`, `timeline`, `eval`, `journal`, `event`, `hooks`, `config`, `discover`, `graphs`, `code`, `agents`, `state`, `record`, `prompt`, `relation`, `links`, `catchup`, `digest`, `session`, `mcp`, `connector`, `connection`, `agent`, `migrate`, `export`, `import`, `secret`, `login`, `logout`, `password`, `token`, `serve`, `update`, `completion`. `brain help` is authoritative; the docs site has the [CLI reference](https://brain.lv24.by/reference/cli/). |
+| Storage | `fsstore`: Markdown + YAML frontmatter, atomic writes, `registry.json`, per-project state/notes/decisions/attempts/handoffs/ideas/memos, machine-local proposals, local raw zone. Data schema 1. |
 | Ideas | One Markdown file per idea under `projects/<id>/ideas/` (data schema 1): statuses `open`/`doing`/`done`/`dropped`/`someday`, timed `due_at` or all-day `due_date`, priority, tags, reminder lead, reversible trash and problem rows for conflicted files. CLI `brain idea`, MCP `brain_idea`, local API `/v1/ideas`, a capped session-start block and a one-way `.ics` export; local and git modes only. |
 | Local search | SQLite FTS5 index (`index/brain.db`, schema 11), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
 | Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry and raw items; conflict artifacts are committed. |
@@ -64,7 +65,7 @@ still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desk
 | MCP | `brain mcp` over stdio, profile `lv24`, 19 tools: open/context/search/record/catchup/review/projects/graph/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo (mixed; read-only keeps 12 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
 | Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`; legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
 | Background agent | `brain agent`: foreground engine with one process per data dir, persisted schedules, bounded workers, watchdog, rotating redacted logs, and the authenticated desktop local API (SSE run logs, connections, projects, memory routes, merge, digest, sync, update, shutdown). |
-| Desktop | `localapi-v1` is frozen and additive; the Tauri desktop app lives in the separate `lv24-brain-desktop` repository (1.7.2 at the last check). |
+| Desktop | `localapi-v1` is frozen and additive; the Tauri desktop app lives in the separate `lv24-brain-desktop` repository (1.9.0 pairs with engine 0.29.0). |
 | Distribution | npm `lv24-brain` with platform packages; PyPI thin launcher that delegates to the same npm version; signed Windows PowerShell/BAT and macOS/Linux bash installers; GitHub Releases; GHCR server image; `brain update` with Ed25519-signed manifest, SHA-256 verification and rollback. |
 | Migration | `brain migrate` imports legacy `.brain` knowledge (idempotent, dry-run, backup manifest, rollback), and engram import is supported. |
 
@@ -103,18 +104,22 @@ still 0.28.0. The pairing desktop 1.9 ("Notes widget") lives in `lv24-brain-desk
   tray; quitting the app stops reminders, and a missed trigger becomes one digest on the next
   launch. `.ics` is a one-way file export, not a calendar subscription, and there is no two-way
   Google/Apple/CalDAV sync.
+- **Memos are local/git only.** Server mode has no memo store: the CLI reports `unsupported`, the
+  local API answers `400 unsupported` and MCP refuses the call. There is no purge: removing a
+  trashed memo for good is a manual file operation.
 
 ## Roadmap
 
 | Item | State |
 |---|---|
-| 0.28 Ideas follow-ups | Server-mode storage, an `lv24-ideas` merge driver, OS-scheduled reminders and live calendar subscriptions are candidates after 0.28.0. None has a date. |
+| Ideas and memos follow-ups | Server-mode storage for ideas and memos, an `lv24-ideas` merge driver, OS-scheduled reminders, stored attribution on proposals and live calendar subscriptions are candidates after 0.29.0. None has a date. |
 | Later | Server auto-update, multi-replica coordination, richer relation navigation, scheduled digest/merge for proposals. No dates committed. |
 
 ## Release history
 
 | Release | Theme |
 |---|---|
+| [0.29.0](release-0.29.0.md) | Notes widget memos, ideas snooze/review/propose, session attribution |
 | [0.28.0](release-0.28.0.md) | Ideas: an agent-first TODO layer |
 | [0.27.2](release-0.27.2.md) | No console windows from background helpers |
 | [0.27.1](release-0.27.1.md) | Review before retirement |

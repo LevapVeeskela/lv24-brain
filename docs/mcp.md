@@ -363,6 +363,12 @@ limit, the pair on a read action (`list`, `get`, `brief`, `review`) and any
 other unknown argument are refused with `INVALID_ARGUMENTS`. An idea proposal
 has no provenance field, so `propose` validates the pair and does not store it.
 
+The read-action rule differs between tools on purpose.
+`brain_note(action=suggest_topic)` tolerates the pair: `session_id` and
+`harness` are declared arguments of `brain_note`, so a caller that always sends
+them is not refused, and the values are ignored because nothing is written. The
+`brain_idea` and `brain_memo` read actions refuse the pair instead.
+
 ### 6.5 `brain_idea(action=propose)`
 
 `add` is for an idea the user asked to capture. `propose` is for an idea the

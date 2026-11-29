@@ -1,6 +1,8 @@
 # Ideas contract (0.28)
 
-Status: **frozen for engine 0.28.0 / desktop 1.8.0**
+Status: **frozen for engine 0.28.0 / desktop 1.8.0**; the additive engine 0.29.0 /
+desktop 1.9.0 changes (snooze, review, propose, natural-language due, optional
+attribution) are marked 0.29
 Owner: WS0 (contract freeze)
 Authority: `docs/spec-0.28-ideas.md`; this document freezes the exact domain,
 storage, CLI, MCP and local-API interface that every later workstream builds
