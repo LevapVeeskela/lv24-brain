@@ -73,6 +73,11 @@ func (a *App) ProposeIdea(ctx context.Context, input IdeaProposalInput) (IdeaPro
 	if err := a.checkProtectedSelector(project.ID, ports.RecordIdea, title, false); err != nil {
 		return IdeaProposalResult{}, err
 	}
+	// Accept runs AddIdea, so the idea limits apply now: an oversized
+	// proposal is refused at propose time, never queued to fail on accept.
+	if err := a.checkIdeaProposalLimits(sections); err != nil {
+		return IdeaProposalResult{}, err
+	}
 	externalID := ideaProposalExternalID(sections)
 	proposal := domain.Proposal{
 		SchemaVersion: domain.ProposalSchemaVersion,
@@ -101,6 +106,21 @@ func (a *App) ProposeIdea(ctx context.Context, input IdeaProposalInput) (IdeaPro
 		return IdeaProposalResult{}, fmt.Errorf("write proposal %s: %w", proposal.ID, err)
 	}
 	return IdeaProposalResult{Proposal: stored}, nil
+}
+
+// checkIdeaProposalLimits applies the configured idea limits to the title
+// and body a later accept would write. The domain caps (title 200 code
+// points) are already enforced by ValidateIdeaProposalSections.
+func (a *App) checkIdeaProposalLimits(sections []domain.ProposalSection) error {
+	fields, err := domain.ParseIdeaProposalSections(sections)
+	if err != nil {
+		return err
+	}
+	content := ideaWriteContent(domain.Idea{Title: fields.Title, Body: fields.Body})
+	if violations := limitViolations(a.cfg.EffectiveLimits(), content); len(violations) > 0 {
+		return violations[0]
+	}
+	return nil
 }
 
 // ideaProposalSections redacts and normalizes the input into ordered

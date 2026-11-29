@@ -295,3 +295,41 @@ func TestProposeIdeaRefusesProtectedTargets(t *testing.T) {
 		})
 	}
 }
+
+// An idea proposal is refused at propose time when its title or body is over
+// the idea limits (the domain 200 code points, and a lowered configured
+// limits.max_title_chars or max_body_bytes), not later when the owner accepts
+// it, and nothing is queued.
+func TestProposeIdeaEnforcesIdeaLimits(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	f := newPromoteFixture(t, domain.PublishShared)
+	cfg := config.Default()
+	cfg.Mode = config.ModeGit
+	cfg.User = "alice"
+	cfg.Limits = config.LimitsConfig{MaxBodyBytes: 10, MaxTitleChars: 12}
+	limited := app.New(cfg, app.Dependencies{Store: f.store, Proposals: f.store, Now: func() time.Time { return f.clock }})
+	cases := map[string]app.IdeaProposalInput{
+		"body over max_body_bytes":   {ProjectID: "demo", Title: "Short", Body: "eleven byte"},
+		"title over max_title_chars": {ProjectID: "demo", Title: "Thirteen char"},
+		"title over 200 code points": {ProjectID: "demo", Title: strings.Repeat("ж", 201)},
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Act
+			_, err := limited.ProposeIdea(ctx, input)
+
+			// Assert
+			if !errors.Is(err, domain.ErrValidation) {
+				t.Fatalf("ProposeIdea = %v, want a limit or validation error", err)
+			}
+		})
+	}
+	pending, err := f.store.List(ctx, "demo", ports.ProposalListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("an oversized proposal was queued: %+v", pending)
+	}
+}
