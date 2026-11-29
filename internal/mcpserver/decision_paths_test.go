@@ -8,7 +8,7 @@ import (
 func TestMCPServerToolsCallDecisionPaths(t *testing.T) {
 	backend := &fakeBackend{}
 	result := toolCall(t, backend, "brain_decision",
-		`{"title":"Keep wire format","paths":["internal/wire/","cmd/brain/main.go"]}`)
+		`{"title":"Keep wire format","paths":["internal/wire/","cmd/brain/main.go"],"session_id":"s1","harness":"opencode"}`)
 	if result["isError"] != false {
 		t.Fatalf("isError = %v", result["isError"])
 	}

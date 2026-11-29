@@ -200,13 +200,13 @@ func TestEngramAliasesTranslateArguments(t *testing.T) {
 	backend.hits = []Hit{{ID: "note-alpha-1", ProjectID: "alpha", Kind: "note", Title: "Cache fix", Snippet: "cache fixed"}}
 	server := newProfileServer(t, backend, ProfileEngram, false, Policy{})
 
-	if result := profileCall(t, server, "mem_save", `{"content":"Use SQLite","type":"decision","title":"Use SQLite"}`); result["isError"] != false {
+	if result := profileCall(t, server, "mem_save", `{"content":"Use SQLite","type":"decision","title":"Use SQLite","session_id":"s1"}`); result["isError"] != false {
 		t.Fatalf("mem_save decision = %v", result)
 	}
 	if len(backend.decisions) != 1 || backend.decisions[0].Title != "Use SQLite" || backend.decisions[0].Context != "Use SQLite" {
 		t.Fatalf("decisions = %+v", backend.decisions)
 	}
-	if result := profileCall(t, server, "mem_save", `{"observation":"cache fixed","type":"discovery","topic_key":"cache"}`); result["isError"] != false {
+	if result := profileCall(t, server, "mem_save", `{"observation":"cache fixed","type":"discovery","topic_key":"cache","session_id":"s1"}`); result["isError"] != false {
 		t.Fatalf("mem_save note = %v", result)
 	}
 	if len(backend.notes) != 1 || backend.notes[0].Body != "cache fixed" || backend.notes[0].Subtype != "discovery" || backend.notes[0].TopicKey != "cache" {
@@ -278,15 +278,15 @@ func TestEngramDroppedArgumentsAreReportedAndStrictRefuses(t *testing.T) {
 		t.Fatalf("compat meta missing: %v", result["_meta"])
 	}
 	ignored, _ := compat["ignored_fields"].([]any)
-	if len(ignored) != 2 || ignored[0] != "org" || ignored[1] != "session_id" {
+	if len(ignored) != 1 || ignored[0] != "org" {
 		t.Fatalf("ignored fields = %v", ignored)
 	}
 
 	strictBackend := newSurfaceFake()
 	strict := newProfileServer(t, strictBackend, ProfileEngram, true, Policy{})
-	refused := profileCall(t, strict, "mem_save", `{"content":"x","session_id":"s1"}`)
+	refused := profileCall(t, strict, "mem_save", `{"content":"x","session_id":"s1","org":"acme"}`)
 	refusal := structured(t, refused)
-	if refused["isError"] != true || refusal["code"] != RefusalInvalidArguments || !strings.Contains(refusal["message"].(string), "session_id") {
+	if refused["isError"] != true || refusal["code"] != RefusalInvalidArguments || !strings.Contains(refusal["message"].(string), "org") {
 		t.Fatalf("strict mem_save = %v", refused)
 	}
 	if len(strictBackend.notes) != 0 {
@@ -534,5 +534,108 @@ func TestProfileCatalogueMatchesTheServedList(t *testing.T) {
 		if len(omitted) == 0 && len(listed) != len(Catalog("test-version", server.profile)) {
 			t.Fatalf("%s read-only policy changed nothing", profile)
 		}
+	}
+}
+
+// TestEngramWriteAliasesMapSessionAttribution asserts every writing alias
+// forwards session_id as the native attribution and stamps harness engram; a
+// missing session_id is refused by the native tool with the actionable error.
+func TestEngramWriteAliasesMapSessionAttribution(t *testing.T) {
+	cases := []struct {
+		alias  string
+		base   string
+		got    func(*fakeBackend) (session, harness string)
+		landed func(*fakeBackend) int
+	}{
+		{
+			alias: "mem_save note", base: `{"content":"cache fixed","type":"discovery"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.notes[0].SessionID, b.notes[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.notes) },
+		},
+		{
+			alias: "mem_save decision", base: `{"content":"Use SQLite","type":"decision"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.decisions[0].SessionID, b.decisions[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.decisions) },
+		},
+		{
+			alias: "mem_session_summary", base: `{"summary":"session summary"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.handoffs[0].SessionID, b.handoffs[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.handoffs) },
+		},
+		{
+			alias: "mem_session_finalize", base: `{"summary":"final summary"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.handoffs[0].SessionID, b.handoffs[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.handoffs) },
+		},
+		{
+			alias: "mem_session_end", base: `{"summary":"session end"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.handoffs[0].SessionID, b.handoffs[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.handoffs) },
+		},
+		{
+			alias: "mem_capture_passive", base: `{"content":"raw text"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.notes[0].SessionID, b.notes[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.notes) },
+		},
+		{
+			alias: "mem_update", base: `{"content":"new body","topic_key":"cache"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.notes[0].SessionID, b.notes[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.notes) },
+		},
+	}
+	for _, tc := range cases {
+		alias := strings.SplitN(tc.alias, " ", 2)[0]
+		t.Run(tc.alias+"/missing-session_id", func(t *testing.T) {
+			backend := &fakeBackend{}
+			server := newProfileServer(t, backend, ProfileEngram, false, Policy{})
+			assertAttributionRefusal(t, profileCall(t, server, alias, tc.base))
+			if tc.landed(backend) != 0 {
+				t.Fatalf("%s wrote without session_id", tc.alias)
+			}
+		})
+		t.Run(tc.alias+"/session_id", func(t *testing.T) {
+			backend := &fakeBackend{}
+			server := newProfileServer(t, backend, ProfileEngram, false, Policy{})
+			result := profileCall(t, server, alias, attributionArgs(tc.base, "session_id", "s1"))
+			if result["isError"] != false {
+				t.Fatalf("%s with session_id = %v", tc.alias, result)
+			}
+			session, harness := tc.got(backend)
+			if session != "s1" || harness != "engram" {
+				t.Fatalf("%s attribution = %q/%q, want s1/engram", tc.alias, session, harness)
+			}
+		})
+	}
+}
+
+// TestEngramSessionEndEmptySummaryIsANoOp locks the exception in the writing
+// alias contract: mem_session_end closes a synthetic session without writing,
+// so it must not require session_id. Only a non-empty summary forwards to
+// brain_handoff and needs the pair (covered by the attribution matrix above).
+func TestEngramSessionEndEmptySummaryIsANoOp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args string
+	}{
+		{name: "no arguments", args: `{}`},
+		{name: "blank summary", args: `{"summary":"   "}`},
+		{name: "session only", args: `{"session_id":"s1"}`},
+		{name: "session and blank summary", args: `{"session_id":"s1","summary":"\n\t"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &fakeBackend{}
+			server := newProfileServer(t, backend, ProfileEngram, false, Policy{})
+			result := profileCall(t, server, "mem_session_end", tc.args)
+			if result["isError"] == true {
+				t.Fatalf("empty summary refused: %v", result)
+			}
+			if len(backend.handoffs) != 0 {
+				t.Fatalf("empty summary wrote %d handoffs", len(backend.handoffs))
+			}
+			got := structured(t, result)
+			if got["wrote"] != false || got["closed"] != true {
+				t.Fatalf("no-op result = %v", got)
+			}
+		})
 	}
 }

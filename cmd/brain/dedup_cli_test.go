@@ -108,7 +108,7 @@ func TestMCPRefusesExactDuplicateWithExistingID(t *testing.T) {
 	responses, _ := runMCPWithWrite(t, cfg,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		mcpToolCall(2, "brain_note", `{"text":"tag the release, publish the notes","title":"Release checklist","project":"demo"}`),
+		mcpToolCall(2, "brain_note", `{"text":"tag the release, publish the notes","title":"Release checklist","project":"demo","session_id":"s1","harness":"opencode"}`),
 	)
 	if len(responses) != 2 {
 		t.Fatalf("responses = %d", len(responses))

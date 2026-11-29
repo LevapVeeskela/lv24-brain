@@ -95,9 +95,9 @@ func TestMCPWriteLimitsAndProtectedProject(t *testing.T) {
 	code, responses, stderr := runMCPArgsForTest(t, []string{cfgPath, "--allow-write"},
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		mcpToolCall(2, "brain_note", `{"text":"agent try","title":"Blocked","project":"global"}`),
-		mcpToolCall(3, "brain_note", `{"text":"`+strings.Repeat("x", 200)+`","title":"Too big","project":"demo"}`),
-		mcpToolCall(4, "brain_decision", `{"title":"Metadata","alternatives":["0123456789"],"project":"demo"}`),
+		mcpToolCall(2, "brain_note", `{"text":"agent try","title":"Blocked","project":"global","session_id":"s1","harness":"opencode"}`),
+		mcpToolCall(3, "brain_note", `{"text":"`+strings.Repeat("x", 200)+`","title":"Too big","project":"demo","session_id":"s1","harness":"opencode"}`),
+		mcpToolCall(4, "brain_decision", `{"title":"Metadata","alternatives":["0123456789"],"project":"demo","session_id":"s1","harness":"opencode"}`),
 		mcpToolCall(5, "brain_search", `{"query":"xxxxxxxx","project":"demo"}`),
 	)
 	if code != 0 {
@@ -145,7 +145,7 @@ func TestMCPDefaultsStillAcceptOrdinaryWrites(t *testing.T) {
 	code, responses, stderr := runMCPArgsForTest(t, []string{cfgPath, "--allow-write"},
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		mcpToolCall(2, "brain_note", `{"text":"A normal note","title":"Normal","project":"demo"}`),
+		mcpToolCall(2, "brain_note", `{"text":"A normal note","title":"Normal","project":"demo","session_id":"s1","harness":"opencode"}`),
 	)
 	if code != 0 {
 		t.Fatalf("runMCP exit %d: %s", code, stderr)

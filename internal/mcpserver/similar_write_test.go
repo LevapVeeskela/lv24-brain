@@ -28,9 +28,9 @@ func TestAppendToolsReportSimilarRecords(t *testing.T) {
 		newID   string
 		wantTop string
 	}{
-		{"brain_note", `{"text":"Cache fix in SQLite","title":"Cache fix","project":"alpha"}`, "note-alpha-1", "note-alpha-7"},
-		{"brain_decision", `{"title":"Cache fix","context":"slow","project":"alpha"}`, "decision-alpha-1", "note-alpha-7"},
-		{"brain_attempt", `{"title":"Cache fix","result":"no gain","project":"alpha"}`, "attempt-alpha-1", "note-alpha-7"},
+		{"brain_note", `{"text":"Cache fix in SQLite","title":"Cache fix","project":"alpha","session_id":"s1","harness":"opencode"}`, "note-alpha-1", "note-alpha-7"},
+		{"brain_decision", `{"title":"Cache fix","context":"slow","project":"alpha","session_id":"s1","harness":"opencode"}`, "decision-alpha-1", "note-alpha-7"},
+		{"brain_attempt", `{"title":"Cache fix","result":"no gain","project":"alpha","session_id":"s1","harness":"opencode"}`, "attempt-alpha-1", "note-alpha-7"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -82,7 +82,7 @@ func (searchErrorFake) Search(context.Context, SearchInput) ([]Hit, error) {
 
 func TestSimilarSearchErrorDoesNotFailTheWrite(t *testing.T) {
 	backend := &fullFake{}
-	result := toolCall(t, searchErrorFake{backend}, "brain_note", `{"text":"Cache fix","title":"Cache fix","project":"alpha"}`)
+	result := toolCall(t, searchErrorFake{backend}, "brain_note", `{"text":"Cache fix","title":"Cache fix","project":"alpha","session_id":"s1","harness":"opencode"}`)
 	if result["isError"] != false {
 		t.Fatalf("isError = %v, want false", result["isError"])
 	}

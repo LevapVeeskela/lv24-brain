@@ -222,7 +222,7 @@ func TestMCPModernSessionAgainstRealBackend(t *testing.T) {
 
 	discover := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{` + modernEnvelope + `}}`
 	list := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{` + modernEnvelope + `}}`
-	note := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"brain_note","arguments":{"text":"modern client note","project":"modern"},` + modernEnvelope + `}}`
+	note := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"brain_note","arguments":{"text":"modern client note","project":"modern","session_id":"s1","harness":"opencode"},` + modernEnvelope + `}}`
 	records := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"brain_record","arguments":{"action":"list","project":"modern","limit":1},` + modernEnvelope + `}}`
 
 	code, responses, stderr := runMCPForTest(t, cfgPath, discover, list, note, records)

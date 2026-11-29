@@ -243,7 +243,7 @@ func TestWriteScopeLimitsWritesToTheWorkingDirectoryProject(t *testing.T) {
 	policy := Policy{RestrictWrites: true, DefaultProject: "alpha"}
 	backend := &policyFake{}
 
-	got := policyCall(t, backend, policy, "brain_note", `{"text":"x","project":"alpha"}`)
+	got := policyCall(t, backend, policy, "brain_note", `{"text":"x","project":"alpha","session_id":"s1","harness":"opencode"}`)
 	if got["isError"] != false {
 		t.Fatalf("write to the working-directory project refused: %v", got)
 	}
@@ -293,7 +293,7 @@ func TestWriteScopeAppliesToEveryWriteTool(t *testing.T) {
 func TestAllowWriteWidensTheWriteScope(t *testing.T) {
 	policy := Policy{RestrictWrites: true, DefaultProject: "alpha", AllowWrite: true}
 	backend := &policyFake{}
-	if got := policyCall(t, backend, policy, "brain_note", `{"text":"x","project":"beta"}`); got["isError"] != false {
+	if got := policyCall(t, backend, policy, "brain_note", `{"text":"x","project":"beta","session_id":"s1","harness":"opencode"}`); got["isError"] != false {
 		t.Fatalf("write with --allow-write refused: %v", got)
 	}
 	if len(backend.notes) != 1 || backend.notes[0].ProjectID != "beta" {
@@ -319,7 +319,7 @@ func TestWriteScopeWithoutAWorkingDirectoryProject(t *testing.T) {
 		t.Fatalf("refused write reached the backend: %+v", backend.notes)
 	}
 	allowed := Policy{RestrictWrites: true, AllowWrite: true}
-	if got := policyCall(t, &policyFake{}, allowed, "brain_note", `{"text":"x","project":"beta"}`); got["isError"] != false {
+	if got := policyCall(t, &policyFake{}, allowed, "brain_note", `{"text":"x","project":"beta","session_id":"s1","harness":"opencode"}`); got["isError"] != false {
 		t.Fatalf("write with --allow-write and no default project refused: %v", got)
 	}
 }

@@ -193,6 +193,10 @@ type NoteInput struct {
 	TopicKey  string
 	// Source is an optional external id the note was imported from.
 	Source string
+	// SessionID and Harness attribute the write to the reporting session. The
+	// MCP surface refuses a record write without them.
+	SessionID string
+	Harness   string
 }
 
 // DecisionInput is a decision record to append.
@@ -204,6 +208,8 @@ type DecisionInput struct {
 	Alternatives []string
 	Consequences []string
 	Paths        []string
+	SessionID    string
+	Harness      string
 }
 
 // AttemptInput is an attempt record to append.
@@ -213,6 +219,8 @@ type AttemptInput struct {
 	Hypothesis string
 	Result     string
 	Reason     string
+	SessionID  string
+	Harness    string
 }
 
 // HandoffSection is one named part of a handoff. Empty parts are dropped.
@@ -232,7 +240,9 @@ type HandoffInput struct {
 	Summary    string
 	NextAction string
 	// Sections are rendered into the stored summary when present.
-	Sections HandoffSection
+	Sections  HandoffSection
+	SessionID string
+	Harness   string
 }
 
 // Backend is the set of brain operations the MCP tools need. cmd/brain adapts
@@ -849,7 +859,7 @@ func (s *Server) noteTool() tool {
 		Annotations: appendOnlyAnnotations("Record a note"),
 		Description: "Append a dated note to the project's knowledge base. Pass topic_key to evolve one topic: an existing note with that key is updated in place and the previous body is kept under History. " +
 			"action=suggest_topic returns the topic key a title would produce without writing anything.",
-		InputSchema: objectSchema(nil, map[string]any{
+		InputSchema: objectSchema(nil, withAttribution(map[string]any{
 			"action":    enumProp("record appends or evolves a note (default); suggest_topic only computes a topic key.", []string{"record", "suggest_topic"}),
 			"text":      stringProp("Note body; required with action=record."),
 			"title":     stringProp("Optional short title; defaults to the first line of text."),
@@ -858,7 +868,7 @@ func (s *Server) noteTool() tool {
 			"topic_key": stringProp("Stable topic key; a write with an existing key updates that record in place."),
 			"source":    stringProp("Optional external id of the item the note came from."),
 			"project":   project,
-		}),
+		})),
 		OutputSchema: outputObject(map[string]any{
 			"action":     stringProp("Action that ran."),
 			"id":         stringProp("New or updated record id."),
@@ -875,14 +885,16 @@ func (s *Server) noteTool() tool {
 
 func (s *Server) note(ctx context.Context, raw json.RawMessage) (toolResult, error) {
 	var args struct {
-		Action   string `json:"action"`
-		Text     string `json:"text"`
-		Title    string `json:"title"`
-		Subtype  string `json:"subtype"`
-		Scope    string `json:"scope"`
-		TopicKey string `json:"topic_key"`
-		Source   string `json:"source"`
-		Project  string `json:"project"`
+		Action    string `json:"action"`
+		Text      string `json:"text"`
+		Title     string `json:"title"`
+		Subtype   string `json:"subtype"`
+		Scope     string `json:"scope"`
+		TopicKey  string `json:"topic_key"`
+		Source    string `json:"source"`
+		Project   string `json:"project"`
+		SessionID string `json:"session_id"`
+		Harness   string `json:"harness"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return toolResult{}, err
@@ -920,6 +932,10 @@ func (s *Server) note(ctx context.Context, raw json.RawMessage) (toolResult, err
 	if err != nil {
 		return toolResult{}, err
 	}
+	// action=suggest_topic returned above; a record write is attributed.
+	if err := requireAttribution(args.SessionID, args.Harness); err != nil {
+		return toolResult{}, err
+	}
 	rec, err := s.backend.Note(ctx, NoteInput{
 		ProjectID: target.ID,
 		Title:     strings.TrimSpace(args.Title),
@@ -928,6 +944,8 @@ func (s *Server) note(ctx context.Context, raw json.RawMessage) (toolResult, err
 		Scope:     scope,
 		TopicKey:  strings.TrimSpace(args.TopicKey),
 		Source:    strings.TrimSpace(args.Source),
+		SessionID: args.SessionID,
+		Harness:   args.Harness,
 	})
 	if err != nil {
 		return toolResult{}, err
@@ -963,7 +981,7 @@ func (s *Server) decisionTool() tool {
 		Annotations: appendOnlyAnnotations("Record a decision"),
 		Description: "Record a decision with its context, alternatives and consequences. Pass paths for decisions about specific code so review flags them when that code changes. " +
 			"Lifecycle changes are not part of this tool: use brain_judge(action=accept|reject|supersede).",
-		InputSchema: objectSchema([]string{"title"}, map[string]any{
+		InputSchema: objectSchema([]string{"title", "session_id", "harness"}, withAttribution(map[string]any{
 			"title":        stringProp("Decision title."),
 			"context":      stringProp("Why the decision was needed."),
 			"alternatives": stringArrayProp("Options that were considered."),
@@ -971,7 +989,7 @@ func (s *Server) decisionTool() tool {
 			"paths":        stringArrayProp("Repo-relative files or directories the decision governs (forward slashes, no absolute paths or \"..\")."),
 			"status":       stringProp("Refused: lifecycle changes moved to brain_judge in 0.17."),
 			"project":      project,
-		}),
+		})),
 		OutputSchema: recordOutputSchema(),
 		run:          s.decision,
 	}
@@ -986,6 +1004,8 @@ func (s *Server) decision(ctx context.Context, raw json.RawMessage) (toolResult,
 		Paths        []string `json:"paths"`
 		Status       string   `json:"status"`
 		Project      string   `json:"project"`
+		SessionID    string   `json:"session_id"`
+		Harness      string   `json:"harness"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return toolResult{}, err
@@ -1003,6 +1023,9 @@ func (s *Server) decision(ctx context.Context, raw json.RawMessage) (toolResult,
 	if err != nil {
 		return toolResult{}, err
 	}
+	if err := requireAttribution(args.SessionID, args.Harness); err != nil {
+		return toolResult{}, err
+	}
 	rec, err := s.backend.Decision(ctx, DecisionInput{
 		ProjectID:    target.ID,
 		Title:        title,
@@ -1010,6 +1033,8 @@ func (s *Server) decision(ctx context.Context, raw json.RawMessage) (toolResult,
 		Alternatives: args.Alternatives,
 		Consequences: args.Consequences,
 		Paths:        args.Paths,
+		SessionID:    args.SessionID,
+		Harness:      args.Harness,
 	})
 	if err != nil {
 		return toolResult{}, err
@@ -1023,13 +1048,13 @@ func (s *Server) attemptTool() tool {
 		Name:        "brain_attempt",
 		Annotations: appendOnlyAnnotations("Record an attempt"),
 		Description: "Record an approach that was tried, with its result and the reason it was kept or abandoned.",
-		InputSchema: objectSchema([]string{"title"}, map[string]any{
+		InputSchema: objectSchema([]string{"title", "session_id", "harness"}, withAttribution(map[string]any{
 			"title":      stringProp("What was attempted."),
 			"hypothesis": stringProp("What was expected to work."),
 			"result":     stringProp("What actually happened."),
 			"reason":     stringProp("Why it was abandoned or kept."),
 			"project":    project,
-		}),
+		})),
 		OutputSchema: recordOutputSchema(),
 		run:          s.attempt,
 	}
@@ -1042,6 +1067,8 @@ func (s *Server) attempt(ctx context.Context, raw json.RawMessage) (toolResult, 
 		Result     string `json:"result"`
 		Reason     string `json:"reason"`
 		Project    string `json:"project"`
+		SessionID  string `json:"session_id"`
+		Harness    string `json:"harness"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return toolResult{}, err
@@ -1054,12 +1081,17 @@ func (s *Server) attempt(ctx context.Context, raw json.RawMessage) (toolResult, 
 	if err != nil {
 		return toolResult{}, err
 	}
+	if err := requireAttribution(args.SessionID, args.Harness); err != nil {
+		return toolResult{}, err
+	}
 	rec, err := s.backend.Attempt(ctx, AttemptInput{
 		ProjectID:  target.ID,
 		Title:      title,
 		Hypothesis: args.Hypothesis,
 		Result:     args.Result,
 		Reason:     args.Reason,
+		SessionID:  args.SessionID,
+		Harness:    args.Harness,
 	})
 	if err != nil {
 		return toolResult{}, err
@@ -1074,13 +1106,13 @@ func (s *Server) handoffTool() tool {
 		Annotations: appendOnlyAnnotations("Record a handoff"),
 		Description: "Record a session handoff with a summary and next action. Git context of the project checkout is captured automatically. " +
 			"sections adds a named template; pass it instead of summary when the fields are already known.",
-		InputSchema: objectSchema(nil, map[string]any{
+		InputSchema: objectSchema([]string{"session_id", "harness"}, withAttribution(map[string]any{
 			"summary": stringProp("What was done and what state it is in. Required unless sections is given."),
 			"next":    stringProp("The next action for the following session."),
 			"sections": objectProp("Named handoff sections: goal, instructions, discoveries, accomplished, next, files[]. " +
 				"Non-empty sections are rendered into the stored summary."),
 			"project": project,
-		}),
+		})),
 		OutputSchema: outputObject(map[string]any{
 			"id":         stringProp("New record id."),
 			"project_id": stringProp("Project that owns the record."),
@@ -1102,7 +1134,9 @@ func (s *Server) handoff(ctx context.Context, raw json.RawMessage) (toolResult, 
 			Next         string   `json:"next"`
 			Files        []string `json:"files"`
 		} `json:"sections"`
-		Project string `json:"project"`
+		Project   string `json:"project"`
+		SessionID string `json:"session_id"`
+		Harness   string `json:"harness"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return toolResult{}, err
@@ -1129,11 +1163,16 @@ func (s *Server) handoff(ctx context.Context, raw json.RawMessage) (toolResult, 
 	if err != nil {
 		return toolResult{}, err
 	}
+	if err := requireAttribution(args.SessionID, args.Harness); err != nil {
+		return toolResult{}, err
+	}
 	rec, err := s.backend.Handoff(ctx, HandoffInput{
 		ProjectID:  target.ID,
 		Summary:    summary,
 		NextAction: next,
 		Sections:   sections,
+		SessionID:  args.SessionID,
+		Harness:    args.Harness,
 	})
 	if err != nil {
 		return toolResult{}, err
@@ -1425,6 +1464,16 @@ func requireText(field, value string) (string, error) {
 	return trimmed, nil
 }
 
+// requireAttribution refuses a record write without the session-start pair. A
+// blank or whitespace value counts as missing: an invented placeholder would
+// attribute the record to no session at all.
+func requireAttribution(sessionID, harness string) error {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(harness) == "" {
+		return refusalInvalid("session_id and harness are required: pass the values printed by the session-start context (or the parent session's values)")
+	}
+	return nil
+}
+
 // optionalProject resolves an optional project selector; an empty selector
 // means "every project" when the policy has no allowlist, the only allowed
 // project when it has one, and a refusal when it has several.
@@ -1532,6 +1581,15 @@ func recordOutputSchema() map[string]any {
 
 func stringProp(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
+}
+
+// withAttribution documents the session-start arguments every agent write must
+// carry. A schema is advisory to the host; the handlers enforce the pair, and
+// brain_note keeps it optional because action=suggest_topic writes nothing.
+func withAttribution(properties map[string]any) map[string]any {
+	properties["session_id"] = stringProp("Session id printed by the session-start context. Required for a record write.")
+	properties["harness"] = stringProp("Agent harness printed by the session-start context, for example opencode, claude or codex. Required for a record write.")
+	return properties
 }
 
 func stringArrayProp(description string) map[string]any {

@@ -335,7 +335,7 @@ func TestMCPServerToolsCallSearchRejectsUnknownArgs(t *testing.T) {
 
 func TestMCPServerToolsCallNote(t *testing.T) {
 	backend := &fakeBackend{}
-	result := toolCall(t, backend, "brain_note", `{"text":"Fixed the cache","title":"Cache","project":"beta"}`)
+	result := toolCall(t, backend, "brain_note", `{"text":"Fixed the cache","title":"Cache","project":"beta","session_id":"s1","harness":"opencode"}`)
 	if result["isError"] != false {
 		t.Fatalf("isError = %v", result["isError"])
 	}
@@ -351,7 +351,7 @@ func TestMCPServerToolsCallNote(t *testing.T) {
 func TestMCPServerToolsCallDecision(t *testing.T) {
 	backend := &fakeBackend{}
 	result := toolCall(t, backend, "brain_decision",
-		`{"title":"Adopt Go","context":"speed","alternatives":["Rust","Node"],"consequences":["one binary"]}`)
+		`{"title":"Adopt Go","context":"speed","alternatives":["Rust","Node"],"consequences":["one binary"],"session_id":"s1","harness":"opencode"}`)
 	if result["isError"] != false {
 		t.Fatalf("isError = %v", result["isError"])
 	}
@@ -366,7 +366,7 @@ func TestMCPServerToolsCallDecision(t *testing.T) {
 
 func TestMCPServerToolsCallAttempt(t *testing.T) {
 	backend := &fakeBackend{}
-	result := toolCall(t, backend, "brain_attempt", `{"title":"Try cache","hypothesis":"faster","result":"no gain","reason":"reverted"}`)
+	result := toolCall(t, backend, "brain_attempt", `{"title":"Try cache","hypothesis":"faster","result":"no gain","reason":"reverted","session_id":"s1","harness":"opencode"}`)
 	if result["isError"] != false {
 		t.Fatalf("isError = %v", result["isError"])
 	}
@@ -380,7 +380,7 @@ func TestMCPServerToolsCallAttempt(t *testing.T) {
 
 func TestMCPServerToolsCallHandoff(t *testing.T) {
 	backend := &fakeBackend{}
-	result := toolCall(t, backend, "brain_handoff", `{"summary":"Session done","next":"ship it"}`)
+	result := toolCall(t, backend, "brain_handoff", `{"summary":"Session done","next":"ship it","session_id":"s1","harness":"opencode"}`)
 	if result["isError"] != false {
 		t.Fatalf("isError = %v", result["isError"])
 	}
@@ -574,5 +574,151 @@ func TestMCPServerServeReturnsOnCancelledContext(t *testing.T) {
 	cancel()
 	if err := server.Serve(ctx, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n"), &bytes.Buffer{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// attributionArgs adds string fields to a JSON argument object, so a case
+// states only the arguments it varies.
+func attributionArgs(base string, fields ...string) string {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(base), "}")
+	for i := 0; i+1 < len(fields); i += 2 {
+		trimmed += fmt.Sprintf(",%q:%q", fields[i], fields[i+1])
+	}
+	return trimmed + "}"
+}
+
+// assertAttributionRefusal asserts the actionable session-start refusal every
+// native write returns when session_id or harness is missing.
+func assertAttributionRefusal(t *testing.T, result map[string]any) {
+	t.Helper()
+	if result["isError"] != true {
+		t.Fatalf("write without attribution was accepted: %v", result)
+	}
+	refusal := structured(t, result)
+	if refusal["code"] != RefusalInvalidArguments {
+		t.Fatalf("code = %v, want %s", refusal["code"], RefusalInvalidArguments)
+	}
+	message, _ := refusal["message"].(string)
+	for _, want := range []string{"session_id", "harness", "session-start"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("message %q does not name %q", message, want)
+		}
+	}
+}
+
+func TestMCPAttributionRequiredOnRecordTools(t *testing.T) {
+	cases := []struct {
+		tool   string
+		base   string
+		got    func(*fakeBackend) (session, harness string)
+		landed func(*fakeBackend) int
+	}{
+		{
+			tool: "brain_note", base: `{"text":"x"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.notes[0].SessionID, b.notes[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.notes) },
+		},
+		{
+			tool: "brain_decision", base: `{"title":"T"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.decisions[0].SessionID, b.decisions[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.decisions) },
+		},
+		{
+			tool: "brain_attempt", base: `{"title":"T"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.attempts[0].SessionID, b.attempts[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.attempts) },
+		},
+		{
+			tool: "brain_handoff", base: `{"summary":"S"}`,
+			got:    func(b *fakeBackend) (string, string) { return b.handoffs[0].SessionID, b.handoffs[0].Harness },
+			landed: func(b *fakeBackend) int { return len(b.handoffs) },
+		},
+	}
+	missing := []struct {
+		name   string
+		fields []string
+	}{
+		{"missing-both", nil},
+		{"missing-harness", []string{"session_id", "s1"}},
+		{"missing-session", []string{"harness", "opencode"}},
+	}
+	for _, tc := range cases {
+		for _, variant := range missing {
+			t.Run(tc.tool+"/"+variant.name, func(t *testing.T) {
+				backend := &fakeBackend{}
+				assertAttributionRefusal(t, toolCall(t, backend, tc.tool, attributionArgs(tc.base, variant.fields...)))
+				if tc.landed(backend) != 0 {
+					t.Fatalf("%s wrote without attribution", tc.tool)
+				}
+			})
+		}
+		t.Run(tc.tool+"/success", func(t *testing.T) {
+			backend := &fakeBackend{}
+			result := toolCall(t, backend, tc.tool, attributionArgs(tc.base, "session_id", "s1", "harness", "opencode"))
+			if result["isError"] != false {
+				t.Fatalf("%s with attribution = %v", tc.tool, result)
+			}
+			session, harness := tc.got(backend)
+			if session != "s1" || harness != "opencode" {
+				t.Fatalf("%s input attribution = %q/%q, want s1/opencode", tc.tool, session, harness)
+			}
+		})
+	}
+}
+
+func TestMCPAttributionSchemaRequired(t *testing.T) {
+	responses := session(t, &fakeBackend{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	seen := map[string]bool{}
+	for _, raw := range responses[0]["result"].(map[string]any)["tools"].([]any) {
+		entry := raw.(map[string]any)
+		name, _ := entry["name"].(string)
+		switch name {
+		case "brain_note", "brain_decision", "brain_attempt", "brain_handoff":
+		default:
+			continue
+		}
+		seen[name] = true
+		schema, _ := entry["inputSchema"].(map[string]any)
+		properties, _ := schema["properties"].(map[string]any)
+		for _, field := range []string{"session_id", "harness"} {
+			if _, ok := properties[field]; !ok {
+				t.Fatalf("%s schema lacks %s", name, field)
+			}
+		}
+		if name == "brain_note" {
+			// action=suggest_topic writes nothing and needs no attribution.
+			if required, _ := schema["required"].([]any); len(required) != 0 {
+				t.Fatalf("brain_note schema requires %v; suggest_topic must not need the pair", required)
+			}
+			continue
+		}
+		required := map[string]bool{}
+		if list, ok := schema["required"].([]any); ok {
+			for _, value := range list {
+				required[value.(string)] = true
+			}
+		}
+		for _, field := range []string{"session_id", "harness"} {
+			if !required[field] {
+				t.Fatalf("%s schema does not require %s: %v", name, field, schema["required"])
+			}
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("native write tools seen = %v, want four", seen)
+	}
+}
+
+func TestMCPAttributionExemptsSuggestTopic(t *testing.T) {
+	backend := &fakeBackend{}
+	result := toolCall(t, backend, "brain_note", `{"action":"suggest_topic","title":"Cache fix"}`)
+	if result["isError"] != false {
+		t.Fatalf("suggest_topic without attribution = %v", result)
+	}
+	if got := structured(t, result)["topic_key"]; got != "cache-fix" {
+		t.Fatalf("topic_key = %v, want cache-fix", got)
+	}
+	if len(backend.notes) != 0 {
+		t.Fatal("suggest_topic wrote a note")
 	}
 }
