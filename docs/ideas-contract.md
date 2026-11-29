@@ -796,7 +796,9 @@ snake_case.
 
 `snooze` and `propose` are 0.29 additions. `snooze` takes `id`, `until` (the
 §9.1 `--due` grammar) and optional `expected_updated_at`; it moves the due,
-keeps all-day vs timed and never completes the idea. `propose` takes `title`
+keeps all-day vs timed and never completes the idea. A `someday` idea may be
+snoozed and stays `someday`; `done` and `dropped` are refused. A timed due
+moved to a date keeps its local hour and minute with the seconds dropped. `propose` takes `title`
 and optionally `due`, `priority`, `body`, `project`; it writes an idea
 proposal to the owner's Inbox and never an idea. Its connection is the
 reserved id `agent`, which `brain connection add` refuses (create only; a
