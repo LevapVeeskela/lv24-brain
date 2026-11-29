@@ -219,19 +219,31 @@ func TestMemoExcludedFromContextAndDefaultSearch(t *testing.T) {
 	}
 	fixture.reindex(t)
 
+	// Positive control: the note with the same word IS found, so an empty
+	// result cannot pass the exclusion checks below.
+	noteFound := false
 	for _, hit := range fixture.search(t, "quokkaflux") {
 		if hit.Kind == ports.RecordMemo || hit.ID == memo.ID {
 			t.Fatalf("memo leaked into default search: %+v", hit)
 		}
+		noteFound = noteFound || hit.ID == "note-2026-11-27-quokkaflux"
+	}
+	if !noteFound {
+		t.Fatalf("control note not found by the default search")
 	}
 	contextResult, err := fixture.app.Context(ctx, app.ContextOptions{Query: "quokkaflux", ProjectID: "p1"})
 	if err != nil {
 		t.Fatalf("Context: %v", err)
 	}
+	noteInContext := false
 	for _, record := range contextResult.Records {
 		if record.Kind == ports.RecordMemo || record.ID == memo.ID {
 			t.Fatalf("memo leaked into context: %+v", record)
 		}
+		noteInContext = noteInContext || record.ID == "note-2026-11-27-quokkaflux"
+	}
+	if !noteInContext {
+		t.Fatalf("control note not in context: %+v", contextResult.Records)
 	}
 	if strings.Contains(contextResult.Summary, "personal scratch") {
 		t.Fatalf("memo body in the context summary:\n%s", contextResult.Summary)
