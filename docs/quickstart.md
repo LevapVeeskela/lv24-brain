@@ -447,6 +447,41 @@ writes a record. Server mode reviews records through
 `--review-after`/`--clear-review-after` and `brain state review` stay local/git
 because the server state has no provenance columns.
 
+### Session attribution (0.29)
+
+Agent-written notes, decisions, attempts and handoffs record which harness and
+session produced them. The session-start hook prints the exact pair to pass:
+MCP writes send it as `session_id` and `harness` (required when the four record
+tools write), CLI writes add `--session <id> --harness <name>`. A CLI write without
+the flags stays human, and imports or connectors still work without a session.
+
+```yaml
+---
+project_id: demo
+kind: decision
+schema_version: 1
+created_at: 2026-11-29T10:00:00Z
+origin: agent
+session: ses_01jcs6example
+harness: opencode
+last_session: ses_01jcs6later
+last_harness: claude
+---
+```
+
+`session` and `harness` name the creator. `last_session` and `last_harness`
+appear only after a `topic_key` upsert by another writer, and stay empty when
+the last body was human; the creator pair never changes. Notes carry the same
+attribution in their per-note marker.
+
+Records written before 0.29, and every human or imported record, simply have no
+attribution: they read, search and render exactly as before. The record detail
+(`brain record show <id>`, also with `--json`, and MCP
+`brain_record(action=get)`) prints the four fields. Session ids are
+machine-local; to reopen the context on the machine
+that hosted it, run `opencode --session <id>`, `claude --resume <id>` or
+`codex resume <id>`.
+
 ### Edit a record in place
 
 `brain record edit` changes the text of an existing note, decision, attempt or
@@ -798,10 +833,10 @@ a token in the repository URL.
 The HTTP API and the token-authenticated CLI client are implemented. Postgres
 persistence is enabled by `BRAIN_DATABASE_URL` (or `DATABASE_URL`); without it
 the server falls back to an in-memory store and loses data on restart. Server
-schema 10 (migrations `0002_auth_tokens.sql` through `0010_record_provenance.sql`)
-stores API tokens (with optional scopes and project allow-lists), refresh-token
-families, the security audit log, knowledge-record owners, and project access
-rules durably. See
+schema 11 (migrations `0002_auth_tokens.sql` through
+`0011_record_attribution.sql`) stores API tokens (with optional scopes and
+project allow-lists), refresh-token families, the security audit log,
+knowledge-record owners, project access rules and record attribution durably. See
 [deploy.md](deploy.md) for Compose, backups, and the migration gate.
 
 Start the server with an explicit signing key, one bootstrap administrator, and
@@ -925,7 +960,7 @@ ok: git (not used in server mode)
 A successful write prints `note note-<project>-YYYYMMDD-HHMMSS`.
 
 The `schema` check reports the data schema from `brain.yaml`; the server
-database schema (`postgres.SchemaVersion`, currently 6) is separate.
+database schema (`postgres.SchemaVersion`, currently 11) is separate.
 
 `brain sync` is not implemented in server mode вЂ” the API is the sync path.
 `brain index` is local-only; `brain search` works in server mode through

@@ -173,10 +173,10 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
 | `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief` | the agent-first TODO layer; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
-| `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`) |
-| `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`) |
-| `brain_attempt` | append | – | record an attempt and its reason |
-| `brain_handoff` | append | – (`sections` template) | close a session; git context is captured |
+| `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`); `record` requires `session_id` and `harness` |
+| `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`); requires `session_id` and `harness` |
+| `brain_attempt` | append | – | record an attempt and its reason; requires `session_id` and `harness` |
+| `brain_handoff` | append | – (`sections` template) | close a session; git context is captured; requires `session_id` and `harness` |
 | `brain_state` | destructive | `get` (default), `set` | read or replace project state (`expected_revision`) |
 | `brain_catchup` | read | `changes` (default), `journal`, `timeline` | what changed, the journal, one record in context |
 | `brain_review` | read | `findings` (default), `due`, `doctor` | stale knowledge, the review queue, engine checks |
@@ -313,6 +313,43 @@ Typed refusals:
 | plan fingerprint mismatch | `CONFLICT` | re-run `phase=plan` and apply the fresh ops |
 | more than 50 op ids | `INVALID_ARGUMENTS` | apply in batches |
 
+### 6.4 Session attribution
+
+`brain_note(action=record)`, `brain_decision`, `brain_attempt` and
+`brain_handoff` attribute every record to the harness and session that produced
+it. The call must carry both `session_id` and `harness`; a blank or whitespace
+value counts as missing. `brain_note(action=suggest_topic)` only reads topics
+and does not need them.
+
+The session-start context prints the exact values to pass:
+
+```text
+## Session attribution
+MCP: pass session_id="<id>" and harness="<hook>" to brain_note, brain_decision, brain_attempt and brain_handoff (required).
+CLI: add --session "<id>" --harness "<hook>" to brain note, brain decision, brain attempt and brain handoff.
+```
+
+`<hook>` is the harness the hook runs for: `claude`, `codex` or `opencode`. A
+subagent that did not inherit the block passes its parent session's pair. The
+values are opaque: only the id and the harness name are stored, never a
+transcript or prompt text.
+
+A write without the pair is refused before anything is stored:
+
+```json
+{"code":"INVALID_ARGUMENTS","message":"session_id and harness are required: pass the values printed by the session-start context (or the parent session's values)","try_instead":"check the arguments against inputSchema","current_revision":"","retryable":false}
+```
+
+The stored fields are `session` and `harness`; a `topic_key` upsert keeps the
+creator pair and records the latest writer in `last_session`/`last_harness`
+(frontmatter; `lastSession`/`lastHarness` in JSON). `brain_record(action=get)`
+returns all four in the `provenance` object, and `brain record show` prints
+them.
+
+`brain_state` and `brain_idea` are out of scope: they keep their current
+provenance and carry no session. Ideas already record their own
+`source {type, id, harness}`.
+
 ## 7. Pagination
 
 The list-like actions take `limit` (page size) and `cursor`, and return `page`,
@@ -369,9 +406,9 @@ differs from a writable server. That is why the tool list is
 `cacheScope: private` for a read-only profile (`public` otherwise): a cache must
 not serve one profile's list to another.
 
-Agent writes carry `origin: agent`; with `security.quarantine_agent: true` they
-are unreviewed and stay out of `brain_open`/`brain_context` until
-`brain_judge(action=review)` clears them.
+Agent writes carry `origin: agent` and the `session_id`/`harness` pair (§6.4);
+with `security.quarantine_agent: true` they are unreviewed and stay out of
+`brain_open`/`brain_context` until `brain_judge(action=review)` clears them.
 
 ## 9. Least-privilege profiles
 
@@ -490,7 +527,7 @@ A successful alias call carries the per-call envelope:
 ```json
 "_meta":{"lv24.brain/compat":{
   "legacy":"mem_save","grade":"B","target":"brain_note",
-  "ignored_fields":["session_id","org"]
+  "ignored_fields":["org"]
 }}
 ```
 
@@ -537,8 +574,13 @@ Translation rules that matter to a client:
 
 - `mem_save` routes by `type`: `decision`/`policy` → `brain_decision`,
   `attempt`/`failed_attempt` → `brain_attempt`, everything else →
-  `brain_note(subtype=type)`. `session_id`, `project_choice_reason`,
+  `brain_note(subtype=type)`. `session_id` becomes the record's `session`, and
+  the alias family sets `harness: engram`; `project_choice_reason`,
   `recovery_token` and `org` are dropped and echoed in `ignored_fields`.
+  `session_id` is required: a client that omits it is refused with the same
+  actionable error as the native tools, because the alias could not otherwise
+  attribute the write. `mem_session_summary` and `mem_capture_passive` map
+  `session_id` the same way.
 - `mem_search` accepts `match_mode=all|any` (the native `match_mode`),
   `response_format=compact|full`, `scope`, `all_projects`, `types`/`type` and
   `since`. Hits carry `type` and `content` next to the native fields.

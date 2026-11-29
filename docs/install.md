@@ -302,6 +302,38 @@ timeout because the default is very short:
 }
 ```
 
+## Session attribution and resuming a session
+
+The Claude Code, Codex and OpenCode session-start hooks pass the harness's
+`session_id` to `brain session start`. When the project resolves, the injected
+context ends with a block naming the exact values to use:
+
+```text
+## Session attribution
+MCP: pass session_id="<id>" and harness="<hook>" to brain_note, brain_decision, brain_attempt and brain_handoff (required).
+CLI: add --session "<id>" --harness "<hook>" to brain note, brain decision, brain attempt and brain handoff.
+```
+
+The block also prints alone when the working directory belongs to no project but
+the hook supplied an id, so a later write with an explicit `project=` selector
+still has the pair. A manual `brain session start` with no hook gets no block,
+because the pair is unknown.
+
+The session-end hooks record the automatic `[auto]` handoff and captured
+`Decision:` lines with `origin: agent`, `harness: <hook>` and
+`session: <session_id>` (plus `trust: stated`). A manual hook run without an id
+keeps the harness and an empty session, so the capture is not lost.
+
+Session ids are machine-local. `brain record show <id>` prints the stored pair,
+and MCP `brain_record(action=get)` returns it in `provenance`. To reopen the
+context, run the native harness command on the machine that hosted the session:
+
+```sh
+opencode --session <id>
+claude --resume <id>
+codex resume <id>
+```
+
 ## Shell completion
 
 `brain completion <shell>` prints a static completion script for commands,
