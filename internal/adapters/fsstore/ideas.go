@@ -179,10 +179,16 @@ func ideaProblem(path, reason string) error {
 	return recordProblem(ports.RecordIdea, path, reason)
 }
 
-// readIdeaFile parses one idea file. projectID is the directory the file was
-// found in; an idea whose frontmatter project differs is a problem, not a
+// readIdeaFile parses one live idea file. projectID is the directory the file
+// was found in; an idea whose frontmatter project differs is a problem, not a
 // record that could silently move to another project on the next update.
 func readIdeaFile(path, projectID string) (domain.Idea, error) {
+	return readIdeaFileAs(path, projectID, false)
+}
+
+// readIdeaFileAs parses one live or trashed idea file. A trashed file may
+// carry the "<id>-N" suffix of a repeated trash.
+func readIdeaFileAs(path, projectID string, trashed bool) (domain.Idea, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return domain.Idea{}, err
@@ -212,7 +218,7 @@ func readIdeaFile(path, projectID string) (domain.Idea, error) {
 	if !domain.IsRecordID(ports.RecordIdea, id) {
 		return domain.Idea{}, ideaProblem(path, fmt.Sprintf("%q is not an idea id", id))
 	}
-	if stem := strings.TrimSuffix(filepath.Base(path), ".md"); stem != id {
+	if stem := strings.TrimSuffix(filepath.Base(path), ".md"); stem != id && !(trashed && trashStemMatches(stem, id)) {
 		return domain.Idea{}, ideaProblem(path,
 			fmt.Sprintf("file name %q does not match id %q", stem, id))
 	}
@@ -685,7 +691,11 @@ func (s *Store) RestoreIdea(ctx context.Context, projectID, id string) error {
 	if err != nil {
 		return err
 	}
-	return restoreRecordFile(filepath.Join(projectDir, trashDir, ideasDir), filepath.Join(projectDir, ideasDir), ports.RecordIdea, id)
+	guard := s.restoreGuard(ctx, ideasDir, ports.RecordIdea, projectID, id, func(path string) error {
+		_, err := readIdeaFileAs(path, projectID, true)
+		return err
+	})
+	return restoreRecordFile(filepath.Join(projectDir, trashDir, ideasDir), filepath.Join(projectDir, ideasDir), ports.RecordIdea, id, guard)
 }
 
 // ideaMatchesFilter applies the filter semantics of ports.IdeaFilter.

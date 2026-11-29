@@ -384,10 +384,15 @@ func trashRecordFile(ctx context.Context, path, trashKindDir, kind, id string) e
 // restoreRecordFile moves a trashed record of trashKindDir back to liveDir.
 // The live name is claimed with the same create-only publish a new record
 // uses, so a live record written after the trash is never overwritten and a
-// collision leaves both files untouched.
-func restoreRecordFile(trashKindDir, liveDir, kind, id string) error {
+// collision leaves both files untouched. guard runs on the found trash file
+// before anything is published; an error from it (a problem file, an id live
+// in another project) leaves the trash copy untouched.
+func restoreRecordFile(trashKindDir, liveDir, kind, id string, guard func(trashedPath string) error) error {
 	trashed, err := findTrashedRecord(trashKindDir, kind, id)
 	if err != nil {
+		return err
+	}
+	if err := guard(trashed); err != nil {
 		return err
 	}
 	livePath := filepath.Join(liveDir, id+".md")
@@ -413,6 +418,26 @@ func restoreRecordFile(trashKindDir, liveDir, kind, id string) error {
 		return fmt.Errorf("fsstore: restored %s %q but the trash copy could not be removed: %w", kind, id, err)
 	}
 	return nil
+}
+
+// restoreGuard is the guard of restoreRecordFile for ideas and memos. It
+// refuses an id that is live in another project (restoring would make it a
+// cross-project duplicate) and a trash file that does not parse as a valid
+// record of projectID; both are ProblemErrors on the trash file.
+func (s *Store) restoreGuard(ctx context.Context, kindDir, kind, projectID, id string, read func(path string) error) func(string) error {
+	return func(trashedPath string) error {
+		hits, err := s.recordFileHits(ctx, kindDir, kind, id)
+		if err != nil {
+			return err
+		}
+		for _, hit := range hits {
+			if hit.projectID != projectID {
+				return recordProblem(kind, trashedPath, fmt.Sprintf(
+					"id is live in project %s; restoring it into %s would duplicate it", hit.projectID, projectID))
+			}
+		}
+		return read(trashedPath)
+	}
 }
 
 // findTrashedRecord returns the trashed file of id. A repeated trash of the
