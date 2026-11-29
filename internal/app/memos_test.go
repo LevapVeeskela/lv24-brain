@@ -384,3 +384,46 @@ func TestListMemosPagesAndClamps(t *testing.T) {
 		t.Fatalf("MaxMemoListLimit = %d", app.MaxMemoListLimit)
 	}
 }
+
+// An idea anchor must name a live idea of the memo's project. With an
+// explicit project a missing idea or an idea of another project is a
+// memo.links.idea validation error, and without a project a missing idea is
+// the same error; nothing is written either way.
+func TestMemoIdeaAnchorMustBelongToProject(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	fixture := newIdeaIndexFixture(t)
+	fixture.addProject(t, "p2")
+	other, err := fixture.app.AddIdea(ctx, app.IdeaInput{ProjectID: "p2", Title: "Other project idea"})
+	if err != nil {
+		t.Fatalf("AddIdea: %v", err)
+	}
+	missing := domain.NewRecordID(ports.RecordIdea, ideaIndexClock, "missing", "01jcs6abcdefghjkmnpqrstvwx")
+	cases := map[string]app.MemoInput{
+		"explicit project, idea elsewhere": {ProjectID: "p1", IdeaID: other.Idea.ID},
+		"explicit project, missing idea":   {ProjectID: "p1", IdeaID: missing},
+		"no project, missing idea":         {IdeaID: missing},
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			input.Body, input.Author, input.Source = "anchored", domain.MemoAuthorHuman, "cli"
+
+			// Act
+			_, err := fixture.app.AddMemo(ctx, input)
+
+			// Assert
+			var validation *domain.ValidationError
+			if !errors.As(err, &validation) || validation.Field != "memo.links.idea" {
+				t.Fatalf("AddMemo = %v, want a memo.links.idea validation error", err)
+			}
+		})
+	}
+	if text := memoFilesText(t, fixture.dataDir); text != "" {
+		t.Fatalf("a memo file was written on refusal:\n%s", text)
+	}
+	// Control: the matching project is accepted.
+	if _, err := fixture.app.AddMemo(ctx, app.MemoInput{ProjectID: "p2", IdeaID: other.Idea.ID, Body: "ok",
+		Author: domain.MemoAuthorHuman, Source: "cli"}); err != nil {
+		t.Fatalf("AddMemo(matching project) = %v", err)
+	}
+}
