@@ -378,3 +378,29 @@ func mapKeys[V any](m map[string]V) []string {
 	}
 	return keys
 }
+
+// TestMemoAddWithoutProjectUnderWriteScopeHintsProject pins the refusal hint:
+// with the write scope bound to the checkout's project, an add without a
+// project targets personal and is refused, and the hint names the project
+// argument that would make the same call succeed.
+func TestMemoAddWithoutProjectUnderWriteScopeHintsProject(t *testing.T) {
+	// Arrange
+	backend := newMemoFake()
+	policy := Policy{RestrictWrites: true, DefaultProject: "alpha"}
+
+	// Act
+	refused := policyCall(t, backend, policy, "brain_memo", `{"action":"add","body":"loose thought"}`)
+
+	// Assert
+	if refused["isError"] != true {
+		t.Fatalf("add outside the write scope accepted: %v", refused)
+	}
+	refusal := structured(t, refused)
+	try, _ := refusal["try_instead"].(string)
+	if !strings.Contains(try, `project="alpha"`) {
+		t.Fatalf("try_instead = %q, want a hint to pass project=\"alpha\"", try)
+	}
+	if backend.writes() != 0 {
+		t.Fatalf("a refused add reached the backend")
+	}
+}
