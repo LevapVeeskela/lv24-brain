@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/redact"
 )
 
 // Refusal codes. The set is closed: an agent branches on the code instead of
@@ -141,11 +142,14 @@ func refusalFrom(err error) Refusal {
 	// A problem file (git conflict markers, malformed frontmatter, a duplicated
 	// id) is a conflict an identical retry cannot fix. It is checked before the
 	// generic ErrConflict case it unwraps to.
+	// The reason is redacted: a parse error can quote a line of the damaged
+	// file, and a credential in it must not reach the agent.
 	var problem *domain.ProblemError
 	if errors.As(err, &problem) {
+		reason, _ := redact.Apply(problem.Reason)
 		return Refusal{
 			Code:       RefusalConflict,
-			Message:    fmt.Sprintf("%s problem at %s: %s", problem.Kind, problemDisplayPath(problem.Path), problem.Reason),
+			Message:    fmt.Sprintf("%s problem at %s: %s", problem.Kind, problemDisplayPath(problem.Path), reason),
 			TryInstead: "resolve the file in git (fix or remove the conflicted or duplicated file), then retry",
 		}
 	}
