@@ -861,15 +861,16 @@ func (s *Server) ideaReview(ctx context.Context, backend IdeaBackend, args ideaA
 }
 
 // ideaReviewText is the compact text form: one heading per non-empty section.
+// The labels are the CLI's (`brain idea review`) in lower case.
 func ideaReviewText(review IdeaReview) string {
 	sections := []struct {
 		label string
 		ideas []domain.Idea
 	}{
 		{"overdue", review.Overdue},
-		{fmt.Sprintf("stale (>= %d days)", review.StaleDays), review.Stale},
+		{fmt.Sprintf("stale %d+ days", review.StaleDays), review.Stale},
 		{"undated", review.Undated},
-		{"old someday", review.OldSomeday},
+		{fmt.Sprintf("old someday %d+ days", app.IdeaReviewSomedayDays), review.OldSomeday},
 	}
 	var lines []string
 	for _, section := range sections {

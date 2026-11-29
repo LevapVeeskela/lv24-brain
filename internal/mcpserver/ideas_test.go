@@ -820,3 +820,25 @@ func TestBrainIdeaReviewPolicy(t *testing.T) {
 		t.Fatalf("review queries = %+v", limited.reviews)
 	}
 }
+
+// TestIdeaReviewTextMatchesCLILabels pins the section labels of the MCP review
+// text to the CLI wording ("STALE 14+ days", "OLD SOMEDAY 30+ days"), in the
+// lower case the MCP text uses.
+func TestIdeaReviewTextMatchesCLILabels(t *testing.T) {
+	// Arrange
+	review := IdeaReview{
+		StaleDays:  14,
+		Stale:      []domain.Idea{{ID: "idea-alpha-3", ProjectID: "alpha", Title: "Quiet", Status: domain.IdeaOpen}},
+		OldSomeday: []domain.Idea{{ID: "idea-alpha-4", ProjectID: "alpha", Title: "Later", Status: domain.IdeaSomeday}},
+	}
+
+	// Act
+	text := ideaReviewText(review)
+
+	// Assert
+	for _, want := range []string{"stale 14+ days (1)", "old someday 30+ days (1)"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("review text lacks %q:\n%s", want, text)
+		}
+	}
+}
