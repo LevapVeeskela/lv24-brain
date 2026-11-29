@@ -354,3 +354,28 @@ func TestMemoErrorsNeverEchoBody(t *testing.T) {
 		t.Fatalf("body leaked into output: %q %q", stdout, stderr)
 	}
 }
+
+// TestMemoAddIdeaWithMismatchedProject pins the anchor rule on the CLI: an
+// --idea of another project together with --project is refused with the
+// memo.links.idea validation error, and no memo is written.
+func TestMemoAddIdeaWithMismatchedProject(t *testing.T) {
+	// Arrange
+	f := newIdeaFixture(t)
+	f.register("demo")
+	f.register("other")
+	ideaID := f.add("demo", "Ship it")
+
+	// Act
+	code, stdout, stderr := ideaCLI(t, "memo", "add", "--config", f.cfg, "--project", "other", "--idea", ideaID, "details")
+
+	// Assert
+	if code == 0 {
+		t.Fatalf("mismatched --idea/--project succeeded: %s", stdout)
+	}
+	if !strings.Contains(stderr, "memo.links.idea") || !strings.Contains(stderr, "belongs to project demo, not other") {
+		t.Fatalf("stderr = %q, want the memo.links.idea error", stderr)
+	}
+	if rows, _ := f.memoListRows("--project", "other"); len(rows) != 0 {
+		t.Fatalf("a memo was written: %#v", rows)
+	}
+}

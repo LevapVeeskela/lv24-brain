@@ -103,17 +103,31 @@ func (a *App) memoStore() (ports.MemoStore, error) {
 
 // resolveMemoProject picks the project of a new memo: an explicit selector
 // (never created), else the anchored idea's project, else personal. Personal
-// is created only on explicit confirmation.
+// is created only on explicit confirmation. An idea anchor must name a live
+// idea of the resolved project on both paths.
 func (a *App) resolveMemoProject(ctx context.Context, input MemoInput) (domain.Project, error) {
-	if selector := strings.TrimSpace(input.ProjectID); selector != "" && selector != "auto" {
-		return a.explicitIdeaProject(ctx, selector)
-	}
+	selector := strings.TrimSpace(input.ProjectID)
+	explicit := selector != "" && selector != "auto"
 	if ideaID := strings.TrimSpace(input.IdeaID); ideaID != "" {
-		idea, err := a.GetIdea(ctx, ideaID)
+		idea, err := a.memoAnchorIdea(ctx, ideaID)
 		if err != nil {
 			return domain.Project{}, err
 		}
-		return a.explicitIdeaProject(ctx, idea.ProjectID)
+		if !explicit {
+			return a.explicitIdeaProject(ctx, idea.ProjectID)
+		}
+		project, err := a.explicitIdeaProject(ctx, selector)
+		if err != nil {
+			return domain.Project{}, err
+		}
+		if project.ID != idea.ProjectID {
+			return domain.Project{}, domain.NewValidationError("memo.links.idea",
+				fmt.Sprintf("idea %s belongs to project %s, not %s", idea.ID, idea.ProjectID, project.ID))
+		}
+		return project, nil
+	}
+	if explicit {
+		return a.explicitIdeaProject(ctx, selector)
 	}
 	personal, ok, err := a.LookupProject(ctx, personalProjectID)
 	if err != nil {
@@ -126,6 +140,17 @@ func (a *App) resolveMemoProject(ctx context.Context, input MemoInput) (domain.P
 		return domain.Project{}, domain.NewValidationError("memo.project", "personal project does not exist; confirm creation")
 	}
 	return a.ensureProject(ctx, personalProjectID, true)
+}
+
+// memoAnchorIdea loads the idea a new memo anchors to. A missing idea is a
+// memo.links.idea validation error (the anchor is an argument of the memo),
+// whether or not the project was explicit; other errors pass through.
+func (a *App) memoAnchorIdea(ctx context.Context, ideaID string) (domain.Idea, error) {
+	idea, err := a.GetIdea(ctx, ideaID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Idea{}, domain.NewValidationError("memo.links.idea", fmt.Sprintf("idea %s does not exist", ideaID))
+	}
+	return idea, err
 }
 
 // memoProjectSelector is the literal selector checked before resolution: the

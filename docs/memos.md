@@ -33,7 +33,9 @@ creates that project on its own:
 - MCP: `brain_memo(action=add)` refuses with a hint and needs `create_personal=true`.
 
 An anchored memo follows its idea into that idea's project. An explicit project must already be
-registered; it is never created by a memo write.
+registered; it is never created by a memo write. The idea anchor must name a live idea, and with an
+explicit project it must belong to that project; otherwise the write is a `memo.links.idea`
+validation error.
 
 ## Files on disk
 
