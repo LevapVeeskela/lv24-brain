@@ -184,9 +184,10 @@ Legacy Engram aliases (`internal/mcpserver/profile.go`): every writing alias —
 `mem_update`, `mem_capture_passive`, `mem_session_summary`, `mem_session_finalize`,
 `mem_session_end` — maps its `session_id` argument to `Session` and sets `Harness` to the alias
 family (`engram`); `session_id` stops being listed as dropped. A legacy client that omits
-`session_id` is refused with the same actionable error (owner decision Q4). `mem_session_end`
-with an empty summary remains the documented no-op and does not require the pair. This is a
-documented compatibility change in the profile contract (§7).
+`session_id` is refused with the same actionable error (owner decision Q4). Aliases that write
+nothing stay exempt: `mem_session_end` with an empty summary and a `mem_session_finalize` replay
+of an existing handoff do not require the pair. This is a documented compatibility change in the
+profile contract (§7).
 
 ### 5.4 Session hooks and the OpenCode plugin
 
