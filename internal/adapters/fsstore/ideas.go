@@ -781,58 +781,10 @@ func ideaMatchesDueWindow(idea domain.Idea, after, before time.Time) bool {
 	return true
 }
 
-// ideaDueInstant returns the effective due instant of an idea for sorting: the
-// timed instant, or 09:00 local on an all-day date.
-func ideaDueInstant(idea domain.Idea) (time.Time, bool) {
-	if idea.DueAt != nil && !idea.DueAt.IsZero() {
-		return *idea.DueAt, true
-	}
-	if idea.DueDate == "" {
-		return time.Time{}, false
-	}
-	date, err := time.ParseInLocation(domain.IdeaDateLayout, idea.DueDate, time.Local)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return time.Date(date.Year(), date.Month(), date.Day(), 9, 0, 0, 0, time.Local), true
-}
-
-var ideaStatusRank = map[domain.IdeaStatus]int{
-	domain.IdeaOpen:    0,
-	domain.IdeaDoing:   1,
-	domain.IdeaSomeday: 2,
-	domain.IdeaDone:    3,
-	domain.IdeaDropped: 4,
-}
-
-var ideaPriorityRank = map[domain.IdeaPriority]int{
-	domain.IdeaPriorityHigh:   0,
-	domain.IdeaPriorityNormal: 1,
-	domain.IdeaPriorityLow:    2,
-}
-
-// sortIdeas applies the deterministic order of the contract.
+// sortIdeas applies the deterministic order of the contract: the shared
+// status, due and priority order, then updated_at descending, then the id.
 func sortIdeas(ideas []domain.Idea) {
-	sort.SliceStable(ideas, func(i, j int) bool {
-		left, right := ideas[i], ideas[j]
-		leftStatus := normalizedIdeaStatus(left.Status)
-		rightStatus := normalizedIdeaStatus(right.Status)
-		if ideaStatusRank[leftStatus] != ideaStatusRank[rightStatus] {
-			return ideaStatusRank[leftStatus] < ideaStatusRank[rightStatus]
-		}
-		leftDue, leftDated := ideaDueInstant(left)
-		rightDue, rightDated := ideaDueInstant(right)
-		if leftDated != rightDated {
-			return leftDated
-		}
-		if leftDated && !leftDue.Equal(rightDue) {
-			return leftDue.Before(rightDue)
-		}
-		leftPriority := normalizedIdeaPriority(left.Priority)
-		rightPriority := normalizedIdeaPriority(right.Priority)
-		if ideaPriorityRank[leftPriority] != ideaPriorityRank[rightPriority] {
-			return ideaPriorityRank[leftPriority] < ideaPriorityRank[rightPriority]
-		}
+	domain.SortIdeas(ideas, time.Local, func(left, right domain.Idea) bool {
 		if !left.UpdatedAt.Equal(right.UpdatedAt) {
 			return left.UpdatedAt.After(right.UpdatedAt)
 		}

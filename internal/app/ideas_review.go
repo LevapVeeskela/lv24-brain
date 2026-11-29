@@ -100,7 +100,7 @@ func classifyIdeaReview(ideas []domain.Idea, now time.Time, staleDays int) IdeaR
 		}
 	}
 	sortIdeaReview(review.Overdue, func(idea domain.Idea) time.Time {
-		due, _ := ideaBriefDueInstant(idea)
+		due, _ := domain.IdeaDueInstant(idea, time.Local)
 		return due
 	})
 	for _, section := range [][]domain.Idea{review.Stale, review.Undated, review.OldSomeday} {
