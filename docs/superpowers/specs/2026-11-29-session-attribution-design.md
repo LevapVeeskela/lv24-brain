@@ -255,6 +255,7 @@ profile contract (§7).
   populated from `app.Record.Provenance()` in `cmd/brain/record.go`
   (`toRecordDetail`/`toRecordDetailWithLinks`). `printRecordDetail` prints `origin`, `reviewed`,
   `trust`, `session`, `harness`, `last_session`, `last_harness`; `--json` carries the same block.
+  The MCP record resource (`renderRecordMarkdown`) prints the same lines.
 - `internal/adapters/localapi.ProvenanceView` gains `Session`, `Harness`, `LastSession`,
   `LastHarness`; `provenanceView` fills them. Additive to `localapi-v1`: update `openapi.json`,
   the operations fixture if the contract test needs it, and `docs/localapi-v1.md`.
