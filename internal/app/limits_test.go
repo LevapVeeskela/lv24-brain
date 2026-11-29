@@ -603,3 +603,41 @@ func TestMemoHonoursConfiguredLimits(t *testing.T) {
 		t.Fatalf("a refused update changed the memo: %+v, %v", stored, err)
 	}
 }
+
+// A protected glob written against the real file name shape
+// (projects/*/memos/memo-*, projects/*/ideas/idea-*) protects a new record and
+// an edit alike: add and update check the same path shape.
+func TestProtectedGlobMatchesRealRecordFileName(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	fixture := newLimitsFixture(t, config.LimitsConfig{})
+	memo, err := fixture.app.AddMemo(ctx, app.MemoInput{ProjectID: "p", Body: "Call the bank", Author: domain.MemoAuthorHuman, Source: "cli"})
+	if err != nil {
+		t.Fatalf("AddMemo: %v", err)
+	}
+	idea, err := fixture.app.AddIdea(ctx, app.IdeaInput{ProjectID: "p", Title: "Call the bank"})
+	if err != nil {
+		t.Fatalf("AddIdea: %v", err)
+	}
+	cfg := config.Default()
+	cfg.Mode = config.ModeLocal
+	cfg.DataDir = fixture.dataDir
+	cfg.Limits = config.LimitsConfig{ProtectedGlobs: []string{"projects/*/memos/memo-*", "projects/*/ideas/idea-*"}}
+	protected := app.New(cfg, app.Dependencies{Store: fixture.store, Index: fixture.index})
+	var protectedErr *domain.ProtectedError
+	body := "edited"
+
+	// Act / Assert
+	if _, err := protected.AddMemo(ctx, app.MemoInput{ProjectID: "p", Body: "new", Author: domain.MemoAuthorHuman, Source: "cli"}); !errors.As(err, &protectedErr) {
+		t.Fatalf("AddMemo under memo-* glob = %v, want ProtectedError", err)
+	}
+	if _, err := protected.UpdateMemo(ctx, app.MemoUpdateInput{ID: memo.ID, Body: &body, Author: domain.MemoAuthorHuman}); !errors.As(err, &protectedErr) {
+		t.Fatalf("UpdateMemo under memo-* glob = %v, want ProtectedError", err)
+	}
+	if _, err := protected.AddIdea(ctx, app.IdeaInput{ProjectID: "p", Title: "New idea"}); !errors.As(err, &protectedErr) {
+		t.Fatalf("AddIdea under idea-* glob = %v, want ProtectedError", err)
+	}
+	if _, err := protected.UpdateIdea(ctx, app.IdeaUpdateInput{ID: idea.Idea.ID, Body: &body}); !errors.As(err, &protectedErr) {
+		t.Fatalf("UpdateIdea under idea-* glob = %v, want ProtectedError", err)
+	}
+}

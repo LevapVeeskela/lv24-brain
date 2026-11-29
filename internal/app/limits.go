@@ -169,7 +169,7 @@ func (a *App) checkProtectedSelector(selector, kind, title string, allowProtecte
 	if len(limits.ProtectedGlobs) == 0 {
 		return nil
 	}
-	recordPath := recordDataPath(trimmed, kind, recordFileHint(kind, title))
+	recordPath := recordDataPath(trimmed, kind, a.previewRecordFile(kind, title))
 	for _, pattern := range limits.ProtectedGlobs {
 		if protectedGlobMatch(pattern, recordPath) {
 			return domain.NewProtectedGlobError(recordPath, pattern)
@@ -221,7 +221,7 @@ func (a *App) checkWriteProtection(projectID, recordPath string, allowProtected 
 // enforceCreateLimits checks a new record. allowProtected is the explicit
 // override the CLI exposes as --allow-protected; MCP never sets it.
 func (a *App) enforceCreateLimits(projectID, kind string, content writeContent, allowProtected bool) error {
-	return a.checkRecordWrite(projectID, kind, recordFileHint(kind, content.title), content, allowProtected)
+	return a.checkRecordWrite(projectID, kind, a.previewRecordFile(kind, content.title), content, allowProtected)
 }
 
 // enforceUpdateLimits checks a record the app is about to rewrite. A rewrite
@@ -250,6 +250,25 @@ func recordFileHint(kind, title string) string {
 		return "record.md"
 	}
 	return slug + ".md"
+}
+
+// previewULID stands in for the ULID of a record id that is not allocated yet.
+// It is a valid lowercase ULID, so a preview has exactly the shape of the
+// real file name.
+var previewULID = strings.Repeat("0", domain.RecordIDULIDLength)
+
+// previewRecordFile previews the file name of a new record for the protected
+// glob check. An idea or a memo is one file named by its id, so the preview
+// has the real shape, <kind>-<YYYY-MM-DD>-<slug>-<ULID>.md, and a glob such as
+// projects/*/memos/memo-* protects a create exactly as it protects an edit of
+// <id>.md. Other kinds keep the slug hint.
+func (a *App) previewRecordFile(kind, title string) string {
+	switch kind {
+	case ports.RecordIdea, ports.RecordMemo:
+		return domain.NewRecordID(kind, a.now(), domain.Slugify(title), previewULID) + ".md"
+	default:
+		return recordFileHint(kind, title)
+	}
 }
 
 // recordDir maps a record kind to its directory under the project.

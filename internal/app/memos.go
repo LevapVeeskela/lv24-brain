@@ -178,7 +178,7 @@ func (a *App) AddMemo(ctx context.Context, input MemoInput) (domain.Memo, error)
 		return domain.Memo{}, err
 	}
 	if err := a.checkRecordWrite(project.ID, ports.RecordMemo,
-		recordFileHint(ports.RecordMemo, memo.EffectiveTitle()), memoWriteContent(memo), false); err != nil {
+		a.previewRecordFile(ports.RecordMemo, memo.EffectiveTitle()), memoWriteContent(memo), false); err != nil {
 		return domain.Memo{}, err
 	}
 	stored, err := store.AppendMemo(ctx, memo)
