@@ -207,11 +207,20 @@ func (a *App) promoteIdea(ctx context.Context, proposal domain.Proposal, title s
 	return PromoteRecord{Kind: domain.ProposalIdea, ID: result.Idea.ID, Title: result.Idea.Title}, nil
 }
 
-// findPromotedIdea scans the project's ideas for source proposal:<id>.
+// findPromotedIdea scans the project's ideas for source proposal:<id>, live
+// first and then trashed: a crash after the idea write, a trash of that idea
+// and a re-accept must find it instead of creating a second idea.
 func (a *App) findPromotedIdea(ctx context.Context, projectID, proposalID string) (PromoteRecord, bool, error) {
 	ideas, err := a.projectIdeas(ctx, projectID)
 	if err != nil {
 		return PromoteRecord{}, false, err
+	}
+	if lister, ok := a.deps.Store.(ports.TrashedIdeaLister); ok {
+		trashed, err := lister.ListTrashedIdeas(ctx, projectID)
+		if err != nil {
+			return PromoteRecord{}, false, err
+		}
+		ideas = append(ideas, trashed...)
 	}
 	for _, idea := range ideas {
 		if idea.Source != nil && idea.Source.Type == domain.IdeaSourceProposal && idea.Source.ID == proposalID {

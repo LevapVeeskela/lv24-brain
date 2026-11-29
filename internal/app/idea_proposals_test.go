@@ -333,3 +333,60 @@ func TestProposeIdeaEnforcesIdeaLimits(t *testing.T) {
 		t.Fatalf("an oversized proposal was queued: %+v", pending)
 	}
 }
+
+// crashingStatusStore commits the record and then fails the first status
+// update, like a crash between the idea write and the proposal update.
+type crashingStatusStore struct {
+	*fsstore.Store
+	crashed bool
+}
+
+func (s *crashingStatusStore) SetStatus(ctx context.Context, projectID, id string, status domain.ProposalStatus, recordID string) (domain.Proposal, error) {
+	if !s.crashed {
+		s.crashed = true
+		return domain.Proposal{}, errors.New("simulated crash before the status update")
+	}
+	return s.Store.SetStatus(ctx, projectID, id, status, recordID)
+}
+
+// A crash after the idea write, then a trash of that idea, then a re-accept
+// must not create a second idea: the scan for the promoted idea also looks at
+// trashed ideas.
+func TestAcceptIdeaProposalAfterCrashAndTrashCreatesNoSecondIdea(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	f := newPromoteFixture(t, domain.PublishShared)
+	crashing := &crashingStatusStore{Store: f.store}
+	cfg := config.Default()
+	cfg.Mode = config.ModeGit
+	cfg.User = "alice"
+	a := app.New(cfg, app.Dependencies{Store: f.store, Proposals: crashing, Now: func() time.Time { return f.clock }})
+	proposed, err := a.ProposeIdea(ctx, app.IdeaProposalInput{ProjectID: "demo", Title: "Crash safe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Promote(ctx, app.PromoteOptions{ProposalID: proposed.Proposal.ID, ProjectID: "demo"}); err == nil {
+		t.Fatalf("the simulated crash did not fail the first accept")
+	}
+	written := f.ideas(t)
+	if len(written) != 1 {
+		t.Fatalf("ideas after the crash = %+v, want the one written idea", written)
+	}
+	if _, err := a.TrashIdea(ctx, "", written[0].ID); err != nil {
+		t.Fatalf("TrashIdea: %v", err)
+	}
+
+	// Act
+	result, err := a.Promote(ctx, app.PromoteOptions{ProposalID: proposed.Proposal.ID, ProjectID: "demo"})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("re-accept: %v", err)
+	}
+	if result.Record.ID != written[0].ID {
+		t.Fatalf("re-accept record = %+v, want the trashed idea %s", result.Record, written[0].ID)
+	}
+	if live := f.ideas(t); len(live) != 0 {
+		t.Fatalf("re-accept created a second idea: %+v", live)
+	}
+}

@@ -331,6 +331,27 @@ func (s *Store) scanIdeas(ctx context.Context, projectID string, duplicates map[
 	})
 }
 
+var _ ports.TrashedIdeaLister = (*Store)(nil)
+
+// ListTrashedIdeas reads projects/<id>/trash/ideas/: one idea per id (the most
+// recent trash copy). Unparsable trash files are skipped. The project id is a
+// directory name, so an orphan project's trash stays readable.
+func (s *Store) ListTrashedIdeas(ctx context.Context, projectID string) ([]domain.Idea, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	projectPath, err := s.projectDir(projectID)
+	if err != nil {
+		return nil, err
+	}
+	ideas, _, err := scanRecordFiles(ctx, filepath.Join(projectPath, trashDir, ideasDir), singleFileScan[domain.Idea]{
+		kind:      ports.RecordIdea,
+		read:      func(path string) (domain.Idea, error) { return readIdeaFileAs(path, projectID, true) },
+		keepPaths: newestTrashPaths(ports.RecordIdea),
+	})
+	return ideas, err
+}
+
 // ideaLookupProjectIDs is every registered project plus orphan
 // projects/*/ideas directories: an idea of a project removed from the registry
 // must stay readable and is never deleted because a registry entry changed.
