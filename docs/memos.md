@@ -69,7 +69,8 @@ Body in Markdown.
 
 Files are written atomically and create-only. A file that cannot be parsed or whose id disagrees
 with its name is reported as a problem row (`brain memo list` prints a `PROBLEMS` section); it is
-never rewritten or returned as an empty memo.
+never rewritten or returned as an empty memo. A list over every project also reports the problem
+rows of orphan project directories (a project removed from the registry), whose memos it shows.
 
 The date in the id is the UTC date of `created_at`. A write that brings its own id (an import)
 must keep that rule: a mismatch is a validation error, and the id is never regenerated.

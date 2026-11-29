@@ -588,9 +588,10 @@ Store behaviour:
   cannot be trashed or restored until its project is registered again.
 - The optional `ProblemReporter` (`Problems(ctx, projectID)`) reports
   `RecordProblem{Path, Kind: "idea", Reason}` exactly as it does for other
-  kinds. It takes a registered project id, so the global list reports problems
-  for registered projects only; an orphan problem file is still surfaced by
-  `GetIdea` as a `domain.ProblemError`.
+  kinds. The idea-only `IdeaProblemReporter` (`IdeaProblems(ctx, projectIDs)`)
+  computes duplicate ids once per call; an empty list scans every project
+  directory holding ideas, orphans included, so the global list reports orphan
+  problem rows and duplicates next to the orphan ideas it shows.
 - MCP `list` and `GET /v1/ideas` must expose the same `tags` filter (exact
   case-insensitive AND) in WS4/WS5; the store already applies it.
 
@@ -1139,10 +1140,10 @@ Behaviour:
 - Other ideas in the same project and other projects stay usable.
 - `brain idea list` prints a `PROBLEMS (n)` section with `path: reason`; `--json`
   includes `problems`. The command exits 0 even when problems are present, so a
-  single conflicted file cannot break an agent's session. Problems are collected
-  per registered project: a problem file in an orphan `projects/*/ideas`
-  directory is not in the global list's `problems`, but `brain idea show <id>`
-  still returns the typed `ProblemError` with its path and reason.
+  single conflicted file cannot break an agent's session. `--all` (and the
+  global API list) also reports problem files in orphan `projects/*/ideas`
+  directories, because it lists their ideas; `brain idea show <id>` returns the
+  typed `ProblemError` with its path and reason either way.
 - `brain idea show <id>` for a problem file exits 1 with the path and reason.
 - `brain doctor` reports a warning with the count and paths (not a hard
   failure); the desktop Ideas page shows a warning row with a "resolve in git"
