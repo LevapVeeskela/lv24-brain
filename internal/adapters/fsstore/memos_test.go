@@ -489,3 +489,34 @@ func TestRecordIDKindsHaveDirectories(t *testing.T) {
 		}
 	}
 }
+
+// TestAppendMemoRefusesIDDateMismatch pins the id rule: the date part of a
+// caller-supplied id must be the UTC date of created_at. A mismatch is a
+// validation error and nothing is written; the id is never regenerated, so a
+// pinned id (an import) cannot silently change.
+func TestAppendMemoRefusesIDDateMismatch(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	project := seedProject(t, store)
+	id := memoID("dated") // memo-2026-11-28-...
+	memo := domain.Memo{
+		ID: id, ProjectID: project.ID, Body: "dated", Author: domain.MemoAuthorHuman,
+		Source: domain.MemoSourceCLI, CreatedAt: time.Date(2026, 11, 29, 0, 30, 0, 0, time.UTC),
+	}
+
+	// Act
+	_, err := store.AppendMemo(context.Background(), memo)
+
+	// Assert
+	var validation *domain.ValidationError
+	if !errors.As(err, &validation) || validation.Field != "memo.id" || !strings.Contains(validation.Message, "2026-11-29") {
+		t.Fatalf("AppendMemo = %v, want a memo.id validation error naming 2026-11-29", err)
+	}
+	if _, statErr := os.Stat(memoPath(store, project.ID, id)); !os.IsNotExist(statErr) {
+		t.Fatalf("a mismatched id was written: %v", statErr)
+	}
+	memo.CreatedAt = time.Date(2026, 11, 28, 23, 59, 0, 0, time.UTC)
+	if _, err := store.AppendMemo(context.Background(), memo); err != nil {
+		t.Fatalf("AppendMemo(matching date) = %v", err)
+	}
+}

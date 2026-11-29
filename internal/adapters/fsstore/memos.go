@@ -187,6 +187,7 @@ func (s *Store) AppendMemo(ctx context.Context, memo domain.Memo) (domain.Memo, 
 		return domain.Memo{}, err
 	}
 	now := s.nowUTC()
+	createdSupplied := !memo.CreatedAt.IsZero()
 	memo.CreatedAt = utcOrNow(memo.CreatedAt, now)
 	memo.UpdatedAt = utcOrNow(memo.UpdatedAt, now)
 	if memo.UpdatedBy == "" {
@@ -198,6 +199,13 @@ func (s *Store) AppendMemo(ctx context.Context, memo domain.Memo) (domain.Memo, 
 	}
 	if !domain.IsRecordID(ports.RecordMemo, memo.ID) {
 		return domain.Memo{}, memoIDError(memo.ID)
+	}
+	// A caller-supplied id with a supplied created_at (an import) must carry
+	// the UTC date of created_at, as NewMemoID does. A mismatch is refused,
+	// never regenerated: a pinned id must not silently change.
+	if date, _ := domain.RecordIDDate(ports.RecordMemo, memo.ID); createdSupplied && date != memo.CreatedAt.Format(domain.IdeaDateLayout) {
+		return domain.Memo{}, domain.NewValidationError("memo.id", fmt.Sprintf(
+			"%q carries the date %s, but created_at is on %s", memo.ID, date, memo.CreatedAt.Format(domain.IdeaDateLayout)))
 	}
 	if err := memo.Validate(); err != nil {
 		return domain.Memo{}, err
