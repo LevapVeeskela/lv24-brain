@@ -67,7 +67,10 @@ brain idea review [--project p|all] [--stale-days 14] [--json]
   Monday gives +7). `--at HH:MM` turns a date into a timed due. MCP and the local API reach the
   same parser through `parse_due` on `add` (a trailing date phrase in the title becomes the due).
 - `snooze` moves the due only: an all-day idea stays all-day, a timed one stays timed, and the
-  status never changes. A stale `--expected-updated-at` refuses the write.
+  status never changes. A stale `--expected-updated-at` refuses the write. A `someday` idea can be
+  snoozed and stays `someday` (only `done` and `dropped` are refused). A timed idea moved to a
+  date keeps its local hour and minute and drops the seconds; phrase times have no seconds
+  either, so only an explicit RFC3339 `--until` keeps them.
 - `review` is read-only: overdue, stale (open or doing with no update for `--stale-days`, 1..365),
   undated and old someday ideas, each idea in its first section only.
 - MCP `brain_idea` has the same `snooze` and `review` actions plus `propose`, which queues an idea
