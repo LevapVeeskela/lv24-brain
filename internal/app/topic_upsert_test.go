@@ -161,6 +161,123 @@ func TestTopicUpsertDecisionAttemptHandoff(t *testing.T) {
 	}
 }
 
+// topicProvenance re-reads a stored record and returns its provenance.
+func (f *engramFixture) topicProvenance(t *testing.T, id string) domain.Provenance {
+	t.Helper()
+	record, err := f.app.GetRecord(context.Background(), "demo", id)
+	if err != nil {
+		t.Fatalf("GetRecord(%s): %v", id, err)
+	}
+	return record.Provenance()
+}
+
+func assertTopicAttribution(t *testing.T, provenance domain.Provenance, session, harness, lastSession, lastHarness string) {
+	t.Helper()
+	if provenance.Session != session || provenance.Harness != harness {
+		t.Fatalf("creator pair = %q/%q, want %q/%q", provenance.Session, provenance.Harness, session, harness)
+	}
+	if provenance.LastSession != lastSession || provenance.LastHarness != lastHarness {
+		t.Fatalf("last writer = %q/%q, want %q/%q", provenance.LastSession, provenance.LastHarness, lastSession, lastHarness)
+	}
+}
+
+func TestTopicAttribution(t *testing.T) {
+	fixture := newEngramFixture(t)
+	ctx := context.Background()
+	creator := domain.Provenance{Origin: domain.OriginAgent, Reviewed: true, Session: "ses_a", Harness: "opencode"}
+	writer := domain.Provenance{Origin: domain.OriginAgent, Reviewed: true, Session: "ses_b", Harness: "claude"}
+
+	first, err := fixture.app.Note(ctx, app.NoteInput{
+		ProjectID: "demo", CreateProject: true, Title: "Attribution", Body: "first body",
+		Topic: "architecture/attribution", Provenance: creator,
+	})
+	if err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, first.Note.ID), "ses_a", "opencode", "", "")
+
+	if updated, err := fixture.app.Note(ctx, app.NoteInput{
+		ProjectID: "demo", Title: "Attribution", Body: "second body",
+		Topic: "architecture/attribution", Provenance: writer,
+	}); err != nil {
+		t.Fatalf("upsert note: %v", err)
+	} else if updated.Note.LastSession != "ses_b" || updated.Note.LastHarness != "claude" {
+		t.Fatalf("upsert result last pair = %q/%q, want ses_b/claude", updated.Note.LastSession, updated.Note.LastHarness)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, first.Note.ID), "ses_a", "opencode", "ses_b", "claude")
+
+	// An unchanged body is not a write: the last pair must stay.
+	unchanged, err := fixture.app.Note(ctx, app.NoteInput{
+		ProjectID: "demo", Title: "Attribution", Body: "second body",
+		Topic:      "architecture/attribution",
+		Provenance: domain.Provenance{Origin: domain.OriginAgent, Reviewed: true, Session: "ses_c", Harness: "codex"},
+	})
+	if err != nil || !unchanged.Already {
+		t.Fatalf("unchanged upsert = %v, %v", unchanged.Already, err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, first.Note.ID), "ses_a", "opencode", "ses_b", "claude")
+
+	// A human upsert clears the last pair and keeps the creator pair.
+	if _, err := fixture.app.Note(ctx, app.NoteInput{
+		ProjectID: "demo", Title: "Attribution", Body: "third body", Topic: "architecture/attribution",
+	}); err != nil {
+		t.Fatalf("human upsert note: %v", err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, first.Note.ID), "ses_a", "opencode", "", "")
+
+	decision, err := fixture.app.Decision(ctx, app.DecisionInput{
+		ProjectID: "demo", Title: "Storage", Status: domain.DecisionProposed,
+		Context: "first context", Topic: "architecture/storage", Provenance: creator,
+	})
+	if err != nil {
+		t.Fatalf("create decision: %v", err)
+	}
+	if _, err := fixture.app.Decision(ctx, app.DecisionInput{
+		ProjectID: "demo", Title: "Storage", Status: domain.DecisionProposed,
+		Context: "second context", Topic: "architecture/storage", Provenance: writer,
+	}); err != nil {
+		t.Fatalf("upsert decision: %v", err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, decision.Decision.ID), "ses_a", "opencode", "ses_b", "claude")
+	if _, err := fixture.app.Decision(ctx, app.DecisionInput{
+		ProjectID: "demo", Title: "Storage", Status: domain.DecisionProposed,
+		Context: "third context", Topic: "architecture/storage",
+	}); err != nil {
+		t.Fatalf("human upsert decision: %v", err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, decision.Decision.ID), "ses_a", "opencode", "", "")
+
+	attempt, err := fixture.app.Attempt(ctx, app.AttemptInput{
+		ProjectID: "demo", Title: "Cache", Hypothesis: "warm", Result: "same", Reason: "warm",
+		Topic: "bug/attribution", Provenance: creator,
+	})
+	if err != nil {
+		t.Fatalf("create attempt: %v", err)
+	}
+	if _, err := fixture.app.Attempt(ctx, app.AttemptInput{
+		ProjectID: "demo", Title: "Cache", Hypothesis: "cold", Result: "slower", Reason: "cold",
+		Topic: "bug/attribution", Provenance: writer,
+	}); err != nil {
+		t.Fatalf("upsert attempt: %v", err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, attempt.Attempt.ID), "ses_a", "opencode", "ses_b", "claude")
+
+	handoff, err := fixture.app.Handoff(ctx, app.HandoffInput{
+		ProjectID: "demo", Summary: "first handoff", NextAction: "next",
+		Topic: "session/attribution", Provenance: creator,
+	})
+	if err != nil {
+		t.Fatalf("create handoff: %v", err)
+	}
+	if _, err := fixture.app.Handoff(ctx, app.HandoffInput{
+		ProjectID: "demo", Summary: "second handoff", NextAction: "next",
+		Topic: "session/attribution", Provenance: writer,
+	}); err != nil {
+		t.Fatalf("upsert handoff: %v", err)
+	}
+	assertTopicAttribution(t, fixture.topicProvenance(t, handoff.Handoff.ID), "ses_a", "opencode", "ses_b", "claude")
+}
+
 func TestTopicHistoryIsBounded(t *testing.T) {
 	fixture := newEngramFixture(t)
 	for i := 0; i < domain.MaxTopicHistoryEntries+5; i++ {

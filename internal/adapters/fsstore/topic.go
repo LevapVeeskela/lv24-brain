@@ -37,8 +37,9 @@ func (s *Store) LockTopic(ctx context.Context, projectID, kind, topicKey string)
 }
 
 // ReplaceNote rewrites one marker entry of its daily notes file in place,
-// keeping the entry ID, creation time and provenance. The caller supplies the
-// new text and the bounded history; the store never invents history itself.
+// keeping the entry ID, creation time and creator attribution and taking the
+// last-writer pair from note. The caller supplies the new text and the bounded
+// history; the store never invents history itself.
 // It is the last-write-wins form of replaceNote; UpdateRecordText adds the
 // compare-and-swap used by record editing.
 func (s *Store) ReplaceNote(ctx context.Context, note domain.Note) (domain.Note, error) {
@@ -85,7 +86,7 @@ func (s *Store) replaceNote(ctx context.Context, note domain.Note, expectedUpdat
 		note.UpdatedAt = updatedAt
 		note.ContentUpdatedAt = contentAt
 		entry := renderNoteEntry(noteMetadata{
-			provenanceFrontmatter: provenanceToFrontmatter(current.Provenance),
+			provenanceFrontmatter: provenanceToFrontmatter(topicProvenance(current.Provenance, note.Provenance)),
 			validityFrontmatter:   validityToFrontmatter(note.Validity, current.CreatedAt),
 			relationsFrontmatter:  relationsToFrontmatter(relationsOrStored(note.Relations, current.Relations)),
 			mergeFrontmatter:      mergeToFrontmatter(current.MergeInfo),
@@ -126,8 +127,9 @@ func (s *Store) replaceNote(ctx context.Context, note domain.Note, expectedUpdat
 }
 
 // ReplaceDecision rewrites one decision file in place, keeping its ID,
-// creation time and provenance. The body is re-rendered with the bounded
-// history the caller supplies.
+// creation time and creator attribution and taking the last-writer pair from
+// decision. The body is re-rendered with the bounded history the caller
+// supplies.
 func (s *Store) ReplaceDecision(ctx context.Context, decision domain.Decision) (domain.Decision, error) {
 	return s.replaceDecision(ctx, decision, time.Time{})
 }
@@ -180,7 +182,7 @@ func (s *Store) replaceDecision(ctx context.Context, decision domain.Decision, e
 				SchemaVersion:    SchemaVersion,
 				Permalink:        decision.Permalink,
 			},
-			provenanceFrontmatter: provenanceToFrontmatter(current.Provenance),
+			provenanceFrontmatter: provenanceToFrontmatter(topicProvenance(current.Provenance, decision.Provenance)),
 			validityFrontmatter:   validityToFrontmatter(decision.Validity, current.CreatedAt),
 			relationsFrontmatter:  relationsToFrontmatter(relationsOrStored(decision.Relations, current.Relations)),
 			mergeFrontmatter:      mergeToFrontmatter(current.MergeInfo),
@@ -209,7 +211,7 @@ func (s *Store) replaceDecision(ctx context.Context, decision domain.Decision, e
 }
 
 // ReplaceAttempt rewrites one attempt file in place, keeping its ID, creation
-// time and provenance.
+// time and creator attribution and taking the last-writer pair from attempt.
 func (s *Store) ReplaceAttempt(ctx context.Context, attempt domain.Attempt) (domain.Attempt, error) {
 	return s.replaceAttempt(ctx, attempt, time.Time{})
 }
@@ -259,7 +261,7 @@ func (s *Store) replaceAttempt(ctx context.Context, attempt domain.Attempt, expe
 				SchemaVersion:    SchemaVersion,
 				Permalink:        attempt.Permalink,
 			},
-			provenanceFrontmatter: provenanceToFrontmatter(current.Provenance),
+			provenanceFrontmatter: provenanceToFrontmatter(topicProvenance(current.Provenance, attempt.Provenance)),
 			validityFrontmatter:   validityToFrontmatter(attempt.Validity, current.CreatedAt),
 			relationsFrontmatter:  relationsToFrontmatter(relationsOrStored(attempt.Relations, current.Relations)),
 			mergeFrontmatter:      mergeToFrontmatter(current.MergeInfo),
@@ -287,7 +289,7 @@ func (s *Store) replaceAttempt(ctx context.Context, attempt domain.Attempt, expe
 }
 
 // ReplaceHandoff rewrites one handoff file in place, keeping its ID, creation
-// time and provenance.
+// time and creator attribution and taking the last-writer pair from handoff.
 func (s *Store) ReplaceHandoff(ctx context.Context, handoff domain.Handoff) (domain.Handoff, error) {
 	return s.replaceHandoff(ctx, handoff, time.Time{})
 }
@@ -343,7 +345,7 @@ func (s *Store) replaceHandoff(ctx context.Context, handoff domain.Handoff, expe
 				SchemaVersion:    SchemaVersion,
 				Permalink:        handoff.Permalink,
 			},
-			provenanceFrontmatter: provenanceToFrontmatter(current.Provenance),
+			provenanceFrontmatter: provenanceToFrontmatter(topicProvenance(current.Provenance, handoff.Provenance)),
 			validityFrontmatter:   validityToFrontmatter(handoff.Validity, current.CreatedAt),
 			relationsFrontmatter:  relationsToFrontmatter(relationsOrStored(handoff.Relations, current.Relations)),
 			mergeFrontmatter:      mergeToFrontmatter(current.MergeInfo),
@@ -367,6 +369,14 @@ func (s *Store) replaceHandoff(ctx context.Context, handoff domain.Handoff, expe
 	}
 	handoff.TopicHistory = domain.TopicHistory{History: domain.BoundedHistory(handoff.History)}
 	return handoff, nil
+}
+
+// topicProvenance keeps the creator attribution stored on the record and takes
+// the last-writer pair from the upsert, which is empty on a human write.
+func topicProvenance(current, next domain.Provenance) domain.Provenance {
+	current.LastSession = next.LastSession
+	current.LastHarness = next.LastHarness
+	return current
 }
 
 // checkRecordRevision enforces a record edit compare-and-swap. A zero expected

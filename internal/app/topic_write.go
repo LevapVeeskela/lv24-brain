@@ -45,6 +45,10 @@ func (a *App) prepareTopicNote(ctx context.Context, projectID string, input Note
 	}
 	next.Taxonomy = mergeTopicTaxonomy(existing.Taxonomy, taxonomy,
 		strings.TrimSpace(string(input.Scope)) != "", existing.Taxonomy.NormalizedOccurrences()+1)
+	// The creator pair and origin/reviewed/trust stay; the last-writer pair
+	// names whoever supplied the body of this content-changing upsert.
+	next.Provenance.LastSession = input.Provenance.Session
+	next.Provenance.LastHarness = input.Provenance.Harness
 	next.History = historyWithBody(record, a.now())
 	next.UpdatedAt = a.now()
 	if err := a.enforceUpdateLimits(projectID, ports.RecordNote, next.ID, noteWriteContent(next)); err != nil {
@@ -96,6 +100,10 @@ func (a *App) prepareTopicDecision(ctx context.Context, projectID string, input 
 	}
 	next.Taxonomy = mergeTopicTaxonomy(existing.Taxonomy, taxonomy,
 		strings.TrimSpace(string(input.Scope)) != "", existing.Taxonomy.NormalizedOccurrences()+1)
+	// The creator pair and origin/reviewed/trust stay; the last-writer pair
+	// names whoever supplied the body of this content-changing upsert.
+	next.Provenance.LastSession = input.Provenance.Session
+	next.Provenance.LastHarness = input.Provenance.Harness
 	next.History = historyWithBody(record, a.now())
 	next.UpdatedAt = a.now()
 	if err := a.enforceUpdateLimits(projectID, ports.RecordDecision, next.ID, decisionWriteContent(next)); err != nil {
@@ -140,6 +148,10 @@ func (a *App) prepareTopicAttempt(ctx context.Context, projectID string, input A
 	next.Reason = input.Reason
 	next.Taxonomy = mergeTopicTaxonomy(existing.Taxonomy, taxonomy,
 		strings.TrimSpace(string(input.Scope)) != "", existing.Taxonomy.NormalizedOccurrences()+1)
+	// The creator pair and origin/reviewed/trust stay; the last-writer pair
+	// names whoever supplied the body of this content-changing upsert.
+	next.Provenance.LastSession = input.Provenance.Session
+	next.Provenance.LastHarness = input.Provenance.Harness
 	next.History = historyWithBody(record, a.now())
 	next.UpdatedAt = a.now()
 	if err := a.enforceUpdateLimits(projectID, ports.RecordAttempt, next.ID, attemptWriteContent(next)); err != nil {
@@ -181,6 +193,10 @@ func (a *App) prepareTopicHandoff(ctx context.Context, projectID string, input H
 	next.NextAction = input.NextAction
 	next.Taxonomy = mergeTopicTaxonomy(existing.Taxonomy, taxonomy,
 		strings.TrimSpace(string(input.Scope)) != "", existing.Taxonomy.NormalizedOccurrences()+1)
+	// The creator pair and origin/reviewed/trust stay; the last-writer pair
+	// names whoever supplied the body of this content-changing upsert.
+	next.Provenance.LastSession = input.Provenance.Session
+	next.Provenance.LastHarness = input.Provenance.Harness
 	next.History = historyWithBody(record, a.now())
 	if err := a.enforceUpdateLimits(projectID, ports.RecordHandoff, next.ID, handoffWriteContent(next)); err != nil {
 		return HandoffResult{}, false, release, err

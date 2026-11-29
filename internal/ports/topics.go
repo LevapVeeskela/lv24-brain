@@ -14,8 +14,10 @@ type TopicLocker interface {
 }
 
 // TopicReplacer is implemented by stores that can rewrite one record in place
-// while keeping its ID, creation time and provenance. The caller supplies the
-// new text and the bounded topic history; the store never invents history.
+// while keeping its ID, creation time and creator attribution. The caller
+// supplies the new text, the bounded topic history and the last-writer pair in
+// Provenance.LastSession/LastHarness; the store keeps the stored creator pair,
+// origin, review state and trust, and never invents history.
 type TopicReplacer interface {
 	ReplaceNote(ctx context.Context, note domain.Note) (domain.Note, error)
 	ReplaceDecision(ctx context.Context, decision domain.Decision) (domain.Decision, error)
