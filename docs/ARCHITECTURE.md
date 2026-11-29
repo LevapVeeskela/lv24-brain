@@ -30,7 +30,7 @@ deployment is unsupported. The public repository never contains brain data.
 |---|---|---|
 | Human | CLI, Markdown, git | Owns the data directory and the private repo |
 | Coding agent (Claude Code, Codex, OpenCode) | Session hooks, CLI, MCP stdio | Receives curated context only by default |
-| MCP host | 18 `brain_*` tools and `memory://` resources | Stdout is protocol-only; diagnostics go to stderr |
+| MCP host | 19 `brain_*` tools and `memory://` resources | Stdout is protocol-only; diagnostics go to stderr |
 | Desktop app (`lv24-brain-desktop`) | Loopback `localapi-v1` | Bearer token from an owner-only file, exact loopback Host |
 | Private git remote | `brain sync` | Never force-pushed; conflicts become artifacts |
 | GitHub, GitLab, IMAP, Jira, Slack, … | Read-only connectors | Raw items are untrusted external text |
@@ -124,6 +124,8 @@ projects/<id>/attempts/YYYY-MM-DD-<slug>.md
 projects/<id>/handoffs/YYYY-MM-DD-HHMMSS.md
 projects/<id>/ideas/idea-YYYY-MM-DD-<slug>-<ULID>.md
 projects/<id>/trash/ideas/<file>        reversible idea delete
+projects/<id>/memos/memo-YYYY-MM-DD-<slug>-<ULID>.md   personal scratch memo (0.29)
+projects/<id>/trash/memos/<file>        reversible memo delete (no purge)
 proposals/<project>/<proposal-id>.md    machine-local candidates (git-ignored)
 connectors/runs/<UTC>-<source>-<run-id>.md
 index/brain.db                         derived SQLite FTS5 index
@@ -159,6 +161,12 @@ Notes carry the same attribution in their per-note marker. `last_session`/`last_
 writer of the current body after a content-changing `topic_key` upsert; the creator pair never
 changes. Records written before 0.29, human CLI writes and imports carry no attribution and stay
 valid: an absent field reads as empty and means unknown.
+
+Memos (0.29) are a personal record kind with the same file model as ideas: create-only atomic
+writes, a global id, reversible trash and problem rows for unreadable files. Retrieval treats the
+kind as opt-in: `ports.RetrievalExcludedKinds` keeps it out of context packs, a plain search needs
+`--kind memo`, and export needs `--include-memos`. Edits are compare-and-swap on `updated_at`,
+and an agent cannot edit a human memo without the revision it read. See [memos.md](memos.md).
 
 The index is derived data: `brain search` reads it, `brain index` refreshes it, `brain index
 --rebuild` discards it. When a write cannot update it, or a pull changes records, the engine writes
@@ -259,14 +267,14 @@ it; the contract exists so the app can be replaced without changing the engine.
 
 ## 9. MCP server
 
-`brain mcp` serves the brain over stdio. The default and only profile is `lv24`: **18 tools** plus
+`brain mcp` serves the brain over stdio. The default and only profile is `lv24`: **19 tools** plus
 read-only `memory://` resources.
 
 | Class | Tools |
 |---|---|
 | Read | `brain_open`, `brain_context`, `brain_search`, `brain_record`, `brain_catchup`, `brain_review`, `brain_projects`, `brain_graph`, `brain_capabilities` |
 | Append | `brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff` |
-| Mixed | `brain_code`, `brain_idea` |
+| Mixed | `brain_code`, `brain_idea`, `brain_memo` |
 | Destructive | `brain_state`, `brain_judge`, `brain_prompt` (confirmation rules apply) |
 
 Stdout carries protocol messages only; diagnostics go to stderr. The four record writes

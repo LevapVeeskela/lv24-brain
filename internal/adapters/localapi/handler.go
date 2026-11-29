@@ -19,6 +19,7 @@ import (
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/memosview"
 )
 
 type errorEnvelope struct {
@@ -30,6 +31,20 @@ type apiError struct {
 	// CurrentRevision is set only by a refused state compare-and-swap; it is
 	// the revision the client must send to retry.
 	CurrentRevision string `json:"current_revision,omitempty"`
+	// Problem is set only for a record file the engine cannot read (git
+	// conflict markers, malformed frontmatter, a duplicated idea id). It tells
+	// a client that the 409 needs a manual fix in git, not a refetch and retry.
+	Problem *apiProblem `json:"problem,omitempty"`
+	// Memo is set only by a refused memo compare-and-swap: the stored memo,
+	// so a client can resolve the conflict without another read.
+	Memo *memosview.Row `json:"memo,omitempty"`
+}
+
+// apiProblem is the additive detail of a problem-file 409: the path relative
+// to the data directory (forward slashes) and the reason.
+type apiProblem struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // NewHandler constructs a handler for an already-bound loopback listener.
@@ -153,8 +168,14 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.ideasBrief(w, r)
 	case path == "/v1/ideas/ical":
 		h.ideasCalendar(w, r)
+	case path == "/v1/ideas/review":
+		h.ideasReview(w, r)
 	case strings.HasPrefix(path, "/v1/ideas/"):
 		h.ideaRoute(w, r, strings.TrimPrefix(path, "/v1/ideas/"))
+	case path == "/v1/memos":
+		h.memos(w, r)
+	case strings.HasPrefix(path, "/v1/memos/"):
+		h.memoRoute(w, r, strings.TrimPrefix(path, "/v1/memos/"))
 	case path == "/v1/records":
 		h.records(w, r)
 	case strings.HasPrefix(path, "/v1/records/"):

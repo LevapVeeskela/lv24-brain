@@ -28,6 +28,8 @@ document and every surface in one change.
 - [14. Problem rows and conflicts](#14-problem-rows-and-conflicts)
 - [15. Limits, redaction, privacy](#15-limits-redaction-privacy)
 - [16. Compatibility and non-goals](#16-compatibility-and-non-goals)
+- [17. Contract test checklist](#17-contract-test-checklist)
+- [18. Weekly review (K6)](#18-weekly-review-k6)
 
 ## 1. Record model
 
@@ -401,6 +403,29 @@ Examples (`now = 2026-11-27T10:00+03:00`, local):
 The UI may group a timed item due earlier today under "today" rather than
 "overdue"; that is a presentation choice, not a different filter.
 
+### 6.3.1 Due state
+
+One rule classifies an idea for the brief, the list, the desktop UI and the
+reminders: `domain.IdeaDueStateAt(idea, now, loc)`. The shared cases live in
+`internal/domain/testdata/idea-due-state.v1.json` (keys `name`, `now` RFC3339,
+`tz` IANA, `status`, `due_at` RFC3339 or `due_date` `YYYY-MM-DD`, `want`); every
+consumer replays that file verbatim. The file is a bare JSON array, because the
+desktop TypeScript and Rust tests copy it as is; the file name carries the
+version (`.v1`), so an incompatible change is a new file, not a wrapper object.
+
+| Idea | State |
+| --- | --- |
+| no due, or status `done` / `dropped` / `someday` | `none` (a parked idea keeps its date but is never overdue) |
+| timed `due_at` before `now` (even earlier today) | `overdue` |
+| all-day `due_date` before the local date of `now` | `overdue` |
+| due on the local date of `now` | `today` |
+| due 1 to 6 local days after today | `week` |
+| due 7 or more local days after today | `later` |
+| malformed `due_date` (not `YYYY-MM-DD`) | `none`, never an error (a stored file with one fails validation and is a problem row) |
+
+Days are local calendar dates in `tz`, never 24h multiples, so a DST change
+does not shift the day or week boundary.
+
 ### 6.4 Reminder lead
 
 `remind_before_minutes` is concrete and optional:
@@ -563,9 +588,10 @@ Store behaviour:
   cannot be trashed or restored until its project is registered again.
 - The optional `ProblemReporter` (`Problems(ctx, projectID)`) reports
   `RecordProblem{Path, Kind: "idea", Reason}` exactly as it does for other
-  kinds. It takes a registered project id, so the global list reports problems
-  for registered projects only; an orphan problem file is still surfaced by
-  `GetIdea` as a `domain.ProblemError`.
+  kinds. The idea-only `IdeaProblemReporter` (`IdeaProblems(ctx, projectIDs)`)
+  computes duplicate ids once per call; an empty list scans every project
+  directory holding ideas, orphans included, so the global list reports orphan
+  problem rows and duplicates next to the orphan ideas it shows.
 - MCP `list` and `GET /v1/ideas` must expose the same `tags` filter (exact
   case-insensitive AND) in WS4/WS5; the store already applies it.
 
@@ -600,10 +626,12 @@ brain idea edit <id> [--title TEXT] [--body-file -|PATH] [--project ID]
                      [--priority low|normal|high] [--tags a,b] [--clear-tags] [--json]
 brain idea done <id> [--note TEXT] [--json]
 brain idea reopen <id> [--json]
+brain idea snooze <id> --until <when> [--expected-updated-at RFC3339] [--json]
 brain idea drop <id> [--reason TEXT] [--json]
 brain idea rm <id>
 brain idea restore <id>
 brain idea brief [--project ID|all] [--max N] [--scope current|all] [--json]
+brain idea review [--project ID|all] [--stale-days N] [--json]
 brain idea mute [--days N] [--off]
 brain idea ical [--project ID|auto|all] > ideas.ics
 ```
@@ -617,7 +645,7 @@ brain idea ical [--project ID|auto|all] > ideas.ics
 | Flag | Semantics |
 | --- | --- |
 | `--project ID\|auto\|all` | for `add`/`edit` and the default-scope reads, `auto` is the default and means §7 resolution; an id/alias/path is explicit and must exist. On `list`, `all` lists every registered project; bare `list --all` widens the scope the same way (see `--all`). `brief` is global by default (`--scope all`), so it needs no `--project`. `ical` is global by default; `--project all` is explicit global and `--project auto` opts into §7 resolution |
-| `--due` | `today`/`tomorrow` = all-day local date; `YYYY-MM-DD` = all-day; RFC3339 = timed and keeps the offset |
+| `--due` | `today`/`tomorrow` = all-day local date; `YYYY-MM-DD` = all-day; RFC3339 = timed and keeps the offset; anything else is the natural-language grammar (§ K3 below), e.g. `fri 9:00`, `in 3 days`, `через 2 ч`, `next week` |
 | `--at HH:MM` | upgrades the `--due` date to a timed `due_at` in the machine's local zone; requires a date from `--due` |
 | `--remind` | `2h`, `1d` or plain minutes; written as a concrete integer; `0` means no lead |
 | `--tag` | repeatable; comma-separated values are also accepted; at most 10 total |
@@ -635,6 +663,27 @@ brain idea ical [--project ID|auto|all] > ideas.ics
 | `--scope` on brief | `current` = the resolved project; `all` = global (default) |
 | `--days` on mute | default 7, 1..365 |
 | `--off` on mute | clears the mute |
+
+#### K3 natural-language dates
+
+One engine parser (`domain.ParseIdeaWhen`, pure, en + ru) backs CLI `--due`
+and `parse_due`. Dates are on the machine's local calendar; ISO forms are
+parsed first and keep their exact meaning.
+
+| Form | Example | Result |
+| --- | --- | --- |
+| relative day | `today`, `tomorrow`, `сегодня`, `завтра`, `послезавтра` | all-day, +0/+1/+2 days |
+| weekday | `mon`, `friday`, `пн`..`вс`, `пятницу` | all-day, next occurrence; today's weekday is +7 |
+| next week | `next week` | all-day, the next Monday strictly after today (Sat → +2, Mon → +7) |
+| day offset | `in 3d`, `in 3 days`, `in 2 weeks`, `через 3 дн`, `через 2 недели` | all-day, +N days / +7N days |
+| hour offset | `in 2h`, `через 2 ч` | timed, now + N hours of elapsed time (exact across DST, seconds dropped); takes no time |
+| time of day | `fri 9:00`, `tomorrow 18:30`, `пт в 9`, `mon at 14` | timed; bare `H` is `H:00`; a past time today stays today |
+| preposition | `on fri`, `by mon`, `в пн`, `до пт`, `к ср`, `на сб` | optional leading word, ignored |
+
+`parse_due` only ever takes a **trailing** phrase (longest match, at most six
+words; trailing `.,;:!` is ignored, so `Call Bob tomorrow.` extracts). It leaves the title unchanged with no due when the title is only a date
+phrase, when another day word stays in the rest (`Move friday meeting to
+monday`), or when an explicit due is sent.
 
 `--due`/`--at` and `--clear-due` are mutually exclusive; the same holds for
 `--remind`/`--clear-remind` and `--tags`/`--clear-tags`.
@@ -654,14 +703,21 @@ DROPPED (1)
   [~] ~~Не сейчас~~                        personal
 ```
 
-- `[ ]` open/doing/someday, `[!]` overdue, `[x]` done, `[~]` dropped.
+- `[ ]` open/doing/someday, `[!]` overdue, `[x]` done, `[~]` dropped. A
+  parked someday idea is never `[!]` and its past due shows as a date, not
+  `overdue Nd`.
 - Done and dropped titles are wrapped in `~~...~~`; nothing is deleted.
 - Dropped ideas are listed under their own `DROPPED (n)` section, never under
-  `DONE`.
+  `DONE`; someday ideas under their own `SOMEDAY (n)` section after `OPEN`.
 - `today HH:MM` for timed items, `today` for all-day, `overdue Nd` for past
   days, `high`/`low` for non-normal priority, `Fri` style for the current week.
 - Project chip and reminder chip are shown when set.
-- `brain idea list` adds a `PROBLEMS (n)` section with `path: reason` rows.
+- `brain idea list` adds a `PROBLEMS (n)` section with `path: reason` rows. An
+  id found in two project directories is a problem row in both
+  (`duplicate id in projects a, b`); `show`, `edit` and `rm` refuse it.
+- A list cut by `--limit` ends with `showing N of TOTAL · --limit 0 for all`.
+- `brain idea edit` prints `updated idea <id>`; `brain idea show` starts its
+  metadata block with `id: <id>`.
 - `brain idea show` prints the metadata block, body, source and completion
   note; timestamps are rendered in the machine's local zone.
 - Empty list prints `no ideas` and exits 0.
@@ -689,6 +745,8 @@ Data shapes (snake_case, same field names as §11):
 - `brief`: `{"text": "...", "ideas": [<row>], "open": N, "due_today": N, "muted": bool}`.
   `ideas` is exactly the set of item lines rendered in `text`; the 700-character
   budget may drop items, and dropped items are absent from both.
+- `review`: `{"stale_days": N, "overdue": [<row>], "stale": [<row>], "undated": [<row>], "old_someday": [<row>], "problems": [{"path","kind","reason"}]}`;
+  every section is always an array, and rows omit `body` (§18.1).
 - `rm`: `{"id": "...", "trashed": true}`.
 - `mute`: `{"muted_until": "RFC3339"|null}`.
 
@@ -729,18 +787,30 @@ go to stderr.
 
 ## 10. MCP `brain_idea`
 
-One action-based tool, matching `brain_record`; total MCP surface becomes 18
-tools. Input properties are snake_case.
+One action-based tool, matching `brain_record`; the 0.28 surface was 18 tools and
+0.29 adds `brain_memo` (19, see [mcp.md](mcp.md)). Input properties are
+snake_case.
 
 ### 10.1 Actions
 
-`add | list | get | update | done | reopen | drop | rm | restore | brief`
+`add | list | get | update | done | reopen | snooze | drop | rm | restore | brief | review | propose`
+
+`snooze` and `propose` are 0.29 additions. `snooze` takes `id`, `until` (the
+§9.1 `--due` grammar) and optional `expected_updated_at`; it moves the due,
+keeps all-day vs timed and never completes the idea. A `someday` idea may be
+snoozed and stays `someday`; `done` and `dropped` are refused. A timed due
+moved to a date keeps its local hour and minute with the seconds dropped. `propose` takes `title`
+and optionally `due`, `priority`, `body`, `project`; it writes an idea
+proposal to the owner's Inbox and never an idea. Its connection is the
+reserved id `agent`, which `brain connection add` refuses (create only; a
+connection that already has the id keeps loading). `mcp.md` holds the full
+argument rules.
 
 ### 10.2 Input schema
 
 | Property | Type | Actions | Notes |
 | --- | --- | --- | --- |
-| `action` | enum, required | all | one of the ten names |
+| `action` | enum, required | all | one of the action names above |
 | `id` | string | get, update, done, reopen, drop, rm, restore | globally unique id |
 | `title` | string | add, update | 1..200 code points |
 | `body` | string | add, update | Markdown; 1 MiB cap |
@@ -762,7 +832,11 @@ tools. Input properties are snake_case.
 | `limit` | integer | list | default 50, max 200 |
 | `max` | integer | brief | default 3, range 1..10 |
 | `scope` | enum | brief | `current` or `all` (default `all`) |
+| `stale_days` | integer | review | default 14, range 1..365; refused on other actions |
 | `clear` | array of enum | update | `due`, `reminder`, `tags`; see below |
+| `until` | string | snooze | new due, same grammar as `--due` (K3) |
+| `expected_updated_at` | string | snooze | RFC3339 revision read earlier; a stale value is a retryable conflict |
+| `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
 
 `clear` is the only way to remove a value in `update`; an omitted field means
 "unchanged". `clear: ["due"]` removes both `due_at` and `due_date`;
@@ -781,6 +855,11 @@ is a validation error.
   `body`.
 - `brief`: `{"text": "...", "ideas": [...], "open": N, "due_today": N, "muted": bool}`;
   the same function that renders the session block.
+- `review`: `{"stale_days": N, "overdue": [...], "stale": [...], "undated": [...], "old_someday": [...], "problems": [...]}`
+  (§18.1). `review` is a read action: a read-only server keeps it. `project`
+  limits it to one project; omitted it reviews every project, except on a
+  server limited to named projects, where it narrows to the single allowed
+  project (several allowed projects require `project`).
 - `rm`: `{"id": "...", "trashed": true}`.
 - Errors use the existing MCP refusal format; unknown project and unknown id are
   separate refusals, never a silent empty result.
@@ -813,9 +892,10 @@ Routes use snake_case JSON and the existing error envelope
 | `DELETE` | `/v1/ideas/{id}` | move to trash (soft delete) |
 | `POST` | `/v1/ideas/{id}/restore` | restore from trash |
 | `GET` | `/v1/ideas/brief` | capped session brief |
+| `GET` | `/v1/ideas/review` | weekly review sections |
 | `GET` | `/v1/ideas/ical` | `.ics` file export |
 
-The literal `brief` and `ical` paths are matched before `{id}`. An idea id is
+The literal `brief`, `review` and `ical` paths are matched before `{id}`. An idea id is
 globally unique; `project` is a resolver, not part of the identity.
 
 ### 11.1 `GET /v1/ideas`
@@ -860,7 +940,9 @@ Request:
 ```
 
 All fields except `title` are optional. `due_at` and `due_date` are mutually
-exclusive; send one or neither. `completion_note` is validated like a record
+exclusive; send one or neither. `parse_due: true` (additive) takes a trailing
+natural-language date phrase off the title when neither due is sent (K3 grammar
+below). `completion_note` is validated like a record
 text field and is normally set with `done` or `dropped`; a create with
 `status: done` also stamps `completed_at`. The response is `201` with
 `{"idea": <row with body>, "project_source": "..."}`. Validation errors are
@@ -919,6 +1001,12 @@ Query: `project`, `scope` (`current|all`, default `all`), `max` (default 3,
 
 The response is exactly the block the session hook prints (§13), so CLI, MCP and
 the desktop cannot drift. Body text never enters `text`.
+
+### 11.6a `GET /v1/ideas/review`
+
+Query: `project` (omitted reviews every project), `stale_days` (1..365, default
+14; anything else is `400`). The response is the `review` shape of §9.3 and the
+rules of §18.1. The route is read-only.
 
 ### 11.7 `GET /v1/ideas/ical`
 
@@ -997,8 +1085,9 @@ updated_at` for them.
   indexed lookup, never a second bootstrap or a `Findings` pass.
 - Only when the hook input's `source` is `startup` (not `compact`/`resume`).
 - Scope is global but ordered for the current project: up to two items from the
-  current project, then up to one global overdue/today item, then the global
-  count.
+  current project, then up to one global overdue/today item (another project
+  first, the current one only as a fallback), then the global count. Equal due
+  dates are ordered by `created_at`, then id, so the block is stable.
 - Only title, project and due are shown; body text never enters the block.
 - A failure or timeout removes only the block, never the rest of the context.
 - If the greeting is muted, the block is
@@ -1051,10 +1140,10 @@ Behaviour:
 - Other ideas in the same project and other projects stay usable.
 - `brain idea list` prints a `PROBLEMS (n)` section with `path: reason`; `--json`
   includes `problems`. The command exits 0 even when problems are present, so a
-  single conflicted file cannot break an agent's session. Problems are collected
-  per registered project: a problem file in an orphan `projects/*/ideas`
-  directory is not in the global list's `problems`, but `brain idea show <id>`
-  still returns the typed `ProblemError` with its path and reason.
+  single conflicted file cannot break an agent's session. `--all` (and the
+  global API list) also reports problem files in orphan `projects/*/ideas`
+  directories, because it lists their ideas; `brain idea show <id>` returns the
+  typed `ProblemError` with its path and reason either way.
 - `brain idea show <id>` for a problem file exits 1 with the path and reason.
 - `brain doctor` reports a warning with the count and paths (not a hard
   failure); the desktop Ideas page shows a warning row with a "resolve in git"
@@ -1129,3 +1218,50 @@ A change to any surface must keep these true:
    `Limit`, and the same filter is exposed by MCP/API list inputs.
 9. An idea of a project removed from the registry is still readable by its
    global id and appears in the global list; no registry entry is invented.
+
+## 18. Weekly review (K6)
+
+`brain idea review`, MCP `brain_idea` action `review` and `GET /v1/ideas/review`
+share one use case. It is read-only: it never changes a status, never marks
+anything done and never writes a file; acting on a row is an explicit snooze,
+edit, drop or done by the owner.
+
+### 18.1 Sections
+
+Each idea appears only in the first section it matches, in this order. Done and
+dropped ideas never appear.
+
+| Section | Contains | Rule |
+| --- | --- | --- |
+| `overdue` | open and doing | due state `overdue` by the shared due rule (§5; someday is never overdue) |
+| `stale` | open and doing, not overdue | `updated_at` at least `stale_days` ago (default 14, range 1..365) |
+| `undated` | open and doing, not overdue or stale | no `due_at` and no `due_date` |
+| `old_someday` | someday | `updated_at` at least 30 days ago (fixed; not tied to `stale_days`) |
+
+`updated_at` falls back to `created_at` when absent; an idea with neither is
+never reported as stale. An open idea with a future due that is fresh appears
+in no section.
+
+Order inside a section is stable: `overdue` by due instant, oldest first; every
+other section by `updated_at`, oldest first. Ties break on `created_at`, then
+id. `problems` are the idea files the store skipped, as in `list`.
+
+### 18.2 Human output
+
+```
+OVERDUE (2)
+  [!] overdue 8d Ship the release notes  alpha
+  [!] overdue 2d Renew the certificate   beta
+
+STALE 14+ days (1)
+  [ ] 2026-12-30 Try the new parser  alpha
+
+UNDATED (1)
+  ...
+OLD SOMEDAY 30+ days (1)
+  ...
+```
+
+Empty sections are omitted; an empty review prints `nothing to review`.
+`--project` omitted or `all` reviews every project; `--stale-days` outside 1..365
+is a usage error (exit 2).

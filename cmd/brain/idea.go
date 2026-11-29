@@ -42,6 +42,8 @@ func runIdea(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runIdeaDone(rest, stdout, stderr)
 	case "reopen":
 		return runIdeaReopen(rest, stdout, stderr)
+	case "snooze":
+		return runIdeaSnooze(rest, stdout, stderr)
 	case "drop":
 		return runIdeaDrop(rest, stdout, stderr)
 	case "rm":
@@ -50,6 +52,8 @@ func runIdea(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runIdeaRestore(rest, stdout, stderr)
 	case "brief":
 		return runIdeaBrief(rest, stdout, stderr)
+	case "review":
+		return runIdeaReview(rest, stdout, stderr)
 	case "mute":
 		return runIdeaMute(rest, stdout, stderr)
 	case "ical":
@@ -74,10 +78,12 @@ Actions:
   edit     Edit an idea in place
   done     Mark an idea done
   reopen   Reopen a done or dropped idea
+  snooze   Move an idea's due (--until <when>), keeping all-day or timed
   drop     Drop an idea with a reason
   rm       Move an idea to trash
   restore  Restore a trashed idea
   brief    Render the capped session brief
+  review   Weekly review: overdue, stale, undated and old someday ideas
   mute     Mute or unmute the session greeting
   ical     Export dated ideas as an iCalendar file
 
@@ -94,38 +100,44 @@ type ideaDueValue struct {
 
 // parseIdeaDue parses --due and --at. today/tomorrow and YYYY-MM-DD are
 // all-day local dates; RFC3339 is timed and keeps its offset. --at upgrades a
-// date to a timed due in the machine's local zone.
+// date to a timed due in the machine's local zone. Anything else falls back
+// to the natural-language grammar of domain.ParseIdeaWhen (en + ru), so the
+// ISO forms keep their exact meaning.
 func parseIdeaDue(dueValue, atValue string, now time.Time) (ideaDueValue, error) {
 	due := strings.TrimSpace(dueValue)
 	at := strings.TrimSpace(atValue)
 	if due == "" {
 		if at != "" {
-			return ideaDueValue{}, fmt.Errorf("--at %q needs a date from --due (today, tomorrow or YYYY-MM-DD)", at)
+			return ideaDueValue{}, fmt.Errorf("--at %q needs a date from --due (today, tomorrow, YYYY-MM-DD or an all-day phrase such as mon, next week, in 3 days)", at)
 		}
 		return ideaDueValue{}, nil
 	}
-	switch due {
-	case "today", "tomorrow":
-		offset := 0
-		if due == "tomorrow" {
-			offset = 1
+	// One grammar with brain idea snooze and the API: domain.ParseIdeaUntilForm.
+	// The CLI adds only the --at rules, which depend on the matched form.
+	when, form, err := domain.ParseIdeaUntilForm(due, now, time.Local)
+	switch {
+	case err == nil && form == domain.IdeaUntilDate:
+		return finishIdeaDueDate(when.DueDate, at)
+	case err == nil && form == domain.IdeaUntilPhrase:
+		return finishIdeaDueWhen(when, at)
+	case at != "":
+		return ideaDueValue{}, fmt.Errorf("--at needs a date from --due (today, tomorrow, YYYY-MM-DD or an all-day phrase such as mon, next week, in 3 days), not %q", due)
+	case err != nil:
+		return ideaDueValue{}, fmt.Errorf("--due %q: want today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase such as \"fri 9:00\", \"in 3 days\", \"через 2 ч\"", dueValue)
+	}
+	return ideaDueValue{At: when.DueAt}, nil
+}
+
+// finishIdeaDueWhen applies --at to a natural-language due: an all-day phrase
+// takes the time, a timed phrase ("fri 9:00", "in 2h") refuses a second one.
+func finishIdeaDueWhen(when domain.IdeaWhen, at string) (ideaDueValue, error) {
+	if when.DueAt != nil {
+		if at != "" {
+			return ideaDueValue{}, fmt.Errorf("--at %q: --due already has a time of day", at)
 		}
-		date := now.In(time.Local).AddDate(0, 0, offset).Format(domain.IdeaDateLayout)
-		return finishIdeaDueDate(date, at)
+		return ideaDueValue{At: when.DueAt}, nil
 	}
-	if len(due) == len(domain.IdeaDateLayout) {
-		if _, err := time.Parse(domain.IdeaDateLayout, due); err == nil {
-			return finishIdeaDueDate(due, at)
-		}
-	}
-	if at != "" {
-		return ideaDueValue{}, fmt.Errorf("--at needs a date from --due (today, tomorrow or YYYY-MM-DD), not %q", due)
-	}
-	timed, err := time.Parse(time.RFC3339, due)
-	if err != nil {
-		return ideaDueValue{}, fmt.Errorf("--due %q: want today, tomorrow, YYYY-MM-DD or RFC3339", dueValue)
-	}
-	return ideaDueValue{At: &timed}, nil
+	return finishIdeaDueDate(when.DueDate, at)
 }
 
 // finishIdeaDueDate turns a local calendar date into an all-day due or, with
@@ -459,7 +471,7 @@ func printIdeaDetail(w io.Writer, idea domain.Idea) {
 	if priority == "" {
 		priority = domain.IdeaPriorityNormal
 	}
-	fmt.Fprintf(w, "idea %s\n", idea.ID)
+	fmt.Fprintf(w, "id: %s\n", idea.ID)
 	fmt.Fprintf(w, "title: %s\n", idea.Title)
 	fmt.Fprintf(w, "project: %s\n", idea.ProjectID)
 	fmt.Fprintf(w, "status: %s\n", status)
@@ -515,8 +527,8 @@ func runIdeaAdd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("idea add", stderr)
 	project := fs.String("project", "", "project id, alias, checkout path or auto")
 	bodyFile := fs.String("body-file", "", "read the body from this file; - reads stdin")
-	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD or RFC3339")
-	at := fs.String("at", "", "time of day (HH:MM) for --due today/tomorrow/YYYY-MM-DD")
+	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase (fri 9:00, in 3 days, через 2 ч)")
+	at := fs.String("at", "", "time of day (HH:MM) for a --due date: today, tomorrow, YYYY-MM-DD or an all-day phrase (mon, next week, in 3 days)")
 	remind := fs.String("remind", "", "reminder lead: 2h, 1d or minutes")
 	priority := fs.String("priority", "", "low, normal or high")
 	var tagFlags repeatedFlag
@@ -685,24 +697,29 @@ func runIdeaList(args []string, stdout, stderr io.Writer) int {
 			ProjectSource: result.ProjectSource,
 		})
 	}
-	printIdeaList(stdout, ideas, result.Problems, cfg.DataDir, now)
+	printIdeaList(stdout, ideas, total, result.Problems, cfg.DataDir, now)
 	return 0
 }
 
-// printIdeaList renders the OPEN, DONE and DROPPED sections plus the problem
-// rows. Dropped ideas stay visible but never hide under the DONE heading.
-func printIdeaList(w io.Writer, ideas []domain.Idea, problems []ports.RecordProblem, dataDir string, now time.Time) {
+// printIdeaList renders the OPEN, SOMEDAY, DONE and DROPPED sections plus the
+// problem rows. Dropped ideas stay visible but never hide under the DONE
+// heading, and parked someday ideas never mix with the actionable ones. total
+// is the match count before --limit; a truncated list ends with a footer that
+// says so.
+func printIdeaList(w io.Writer, ideas []domain.Idea, total int, problems []ports.RecordProblem, dataDir string, now time.Time) {
 	if len(ideas) == 0 && len(problems) == 0 {
 		fmt.Fprintln(w, "no ideas")
 		return
 	}
-	var active, doneIdeas, droppedIdeas []domain.Idea
+	var active, somedayIdeas, doneIdeas, droppedIdeas []domain.Idea
 	for _, idea := range ideas {
 		switch idea.Status {
 		case domain.IdeaDone:
 			doneIdeas = append(doneIdeas, idea)
 		case domain.IdeaDropped:
 			droppedIdeas = append(droppedIdeas, idea)
+		case domain.IdeaSomeday:
+			somedayIdeas = append(somedayIdeas, idea)
 		default:
 			active = append(active, idea)
 		}
@@ -720,6 +737,7 @@ func printIdeaList(w io.Writer, ideas []domain.Idea, problems []ports.RecordProb
 		printed = true
 	}
 	printSection("OPEN", active)
+	printSection("SOMEDAY", somedayIdeas)
 	printSection("DONE", doneIdeas)
 	printSection("DROPPED", droppedIdeas)
 	if len(problems) > 0 {
@@ -727,6 +745,13 @@ func printIdeaList(w io.Writer, ideas []domain.Idea, problems []ports.RecordProb
 			fmt.Fprintln(w)
 		}
 		printIdeaProblems(w, dataDir, problems)
+		printed = true
+	}
+	if total > len(ideas) {
+		if printed {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "showing %d of %d · --limit 0 for all\n", len(ideas), total)
 	}
 }
 
@@ -748,6 +773,9 @@ func runIdeaShow(args []string, stdout, stderr io.Writer) int {
 	defer closeApp()
 	idea, err := application.GetIdea(context.Background(), positional[0])
 	if err != nil {
+		if reportTrashedShow(stderr, application, "idea", positional[0], err) {
+			return 1
+		}
 		return reportIdeaError(stderr, "idea show", cfg.DataDir, err)
 	}
 	if *asJSON {
@@ -767,8 +795,8 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	})
 	bodyFile := fs.String("body-file", "", "read the new body from this file; - reads stdin")
 	project := fs.String("project", "", "move the idea to this project id, alias or checkout path")
-	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD or RFC3339")
-	at := fs.String("at", "", "time of day (HH:MM) for --due today/tomorrow/YYYY-MM-DD")
+	due := fs.String("due", "", "today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase (fri 9:00, in 3 days, через 2 ч)")
+	at := fs.String("at", "", "time of day (HH:MM) for a --due date: today, tomorrow, YYYY-MM-DD or an all-day phrase (mon, next week, in 3 days)")
 	clearDue := fs.Bool("clear-due", false, "remove both due_at and due_date")
 	remind := fs.String("remind", "", "reminder lead: 2h, 1d or minutes")
 	clearRemind := fs.Bool("clear-remind", false, "remove the reminder lead")
@@ -893,7 +921,7 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			ProjectSource: projectSource,
 		})
 	}
-	fmt.Fprintf(stdout, "idea %s\n", result.Idea.ID)
+	fmt.Fprintf(stdout, "updated idea %s\n", result.Idea.ID)
 	return 0
 }
 
@@ -954,6 +982,53 @@ func runIdeaDone(args []string, stdout, stderr io.Writer) int {
 
 func runIdeaReopen(args []string, stdout, stderr io.Writer) int {
 	return ideaSetStatus(args, "reopen", domain.IdeaOpen, "", "", stdout, stderr)
+}
+
+// runIdeaSnooze moves the due of one idea to --until (natural language, ISO
+// date or RFC3339) and keeps its all-day or timed shape.
+func runIdeaSnooze(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("idea snooze", stderr)
+	until := fs.String("until", "", "new due: today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase such as \"fri 9:00\", \"next week\", \"in 3 days\"")
+	expected := fs.String("expected-updated-at", "", "RFC3339 revision read earlier; a stale value refuses the write")
+	asJSON := fs.Bool("json", false, "print JSON")
+	cfgPath := configFlag(fs)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return 2
+	}
+	if !expectArgs("idea snooze", positional, 1, "<id>", stderr) {
+		return 2
+	}
+	if strings.TrimSpace(*until) == "" {
+		fmt.Fprintln(stderr, "brain idea snooze: --until is required")
+		return 2
+	}
+	var revision time.Time
+	if strings.TrimSpace(*expected) != "" {
+		revision, err = time.Parse(time.RFC3339, strings.TrimSpace(*expected))
+		if err != nil {
+			fmt.Fprintf(stderr, "brain idea snooze: --expected-updated-at %q: want RFC3339\n", *expected)
+			return 2
+		}
+	}
+	cfg, application, closeApp, code := newIdeaApp(*cfgPath, stderr, "idea snooze")
+	if code != 0 {
+		return code
+	}
+	defer closeApp()
+	idea, err := application.SnoozeIdea(context.Background(), positional[0], *until, revision)
+	if err != nil {
+		return reportIdeaError(stderr, "idea snooze", cfg.DataDir, err)
+	}
+	if *asJSON {
+		return writeJSONReport(stdout, stderr, "idea snooze", jsonIdeaWrite{Idea: toJSONIdeaRow(idea, true)})
+	}
+	due := idea.DueDate
+	if idea.DueAt != nil {
+		due = idea.DueAt.In(time.Local).Format(time.RFC3339)
+	}
+	fmt.Fprintf(stdout, "snoozed idea %s until %s\n", idea.ID, due)
+	return 0
 }
 
 func runIdeaDrop(args []string, stdout, stderr io.Writer) int {
@@ -1084,6 +1159,89 @@ func runIdeaBrief(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, result.Text)
 	return 0
+}
+
+// runIdeaReview prints the read-only weekly review. It never changes a status:
+// acting on a row is an explicit snooze, edit, drop or done.
+func runIdeaReview(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("idea review", stderr)
+	project := fs.String("project", "", "project id, alias or checkout path; default or all reviews every project")
+	staleDays := fs.Int("stale-days", app.DefaultIdeaReviewStaleDays, "days without an update before an open or doing idea is stale (1..365)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	cfgPath := configFlag(fs)
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return 2
+	}
+	if len(positional) > 0 {
+		fmt.Fprintf(stderr, "brain idea review: unexpected arguments: %s\n", strings.Join(positional, " "))
+		return 2
+	}
+	if *staleDays < app.MinIdeaReviewStaleDays || *staleDays > app.MaxIdeaReviewStaleDays {
+		fmt.Fprintf(stderr, "brain idea review: --stale-days must be between %d and %d\n",
+			app.MinIdeaReviewStaleDays, app.MaxIdeaReviewStaleDays)
+		return 2
+	}
+	selector, _, err := ideaProjectSelector(*project, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "brain idea review: %v\n", err)
+		return 2
+	}
+	cfg, application, closeApp, code := newIdeaApp(*cfgPath, stderr, "idea review")
+	if code != 0 {
+		return code
+	}
+	defer closeApp()
+	review, err := application.ReviewIdeas(context.Background(), app.IdeaReviewOptions{
+		ProjectID: selector,
+		StaleDays: *staleDays,
+	})
+	if err != nil {
+		return reportIdeaError(stderr, "idea review", cfg.DataDir, err)
+	}
+	if *asJSON {
+		return writeJSONReport(stdout, stderr, "idea review", ideasview.WeeklyReview{
+			StaleDays:  review.StaleDays,
+			Overdue:    ideasview.Rows(review.Overdue, false),
+			Stale:      ideasview.Rows(review.Stale, false),
+			Undated:    ideasview.Rows(review.Undated, false),
+			OldSomeday: ideasview.Rows(review.OldSomeday, false),
+			Problems:   toJSONIdeaProblems(cfg.DataDir, review.Problems),
+		})
+	}
+	printIdeaReview(stdout, review, cfg.DataDir, time.Now())
+	return 0
+}
+
+// printIdeaReview renders the review sections in their fixed order, each in
+// the list row style, then the problem rows. Empty sections are omitted.
+func printIdeaReview(w io.Writer, review app.IdeaReview, dataDir string, now time.Time) {
+	if len(review.Overdue)+len(review.Stale)+len(review.Undated)+len(review.OldSomeday)+len(review.Problems) == 0 {
+		fmt.Fprintln(w, "nothing to review")
+		return
+	}
+	printed := false
+	printSection := func(label string, section []domain.Idea) {
+		if len(section) == 0 {
+			return
+		}
+		if printed {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "%s (%d)\n", label, len(section))
+		printIdeaRows(w, section, now)
+		printed = true
+	}
+	printSection("OVERDUE", review.Overdue)
+	printSection(fmt.Sprintf("STALE %d+ days", review.StaleDays), review.Stale)
+	printSection("UNDATED", review.Undated)
+	printSection(fmt.Sprintf("OLD SOMEDAY %d+ days", app.IdeaReviewSomedayDays), review.OldSomeday)
+	if len(review.Problems) > 0 {
+		if printed {
+			fmt.Fprintln(w)
+		}
+		printIdeaProblems(w, dataDir, review.Problems)
+	}
 }
 
 func runIdeaMute(args []string, stdout, stderr io.Writer) int {

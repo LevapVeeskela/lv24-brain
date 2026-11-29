@@ -6,12 +6,16 @@ Curated records can be moved between brain instances with `brain export` and
 ## Export
 
 ```powershell
-brain export --out <dir-or-zip> [--project <id>] [--since <RFC3339>] [--json]
+brain export --out <dir-or-zip> [--project <id>] [--since <RFC3339>]
+             [--include-ideas] [--include-memos] [--json]
 ```
 
 Writes `manifest.json`, `records.jsonl`, `projects.jsonl` and
 `tombstones.jsonl` (empty in v1). Records are state, note, decision, attempt
-and handoff only. Ordering is deterministic and LF-terminated.
+and handoff by default. Ideas and memos are opt-in kinds: `--include-ideas`
+adds live ideas and `--include-memos` adds live (not trashed) memos, which are
+personal notes and stay out otherwise (see [memos.md](memos.md)). Ordering is
+deterministic and LF-terminated.
 
 ## Import
 
@@ -22,6 +26,10 @@ brain import --from <dir-or-zip> [--dry-run] [--json] [--create-projects]
 Import is idempotent by content hash. Existing records with identical content
 are reported as `unchanged`; differing content is reported as `conflict` and
 never overwritten. Missing projects are created only with `--create-projects`.
+Idea and memo lines in a bundle are imported with the same create-only rule on
+a local or git store: an id already stored with the same content is
+`unchanged`, other content under that id is a `conflict`, and a line the store
+cannot hold (server mode, an invalid record) is skipped and reported.
 Skips, conflicts and quarantined rows are reported but are not treated as
 failures (exit 0 unless a real read/write/system error occurs).
 

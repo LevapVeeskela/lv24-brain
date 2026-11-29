@@ -66,6 +66,11 @@ const sharedIgnore = "# lv24-brain: shared items; checkpoints, lock and temporar
 // connection with such an ID would mix its items with them.
 var reservedConnectionIDs = map[string]struct{}{connectorRunsDir: {}}
 
+// reservedNewConnectionIDs are refused only when a connection is created:
+// agent is the synthetic source of every agent idea proposal. An existing
+// connection with that id keeps loading, listing and applying its items.
+var reservedNewConnectionIDs = map[string]struct{}{domain.IdeaProposalConnectionID: {}}
+
 // ItemStore is the filesystem raw zone (ports.ItemStore). Writes of one
 // connection serialize on connectors/<id>/items.lock; every file is replaced
 // atomically (temporary file + rename, with Windows retries). Apply is not
@@ -616,6 +621,19 @@ func validateItemConnectionID(connectionID string) error {
 	}
 	if isWindowsReservedName(connectionID) {
 		return domain.NewValidationError("connection.id", "is a reserved file name")
+	}
+	return nil
+}
+
+// validateNewConnectionID is validateItemConnectionID plus the ids reserved
+// for new connections only.
+func validateNewConnectionID(connectionID string) error {
+	if err := validateItemConnectionID(connectionID); err != nil {
+		return err
+	}
+	if _, reserved := reservedNewConnectionIDs[connectionID]; reserved {
+		return domain.NewValidationError("connection.id",
+			fmt.Sprintf("%q is reserved for agent idea proposals", connectionID))
 	}
 	return nil
 }

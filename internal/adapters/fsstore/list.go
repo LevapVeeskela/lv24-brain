@@ -53,18 +53,51 @@ func (s *Store) ListHandoffs(ctx context.Context, projectID string) ([]domain.Ha
 }
 
 // Problems reports the record files that the List methods skip for projectID:
-// notes, decisions, attempts, handoffs and ideas that are unreadable, have
-// malformed frontmatter, carry an incompatible kind or schema, are zero bytes,
-// or (for an idea) contain git conflict markers.
+// notes, decisions, attempts, handoffs, ideas and memos that are unreadable,
+// have malformed frontmatter, carry an incompatible kind or schema, are zero
+// bytes, or (for an idea or a memo) contain git conflict markers.
 // Results are ordered by kind, then by path. A missing project is an error; a
 // project without problems returns an empty slice.
 func (s *Store) Problems(ctx context.Context, projectID string) ([]Problem, error) {
+	return s.ProblemsFor(ctx, []string{projectID})
+}
+
+var _ ports.MultiProblemReporter = (*Store)(nil)
+
+// ProblemsFor is Problems for several projects in one call, in the given
+// project order. The duplicate idea and memo ids are computed once for the
+// call, not once per project, so doctor scans each directory listing once.
+func (s *Store) ProblemsFor(ctx context.Context, projectIDs []string) ([]Problem, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.requireProject(projectID); err != nil {
+	for _, projectID := range projectIDs {
+		if err := s.requireProject(projectID); err != nil {
+			return nil, err
+		}
+	}
+	duplicateIdeas, err := s.duplicateIdeaIDs(ctx)
+	if err != nil {
 		return nil, err
 	}
+	duplicateMemos, err := s.duplicateMemoIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	problems := make([]Problem, 0)
+	for _, projectID := range projectIDs {
+		found, err := s.projectProblems(ctx, projectID, duplicateIdeas, duplicateMemos)
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, found...)
+	}
+	return problems, nil
+}
+
+// projectProblems is the problem report of one project with precomputed
+// duplicate idea and memo ids.
+func (s *Store) projectProblems(ctx context.Context, projectID string, duplicateIdeas, duplicateMemos map[string][]string) ([]Problem, error) {
 	problems := make([]Problem, 0)
 	_, noteProblems, err := s.scanNotes(ctx, projectID)
 	if err != nil {
@@ -82,7 +115,11 @@ func (s *Store) Problems(ctx context.Context, projectID string) ([]Problem, erro
 	if err != nil {
 		return nil, err
 	}
-	_, ideaProblems, err := s.scanIdeas(ctx, projectID)
+	_, ideaProblems, err := s.scanIdeas(ctx, projectID, duplicateIdeas)
+	if err != nil {
+		return nil, err
+	}
+	_, memoProblems, err := s.scanMemos(ctx, projectID, false, duplicateMemos)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +128,7 @@ func (s *Store) Problems(ctx context.Context, projectID string) ([]Problem, erro
 	problems = append(problems, attemptProblems...)
 	problems = append(problems, handoffProblems...)
 	problems = append(problems, ideaProblems...)
+	problems = append(problems, memoProblems...)
 	return problems, nil
 }
 

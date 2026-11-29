@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	pathpkg "path"
+	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/redact"
 )
 
 // Refusal codes. The set is closed: an agent branches on the code instead of
@@ -136,6 +139,20 @@ func refusalFrom(err error) Refusal {
 			TryInstead: fmt.Sprintf("read the existing %s with brain_record id=%s, or write different content", duplicate.Kind, duplicate.ID),
 		}
 	}
+	// A problem file (git conflict markers, malformed frontmatter, a duplicated
+	// id) is a conflict an identical retry cannot fix. It is checked before the
+	// generic ErrConflict case it unwraps to.
+	// The reason is redacted: a parse error can quote a line of the damaged
+	// file, and a credential in it must not reach the agent.
+	var problem *domain.ProblemError
+	if errors.As(err, &problem) {
+		reason, _ := redact.Apply(problem.Reason)
+		return Refusal{
+			Code:       RefusalConflict,
+			Message:    fmt.Sprintf("%s problem at %s: %s", problem.Kind, problemDisplayPath(problem.Path), reason),
+			TryInstead: "resolve the file in git (fix or remove the conflicted or duplicated file), then retry",
+		}
+	}
 	switch {
 	case errors.Is(err, domain.ErrValidation):
 		return Refusal{
@@ -186,4 +203,20 @@ func refusalResult(refusal Refusal) (json.RawMessage, *rpcError) {
 		StructuredContent: refusal,
 		IsError:           true,
 	})
+}
+
+// problemDisplayPath renders a problem file path without the machine's data
+// directory: the store reports absolute paths, while the CLI and the local API
+// print the data-dir-relative form (projects/<id>/...). An absolute path is cut
+// to its last projects/ segment, or to the file name when it has none.
+func problemDisplayPath(path string) string {
+	slashed := strings.ReplaceAll(path, `\`, "/")
+	absolute := strings.HasPrefix(slashed, "/") || (len(slashed) > 1 && slashed[1] == ':')
+	if !absolute {
+		return slashed
+	}
+	if i := strings.LastIndex(slashed, "/projects/"); i >= 0 {
+		return slashed[i+1:]
+	}
+	return pathpkg.Base(slashed)
 }

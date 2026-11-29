@@ -87,7 +87,7 @@ func (a *App) ListProposals(ctx context.Context, query ProposalQuery) (ProposalL
 	}
 	if query.Kind != "" && !query.Kind.Valid() {
 		return ProposalListing{}, domain.NewValidationError("proposal.kind",
-			fmt.Sprintf("unknown kind %q (use decision, attempt or note)", query.Kind))
+			fmt.Sprintf("unknown kind %q (use decision, attempt, note or idea)", query.Kind))
 	}
 	limit := query.Limit
 	if limit <= 0 {

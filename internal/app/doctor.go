@@ -460,6 +460,21 @@ func (a *App) collectProblemRecords(ctx context.Context) problemSnapshot {
 		return problemSnapshot{available: true, err: err}
 	}
 	snapshot := problemSnapshot{available: true, projects: len(projects)}
+	if multi, ok := a.deps.Store.(ports.MultiProblemReporter); ok {
+		// One call computes the duplicate idea and memo ids once for every
+		// project instead of once per project.
+		ids := make([]string, 0, len(projects))
+		for _, project := range projects {
+			ids = append(ids, project.ID)
+		}
+		found, err := multi.ProblemsFor(ctx, ids)
+		if err != nil {
+			snapshot.err = err
+			return snapshot
+		}
+		snapshot.problems = found
+		return snapshot
+	}
 	for _, project := range projects {
 		found, err := reporter.Problems(ctx, project.ID)
 		if err != nil {

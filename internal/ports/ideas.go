@@ -60,14 +60,27 @@ type IdeaStore interface {
 	GetIdea(ctx context.Context, id string) (domain.Idea, error)
 	// UpdateIdea rewrites the stored idea in place, preserving created_at and
 	// the id, and moves the file when ProjectID changes. A known problem file
-	// is never overwritten.
+	// is never overwritten. It is MutateIdea with no revision check and a
+	// mutation that replaces the whole stored idea.
 	UpdateIdea(ctx context.Context, idea domain.Idea) error
+	// MutateIdea is the atomic read-modify-write of one idea. Under the
+	// interprocess lock of the idea's current file it re-reads the stored
+	// idea, compares expectedUpdatedAt with the stored updated_at (zero skips
+	// the check) and returns domain.RevisionConflictError on a mismatch, calls
+	// mutate on the fresh copy, validates, advances updated_at and writes the
+	// result in place or moves it when ProjectID changed. It returns the idea
+	// as stored. An error from mutate aborts the write and is returned as is.
+	// When the write committed but the file cannot be read back, it returns
+	// the idea as written together with the error, so the caller can still
+	// refresh derived state; on every other error the idea is zero.
+	MutateIdea(ctx context.Context, id string, expectedUpdatedAt time.Time, mutate func(*domain.Idea) error) (domain.Idea, error)
 	// TrashIdea moves a live idea to projects/<project>/trash/ideas/. The
 	// project directory must exist; an orphan idea is trashable through its
 	// stored project, but it is never re-registered.
 	TrashIdea(ctx context.Context, projectID, id string) error
 	// RestoreIdea moves a trashed idea back. The project must be registered.
 	// ErrNotFound when the trash has no such idea; ErrConflict when a live
-	// file already uses the id.
+	// file already uses the id. A trash file that is not a valid idea, or an
+	// id live in another project, is a domain.ProblemError and nothing moves.
 	RestoreIdea(ctx context.Context, projectID, id string) error
 }

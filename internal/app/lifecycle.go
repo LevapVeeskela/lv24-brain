@@ -703,11 +703,10 @@ func ideaLifecycleError(action string) error {
 }
 
 func validateRecordKind(kind string) error {
-	switch kind {
-	case ports.RecordNote, ports.RecordDecision, ports.RecordAttempt, ports.RecordHandoff, ports.RecordIdea:
+	if containsString(ports.LifecycleRecordKinds(), kind) {
 		return nil
 	}
-	return domain.NewValidationError("kind", fmt.Sprintf("unknown record kind %q (note, decision, attempt, handoff, idea)", kind))
+	return domain.NewValidationError("kind", fmt.Sprintf("unknown record kind %q (%s)", kind, strings.Join(ports.LifecycleRecordKinds(), ", ")))
 }
 
 func containsString(values []string, target string) bool {

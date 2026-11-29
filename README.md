@@ -31,7 +31,7 @@ no database to run.
 - **Memory that survives the session.** State, decisions, attempts and handoffs are written as the
   work happens and read back at the next start by any agent, on any machine.
 - **Works with the agents you use.** Session hooks for Claude Code, Codex and OpenCode, plus an MCP
-  server with 18 tools (`brain_open`, `brain_context`, `brain_search`, `brain_idea`, …).
+  server with 19 tools (`brain_open`, `brain_context`, `brain_search`, `brain_idea`, …).
 - **Your data, your repository.** Markdown + YAML in a private git repo you own, synced with plain
   git. Secrets are redacted on every write; this public repository never holds brain data.
 - **Finds what you mean.** Full-text search matches English and Russian word forms
@@ -164,7 +164,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the front door and
 | [Architecture front door](docs/ARCHITECTURE.md) | Modes, components, storage, deployment, invariants |
 | [Deep architecture](docs/architecture-deep.md) | Detailed implementation and known gaps |
 | [Agent entry](AGENTS.md) | Five-minute read path, verified commands, invariants |
-| [MCP server](docs/mcp.md) | 18 tools, resources, refusal codes, pagination |
+| [MCP server](docs/mcp.md) | 19 tools, resources, refusal codes, pagination |
 | [CLI](docs/cli.md) | Command groups, exit codes, the generated CLI reference |
 | [Status](docs/status.md) | Capability, known gaps, roadmap, all release notes |
 | [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Update](docs/update.md) | Running and upgrading |

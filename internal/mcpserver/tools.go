@@ -315,8 +315,8 @@ type tool struct {
 	run     toolFunc
 }
 
-// nativeToolList is the 18-tool native surface, in a fixed order: session
-// start, task context, search, one-record access, the idea layer, the four
+// nativeToolList is the 19-tool native surface, in a fixed order: session
+// start, task context, search, one-record access, the idea layer, memos, the four
 // appends, the curation tools, the code graph, then introspection.
 func (s *Server) nativeToolList() []tool {
 	return []tool{
@@ -325,6 +325,7 @@ func (s *Server) nativeToolList() []tool {
 		s.searchTool(),
 		s.recordTool(),
 		s.ideaTool(),
+		s.memoTool(),
 		s.noteTool(),
 		s.decisionTool(),
 		s.attemptTool(),

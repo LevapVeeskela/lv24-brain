@@ -110,7 +110,33 @@ type RecordEntry struct {
 	Blocked       []string  `json:"blocked,omitempty"`
 	OpenQuestions []string  `json:"openQuestions,omitempty"`
 	FreshUntil    time.Time `json:"freshUntil,omitzero"`
-	ContentHash   string    `json:"contentHash"`
+	// Idea and Memo carry the kind-specific fields of an opt-in idea or memo
+	// line. They are nil (and omitted) on every other kind, so the content
+	// hash of existing kinds is unchanged.
+	Idea        *IdeaFields `json:"idea,omitempty"`
+	Memo        *MemoFields `json:"memo,omitempty"`
+	ContentHash string      `json:"contentHash"`
+}
+
+// IdeaFields are the planning fields of an exported idea.
+type IdeaFields struct {
+	Status              domain.IdeaStatus   `json:"status"`
+	Priority            domain.IdeaPriority `json:"priority,omitempty"`
+	DueAt               *time.Time          `json:"dueAt,omitempty"`
+	DueDate             string              `json:"dueDate,omitempty"`
+	RemindBeforeMinutes *int                `json:"remindBeforeMinutes,omitempty"`
+	CompletionNote      string              `json:"completionNote,omitempty"`
+	CompletedAt         *time.Time          `json:"completedAt,omitempty"`
+	Source              *domain.IdeaSource  `json:"source,omitempty"`
+}
+
+// MemoFields are the authorship and anchor fields of an exported memo.
+type MemoFields struct {
+	Author    domain.MemoAuthor `json:"author"`
+	UpdatedBy domain.MemoAuthor `json:"updatedBy,omitempty"`
+	Harness   string            `json:"harness,omitempty"`
+	Source    domain.MemoSource `json:"source"`
+	Links     domain.MemoLinks  `json:"links"`
 }
 
 // ProjectEntry is one project line.
@@ -162,6 +188,10 @@ type ExportOptions struct {
 	Project string
 	Since   time.Time
 	JSON    bool
+	// IncludeMemos and IncludeIdeas add the personal kinds a default export
+	// leaves out (ports.RetrievalExcludedKinds). Both default to off.
+	IncludeMemos bool
+	IncludeIdeas bool
 }
 
 // ImportOptions controls import.
@@ -241,6 +271,31 @@ func contentHashAt(e RecordEntry, version int) string {
 		e.V = 1
 	}
 	return contentHashOf(e)
+}
+
+// sameImportedContent reports whether the stored record existing already
+// holds the content of the bundle line re. The bundle's hash is the fast path.
+// Ideas and memos are stored with whole-second created_at and updated_at, so a
+// line with a sub-second timestamp (an older or hand-written file) is compared
+// again with both sides truncated to whole seconds: re-importing it is
+// unchanged, not a conflict.
+func sameImportedContent(existing, re RecordEntry) bool {
+	version := entryVersion(re.V)
+	if contentHashAt(existing, version) == re.ContentHash {
+		return true
+	}
+	if !isOptInKind(re.Kind) {
+		return false
+	}
+	return contentHashAt(wholeSecondTimestamps(existing), version) == contentHashAt(wholeSecondTimestamps(re), version)
+}
+
+// wholeSecondTimestamps truncates created_at and updated_at the way the idea
+// and memo stores do on write.
+func wholeSecondTimestamps(e RecordEntry) RecordEntry {
+	e.CreatedAt = e.CreatedAt.Truncate(time.Second)
+	e.UpdatedAt = e.UpdatedAt.Truncate(time.Second)
+	return e
 }
 
 func entryVersion(v int) int {

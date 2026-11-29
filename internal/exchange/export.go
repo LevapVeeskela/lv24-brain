@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // Export writes a bundle to opts.Out (directory or .zip).
@@ -176,6 +177,7 @@ func exportBundle(ctx context.Context, src Source, opts ExportOptions) (Manifest
 				records = append(records, re)
 			}
 		}
+		records = append(records, optInEntries(ctx, src, p.ID, opts)...)
 		handoffs, _ := src.ListHandoffs(ctx, p.ID)
 		for _, h := range handoffs {
 			re := RecordEntry{
@@ -279,7 +281,7 @@ func exportBundle(ctx context.Context, src Source, opts ExportOptions) (Manifest
 	if opts.Project != "" {
 		manifest.Scope.Projects = []string{opts.Project}
 	}
-	manifest.Scope.Kinds = []string{"state", "note", "decision", "attempt", "handoff"}
+	manifest.Scope.Kinds = exportKinds(opts)
 	manifest.Layout.Compression = "deflate"
 	manifest.Counts.Projects = len(projectEntries)
 	manifest.Counts.Records = len(records)
@@ -384,4 +386,93 @@ func zipDir(src, dst string) error {
 		return err
 	})
 	return err
+}
+
+// exportKinds is the manifest kind scope: the registry default plus the
+// opt-in personal kinds the flags request.
+func exportKinds(opts ExportOptions) []string {
+	kinds := ports.ExportDefaultKinds()
+	if opts.IncludeIdeas {
+		kinds = append(kinds, ports.RecordIdea)
+	}
+	if opts.IncludeMemos {
+		kinds = append(kinds, ports.RecordMemo)
+	}
+	return kinds
+}
+
+// optInEntries renders the ideas and memos of one project when their flag is
+// set. A store without the optional capability contributes nothing, like a
+// failed list of the default kinds.
+func optInEntries(ctx context.Context, src Source, projectID string, opts ExportOptions) []RecordEntry {
+	var out []RecordEntry
+	keep := func(re RecordEntry) {
+		re.Key = recordKey(re.ProjectID, re.Kind, re.ID)
+		re.ContentHash = contentHashOf(re)
+		if opts.Since.IsZero() || !re.UpdatedAt.Before(opts.Since) {
+			out = append(out, re)
+		}
+	}
+	if ideaStore, ok := src.(ports.IdeaStore); ok && opts.IncludeIdeas {
+		ideas, _ := ideaStore.ListIdeas(ctx, ports.IdeaFilter{ProjectID: projectID})
+		for _, idea := range ideas {
+			keep(ideaToEntry(idea))
+		}
+	}
+	if memoStore, ok := src.(ports.MemoStore); ok && opts.IncludeMemos {
+		memos, _, _ := memoStore.ListMemos(ctx, ports.MemoFilter{ProjectID: projectID})
+		for _, memo := range memos {
+			keep(memoToEntry(memo))
+		}
+	}
+	return out
+}
+
+func ideaToEntry(idea domain.Idea) RecordEntry {
+	return RecordEntry{
+		V:          EntryVersion,
+		ProjectID:  idea.ProjectID,
+		Kind:       ports.RecordIdea,
+		ID:         idea.ID,
+		Title:      normalizeLF(idea.Title),
+		Body:       normalizeLF(idea.Body),
+		Tags:       idea.Tags,
+		Provenance: idea.Provenance.Normalized(),
+		Validity:   idea.Validity,
+		Taxonomy:   idea.Taxonomy,
+		Relations:  idea.Relations,
+		CreatedAt:  idea.CreatedAt.UTC(),
+		UpdatedAt:  idea.UpdatedAt.UTC(),
+		Idea: &IdeaFields{
+			Status:              idea.Status,
+			Priority:            idea.Priority,
+			DueAt:               idea.DueAt,
+			DueDate:             idea.DueDate,
+			RemindBeforeMinutes: idea.RemindBeforeMinutes,
+			CompletionNote:      normalizeLF(idea.CompletionNote),
+			CompletedAt:         idea.CompletedAt,
+			Source:              idea.Source,
+		},
+	}
+}
+
+func memoToEntry(memo domain.Memo) RecordEntry {
+	return RecordEntry{
+		V:         EntryVersion,
+		ProjectID: memo.ProjectID,
+		Kind:      ports.RecordMemo,
+		ID:        memo.ID,
+		Title:     normalizeLF(memo.Title),
+		Body:      normalizeLF(memo.Body),
+		Pinned:    memo.Pinned,
+		CreatedAt: memo.CreatedAt.UTC(),
+		UpdatedAt: memo.UpdatedAt.UTC(),
+		Memo: &MemoFields{
+			Author:    memo.Author,
+			UpdatedBy: memo.UpdatedBy,
+			Harness:   memo.Harness,
+			Source:    memo.Source,
+			Links:     memo.Links,
+		},
+	}
 }

@@ -853,8 +853,9 @@ func (b mcpBackend) AddIdea(ctx context.Context, in mcpserver.IdeaAddInput) (mcp
 		RemindBeforeMinutes: in.RemindBeforeMinutes,
 		Tags:                in.Tags,
 		Source:              in.Source,
-		// brain_idea is out of scope for session attribution.
+// brain_idea is out of scope for required session attribution.
 		Provenance: b.unattributedProvenance(),
+		ParseDue:   in.ParseDue,
 	})
 	if err != nil {
 		return mcpserver.IdeaWrite{}, err
@@ -948,6 +949,27 @@ func (b mcpBackend) RestoreIdea(ctx context.Context, projectID, id string) (doma
 	return b.app.RestoreIdea(ctx, projectID, id)
 }
 
+// SnoozeIdea implements mcpserver.IdeaBackend.
+func (b mcpBackend) SnoozeIdea(ctx context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	return b.app.SnoozeIdea(ctx, id, until, expected)
+}
+
+// ProposeIdea implements mcpserver.IdeaProposer: the idea lands in the Inbox
+// proposal queue and is created only when the owner accepts it.
+func (b mcpBackend) ProposeIdea(ctx context.Context, in mcpserver.IdeaProposeInput) (mcpserver.IdeaProposal, error) {
+	result, err := b.app.ProposeIdea(ctx, app.IdeaProposalInput{
+		ProjectID: in.ProjectID,
+		Title:     in.Title,
+		Due:       in.Due,
+		Priority:  in.Priority,
+		Body:      in.Body,
+	})
+	if err != nil {
+		return mcpserver.IdeaProposal{}, err
+	}
+	return mcpserver.IdeaProposal{Proposal: result.Proposal, Already: result.Already}, nil
+}
+
 // IdeaBrief implements mcpserver.IdeaBackend.
 func (b mcpBackend) IdeaBrief(ctx context.Context, in mcpserver.IdeaBriefQuery) (mcpserver.IdeaBrief, error) {
 	result, err := b.app.IdeaBrief(ctx, app.IdeaBriefOptions{
@@ -965,6 +987,90 @@ func (b mcpBackend) IdeaBrief(ctx context.Context, in mcpserver.IdeaBriefQuery) 
 		DueToday: result.DueToday,
 		Muted:    result.Muted,
 	}, nil
+}
+
+// IdeaReview implements mcpserver.IdeaBackend.
+func (b mcpBackend) IdeaReview(ctx context.Context, in mcpserver.IdeaReviewQuery) (mcpserver.IdeaReview, error) {
+	result, err := b.app.ReviewIdeas(ctx, app.IdeaReviewOptions{ProjectID: in.ProjectID, StaleDays: in.StaleDays})
+	if err != nil {
+		return mcpserver.IdeaReview{}, err
+	}
+	return mcpserver.IdeaReview{
+		StaleDays:  result.StaleDays,
+		Overdue:    result.Overdue,
+		Stale:      result.Stale,
+		Undated:    result.Undated,
+		OldSomeday: result.OldSomeday,
+		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+	}, nil
+}
+
+// AddMemo implements mcpserver.MemoBackend. A memo written over MCP is always
+// author agent from source mcp.
+func (b mcpBackend) AddMemo(ctx context.Context, in mcpserver.MemoAddInput) (domain.Memo, error) {
+	return b.app.AddMemo(ctx, app.MemoInput{
+		ProjectID:      in.ProjectID,
+		Title:          in.Title,
+		Body:           in.Body,
+		IdeaID:         in.IdeaID,
+		RecordID:       in.RecordID,
+		Harness:        in.Harness,
+		Source:         string(domain.MemoSourceMCP),
+		Author:         domain.MemoAuthorAgent,
+		Pinned:         in.Pinned,
+		CreatePersonal: in.CreatePersonal,
+	})
+}
+
+// ListMemos implements mcpserver.MemoBackend.
+func (b mcpBackend) ListMemos(ctx context.Context, in mcpserver.MemoListQuery) (mcpserver.MemoList, error) {
+	result, err := b.app.ListMemos(ctx, app.MemoListOptions{
+		ProjectID: in.ProjectID,
+		IdeaID:    in.IdeaID,
+		RecordID:  in.RecordID,
+		Query:     in.Query,
+		Pinned:    in.Pinned,
+		Trashed:   in.Trashed,
+		Limit:     in.Limit,
+		Cursor:    in.Cursor,
+	})
+	if err != nil {
+		return mcpserver.MemoList{}, err
+	}
+	return mcpserver.MemoList{
+		Memos:      result.Memos,
+		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+		Total:      result.Total,
+		NextCursor: result.NextCursor,
+	}, nil
+}
+
+// GetMemo implements mcpserver.MemoBackend.
+func (b mcpBackend) GetMemo(ctx context.Context, id string) (domain.Memo, error) {
+	return b.app.GetMemo(ctx, id)
+}
+
+// UpdateMemo implements mcpserver.MemoBackend. The caller is the agent, so the
+// app requires the revision to edit a human memo.
+func (b mcpBackend) UpdateMemo(ctx context.Context, in mcpserver.MemoUpdateInput) (domain.Memo, error) {
+	return b.app.UpdateMemo(ctx, app.MemoUpdateInput{
+		ID:                in.ID,
+		ExpectedUpdatedAt: in.ExpectedUpdatedAt,
+		Title:             in.Title,
+		Body:              in.Body,
+		Pinned:            in.Pinned,
+		Author:            domain.MemoAuthorAgent,
+	})
+}
+
+// TrashMemo implements mcpserver.MemoBackend; trash only, never a purge.
+func (b mcpBackend) TrashMemo(ctx context.Context, projectID, id string) (domain.Memo, error) {
+	return b.app.TrashMemo(ctx, projectID, id)
+}
+
+// RestoreMemo implements mcpserver.MemoBackend.
+func (b mcpBackend) RestoreMemo(ctx context.Context, projectID, id string) (domain.Memo, error) {
+	return b.app.RestoreMemo(ctx, projectID, id)
 }
 
 // parseOptionalIdeaInstant parses a list due bound. The mcpserver validates

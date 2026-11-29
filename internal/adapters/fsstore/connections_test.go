@@ -330,8 +330,92 @@ func TestConnectionsConcurrentWritersAndCancellation(t *testing.T) {
 	}
 }
 
+// TestExistingAgentConnectionKeepsItsItems pins that the agent reservation is
+// create-only: a connection directory named agent that already exists on disk
+// is still listed, and its items are still written and read.
+func TestExistingAgentConnectionKeepsItsItems(t *testing.T) {
+	// Arrange: items land under connectors/agent/ without ConnectionStore.Create.
+	store := newTestStore(t)
+	item := testItem(domain.IdeaProposalConnectionID, "issue/1", "Legacy agent item")
+	if _, err := store.Items().Upsert(context.Background(), item); err != nil {
+		t.Fatalf("Upsert into an existing agent connection: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store.root, connectorsDir, "agent", itemsDir)); err != nil {
+		t.Fatalf("agent items dir: %v", err)
+	}
+	reopened, err := New(store.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	ids, listErr := reopened.Items().Connections(context.Background())
+	got, getErr := reopened.Items().Get(context.Background(), item.Ref)
+
+	// Assert
+	if listErr != nil || len(ids) != 1 || ids[0] != "agent" {
+		t.Fatalf("Connections = %v, %v; want [agent]", ids, listErr)
+	}
+	if getErr != nil || got.Title != "Legacy agent item" {
+		t.Fatalf("Get = %+v, %v", got, getErr)
+	}
+}
+
+// TestConnectionStoreUpdateNeverCreates pins that Update and Patch refuse an
+// unknown id, so neither can be a back door to a new (reserved) connection.
+func TestConnectionStoreUpdateNeverCreates(t *testing.T) {
+	// Arrange
+	store, err := NewConnectionStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Act
+	updateErr := store.Update(ctx, domain.Connection{ID: "agent", Provider: "github"})
+	_, patchErr := store.Patch(ctx, "agent", func(*domain.Connection) error { return nil })
+
+	// Assert
+	if !errors.Is(updateErr, domain.ErrNotFound) || !errors.Is(patchErr, domain.ErrNotFound) {
+		t.Fatalf("Update = %v, Patch = %v; want not found", updateErr, patchErr)
+	}
+	if listed, err := store.List(ctx); err != nil || len(listed) != 0 {
+		t.Fatalf("List = %+v, %v; want empty", listed, err)
+	}
+}
+
+// TestConnectionStoreRecreateSkipsOnlyTheNewIDReservation pins Recreate: the
+// agent id is accepted for a rewrite, the other reserved names and duplicates
+// are not.
+func TestConnectionStoreRecreateSkipsOnlyTheNewIDReservation(t *testing.T) {
+	// Arrange
+	store, err := NewConnectionStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Act: recreate the id reserved since 0.29, then the same id again.
+	recreateErr := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "github"})
+	duplicateErr := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "gitlab"})
+
+	// Assert: only the new reservation is skipped; a duplicate and the older
+	// reserved names are still refused.
+	if recreateErr != nil {
+		t.Fatalf("Recreate(agent) = %v", recreateErr)
+	}
+	if !errors.Is(duplicateErr, domain.ErrConflict) {
+		t.Fatalf("duplicate Recreate = %v, want conflict", duplicateErr)
+	}
+	for _, id := range []string{"runs", "con"} {
+		if err := store.Recreate(ctx, domain.Connection{ID: id, Provider: "github"}); err == nil {
+			t.Fatalf("Recreate(%q) = nil, want a reserved-name error", id)
+		}
+	}
+}
+
 func TestConnectionStoreRejectsReservedIDs(t *testing.T) {
-	for _, id := range []string{"runs", "con", "nul", "com1"} {
+	for _, id := range []string{"runs", "agent", "con", "nul", "com1"} {
 		t.Run(id, func(t *testing.T) {
 			// Arrange
 			store, err := NewConnectionStore(t.TempDir())

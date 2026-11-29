@@ -108,6 +108,16 @@ func IsRecordID(kind, id string) bool {
 	return validRecordIDSlug(slug)
 }
 
+// RecordIDDate returns the YYYY-MM-DD date part of a globally unique record id
+// of kind, or false when id does not have that shape.
+func RecordIDDate(kind, id string) (string, bool) {
+	if !IsRecordID(kind, id) {
+		return "", false
+	}
+	start := len(kind) + 1
+	return id[start : start+len(recordIDDateLayout)], true
+}
+
 func validRecordIDSlug(slug string) bool {
 	if slug == "" {
 		return false

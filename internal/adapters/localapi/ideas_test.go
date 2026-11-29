@@ -3,14 +3,18 @@ package localapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/app"
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
@@ -35,9 +39,14 @@ type fakeIdeas struct {
 	trashErr   error
 	restored   domain.Idea
 	restoreErr error
+	snoozed    domain.Idea
+	snoozeErr  error
 
 	brief    app.IdeaBriefResult
 	briefErr error
+
+	review    app.IdeaReview
+	reviewErr error
 
 	lastList           app.IdeaListOptions
 	lastAdd            app.IdeaInput
@@ -47,7 +56,11 @@ type fakeIdeas struct {
 	lastTrashID        string
 	lastRestoreID      string
 	lastRestoreProject string
+	lastSnoozeID       string
+	lastSnoozeUntil    string
+	lastSnoozeExpected time.Time
 	lastBrief          app.IdeaBriefOptions
+	lastReview         app.IdeaReviewOptions
 }
 
 func newFakeIdeas() *fakeIdeas {
@@ -60,6 +73,7 @@ func newFakeIdeas() *fakeIdeas {
 		updated:       app.IdeaUpdateResult{Idea: idea},
 		trashed:       idea,
 		restored:      idea,
+		snoozed:       idea,
 		brief:         app.IdeaBriefResult{Ideas: []domain.Idea{}, Text: "## Ideas — 0 open"},
 	}
 }
@@ -130,9 +144,19 @@ func (f *fakeIdeas) RestoreIdea(_ context.Context, projectID, id string) (domain
 	return f.restored, f.restoreErr
 }
 
+func (f *fakeIdeas) SnoozeIdea(_ context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	f.lastSnoozeID, f.lastSnoozeUntil, f.lastSnoozeExpected = id, until, expected
+	return f.snoozed, f.snoozeErr
+}
+
 func (f *fakeIdeas) IdeaBrief(_ context.Context, opts app.IdeaBriefOptions) (app.IdeaBriefResult, error) {
 	f.lastBrief = opts
 	return f.brief, f.briefErr
+}
+
+func (f *fakeIdeas) ReviewIdeas(_ context.Context, opts app.IdeaReviewOptions) (app.IdeaReview, error) {
+	f.lastReview = opts
+	return f.review, f.reviewErr
 }
 
 func decodeIdeaJSON(t *testing.T, body []byte) map[string]any {
@@ -312,6 +336,26 @@ func TestIdeasCreateMapsTheRequestAndReturnsTheBody(t *testing.T) {
 	}
 	if got.CompletionNote != "done via API" {
 		t.Fatalf("completion note = %q", got.CompletionNote)
+	}
+}
+
+func TestIdeasCreatePassesParseDue(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.ideas.added = app.IdeaResult{Idea: testIdea("idea-new", "Call Bob"), ProjectSource: app.IdeaProjectExplicit}
+
+	response := request(fixture, http.MethodPost, "/v1/ideas", `{"title":"Call Bob fri 9:00","parse_due":true}`, nil)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", response.Code, response.Body.String())
+	}
+	if got := fixture.ideas.lastAdd; !got.ParseDue || got.Title != "Call Bob fri 9:00" {
+		t.Fatalf("add input = %+v, want parse_due passed with the raw title", got)
+	}
+	response = request(fixture, http.MethodPost, "/v1/ideas", `{"title":"Call Bob fri 9:00"}`, nil)
+	if response.Code != http.StatusCreated || fixture.ideas.lastAdd.ParseDue {
+		t.Fatalf("omitted parse_due = %d, %+v", response.Code, fixture.ideas.lastAdd)
+	}
+	if response := request(fixture, http.MethodPost, "/v1/ideas", `{"title":"x","parse_due":"yes"}`, nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("non-boolean parse_due = %d %s", response.Code, response.Body.String())
 	}
 }
 
@@ -697,6 +741,7 @@ func TestIdeasMethodsAreEnforced(t *testing.T) {
 		"brief post":     {http.MethodPost, "/v1/ideas/brief", "GET"},
 		"item post":      {http.MethodPost, "/v1/ideas/idea-1", "GET, PATCH, DELETE"},
 		"restore get":    {http.MethodGet, "/v1/ideas/idea-1/restore", "POST"},
+		"snooze get":     {http.MethodGet, "/v1/ideas/idea-1/snooze", "POST"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := request(fixture, tc.method, tc.path, "", nil)
@@ -868,6 +913,14 @@ func TestOpenAPIDocumentsTheIdeaSchemas(t *testing.T) {
 			t.Fatalf("%s is missing completion_note", name)
 		}
 	}
+	createProps, _ := schemaObject("IdeaCreate")["properties"].(map[string]any)
+	if parseDue, _ := createProps["parse_due"].(map[string]any); parseDue["type"] != "boolean" {
+		t.Fatalf("IdeaCreate.parse_due = %v, want a boolean", createProps["parse_due"])
+	}
+	patchProps, _ := schemaObject("IdeaPatch")["properties"].(map[string]any)
+	if _, ok := patchProps["parse_due"]; ok {
+		t.Fatal("parse_due is create-only")
+	}
 
 	page := schemaObject("IdeaPage")
 	pageProps, _ := page["properties"].(map[string]any)
@@ -897,5 +950,296 @@ func TestIdeasBodyCapIsOneMiB(t *testing.T) {
 	}
 	if len(fixture.ideas.lastAdd.Title) != 0 {
 		t.Fatal("an oversized body must never reach the use case")
+	}
+}
+
+// TestPatchIdeaConcurrentCAS drives the real use case and file store through
+// the HTTP handler: twelve PATCHes that all carry the same revision must
+// produce exactly one 200 and eleven 409s, never a silent lost update.
+func TestPatchIdeaConcurrentCAS(t *testing.T) {
+	store, err := fsstore.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("fsstore.New: %v", err)
+	}
+	ctx := context.Background()
+	project := domain.Project{ID: "brain", Name: "Brain", Kind: domain.ProjectKindRepository,
+		CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if err := store.PutProject(ctx, project); err != nil {
+		t.Fatalf("PutProject: %v", err)
+	}
+	cfg := config.Default()
+	cfg.Mode = config.ModeGit
+	cfg.User = "alice"
+	service := app.New(cfg, app.Dependencies{Store: store})
+	added, err := service.AddIdea(ctx, app.IdeaInput{ProjectID: project.ID, Title: "Seed"})
+	if err != nil {
+		t.Fatalf("AddIdea: %v", err)
+	}
+	revision := added.Idea.UpdatedAt.UTC().Format(time.RFC3339)
+	fixture := newFixtureWithIdeas(t, service)
+
+	const writers = 12
+	start := make(chan struct{})
+	codes := make([]int, writers)
+	var wg sync.WaitGroup
+	for n := 0; n < writers; n++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			<-start
+			body := fmt.Sprintf(`{"title":"Writer %d","expected_updated_at":"%s"}`, n, revision)
+			codes[n] = request(fixture, http.MethodPatch, "/v1/ideas/"+added.Idea.ID, body, nil).Code
+		}(n)
+	}
+	close(start)
+	wg.Wait()
+
+	ok, conflicts := 0, 0
+	for n, code := range codes {
+		switch code {
+		case http.StatusOK:
+			ok++
+		case http.StatusConflict:
+			conflicts++
+		default:
+			t.Fatalf("writer %d: status %d", n, code)
+		}
+	}
+	if ok != 1 || conflicts != writers-1 {
+		t.Fatalf("200s = %d, 409s = %d; want 1 and %d", ok, conflicts, writers-1)
+	}
+}
+
+// TestIdeasProblemFieldOn409 pins the additive error.problem field: a problem
+// file is a 409 like a stale revision, but it carries {path, reason} with a
+// data-dir-relative path and no current_revision, so a client can tell
+// "resolve in git" from "refetch and retry" without parsing the message.
+func TestIdeasProblemFieldOn409(t *testing.T) {
+	fixture := newFixture(t)
+	problem := &domain.ProblemError{
+		Path:   "C:/brain-data/projects/brain/ideas/idea-2.md",
+		Kind:   ports.RecordIdea,
+		Reason: "git conflict markers",
+	}
+	fixture.ideas.getErr = fmt.Errorf("fsstore: idea %q: %w", "idea-2", problem)
+	fixture.ideas.updateErr = problem
+	fixture.ideas.trashErr = problem
+	for _, call := range []struct {
+		method string
+		body   string
+	}{
+		{http.MethodGet, ""},
+		{http.MethodPatch, `{"title":"x"}`},
+		{http.MethodDelete, ""},
+	} {
+		response := request(fixture, call.method, "/v1/ideas/idea-2", call.body, nil)
+		if response.Code != http.StatusConflict {
+			t.Fatalf("%s problem file = %d %s", call.method, response.Code, response.Body.String())
+		}
+		payload := decodeIdeaJSON(t, response.Body.Bytes())
+		envelope, _ := payload["error"].(map[string]any)
+		if envelope["code"] != "conflict" {
+			t.Fatalf("%s code = %v", call.method, envelope["code"])
+		}
+		if _, ok := envelope["current_revision"]; ok {
+			t.Fatalf("%s a problem file must not carry current_revision: %v", call.method, envelope)
+		}
+		detail, _ := envelope["problem"].(map[string]any)
+		if detail["path"] != "projects/brain/ideas/idea-2.md" || detail["reason"] != "git conflict markers" {
+			t.Fatalf("%s error.problem = %v", call.method, envelope["problem"])
+		}
+	}
+
+	// A stale revision stays a plain conflict without the problem field.
+	fixture.ideas.updateErr = domain.NewRevisionConflictError(ports.RecordIdea, "idea-2",
+		time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC))
+	response := request(fixture, http.MethodPatch, "/v1/ideas/idea-2", `{"title":"x"}`, nil)
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	envelope, _ := payload["error"].(map[string]any)
+	if response.Code != http.StatusConflict || envelope["current_revision"] == nil || envelope["problem"] != nil {
+		t.Fatalf("stale revision = %d %v", response.Code, envelope)
+	}
+}
+
+// TestIdeasListProblemsFalseQuery maps problems=false onto SkipProblems; an
+// omitted or true value keeps the problem scan.
+func TestIdeasListProblemsFalseQuery(t *testing.T) {
+	fixture := newFixture(t)
+	for query, skip := range map[string]bool{
+		"":                false,
+		"?problems=true":  false,
+		"?problems=false": true,
+		"?problems=0":     true,
+	} {
+		response := request(fixture, http.MethodGet, "/v1/ideas"+query, "", nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("list%s = %d %s", query, response.Code, response.Body.String())
+		}
+		if fixture.ideas.lastList.SkipProblems != skip {
+			t.Fatalf("list%s SkipProblems = %v, want %v", query, fixture.ideas.lastList.SkipProblems, skip)
+		}
+	}
+	if response := request(fixture, http.MethodGet, "/v1/ideas?problems=maybe", "", nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("problems=maybe = %d, want 400", response.Code)
+	}
+}
+
+// TestIdeasSnooze covers POST /v1/ideas/{id}/snooze: the 200 idea, the 400
+// validation cases, 404, and the 409 shapes (stale revision, problem file).
+func TestIdeasSnooze(t *testing.T) {
+	fixture := newFixture(t)
+	snoozed := testIdea("idea-1", "Snoozed")
+	fixture.ideas.snoozed = snoozed
+
+	response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze",
+		`{"until":"tomorrow 9:00","expected_updated_at":"2026-11-26T10:00:00Z"}`, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("snooze = %d %s", response.Code, response.Body.String())
+	}
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	idea, _ := payload["idea"].(map[string]any)
+	if idea["id"] != "idea-1" || idea["body"] == nil {
+		t.Fatalf("snooze response = %v", payload)
+	}
+	if fixture.ideas.lastSnoozeID != "idea-1" || fixture.ideas.lastSnoozeUntil != "tomorrow 9:00" ||
+		fixture.ideas.lastSnoozeExpected.Format(time.RFC3339) != "2026-11-26T10:00:00Z" {
+		t.Fatalf("snooze input = %q %q %v", fixture.ideas.lastSnoozeID, fixture.ideas.lastSnoozeUntil, fixture.ideas.lastSnoozeExpected)
+	}
+
+	// Without expected_updated_at the write is last-write-wins.
+	request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"2026-12-24"}`, nil)
+	if !fixture.ideas.lastSnoozeExpected.IsZero() {
+		t.Fatalf("expected = %v, want zero", fixture.ideas.lastSnoozeExpected)
+	}
+
+	for name, body := range map[string]string{
+		"missing until":  `{}`,
+		"empty until":    `{"until":"  "}`,
+		"bad expected":   `{"until":"tomorrow","expected_updated_at":"nope"}`,
+		"unknown field":  `{"until":"tomorrow","extra":1}`,
+		"not json":       `nope`,
+		"until not text": `{"until":5}`,
+	} {
+		if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", body, nil); response.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d %s, want 400", name, response.Code, response.Body.String())
+		}
+	}
+
+	fixture.ideas.snoozeErr = domain.NewValidationError("idea.status", "cannot snooze a done idea; reopen it first")
+	if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("terminal snooze = %d %s, want 400", response.Code, response.Body.String())
+	}
+	fixture.ideas.snoozeErr = domain.ErrNotFound
+	if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != http.StatusNotFound {
+		t.Fatalf("missing snooze = %d %s, want 404", response.Code, response.Body.String())
+	}
+
+	fixture.ideas.snoozeErr = domain.NewRevisionConflictError(ports.RecordIdea, "idea-1",
+		time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC))
+	response = request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze",
+		`{"until":"tomorrow","expected_updated_at":"2026-11-26T10:00:00Z"}`, nil)
+	envelope, _ := decodeIdeaJSON(t, response.Body.Bytes())["error"].(map[string]any)
+	if response.Code != http.StatusConflict || envelope["code"] != "conflict" ||
+		envelope["current_revision"] != "2026-11-27T09:00:00Z" || envelope["problem"] != nil {
+		t.Fatalf("stale snooze = %d %v", response.Code, envelope)
+	}
+
+	fixture.ideas.snoozeErr = &domain.ProblemError{
+		Path: "C:/brain-data/projects/brain/ideas/idea-1.md", Kind: ports.RecordIdea, Reason: "git conflict markers",
+	}
+	response = request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil)
+	envelope, _ = decodeIdeaJSON(t, response.Body.Bytes())["error"].(map[string]any)
+	detail, _ := envelope["problem"].(map[string]any)
+	if response.Code != http.StatusConflict || envelope["current_revision"] != nil ||
+		detail["path"] != "projects/brain/ideas/idea-1.md" {
+		t.Fatalf("problem snooze = %d %v", response.Code, envelope)
+	}
+}
+
+func TestIdeasSnoozeProtectedAndOversizedMapTo403And413(t *testing.T) {
+	fixture := newFixture(t)
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"protected project": {domain.NewProtectedProjectError("brain"), http.StatusForbidden},
+		"limit":             {&domain.LimitError{Field: "idea.body", Limit: 1, Actual: 2}, http.StatusRequestEntityTooLarge},
+	} {
+		fixture.ideas.snoozeErr = tc.err
+		if response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"tomorrow"}`, nil); response.Code != tc.want {
+			t.Fatalf("%s = %d %s, want %d", name, response.Code, response.Body.String(), tc.want)
+		}
+	}
+}
+
+func TestIdeasReviewRouteAndBounds(t *testing.T) {
+	fixture := newFixture(t)
+	item := testIdea("idea-1", "Overdue one")
+	fixture.ideas.review = app.IdeaReview{
+		StaleDays: 30,
+		Overdue:   []domain.Idea{item},
+		Stale:     []domain.Idea{},
+		Undated:   []domain.Idea{},
+		Problems:  nil,
+	}
+
+	response := request(fixture, http.MethodGet, "/v1/ideas/review?project=brain&stale_days=30", "", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("review = %d %s", response.Code, response.Body.String())
+	}
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	if payload["stale_days"] != float64(30) {
+		t.Fatalf("stale_days = %v", payload["stale_days"])
+	}
+	for _, key := range []string{"overdue", "stale", "undated", "old_someday", "problems"} {
+		if _, ok := payload[key].([]any); !ok {
+			t.Fatalf("%s = %#v, want a JSON array", key, payload[key])
+		}
+	}
+	rows := payload["overdue"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != "idea-1" {
+		t.Fatalf("overdue = %v", payload["overdue"])
+	}
+	if _, present := rows[0].(map[string]any)["body"]; present {
+		t.Fatal("review rows must not carry body text")
+	}
+	if got := fixture.ideas.lastReview; got.ProjectID != "brain" || got.StaleDays != 30 {
+		t.Fatalf("review options = %+v", got)
+	}
+	// The literal review path must beat the {id} route.
+	if fixture.ideas.lastGetID != "" {
+		t.Fatalf("review dispatched to the id route as %q", fixture.ideas.lastGetID)
+	}
+
+	// Defaults pass through as zero so the use case applies its own default.
+	if response := request(fixture, http.MethodGet, "/v1/ideas/review", "", nil); response.Code != http.StatusOK {
+		t.Fatalf("default review = %d %s", response.Code, response.Body.String())
+	}
+	if got := fixture.ideas.lastReview; got.ProjectID != "" || got.StaleDays != 0 {
+		t.Fatalf("default review options = %+v", got)
+	}
+	for _, days := range []string{"0", "366", "-1", "abc"} {
+		path := "/v1/ideas/review?stale_days=" + days
+		if response := request(fixture, http.MethodGet, path, "", nil); response.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	if response := request(fixture, http.MethodPost, "/v1/ideas/review", "", nil); response.Code != http.StatusMethodNotAllowed ||
+		response.Header().Get("Allow") != "GET" {
+		t.Fatalf("review post = %d allow %q", response.Code, response.Header().Get("Allow"))
+	}
+}
+
+// TestIdeasSnoozeWireIsIdeaShow pins the snooze response to the IdeaShow shape
+// of openapi.json: exactly {idea}, never project_source.
+func TestIdeasSnoozeWireIsIdeaShow(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.ideas.snoozed = testIdea("idea-1", "Snoozed")
+
+	response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"2026-12-24"}`, nil)
+
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	if response.Code != http.StatusOK || len(payload) != 1 || payload["idea"] == nil {
+		t.Fatalf("snooze = %d %v, want exactly {idea}", response.Code, payload)
 	}
 }

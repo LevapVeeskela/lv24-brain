@@ -31,7 +31,9 @@ type IdeaService interface {
 	UpdateIdea(context.Context, app.IdeaUpdateInput) (app.IdeaUpdateResult, error)
 	TrashIdea(context.Context, string, string) (domain.Idea, error)
 	RestoreIdea(context.Context, string, string) (domain.Idea, error)
+	SnoozeIdea(context.Context, string, string, time.Time) (domain.Idea, error)
 	IdeaBrief(context.Context, app.IdeaBriefOptions) (app.IdeaBriefResult, error)
+	ReviewIdeas(context.Context, app.IdeaReviewOptions) (app.IdeaReview, error)
 }
 
 // The idea row, problem row and response envelopes are shared with the CLI
@@ -51,6 +53,9 @@ type ideaCreateRequest struct {
 	Tags                *[]string          `json:"tags"`
 	Source              *domain.IdeaSource `json:"source"`
 	CompletionNote      string             `json:"completion_note"`
+	// ParseDue extracts a trailing natural-language due from the title when
+	// no due_at/due_date is sent (additive, K3).
+	ParseDue bool `json:"parse_due"`
 }
 
 // ideaPatchRequest is PATCH /v1/ideas/{id}. Omitted means unchanged; the clear
@@ -70,6 +75,13 @@ type ideaPatchRequest struct {
 	ClearTags           bool      `json:"clear_tags"`
 	ExpectedUpdatedAt   *string   `json:"expected_updated_at"`
 	CompletionNote      *string   `json:"completion_note"`
+}
+
+// ideaSnoozeRequest is POST /v1/ideas/{id}/snooze. until is a natural-language
+// phrase, an ISO date or RFC3339.
+type ideaSnoozeRequest struct {
+	Until             string  `json:"until"`
+	ExpectedUpdatedAt *string `json:"expected_updated_at"`
 }
 
 // ideas serves GET and POST /v1/ideas.
@@ -97,11 +109,15 @@ func (h *Handler) ideaRoute(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 	if len(parts) == 2 {
-		if parts[1] != "restore" {
+		if parts[1] != "restore" && parts[1] != "snooze" {
 			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
 			return
 		}
 		if !method(w, r, http.MethodPost) {
+			return
+		}
+		if parts[1] == "snooze" {
+			h.snoozeIdea(w, r, parts[0])
 			return
 		}
 		h.restoreIdea(w, r, parts[0])
@@ -143,15 +159,22 @@ func (h *Handler) listIdeas(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	skipProblems, ok := h.ideaProblemsQuery(w, r)
+	if !ok {
+		return
+	}
 	project := queryText(r, "project")
 	result, err := h.opts.Ideas.ListIdeas(r.Context(), app.IdeaListOptions{
-		ProjectID: project,
-		All:       project == "",
-		Statuses:  statuses,
-		Tags:      ideaQueryValues(r, "tags", "tag"),
-		DueBefore: dueBefore,
-		DueAfter:  dueAfter,
-		Query:     queryText(r, "q"),
+		// problems=false skips the problem-row scan for pollers (the desktop
+		// reminders); the default keeps it.
+		SkipProblems: skipProblems,
+		ProjectID:    project,
+		All:          project == "",
+		Statuses:     statuses,
+		Tags:         ideaQueryValues(r, "tags", "tag"),
+		DueBefore:    dueBefore,
+		DueAfter:     dueAfter,
+		Query:        queryText(r, "q"),
 		// The store limit would hide matches from total; the handler caps the
 		// page after counting.
 		Limit: 0,
@@ -202,6 +225,7 @@ func (h *Handler) createIdea(w http.ResponseWriter, r *http.Request) {
 		RemindBeforeMinutes: body.RemindBeforeMinutes,
 		Source:              body.Source,
 		CompletionNote:      body.CompletionNote,
+		ParseDue:            body.ParseDue,
 	}
 	if body.Tags != nil {
 		input.Tags = append([]string(nil), (*body.Tags)...)
@@ -372,6 +396,40 @@ func (h *Handler) restoreIdea(w http.ResponseWriter, r *http.Request, id string)
 	writeJSON(w, http.StatusOK, ideasview.Show{Idea: ideasview.RowOf(idea, true)})
 }
 
+// snoozeIdea moves the due of one idea and keeps its all-day or timed shape.
+// expected_updated_at makes the write a compare-and-swap, as for PATCH.
+func (h *Handler) snoozeIdea(w http.ResponseWriter, r *http.Request, id string) {
+	if h.opts.Ideas == nil {
+		unavailable(w)
+		return
+	}
+	var body ideaSnoozeRequest
+	if !h.decode(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.Until) == "" {
+		writeError(w, http.StatusBadRequest, "validation", "until is required: a phrase, YYYY-MM-DD or RFC3339")
+		return
+	}
+	var expected time.Time
+	if body.ExpectedUpdatedAt != nil {
+		parsed, err := time.Parse(time.RFC3339, *body.ExpectedUpdatedAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation", "expected_updated_at must be an RFC3339 timestamp")
+			return
+		}
+		expected = parsed
+	}
+	idea, err := h.opts.Ideas.SnoozeIdea(r.Context(), id, body.Until, expected)
+	if err != nil {
+		h.writeIdeaError(w, err)
+		return
+	}
+	// IdeaShow in openapi.json: {idea} without project_source, which a
+	// snooze never resolves.
+	writeJSON(w, http.StatusOK, ideasview.Show{Idea: ideasview.RowOf(idea, true)})
+}
+
 // ideasBrief serves GET /v1/ideas/brief: the same capped session block the CLI,
 // MCP and the session hook render.
 func (h *Handler) ideasBrief(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +468,39 @@ func (h *Handler) ideasBrief(w http.ResponseWriter, r *http.Request) {
 		Open:     result.Open,
 		DueToday: result.DueToday,
 		Muted:    result.Muted,
+	})
+}
+
+// ideasReview serves GET /v1/ideas/review: the read-only weekly review. An
+// omitted project reviews every project; stale_days is 1..365 (default 14).
+func (h *Handler) ideasReview(w http.ResponseWriter, r *http.Request) {
+	if h.opts.Ideas == nil {
+		unavailable(w)
+		return
+	}
+	if !method(w, r, http.MethodGet) {
+		return
+	}
+	staleDays, ok := h.queryBoundedInt(w, r, "stale_days", 0,
+		app.MinIdeaReviewStaleDays, app.MaxIdeaReviewStaleDays)
+	if !ok {
+		return
+	}
+	result, err := h.opts.Ideas.ReviewIdeas(r.Context(), app.IdeaReviewOptions{
+		ProjectID: queryText(r, "project"),
+		StaleDays: staleDays,
+	})
+	if err != nil {
+		h.writeIdeaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ideasview.WeeklyReview{
+		StaleDays:  result.StaleDays,
+		Overdue:    ideasview.Rows(result.Overdue, false),
+		Stale:      ideasview.Rows(result.Stale, false),
+		Undated:    ideasview.Rows(result.Undated, false),
+		OldSomeday: ideasview.Rows(result.OldSomeday, false),
+		Problems:   ideasview.Problems(h.opts.DataDir, result.Problems),
 	})
 }
 
@@ -497,6 +588,17 @@ func ideaStatusFilter(w http.ResponseWriter, r *http.Request) ([]domain.IdeaStat
 	return statuses, true
 }
 
+// ideaProblemsQuery reads the additive problems flag of the list route. It
+// defaults to true (the problem rows are reported); problems=false (or 0, no)
+// skips the scan. The result is SkipProblems.
+func (h *Handler) ideaProblemsQuery(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	if queryText(r, "problems") == "" {
+		return false, true
+	}
+	include, ok := h.queryFlag(w, r, "problems")
+	return !include, ok
+}
+
 // ideaQueryTime parses an optional RFC3339 bound. The store treats due_after as
 // inclusive and due_before as exclusive.
 func ideaQueryTime(w http.ResponseWriter, r *http.Request, name string) (time.Time, bool) {
@@ -544,9 +646,16 @@ func ideaPatchEmpty(body ideaPatchRequest) bool {
 }
 
 // writeIdeaError maps the idea use-case errors onto the existing envelope.
-// Problem files and revoked revisions are conflicts with structured detail;
-// write limits stay 413 and a protected project stays 403.
 func (h *Handler) writeIdeaError(w http.ResponseWriter, err error) {
+	h.writeRecordFileError(w, err, "idea")
+}
+
+// writeRecordFileError maps the one-file-per-record use-case errors (ideas,
+// memos) onto the existing envelope. Problem files and revoked revisions are
+// conflicts with structured detail; write limits stay 413 and a protected
+// project stays 403. noun names the resource in the 404 and unsupported
+// messages.
+func (h *Handler) writeRecordFileError(w http.ResponseWriter, err error, noun string) {
 	var problem *domain.ProblemError
 	var revision *domain.RevisionConflictError
 	var limit *domain.LimitError
@@ -554,8 +663,13 @@ func (h *Handler) writeIdeaError(w http.ResponseWriter, err error) {
 	var duplicate *domain.DuplicateError
 	switch {
 	case errors.As(err, &problem):
-		message := ideasview.RelativePath(h.opts.DataDir, problem.Path) + ": " + problem.Reason
-		writeError(w, http.StatusConflict, "conflict", h.redact(message))
+		path := ideasview.RelativePath(h.opts.DataDir, problem.Path)
+		reason := h.redact(problem.Reason)
+		writeJSON(w, http.StatusConflict, errorEnvelope{Error: apiError{
+			Code:    "conflict",
+			Message: h.redact(path + ": " + problem.Reason),
+			Problem: &apiProblem{Path: h.redact(path), Reason: reason},
+		}})
 	case errors.As(err, &revision):
 		writeErrorRevision(w, h.redact(revision.Error()), revision.CurrentRevision())
 	case errors.As(err, &limit):
@@ -567,13 +681,13 @@ func (h *Handler) writeIdeaError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrValidation):
 		writeError(w, http.StatusBadRequest, "validation", h.redact(err.Error()))
 	case errors.Is(err, domain.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "idea not found")
+		writeError(w, http.StatusNotFound, "not_found", noun+" not found")
 	case errors.Is(err, domain.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", "resource is busy or conflicts with existing data")
 	case errors.Is(err, domain.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "the engine refuses this write")
 	case errors.Is(err, domain.ErrUnsupported):
-		writeError(w, http.StatusBadRequest, "unsupported", "the engine cannot serve ideas in the current mode")
+		writeError(w, http.StatusBadRequest, "unsupported", "the engine cannot serve "+noun+"s in the current mode")
 	case errors.Is(err, app.ErrNotImplemented):
 		unavailable(w)
 	default:

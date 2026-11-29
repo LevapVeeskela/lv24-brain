@@ -137,6 +137,7 @@ func (a *App) IdeaBrief(ctx context.Context, opts IdeaBriefOptions) (IdeaBriefRe
 		result.Ideas = list.Ideas
 	}
 	now := a.now()
+	sortIdeaBriefOrder(result.Ideas)
 	result.Open = len(result.Ideas)
 	result.DueToday = ideaDueTodayCount(result.Ideas, now)
 	if currentProjectID != "" {
@@ -222,8 +223,9 @@ func ideaPointerLine(idea domain.Idea, now time.Time) string {
 }
 
 // selectIdeaBriefItems picks the block items in the contract order: up to two
-// from the current project, then one global overdue/today item, then the next
-// items in store order until max. Duplicates are never picked twice.
+// from the current project, then one global overdue/today item (another
+// project first), then the next items in brief order until max. Duplicates are
+// never picked twice.
 func selectIdeaBriefItems(ideas []domain.Idea, currentProjectID string, max int, now time.Time) []domain.Idea {
 	selected := make([]domain.Idea, 0, max)
 	used := make(map[string]bool, max)
@@ -247,17 +249,26 @@ func selectIdeaBriefItems(ideas []domain.Idea, currentProjectID string, max int,
 			fromCurrent++
 		}
 	}
-	for _, idea := range ideas {
-		if len(selected) >= max {
-			break
+	// The global slot prefers an overdue/today item of another project, so a
+	// current project that dominates the order cannot hide the rest of the
+	// workspace; only when no other project qualifies does it fall back.
+	takeGlobal := func(skipCurrent bool) bool {
+		for _, idea := range ideas {
+			if len(selected) >= max {
+				return true
+			}
+			if used[idea.ID] || (skipCurrent && idea.ProjectID == currentProjectID) {
+				continue
+			}
+			if ideaDueOnOrBeforeToday(idea, now) {
+				take(idea)
+				return true
+			}
 		}
-		if used[idea.ID] {
-			continue
-		}
-		if ideaDueOnOrBeforeToday(idea, now) {
-			take(idea)
-			break
-		}
+		return false
+	}
+	if !takeGlobal(currentProjectID != "") && currentProjectID != "" {
+		takeGlobal(false)
 	}
 	for _, idea := range ideas {
 		if len(selected) >= max {
@@ -314,6 +325,19 @@ func ideaBriefLine(idea domain.Idea, now time.Time) string {
 	return line
 }
 
+// sortIdeaBriefOrder is the deterministic brief order: the store's status, due
+// and priority order, with ties broken by created_at (oldest first) and then
+// the id. updated_at, which a bulk import or a sync makes arbitrary, never
+// decides the order of the greeting.
+func sortIdeaBriefOrder(ideas []domain.Idea) {
+	domain.SortIdeas(ideas, time.Local, func(left, right domain.Idea) bool {
+		if !left.CreatedAt.Equal(right.CreatedAt) {
+			return left.CreatedAt.Before(right.CreatedAt)
+		}
+		return left.ID < right.ID
+	})
+}
+
 // ideaDueTodayCount counts non-terminal ideas whose effective due falls on the
 // machine's local calendar date.
 func ideaDueTodayCount(ideas []domain.Idea, now time.Time) int {
@@ -347,7 +371,7 @@ func ideaDueOnOrBeforeToday(idea domain.Idea, now time.Time) bool {
 }
 
 // IdeaMarker renders the checkbox of the contract: [!] overdue, [x] done,
-// [~] dropped and [ ] otherwise.
+// [~] dropped and [ ] otherwise. A parked someday idea is never [!].
 func IdeaMarker(idea domain.Idea, now time.Time) string {
 	switch idea.Status {
 	case domain.IdeaDone:
@@ -370,9 +394,11 @@ func IdeaDueLabel(idea domain.Idea, now time.Time) (string, bool) {
 	}
 	now = now.In(time.Local)
 	today := localIdeaDate(now)
+	// A parked someday idea keeps its date but is never labelled overdue.
+	overdue := ideaOverdue(idea, now)
 	if idea.DueAt != nil && !idea.DueAt.IsZero() {
 		due := idea.DueAt.In(time.Local)
-		if due.Before(now) {
+		if overdue {
 			return overdueIdeaLabel(due, now), true
 		}
 		return futureIdeaLabel(due, today, true), true
@@ -380,7 +406,7 @@ func IdeaDueLabel(idea domain.Idea, now time.Time) (string, bool) {
 	if idea.DueDate != "" {
 		date, err := time.ParseInLocation(domain.IdeaDateLayout, idea.DueDate, time.Local)
 		if err == nil {
-			if idea.DueDate < today {
+			if overdue {
 				return overdueIdeaLabel(date, now), true
 			}
 			return futureIdeaLabel(date, today, false), true
@@ -426,19 +452,11 @@ func overdueIdeaLabel(due time.Time, now time.Time) string {
 	return fmt.Sprintf("overdue %dd", days)
 }
 
-// ideaOverdue reports whether a non-terminal idea is past its effective due.
-// An all-day idea due today is not overdue; a timed idea due earlier today is.
+// ideaOverdue reports whether an idea is overdue on the machine's local
+// calendar, by the shared domain contract: terminal and someday ideas never are,
+// an all-day idea due today is not, a timed idea due earlier today is.
 func ideaOverdue(idea domain.Idea, now time.Time) bool {
-	if idea.Status.Terminal() {
-		return false
-	}
-	if idea.DueAt != nil && !idea.DueAt.IsZero() {
-		return idea.DueAt.Before(now)
-	}
-	if idea.DueDate != "" {
-		return idea.DueDate < localIdeaDate(now)
-	}
-	return false
+	return domain.IdeaDueStateAt(idea, now, time.Local) == domain.IdeaDueOverdue
 }
 
 // localIdeaDate renders the local calendar date of an instant.

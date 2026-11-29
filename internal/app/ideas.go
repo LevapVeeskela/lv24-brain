@@ -45,6 +45,13 @@ type IdeaInput struct {
 	// AllowProtected overrides the protected project and glob refusal. MCP
 	// never sets it; the explicit CLI flag does.
 	AllowProtected bool
+	// ParseDue extracts a trailing natural-language due from Title ("Call
+	// Bob fri 9:00") when no explicit due is set; an explicit due wins and
+	// the title stays as typed. See domain.ExtractIdeaWhen.
+	ParseDue bool
+	// fromProposal marks the accept path of an idea proposal, the only
+	// writer allowed to set a proposal source.
+	fromProposal bool
 }
 
 // IdeaResult identifies an appended idea and how its project was chosen.
@@ -275,6 +282,13 @@ func (a *App) ideaProjectCandidates(ctx context.Context, selector string) ([]str
 // depends on the index: a failure is reported as "written but not indexed" and
 // marks the projection dirty, so the next search repairs it and the idea file
 // is never lost. A store without an index (or a nil one) is a no-op.
+//
+// Index updates run after the store has released the record's file lock: the
+// lock serializes the Markdown writes only, so two concurrent writers can
+// upsert in either order and the row may briefly hold the older copy until the
+// next write. That is acceptable because the index is derived state, never the
+// source of truth: a failed update marks it dirty and the next search rebuilds
+// it from the Markdown files, and `brain index` rebuilds it on demand.
 func (a *App) afterIdeaWrite(ctx context.Context, idea domain.Idea) error {
 	if a.deps.Index == nil {
 		return nil
@@ -314,6 +328,10 @@ func (a *App) afterIdeaTrash(ctx context.Context, idea domain.Idea) error {
 // AddIdea resolves the project, redacts, validates the limits, allocates the
 // id and writes one idea file. Nothing is written before every refusal point.
 func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) {
+	if input.Source != nil && strings.TrimSpace(input.Source.Type) == domain.IdeaSourceProposal && !input.fromProposal {
+		return IdeaResult{}, domain.NewValidationError("idea.source.type",
+			"proposal is reserved for accepting an idea proposal; propose the idea instead")
+	}
 	input.redact()
 	store, err := a.ideaStore()
 	if err != nil {
@@ -339,6 +357,11 @@ func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) 
 	}
 	if !priority.Valid() {
 		return IdeaResult{}, domain.NewValidationError("idea.priority", fmt.Sprintf("unknown priority %q", priority))
+	}
+	if input.ParseDue && input.DueAt == nil && strings.TrimSpace(input.DueDate) == "" {
+		if rest, when, ok := domain.ExtractIdeaWhen(input.Title, a.now(), time.Local); ok {
+			input.Title, input.DueAt, input.DueDate = rest, when.DueAt, when.DueDate
+		}
 	}
 	// The file stores RFC3339 second precision; truncating here keeps the
 	// returned row, the CLI JSON and the reopened file the same revision.
@@ -429,18 +452,13 @@ func (a *App) ListIdeas(ctx context.Context, opts IdeaListOptions) (IdeaListResu
 		Limit:     opts.Limit,
 	}
 	result := IdeaListResult{}
+	// nil problem scope is every project directory holding ideas: an
+	// all-projects listing shows orphan ideas, so it reports their problem
+	// rows (and orphan duplicates) too.
 	var projectIDs []string
-	if opts.All {
+	if !opts.All {
 		// All is not a project resolution: there is no single project_source,
 		// so ProjectSource stays empty and the JSON omits it.
-		projects, err := a.deps.Store.ListProjects(ctx)
-		if err != nil {
-			return IdeaListResult{}, err
-		}
-		for _, project := range projects {
-			projectIDs = append(projectIDs, project.ID)
-		}
-	} else {
 		project, source, err := a.resolveIdeaProject(ctx, opts.ProjectID)
 		if err != nil {
 			return IdeaListResult{}, err
@@ -457,31 +475,55 @@ func (a *App) ListIdeas(ctx context.Context, opts IdeaListOptions) (IdeaListResu
 	if opts.SkipProblems {
 		return result, nil
 	}
-	for _, projectID := range projectIDs {
-		problems, err := a.ideaProblems(ctx, projectID)
-		if err != nil {
-			return IdeaListResult{}, err
-		}
-		result.Problems = append(result.Problems, problems...)
+	problems, err := a.kindProblems(ctx, projectIDs, ports.RecordIdea)
+	if err != nil {
+		return IdeaListResult{}, err
 	}
+	result.Problems = problems
 	return result, nil
 }
 
-// ideaProblems returns the idea problem rows of one project. A store without a
-// problem reporter simply reports none.
-func (a *App) ideaProblems(ctx context.Context, projectID string) ([]ports.RecordProblem, error) {
+// kindProblems returns the idea or memo problem rows of the listed projects;
+// nil means every project directory holding that kind, orphans included. A
+// store with a kind-only reporter is asked once, so a listing (polled by the
+// desktop reminders, every Notes keystroke) never scans notes, decisions,
+// attempts or handoffs and computes duplicate ids once. The full per-project
+// reporter is the fallback over the registered projects; a store without
+// either reports none.
+func (a *App) kindProblems(ctx context.Context, projectIDs []string, kind string) ([]ports.RecordProblem, error) {
+	if kind == ports.RecordIdea {
+		if reporter, ok := a.deps.Store.(ports.IdeaProblemReporter); ok {
+			return reporter.IdeaProblems(ctx, projectIDs)
+		}
+	}
+	if kind == ports.RecordMemo {
+		if reporter, ok := a.deps.Store.(ports.MemoProblemReporter); ok {
+			return reporter.MemoProblems(ctx, projectIDs)
+		}
+	}
 	reporter, ok := a.deps.Store.(ports.ProblemReporter)
 	if !ok {
 		return nil, nil
 	}
-	problems, err := reporter.Problems(ctx, projectID)
-	if err != nil {
-		return nil, err
+	if projectIDs == nil {
+		projects, err := a.deps.Store.ListProjects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, project := range projects {
+			projectIDs = append(projectIDs, project.ID)
+		}
 	}
-	out := make([]ports.RecordProblem, 0, len(problems))
-	for _, problem := range problems {
-		if problem.Kind == ports.RecordIdea {
-			out = append(out, problem)
+	out := make([]ports.RecordProblem, 0)
+	for _, projectID := range projectIDs {
+		problems, err := reporter.Problems(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		for _, problem := range problems {
+			if problem.Kind == kind {
+				out = append(out, problem)
+			}
 		}
 	}
 	return out, nil
@@ -499,7 +541,9 @@ func (a *App) GetIdea(ctx context.Context, id string) (domain.Idea, error) {
 
 // UpdateIdea edits one stored idea: mutable fields, the status transition, the
 // completion fields and an optional project move. Omitted fields are
-// unchanged.
+// unchanged. The whole read-check-modify-write runs inside the store's atomic
+// MutateIdea, so the expected_updated_at compare-and-swap and field-level
+// edits are safe against concurrent writers in this and other processes.
 func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdateResult, error) {
 	input.redact()
 	store, err := a.ideaStore()
@@ -522,14 +566,55 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 	if input.ClearTags && input.Tags != nil {
 		return IdeaUpdateResult{}, domain.NewValidationError("idea.tags", "clear and set are mutually exclusive")
 	}
-	original, err := store.GetIdea(ctx, id)
+	var (
+		originalProjectID string
+		moved             bool
+		projectSource     string
+	)
+	idea, err := store.MutateIdea(ctx, id, input.ExpectedUpdatedAt, func(idea *domain.Idea) error {
+		originalProjectID = idea.ProjectID
+		var mutateErr error
+		moved, projectSource, mutateErr = a.applyIdeaUpdate(ctx, idea, input)
+		return mutateErr
+	})
 	if err != nil {
-		return IdeaUpdateResult{}, err
+		if idea.ID == "" {
+			return IdeaUpdateResult{}, err
+		}
+		// The store committed the write but could not read it back: the
+		// returned idea is the written copy. Refresh the index from it so the
+		// projection does not stay stale, and still report the failure.
+		// An index failure is secondary to the read-back failure reported here.
+		_ = a.refreshIdeaIndex(ctx, originalProjectID, idea, moved)
+		return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}, err
 	}
-	if !input.ExpectedUpdatedAt.IsZero() && !input.ExpectedUpdatedAt.UTC().Equal(original.UpdatedAt.UTC()) {
-		return IdeaUpdateResult{}, domain.NewRevisionConflictError(ports.RecordIdea, original.ID, original.UpdatedAt)
+	result := IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}
+	if err := a.refreshIdeaIndex(ctx, originalProjectID, idea, moved); err != nil {
+		return result, err
 	}
-	idea := original
+	return result, nil
+}
+
+// refreshIdeaIndex projects an updated idea into the search index: the old
+// project's key is dropped when the idea moved, then the row is upserted.
+func (a *App) refreshIdeaIndex(ctx context.Context, originalProjectID string, idea domain.Idea, moved bool) error {
+	if moved {
+		// The store renamed the file into the new project; the old project's
+		// index key would otherwise keep returning the idea and a later trash
+		// would leave it behind.
+		if err := a.deleteIdeaIndexKey(ctx, originalProjectID, idea.ID); err != nil {
+			return fmt.Errorf("idea %s was moved but the search index update failed: %w", idea.ID, err)
+		}
+	}
+	return a.afterIdeaWrite(ctx, idea)
+}
+
+// applyIdeaUpdate applies input to the freshly stored idea under the store
+// lock: field edits, the status transition and completion fields, the project
+// move, validation, update limits and write protection. It reports whether
+// the idea moves and how the new project was resolved.
+func (a *App) applyIdeaUpdate(ctx context.Context, idea *domain.Idea, input IdeaUpdateInput) (bool, string, error) {
+	originalProjectID := idea.ProjectID
 	wasTerminal := idea.Status.Terminal()
 	if input.Title != nil {
 		idea.Title = strings.TrimSpace(*input.Title)
@@ -540,39 +625,12 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 	if input.Priority != nil {
 		priority, err := domain.ParseIdeaPriority(string(*input.Priority))
 		if err != nil {
-			return IdeaUpdateResult{}, err
+			return false, "", err
 		}
 		idea.Priority = priority
 	}
-	switch {
-	case input.ClearDue:
-		idea.DueAt = nil
-		idea.DueDate = ""
-	case input.DueAt != nil:
-		if input.DueAt.IsZero() {
-			return IdeaUpdateResult{}, domain.NewValidationError("idea.dueAt", "must be a real timestamp")
-		}
-		due := *input.DueAt
-		idea.DueAt = &due
-		idea.DueDate = ""
-	case input.DueDate != nil:
-		dueDate := strings.TrimSpace(*input.DueDate)
-		if dueDate == "" {
-			return IdeaUpdateResult{}, domain.NewValidationError("idea.dueDate", "must not be empty; use clear_due")
-		}
-		if _, err := time.Parse(domain.IdeaDateLayout, dueDate); err != nil {
-			return IdeaUpdateResult{}, domain.NewValidationError("idea.dueDate",
-				fmt.Sprintf("%q is not a %s date", dueDate, domain.IdeaDateLayout))
-		}
-		idea.DueDate = dueDate
-		idea.DueAt = nil
-	}
-	switch {
-	case input.ClearReminder:
-		idea.RemindBeforeMinutes = nil
-	case input.RemindBeforeMinutes != nil:
-		remind := *input.RemindBeforeMinutes
-		idea.RemindBeforeMinutes = &remind
+	if err := applyIdeaSchedule(idea, input); err != nil {
+		return false, "", err
 	}
 	switch {
 	case input.ClearTags:
@@ -586,14 +644,14 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 	if input.Status != nil {
 		next, err := domain.ParseIdeaStatus(string(*input.Status))
 		if err != nil {
-			return IdeaUpdateResult{}, err
+			return false, "", err
 		}
 		from := idea.Status
 		if from == "" {
 			from = domain.IdeaOpen
 		}
 		if !domain.CanTransition(from, next) {
-			return IdeaUpdateResult{}, domain.NewValidationError("idea.status",
+			return false, "", domain.NewValidationError("idea.status",
 				fmt.Sprintf("cannot move an idea from %s to %s", from, next))
 		}
 		idea.Status = next
@@ -617,7 +675,7 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 	if selector := strings.TrimSpace(input.ProjectID); selector != "" && selector != "auto" {
 		project, source, err := a.resolveIdeaProject(ctx, selector)
 		if err != nil {
-			return IdeaUpdateResult{}, err
+			return false, "", err
 		}
 		if project.ID != idea.ProjectID {
 			idea.ProjectID = project.ID
@@ -626,41 +684,124 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 		}
 	}
 	if err := idea.Validate(); err != nil {
-		return IdeaUpdateResult{}, err
+		return false, "", err
 	}
-	if err := a.enforceUpdateLimits(original.ProjectID, ports.RecordIdea, idea.ID, ideaWriteContent(idea)); err != nil {
-		return IdeaUpdateResult{}, err
+	if err := a.enforceUpdateLimits(originalProjectID, ports.RecordIdea, idea.ID, ideaWriteContent(*idea)); err != nil {
+		return false, "", err
 	}
 	if moved {
 		if err := a.checkWriteProtection(idea.ProjectID, recordDataPath(idea.ProjectID, ports.RecordIdea, idea.ID+".md"), false); err != nil {
-			return IdeaUpdateResult{}, err
+			return false, "", err
 		}
 	}
-	if err := store.UpdateIdea(ctx, idea); err != nil {
-		return IdeaUpdateResult{}, err
+	return moved, projectSource, nil
+}
+
+// applyIdeaSchedule applies the due and reminder fields of input.
+func applyIdeaSchedule(idea *domain.Idea, input IdeaUpdateInput) error {
+	switch {
+	case input.ClearDue:
+		idea.DueAt = nil
+		idea.DueDate = ""
+	case input.DueAt != nil:
+		if input.DueAt.IsZero() {
+			return domain.NewValidationError("idea.dueAt", "must be a real timestamp")
+		}
+		due := *input.DueAt
+		idea.DueAt = &due
+		idea.DueDate = ""
+	case input.DueDate != nil:
+		dueDate := strings.TrimSpace(*input.DueDate)
+		if dueDate == "" {
+			return domain.NewValidationError("idea.dueDate", "must not be empty; use clear_due")
+		}
+		if _, err := time.Parse(domain.IdeaDateLayout, dueDate); err != nil {
+			return domain.NewValidationError("idea.dueDate",
+				fmt.Sprintf("%q is not a %s date", dueDate, domain.IdeaDateLayout))
+		}
+		idea.DueDate = dueDate
+		idea.DueAt = nil
 	}
-	// The store owns the final revision (it always moves updated_at); read the
-	// stored record back so callers and CAS clients see the real revision, not
-	// the app clock's pre-write value.
-	updated, err := store.GetIdea(ctx, idea.ID)
+	switch {
+	case input.ClearReminder:
+		idea.RemindBeforeMinutes = nil
+	case input.RemindBeforeMinutes != nil:
+		remind := *input.RemindBeforeMinutes
+		idea.RemindBeforeMinutes = &remind
+	}
+	return nil
+}
+
+// SnoozeIdea moves the due of one live idea to until (a natural-language
+// phrase, an ISO date or RFC3339) and keeps its shape: an all-day idea stays
+// all-day, a timed idea stays timed and keeps its time of day when until
+// carries none, an idea without a due takes the parsed shape. Done and
+// dropped ideas are refused; open, doing and someday keep their status. A
+// non-zero expected is the compare-and-swap revision. It never completes an
+// idea and leaves the reminder lead untouched.
+func (a *App) SnoozeIdea(ctx context.Context, id, until string, expected time.Time) (domain.Idea, error) {
+	store, err := a.ideaStore()
 	if err != nil {
-		return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource},
-			fmt.Errorf("idea %s was updated but could not be read back: %w", idea.ID, err)
+		return domain.Idea{}, err
 	}
-	idea = updated
-	if moved {
-		// The store renamed the file into the new project; the old project's
-		// index key would otherwise keep returning the idea and a later trash
-		// would leave it behind.
-		if err := a.deleteIdeaIndexKey(ctx, original.ProjectID, idea.ID); err != nil {
-			return IdeaUpdateResult{Idea: idea, Moved: true, ProjectSource: projectSource},
-				fmt.Errorf("idea %s was moved but the search index update failed: %w", idea.ID, err)
+	id = strings.TrimSpace(id)
+	if err := domain.ValidateRequired("idea.id", id); err != nil {
+		return domain.Idea{}, err
+	}
+	when, err := domain.ParseIdeaUntil(until, a.now(), time.Local)
+	if err != nil {
+		return domain.Idea{}, err
+	}
+	idea, err := store.MutateIdea(ctx, id, expected, func(idea *domain.Idea) error {
+		if idea.Status.Terminal() {
+			return domain.NewValidationError("idea.status",
+				fmt.Sprintf("cannot snooze a %s idea; reopen it first", idea.Status))
 		}
+		if err := applyIdeaSnooze(idea, when, time.Local); err != nil {
+			return err
+		}
+		if err := idea.Validate(); err != nil {
+			return err
+		}
+		// Same protection and legacy-size checks as UpdateIdea.
+		return a.enforceUpdateLimits(idea.ProjectID, ports.RecordIdea, idea.ID, ideaWriteContent(*idea))
+	})
+	if err != nil {
+		if idea.ID != "" {
+			// Written but not read back, exactly as in UpdateIdea.
+			_ = a.afterIdeaWrite(ctx, idea)
+		}
+		return idea, err
 	}
 	if err := a.afterIdeaWrite(ctx, idea); err != nil {
-		return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}, err
+		return idea, err
 	}
-	return IdeaUpdateResult{Idea: idea, Moved: moved, ProjectSource: projectSource}, nil
+	return idea, nil
+}
+
+// applyIdeaSnooze writes the parsed due onto idea under the shape rule.
+func applyIdeaSnooze(idea *domain.Idea, when domain.IdeaWhen, loc *time.Location) error {
+	switch {
+	case idea.DueDate != "":
+		// All-day stays all-day: a timed target contributes its local date.
+		if when.DueAt != nil {
+			idea.DueDate = when.DueAt.In(loc).Format(domain.IdeaDateLayout)
+		} else {
+			idea.DueDate = when.DueDate
+		}
+	case idea.DueAt != nil && when.DueAt == nil:
+		// Timed stays timed: the new date keeps the old local time of day.
+		old := idea.DueAt.In(loc)
+		day, err := time.ParseInLocation(domain.IdeaDateLayout, when.DueDate, loc)
+		if err != nil {
+			return domain.NewValidationError("idea.until", fmt.Sprintf("%q is not a %s date", when.DueDate, domain.IdeaDateLayout))
+		}
+		moved := time.Date(day.Year(), day.Month(), day.Day(), old.Hour(), old.Minute(), 0, 0, loc)
+		idea.DueAt = &moved
+	default:
+		idea.DueAt, idea.DueDate = when.DueAt, when.DueDate
+	}
+	return nil
 }
 
 // TrashIdea moves one idea to its project's trash. The id is global; an empty

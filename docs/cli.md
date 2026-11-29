@@ -23,7 +23,8 @@ brain status
 | Start and onboard | `init`, `onboard`, `doctor`, `config`, `discover`, `project`, `agents` |
 | Session context | `open`, `bootstrap`, `context`, `catchup`, `session`, `mcp` |
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
-| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief`, `mute`, `ical`) |
+| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
+| Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
@@ -40,10 +41,79 @@ brain context "add retry to sync push"      # task-shaped context pack
 brain search "checkpoint" --since 7d         # full-text search
 brain review                                # stale knowledge and pending proposals
 brain idea brief                            # today's ideas for the session block
+brain idea review [--stale-days 14]         # weekly review: overdue, stale, undated, old someday (read-only)
+brain memo add "call the bank" --pin       # personal scratch note
 brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push
 brain record list --as-of 2026-11-01         # historical view
 ```
+
+## Ideas
+
+`brain idea` is the agent-first TODO layer; the full contract is [ideas-contract.md](ideas-contract.md).
+The 0.29 additions:
+
+```sh
+brain idea add "Call the dentist" --due "fri 9:00"        # natural-language due
+brain idea snooze <id> --until "next week" [--expected-updated-at <rfc3339>] [--json]
+brain idea review [--project p|all] [--stale-days 14] [--json]
+```
+
+- `--due` (on `add` and `edit`; on `list` it is the `today|tomorrow|week|overdue` window) and
+  `snooze --until` accept `today`, `tomorrow`,
+  `YYYY-MM-DD`, RFC3339 or a phrase (en + ru): `fri 9:00`, `in 3 days`, `in 2h`, `через 2 ч`,
+  `next week`. `today`, `tomorrow`, a date and a day phrase are all-day; a clock time or an hour
+  offset is timed. `next week` is the next Monday strictly after today (Saturday gives +2 days, a
+  Monday gives +7). `--at HH:MM` turns a date into a timed due. MCP and the local API reach the
+  same parser through `parse_due` on `add` (a trailing date phrase in the title becomes the due).
+- `snooze` moves the due only: an all-day idea stays all-day, a timed one stays timed, and the
+  status never changes. A stale `--expected-updated-at` refuses the write. A `someday` idea can be
+  snoozed and stays `someday` (only `done` and `dropped` are refused). A timed idea moved to a
+  date keeps its local hour and minute and drops the seconds; phrase times have no seconds
+  either, so only an explicit RFC3339 `--until` keeps them.
+- `review` is read-only: overdue, stale (open or doing with no update for `--stale-days`, 1..365),
+  undated and old someday ideas, each idea in its first section only.
+- MCP `brain_idea` has the same `snooze` and `review` actions plus `propose`, which queues an idea
+  for the owner's Inbox instead of creating it. The proposal's connection id is the reserved
+  `agent`: `brain connection add` refuses that id; connections that already use it keep
+  loading their items.
+
+## Memos
+
+`brain memo` keeps personal scratch notes, one file per memo under `projects/<id>/memos/`. Memos
+are excluded from default search, context and export; only an explicit `memo` kind filter finds
+them, and `brain export --include-memos` writes them. The full guide is [memos.md](memos.md).
+The CLI always writes as the `human` author with source `cli`. Bodies are printed only by
+`memo show` (and by `--json` writes), never logged.
+
+```sh
+brain memo add "call the bank"               # text; project: personal
+brain memo add --project lv24 --title "Retry idea" --pin "backoff on sync push"
+brain memo add --idea <idea-id> --body-file notes.md   # project follows the idea
+echo "from a pipe" | brain memo add -        # - reads stdin
+brain memo add --create-personal "first memo" # confirm creating the personal project
+brain memo list [--project p|all] [--idea id] [--record id] [--pinned] [--trashed] [--query q] [--limit 100] [--json]
+brain memo show <id> [--json]
+brain memo edit <id> [--title t] [--body-file path|-] [--expected-updated-at <rfc3339>] [--json]
+brain memo pin <id>   /   brain memo unpin <id>
+brain memo rm <id>    /   brain memo restore <id>
+```
+
+- `list` covers every project unless `--project` narrows it.
+- Without `--project` or `--idea`, a memo goes to the `personal` project. If it does not exist the
+  command exits 1 and asks for `--create-personal`; the engine never creates it implicitly.
+- `list` shows `showing N of M · --limit 0 for all` when truncated and a `PROBLEMS` section for
+  memo files that cannot be read. `--limit` is `0..2000`.
+- `edit --expected-updated-at` is a compare-and-swap on the `updated_at` that `show --json`
+  prints; a stale value exits 1 and prints the current revision to retry with.
+- Human output verbs: `added memo`, `updated memo`, `trashed memo`, `restored memo`. `--json`
+  prints `{schema, data}` with `data.memo` (writes, `show`), `data.memos` (`list`) or
+  `data.id` and `data.trashed` (`rm`). `data.memo` includes the full `body`, so `--json`
+  output of `show` and of every write carries the memo text; list rows omit it.
+- `show` of a trashed id exits 1 and names the restore command (`brain memo restore <id>`);
+  `brain idea show` does the same for a trashed idea.
+- `add` and `edit` read a `--body-file` or stdin up to just above 64 KiB and stop there; a
+  memo body is at most 65536 bytes.
 
 ## Exit codes
 
@@ -85,5 +155,5 @@ required `session_id`/`harness` arguments of the four MCP record writes
 
 - [Quickstart](quickstart.md) — the full first-run walkthrough with expected output.
 - [Architecture](ARCHITECTURE.md) — how commands map to use cases and adapters.
-- [MCP](mcp.md) — the 18-tool agent surface.
+- [MCP](mcp.md) — the 19-tool agent surface.
 - [Status](status.md) — what is shipped and what is still a gap.

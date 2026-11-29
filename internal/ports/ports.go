@@ -41,6 +41,46 @@ type ProblemReporter interface {
 	Problems(ctx context.Context, projectID string) ([]RecordProblem, error)
 }
 
+// TrashedIdeaLister is implemented by stores that can read the trashed ideas
+// of one project (one copy per id, the most recent). Promotion uses it so a
+// trashed idea still counts as the record an accepted proposal created.
+type TrashedIdeaLister interface {
+	ListTrashedIdeas(ctx context.Context, projectID string) ([]domain.Idea, error)
+}
+
+// TrashLocator is implemented by stores that keep trashed one-file records
+// (ideas and memos). TrashedRecordProject reports the project whose trash
+// holds id of kind, so a not-found lookup can say "in the trash" instead.
+type TrashLocator interface {
+	TrashedRecordProject(ctx context.Context, kind, id string) (projectID string, found bool, err error)
+}
+
+// MultiProblemReporter is a ProblemReporter that reports several projects in
+// one call, in the given order, sharing the cross-project work (duplicate id
+// detection) instead of repeating it per project. Doctor prefers it.
+type MultiProblemReporter interface {
+	ProblemsFor(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
+}
+
+// IdeaProblemReporter is implemented by stores that can report the idea
+// problem rows of several projects without scanning the other record kinds.
+// Duplicate idea ids are computed once per call, so an idea listing (polled
+// by the desktop reminders) costs O(ideas), not O(all records) per project.
+// An empty projectIDs means every project directory holding ideas, orphan
+// (unregistered) ones included.
+type IdeaProblemReporter interface {
+	IdeaProblems(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
+}
+
+// MemoProblemReporter is implemented by stores that can report the memo
+// problem rows of several projects without scanning the other record kinds.
+// Duplicate memo ids are computed once per call, so a memo listing costs
+// O(memos), not O(all records) per project. An empty projectIDs means every
+// project directory holding memos, orphan ones included.
+type MemoProblemReporter interface {
+	MemoProblems(ctx context.Context, projectIDs []string) ([]RecordProblem, error)
+}
+
 // LockInspector is implemented by stores whose writes guard shared files with
 // lock files. StaleLocks reports locks that no longer have a live owner: a
 // dead process past its TTL, a lock pulled from another host, or one left by a

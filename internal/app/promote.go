@@ -130,7 +130,7 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 
 	proposalStatus := proposal.StatusOrPending()
 	if proposalStatus == domain.ProposalPromoted {
-		record, found, err := a.findPromotedRecord(ctx, proposal.ProjectID, proposal.ID)
+		record, found, err := a.findProposalRecord(ctx, proposal)
 		if err != nil {
 			return PromoteResult{}, err
 		}
@@ -158,7 +158,7 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 
 	// Record-first repair: a crash after AppendDecision but before SetStatus
 	// leaves a pending proposal whose record already exists.
-	record, found, err := a.findPromotedRecord(ctx, proposal.ProjectID, proposal.ID)
+	record, found, err := a.findProposalRecord(ctx, proposal)
 	if err != nil {
 		return PromoteResult{}, err
 	}
@@ -269,6 +269,14 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 			return PromoteResult{}, fmt.Errorf("create note from proposal %s: %w", proposal.ID, err)
 		}
 		planned = PromoteRecord{Kind: targetKind, ID: result.Note.ID, Title: result.Note.Title}
+	case domain.ProposalIdea:
+		// opts.Title overrides only when given: the idea's own Title section
+		// is the default, not the (equal) proposal title.
+		created, err := a.promoteIdea(ctx, proposal, strings.TrimSpace(opts.Title), opts.AllowProtected)
+		if err != nil {
+			return PromoteResult{}, err
+		}
+		planned = created
 	default:
 		return PromoteResult{}, domain.NewValidationError("proposal.kind",
 			fmt.Sprintf("unknown target kind %q", targetKind))
@@ -296,7 +304,13 @@ func promoteTarget(proposal domain.Proposal, opts PromoteOptions) (domain.Propos
 	}
 	if !kind.Valid() {
 		return "", "", domain.NewValidationError("promote.as",
-			fmt.Sprintf("unknown kind %q (use decision, attempt or note)", kind))
+			fmt.Sprintf("unknown kind %q (use decision, attempt, note or idea)", kind))
+	}
+	// An idea proposal only becomes an idea, and only an idea proposal does:
+	// the two shapes carry different fields.
+	if (kind == domain.ProposalIdea) != (proposal.Kind == domain.ProposalIdea) {
+		return "", "", domain.NewValidationError("promote.as",
+			fmt.Sprintf("a %s proposal cannot be promoted as %s", proposal.Kind, kind))
 	}
 	status := opts.Status
 	if status == "" {
@@ -344,6 +358,15 @@ func (a *App) loadProposal(ctx context.Context, projectID, proposalID string) (d
 	return domain.Proposal{}, fmt.Errorf("load proposal %s: %w", proposalID, domain.ErrNotFound)
 }
 
+// findProposalRecord finds the record an earlier promotion of proposal created:
+// an idea for an idea proposal, otherwise a decision, attempt or note.
+func (a *App) findProposalRecord(ctx context.Context, proposal domain.Proposal) (PromoteRecord, bool, error) {
+	if proposal.Kind == domain.ProposalIdea {
+		return a.findPromotedIdea(ctx, proposal.ProjectID, proposal.ID)
+	}
+	return a.findPromotedRecord(ctx, proposal.ProjectID, proposal.ID)
+}
+
 // findPromotedRecord scans curated records for source.proposal_id. The scan is
 // what makes promotion idempotent across a crash between the record write and
 // the proposal status update.
@@ -381,6 +404,9 @@ func (a *App) findPromotedRecord(ctx context.Context, projectID, proposalID stri
 // plannedRecordID previews the id of the record a promotion would create. The
 // real write allocates its own ULID, so the preview is informational.
 func (a *App) plannedRecordID(kind domain.ProposalKind, title string, now time.Time) (string, error) {
+	if kind == domain.ProposalIdea {
+		return domain.NewIdeaID(now, title)
+	}
 	ulid, err := domain.NewULID(now)
 	if err != nil {
 		return "", err
@@ -398,7 +424,7 @@ func promotedProvenance() domain.Provenance {
 // proposalRecordKind recovers the kind from a curated record id prefix, which
 // is needed when the record itself is no longer listed.
 func proposalRecordKind(recordID string, fallback domain.ProposalKind) domain.ProposalKind {
-	for _, kind := range []domain.ProposalKind{domain.ProposalDecision, domain.ProposalAttempt, domain.ProposalNote} {
+	for _, kind := range []domain.ProposalKind{domain.ProposalDecision, domain.ProposalAttempt, domain.ProposalNote, domain.ProposalIdea} {
 		if strings.HasPrefix(recordID, string(kind)+"-") {
 			return kind
 		}

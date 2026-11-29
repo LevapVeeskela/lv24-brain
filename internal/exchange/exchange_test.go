@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 func newTestStore(t *testing.T, dir string) *fsstore.Store {
@@ -648,5 +650,23 @@ func TestConcurrentImportAndWrite(t *testing.T) {
 	notesP2, _ := dst.ListNotes(ctx, "p2")
 	if len(notesP1) != 20 || len(notesP2) != 5 {
 		t.Fatalf("notes p1=%d p2=%d", len(notesP1), len(notesP2))
+	}
+}
+
+func TestKindListsHaveNoDrift(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	src := newTestStore(t, t.TempDir())
+	seedProject(t, ctx, src, "p1")
+
+	// Act
+	manifest, err := Export(ctx, src, ExportOptions{Out: filepath.Join(t.TempDir(), "export")})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if !reflect.DeepEqual(manifest.Scope.Kinds, ports.ExportDefaultKinds()) {
+		t.Fatalf("Scope.Kinds = %v, want %v", manifest.Scope.Kinds, ports.ExportDefaultKinds())
 	}
 }

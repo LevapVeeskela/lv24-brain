@@ -50,9 +50,15 @@ parse it. Clients must tolerate future codes by falling back to the HTTP status.
 Method mismatches are always `405` with an `Allow` header (for example
 `Allow: GET, PUT`), never `400`.
 
-A refused state compare-and-swap is the one error that carries structured data:
-`409` with `code: "conflict"` and `error.current_revision` set to the revision
-that is stored now.
+A refused compare-and-swap carries structured data: `409` with
+`code: "conflict"` and `error.current_revision` set to the revision that is
+stored now. A record file the engine cannot read (git conflict markers,
+malformed frontmatter, an idea id stored in two projects) is also `409
+conflict`, but carries the additive `error.problem: {path, reason}` instead,
+with `path` relative to the data directory (forward slashes). Branch on
+`error.problem`: such a file needs a manual fix in git, and a refetch and retry
+cannot succeed. A stale memo `PATCH` additionally carries `error.memo`, the
+stored memo, so the client can resolve the conflict without another read.
 
 ## Route table
 
@@ -92,11 +98,19 @@ rename one.
 | `GET` | `/v1/ideas` |
 | `POST` | `/v1/ideas` |
 | `GET` | `/v1/ideas/brief` |
+| `GET` | `/v1/ideas/review` |
 | `GET` | `/v1/ideas/ical` |
 | `GET` | `/v1/ideas/{id}` |
 | `PATCH` | `/v1/ideas/{id}` |
 | `DELETE` | `/v1/ideas/{id}` |
 | `POST` | `/v1/ideas/{id}/restore` |
+| `POST` | `/v1/ideas/{id}/snooze` |
+| `GET` | `/v1/memos` |
+| `POST` | `/v1/memos` |
+| `GET` | `/v1/memos/{id}` |
+| `PATCH` | `/v1/memos/{id}` |
+| `DELETE` | `/v1/memos/{id}` |
+| `POST` | `/v1/memos/{id}/restore` |
 | `GET` | `/v1/search` |
 | `GET` | `/v1/review` |
 | `POST` | `/v1/review/fix` |
@@ -361,6 +375,15 @@ returns the same record with `already: true`, a repeated dismissal returns
 again: dismissing a promoted proposal is a no-op receipt (`already: true`,
 `dismissed: false`) and promoting a dismissed one returns `409`.
 
+Agent-proposed ideas (MCP `brain_idea(action=propose)`) use the same routes
+with `kind: idea` (also a valid `kind` filter). Their `connection_id` is
+`agent`, `rule` is `agent-propose`, and they are never stale, orphaned or
+local-only. The body renders the `Title`, `Due` (`YYYY-MM-DD` or RFC3339),
+`Priority` and `Body` sections. Promoting one creates an idea and the receipt
+reports `record_kind: idea` with the idea id; the idea's `source` is
+`{type: proposal, id: <proposal id>}`. `as` cannot convert an idea proposal to
+another kind or another proposal to an idea. Dismissing creates nothing.
+
 ### Catchup
 
 `GET /v1/catchup?project=&since=&include_unreviewed=&limit=` reports what
@@ -405,7 +428,7 @@ lines (commit branch/head/subject only) and `quarantined_count`.
 
 The ideas routes are additive to `localapi-v1` and use snake_case JSON. An idea
 id is globally unique; `project` is a resolver, not part of the identity. The
-literal `/v1/ideas/brief` and `/v1/ideas/ical` paths are matched before
+literal `/v1/ideas/brief`, `/v1/ideas/review` and `/v1/ideas/ical` paths are matched before
 `/v1/ideas/{id}`. Because the Ideas page, the session brief and the session hook
 are global by design, these routes are not bounded by the agent's `--projects`
 memory allowlist; the bearer token and loopback rules still apply.
@@ -413,18 +436,28 @@ memory allowlist; the bearer token and loopback rules still apply.
 `GET /v1/ideas` query: `project`, `status` (repeated or comma-separated),
 `tags` (also accepted as `tag`; repeated or comma-separated, exact
 case-insensitive AND), `due_before`, `due_after` (RFC3339; the upper bound is
-exclusive), `q` (case-insensitive substring) and `limit` (default 100, max
-1000). An omitted `project` lists every registered project and omits
+exclusive), `q` (case-insensitive substring), `limit` (default 100, max
+1000) and the additive `problems` (default `true`; `problems=false` or `0`
+skips the problem-row scan for pollers such as the desktop reminders and
+returns an empty `problems`). An omitted `project` lists every registered project and omits
 `project_source`; an explicit selector resolves like every other route and
 reports `project_source: "explicit"`. `total` counts matches before `limit`.
 `problems` carries every unparsable or conflicted idea file (`path`, `kind`,
 `reason`); such a file is reported, never rewritten or dropped, and the other
-ideas stay usable.
+ideas stay usable. An idea id found in two project directories is a problem
+row in both (`duplicate id in projects a, b`) and is not listed as an idea.
 
 `POST /v1/ideas` creates one idea. `title` is required; `body`, `project`,
 `status`, `priority`, `due_at`, `due_date`, `remind_before_minutes`, `tags`,
-`source` and `completion_note` are optional. `due_at` and `due_date` are
-mutually exclusive; send one or neither. The response is `201` with
+`source`, `completion_note` and `parse_due` are optional. `due_at` and `due_date` are
+mutually exclusive; send one or neither. `parse_due: true` (additive) takes a
+trailing natural-language date phrase off the title when neither due field is
+sent: `"Call Bob fri 9:00"` becomes `"Call Bob"` due Friday 09:00 in the
+engine's local zone. The grammar is en + ru (`today`, `tomorrow`, weekdays,
+`next week`, `in N d|h|w`, `сегодня`, `завтра`, `послезавтра`, `пн..вс`,
+`через N дн|ч|нед`, optional `HH:MM` or `H`). Only a trailing phrase is taken;
+an ambiguous phrase or a title that is only a date leaves the title unchanged
+with no due, and an explicit due always wins. The response is `201` with
 `{idea, project_source}` and the body is included. An unknown `project` is
 `400 validation` (never created), a protected project is `403`, and a field
 over the configured write limit is `413`. `completion_note` is validated like
@@ -433,8 +466,9 @@ a record text field: valid UTF-8, no NUL. It is normally set with `done` or
 stamps `completed_at`.
 
 `GET /v1/ideas/{id}` returns `{idea}` with `body`. An unknown id is `404`; a
-problem file is `409` with its path and reason in the message and is never
-returned as a zero idea.
+problem file (including a duplicated id) is `409` with `error.problem`
+`{path, reason}` and the same text in the message, and is never returned as a
+zero idea.
 
 `PATCH /v1/ideas/{id}` accepts the mutable fields plus `clear_due`,
 `clear_reminder`, `clear_tags`, `project`, `completion_note` and
@@ -452,12 +486,33 @@ when the request moved the idea.
 returns `{"id":"...","trashed":true}`. `POST /v1/ideas/{id}/restore` reverses
 it and returns `{idea}`. A missing live id is `404`; a restore that would
 collide with a live file is `409` and never overwrites it. A problem file stays
-untouched and is `409`.
+untouched and is `409` with `error.problem`; so is a `PATCH` of one.
+
+`POST /v1/ideas/{id}/snooze` takes `{until, expected_updated_at?}` and moves the
+due, keeping its shape. `until` is a natural-language phrase (`tomorrow`,
+`fri 9:00`, `next week`, `in 3 days`, `завтра`), `YYYY-MM-DD` or RFC3339. An
+all-day idea stays all-day (its `due_date` becomes the parsed date); a timed
+idea stays timed and keeps its time of day when `until` has none; an idea with
+no due takes the parsed shape. The reminder lead is unchanged and the status is
+never changed to `done`. A `done` or `dropped` idea, an empty or unparsable
+`until` and a malformed `expected_updated_at` are `400`; an unknown id is `404`;
+a stale `expected_updated_at` is `409` with `error.current_revision`, and a
+problem file is `409` with `error.problem`. The response is `{idea}`.
 
 `GET /v1/ideas/brief?project=&scope=current|all&max=` returns exactly the
 session block the CLI, MCP, API and session hook share:
 `{text, ideas, open, due_today, muted}`. `max` is 1–10 (default 3) and the
 700-character budget is fixed. Body text never enters `text`.
+
+`GET /v1/ideas/review?project=&stale_days=` (additive, engine 0.29) returns the
+read-only weekly review `{stale_days, overdue, stale, undated, old_someday,
+problems}`; every section is an array of idea rows without bodies. Each idea
+appears only in the first section it matches: `overdue` (open or doing, past
+due by the shared due rule), `stale` (open or doing, `updated_at` at least
+`stale_days` ago), `undated` (open or doing, no due) and `old_someday` (someday,
+untouched for 30 days). `project` omitted reviews every project; `stale_days` is
+1-365 (default 14), anything else is `400`. The route never changes a status;
+done and dropped ideas never appear.
 
 `GET /v1/ideas/ical?project=&include_done=1&status=&tags=&q=` returns
 `Content-Type: text/calendar; charset=utf-8` with one `VEVENT` per dated idea:
@@ -473,6 +528,56 @@ named explicitly.
 
 Ideas are local/git mode only. A store without the idea capability (server
 mode) returns `400 unsupported` for every ideas route.
+
+## Memo routes (Notes Widget)
+
+Memos are personal scratch notes (`kind: memo`), one file per memo like ideas.
+The routes are additive to `localapi-v1`, use snake_case JSON and follow the
+ideas rules: the id is globally unique, the routes are not bounded by the
+`--projects` memory allowlist, and the bearer token and loopback rules still
+apply. Memo bodies are never logged.
+
+`GET /v1/memos` query: `project`, `idea`, `record`, `pinned` (`1` or `0`;
+omitted lists both), `q` (case-insensitive substring over title and body),
+`status` (`active`, the default, or `trashed`), `limit` (default 100, max 200)
+and `cursor`. The response is `{items, total, next_cursor?, problems}`: `items`
+are memo rows with their body, `total` counts matches before paging, and
+`next_cursor` is present only when another page exists. The cursor is opaque
+and bound to the filters (not to `limit`); reusing it with other filters is
+`400`. `problems` carries every unparsable or conflicted active memo file
+(`path`, `kind`, `reason`); a trashed listing has none.
+
+`POST /v1/memos` body: `body` (required; may be empty when `title` is set),
+`title`, `project_id`, `idea_id`, `record_id`, `pinned` and `create_personal`.
+The memo is written as `author: human`; `source` is `desktop` when the request
+carries `X-Brain-Client: desktop` and `api` otherwise. Without `project_id` the
+memo goes to the anchored idea's project, else to the `personal` project. That
+project is never created implicitly: without `create_personal: true` the
+request is `400 validation` with `memo.project: personal project does not exist;
+confirm creation`. The response is `201` with `{memo}`. Unknown fields are
+`400 invalid_json`; a protected project is `403`. A field over the memo limits
+(body 64 KiB, title 200 characters) is `400 validation`. Only an operator who
+lowers `limits.max_body_bytes` or `limits.max_title_chars` below those caps
+gets `413 limit_exceeded`, as for ideas; `413 body_too_large` is the request
+body cap (1 MiB) alone. `PATCH` follows the same rules.
+
+`GET /v1/memos/{id}` returns `{memo}` with the body. An unknown or trashed id is
+`404`; a problem file is `409` with `error.problem` and is never returned as a
+zero memo.
+
+`PATCH /v1/memos/{id}` body: `expected_updated_at` (required, the `updated_at`
+the client read) plus at least one of `title`, `body` and `pinned`. The API
+never overwrites a memo blindly. A stale revision is `409 conflict` with
+`error.current_revision` and `error.memo`, the stored memo, and writes nothing;
+`error.memo` is omitted only when the engine cannot re-read the memo. A
+problem file is `409` with `error.problem`. The response is `200` with `{memo}`.
+
+`DELETE /v1/memos/{id}` moves the file to the project trash and returns `204`
+with no body. There is no purge route. `POST /v1/memos/{id}/restore` reverses
+it and returns `{memo}`; a restore that would collide with a live file is `409`.
+
+Memos are local/git mode only. A store without the memo capability (server
+mode) returns `400 unsupported` for every memo route.
 
 ## Pagination and size caps
 

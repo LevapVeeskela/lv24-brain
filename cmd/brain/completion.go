@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/connectorbuild"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // completionFlag is a flag offered by shell completion. takes marks a flag that
@@ -42,7 +43,8 @@ type completionLeaf struct {
 
 var (
 	completionStatuses    = []string{"proposed", "accepted", "rejected", "superseded"}
-	completionRecordKinds = []string{"note", "decision", "attempt", "handoff"}
+	completionRecordKinds = ports.RecordIDKinds()
+	completionSearchKinds = append(ports.RecordIDKinds(), "dump", "item")
 )
 
 func boolFlag(name string) completionFlag { return completionFlag{name: name} }
@@ -123,7 +125,7 @@ var completionTable = []completionCmd{
 		valueFlag("snooze"), boolFlag("unsnooze"), boolFlag("json"), valueFlag("config")),
 	cmdLeaf("sync", boolFlag("status"), boolFlag("push"), boolFlag("json"), boolFlag("autostash"), boolFlag("watch"), valueFlag("interval"), valueFlag("config")),
 	cmdLeaf("index", boolFlag("rebuild"), valueFlag("config")),
-	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", "note", "decision", "attempt", "handoff", "dump", "item"),
+	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", completionSearchKinds...),
 		boolFlag("dumps"), boolFlag("include-stubs"), valueFlag("since"), valueFlag("as-of"), boolFlag("include-superseded"), boolFlag("all-time"),
 		choiceFlag("match-mode", "all", "any"), valueFlag("min-score"), boolFlag("relaxed"), boolFlag("explain"),
 		boolFlag("full"), valueFlag("page-size"), valueFlag("cursor"), valueFlag("subtype"), valueFlag("scope"), valueFlag("topic"),
@@ -203,8 +205,22 @@ var completionTable = []completionCmd{
 		cmdLeaf("rm", boolFlag("json"), valueFlag("config")),
 		cmdLeaf("restore", boolFlag("json"), valueFlag("config")),
 		cmdLeaf("brief", valueFlag("project"), valueFlag("max"), valueFlag("scope"), boolFlag("json"), valueFlag("config")),
+		cmdLeaf("review", valueFlag("project"), valueFlag("stale-days"), boolFlag("json"), valueFlag("config")),
 		cmdLeaf("mute", valueFlag("days"), boolFlag("off"), boolFlag("json"), valueFlag("config")),
 		cmdLeaf("ical", valueFlag("project"), valueFlag("config")),
+	),
+	cmdGroup("memo",
+		cmdLeaf("add", valueFlag("project"), valueFlag("idea"), valueFlag("record"), valueFlag("title"),
+			boolFlag("pin"), boolFlag("create-personal"), valueFlag("body-file"), boolFlag("json"), valueFlag("config")),
+		cmdLeaf("list", valueFlag("project"), valueFlag("idea"), valueFlag("record"), boolFlag("pinned"),
+			boolFlag("trashed"), valueFlag("query"), valueFlag("limit"), boolFlag("json"), valueFlag("config")),
+		cmdLeaf("show", boolFlag("json"), valueFlag("config")),
+		cmdLeaf("edit", valueFlag("title"), valueFlag("body-file"), valueFlag("expected-updated-at"),
+			boolFlag("json"), valueFlag("config")),
+		cmdLeaf("rm", boolFlag("json"), valueFlag("config")),
+		cmdLeaf("restore", boolFlag("json"), valueFlag("config")),
+		cmdLeaf("pin", boolFlag("json"), valueFlag("config")),
+		cmdLeaf("unpin", boolFlag("json"), valueFlag("config")),
 	),
 	cmdGroup("prompt",
 		cmdLeaf("save", valueFlag("project"), valueFlag("text"), valueFlag("session"), valueFlag("config")),
@@ -241,7 +257,8 @@ var completionTable = []completionCmd{
 		cmdLeaf("auth", valueFlag("client-id"), valueFlag("scopes"), boolFlag("remove"), valueFlag("config")),
 	),
 	cmdLeaf("migrate", valueFlag("from"), valueFlag("db"), valueFlag("data-dir"), boolFlag("dry-run"), boolFlag("include-prompts"), valueFlag("project-map"), boolFlag("json"), valueFlag("rollback"), boolFlag("skip-conflicts"), boolFlag("repair-timestamps"), valueFlag("config")),
-	cmdLeaf("export", valueFlag("out"), valueFlag("project"), valueFlag("since"), boolFlag("json"), valueFlag("config")),
+	cmdLeaf("export", valueFlag("out"), valueFlag("project"), valueFlag("since"), boolFlag("json"),
+		boolFlag("include-memos"), boolFlag("include-ideas"), valueFlag("config")),
 	cmdLeaf("import", valueFlag("from"), boolFlag("dry-run"), boolFlag("json"), boolFlag("create-projects"), valueFlag("rollback"), valueFlag("config")),
 	cmdGroup("agent",
 		cmdLeaf("run", valueFlag("parent-pid"), valueFlag("projects"), valueFlag("config")),

@@ -910,13 +910,14 @@ handshake revision for older clients. Tool annotations, output schemas, the
 typed refusal envelope, pagination limits and the raw JSON-RPC harness are
 documented in [mcp.md](mcp.md).
 
-The 18 tools are (9 annotated read-only; a read-only server lists 11 because the mixed `brain_code`/`brain_idea` keep their read actions; 6 non-destructive writes including those two mixed tools; 3 destructive):
+The 19 tools are (9 annotated read-only; a read-only server lists 12 because the mixed `brain_code`/`brain_idea`/`brain_memo` keep their read actions; 7 non-destructive writes including those three mixed tools; 3 destructive):
 
 - `brain_open` - load a project's state, recent decisions, attempts and last handoff.
 - `brain_context` - context for one task: state, review findings, latest handoff, best-matching decisions/attempts/notes and failed attempts to avoid (`query`, optional `project`, `budget`, `kinds`, `since`).
 - `brain_search` - full-text search over notes, decisions, attempts and handoffs (English and Russian word forms match; optional `since`); connector dumps only with `include_dumps` or `kinds` containing `dump`.
 - `brain_record` - read records by id: `get`, `list` (paginated), `relations`, `history` and `links`; ideas are readable with `kinds:["idea"]`.
-- `brain_idea` - the agent-first TODO layer: `add`, `list`, `get`, `update`, `done`, `reopen`, `drop`, `rm`, `restore` and `brief`; `rm` moves to trash and `restore` undoes it.
+- `brain_idea` - the agent-first TODO layer: `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review` and `propose`; `rm` moves to trash and `restore` undoes it; `propose` puts an idea in the owner's Inbox for accept or reject instead of creating it.
+- `brain_memo` - personal scratch memos: `add`, `list`, `get`, `update`, `rm`, `restore`, `pin` and `unpin`; written by the agent as `author=agent`; editing a human memo needs `expected_updated_at`; `rm` moves to trash and there is no purge.
 - `brain_note` - append a dated note; `suggest_topic` proposes a topic key without writing.
 - `brain_decision` - record a decision with its context, alternatives and consequences.
 - `brain_attempt` - record an attempt with its result and reason.
@@ -1423,7 +1424,7 @@ brain project set <id> --path <checkout>    # register a missing checkout
 brain doctor
 brain index
 brain idea brief
-brain mcp --list-tools --json                # 18 tools, 11 with --read-only
+brain mcp --list-tools --json                # 19 tools, 12 with --read-only
 ```
 
 1. **Update all machines before relying on idea sync.** An old engine keeps
@@ -1519,7 +1520,7 @@ A short checklist; the reasons are in [release-0.16.md](release-0.16.md) and
    rebuilds itself when its stored version differs, but a manual rebuild is the
    cheapest way to prove it.
 4. **Restart every MCP host.** The tool list is read at startup.
-   `brain mcp --list-tools --json` must report 18 tools (11 under `--read-only`);
+   `brain mcp --list-tools --json` must report 19 tools (12 under `--read-only`);
    `--profile=lv24` is the only profile in 0.17. A retired 0.16 name answers
    `NOT_FOUND` with `try_instead`; move the client to the new tool and action,
    not just to a renamed name.

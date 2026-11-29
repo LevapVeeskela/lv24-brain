@@ -417,6 +417,10 @@ type Options struct {
 	// Ideas is the agent-first TODO surface. It is optional: a build without
 	// the idea use cases reports the ideas routes as unavailable.
 	Ideas IdeaService
+	// Memos is the personal notes surface of the Notes Widget. It is optional:
+	// a build without the memo use cases reports the memo routes as
+	// unavailable.
+	Memos MemoService
 	// DataDir is the brain data directory. Problem-row paths are rendered
 	// relative to it when it is set; an absolute path is returned otherwise.
 	DataDir string

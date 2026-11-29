@@ -71,6 +71,9 @@ supersede links), because a rewrite carries the whole record.
   whole project and `projects/templates` covers its tree. Windows paths are
   matched with forward slashes. A glob that equals a project id (`templates`)
   also protects that project, so the compact `templates/` form works.
+- Ideas and memos are one file each, named by the id: a create and an edit are
+  both checked against `projects/<project>/ideas/idea-<YYYY-MM-DD>-<slug>-<ULID>.md`
+  (memos: `memos/memo-…`), so `projects/*/memos/memo-*` protects both.
 - The documented example `global/AGENTS.md` is a hand-edited workspace file,
   not a record; it never passes through the record write path. Use
   `projects/global/**` to protect the records of a project named `global`.

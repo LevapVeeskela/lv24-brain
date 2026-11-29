@@ -6,7 +6,7 @@ handshake clients both work: **`2026-07-28`** (stateless, per-request metadata)
 and **`2025-06-18`** (handshake). This page is the contract for hosts, for
 `skills` and for anyone pinning our tool definitions.
 
-The default profile is `lv24`: **18 tools** plus the read-only `memory://`
+The default profile is `lv24`: **19 tools** plus the read-only `memory://`
 resources and the `code://` symbol resource. Migration profiles (`engram`), the
 code-graph vocabularies (`codegraph`, `graphify`) and the resources are
 described in §10–§14. Stdout carries protocol messages only; diagnostics go to
@@ -65,7 +65,7 @@ a client that does not know the key ignores it.
 3600000 for discovery). `server/discover` is `cacheScope: "public"`: every
 profile advertises the same revisions and capabilities. `tools/list` is
 `public` for a writable server and `private` under `--read-only`, because a
-read-only profile lists 11 tools where a writable one lists 18 (§9).
+read-only profile lists 12 tools where a writable one lists 19 (§9).
 Tool results are never cached: each reflects current state. `resources/list`
 carries `ttlMs` 30000 and `resources/read` carries a per-resource TTL, always
 with `cacheScope: "private"` because the allowlist is part of the answer (§14).
@@ -159,7 +159,7 @@ without calling it. A migration profile adds its own gaps to the payload: every
 grade-C alias names the approximation and every grade-D alias names the CLI
 path that can do the work (§12).
 
-## 6. The 18 tools
+## 6. The 19 tools
 
 Each tool has one intent; a write action never hides inside a tool annotated
 read-only. `action` defaults to the historical read behaviour. `brain_code` is
@@ -172,7 +172,8 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_context` | read | – | task-shaped context pack |
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
-| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `drop`, `rm`, `restore`, `brief` | the agent-first TODO layer; `rm` is reversible trash; `brief` is the session block (`list`/`get`/`brief` are the read actions) |
+| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `propose` | the agent-first TODO layer; `propose` writes an idea proposal to the owner's Inbox instead of an idea (§6.5); `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block; `review` (`project`, `stale_days` 1..365, default 14) is the read-only weekly review: overdue, stale, undated and old someday ideas, each idea in its first section only, and it never changes a status (`list`/`get`/`brief`/`review` are the read actions) |
+| `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions) |
 | `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`); `record` requires `session_id` and `harness` |
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`); requires `session_id` and `harness` |
 | `brain_attempt` | append | – | record an attempt and its reason; requires `session_id` and `harness` |
@@ -185,7 +186,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_prompt` | destructive | `save`, `search`, `discard` | opt-in local-only prompt zone |
 | `brain_code` | mixed | `status` (default), `search`, `node`, `explore`, `impact`, `index`, `sync` | query or index one checkout's code graph |
 | `brain_graph` | read | `stats` (default), `neighbors`, `path`, `communities`, `god_nodes`, `cycles`, `diff`, `pr_impact`, `surprises` | graph counts, neighbours, communities, degree ranking, path, import cycles, index deltas, local-diff impact and surprising cross-community edges |
-| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints |
+| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas` and `features.memos` are true on the native profile, which serves `brain_idea` and `brain_memo` |
 
 The write postures are exact: **9 read, 6 non-destructive writes, 3
 destructive** (`brain_state`, `brain_judge`, `brain_prompt`). `brain_projects`
@@ -351,17 +352,63 @@ returns the attribution fields when present (`omitempty`, next to `origin`,
 their current provenance. Ideas already record their own
 `source {type, id, harness}`.
 
+### 6.5 `brain_idea(action=propose)`
+
+`add` is for an idea the user asked to capture. `propose` is for an idea the
+agent suggests on its own: it writes a `kind: idea` proposal to the existing
+Inbox proposal queue and never creates an idea. The owner accepts or rejects it
+in Desktop Inbox or with `brain promote <proposal-id>` /
+`brain promote <proposal-id> --dismiss` (local API:
+`POST /v1/proposals/{project}/{id}/promote` and `.../dismiss`). Nothing is
+accepted automatically.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `title` | yes | Idea title, 1..200 code points and at most 512 bytes in UTF-8. |
+| `due` | no | A phrase (`tomorrow`, `fri 9:00`, `in 3 days`, `завтра`), `YYYY-MM-DD` or RFC3339. Resolved when proposed and stored as `YYYY-MM-DD` (all-day) or RFC3339 (timed). |
+| `priority` | no | `low`, `normal` or `high`; the accepted idea defaults to `normal`. |
+| `body` | no | Markdown, at most 256 KiB. |
+| `project` | no | The target project; omitted means the agent's project (the server's default project, then `personal`). |
+
+Every other argument (`id`, `status`, `due_at`, `due_date`, `tags`,
+`remind_before_minutes`, `source`, `note`, `reason`, `clear`, `all`,
+`statuses`, `query`, `limit`, `max`, `scope`, `due_before`, `due_after`,
+`parse_due`, `until`, `expected_updated_at`) is refused with
+`INVALID_ARGUMENTS`, as are an empty or oversized title, an unknown priority
+and a due that does not parse; nothing reaches the queue. `due` is refused on
+every other action. `propose` is a write action: a read-only server refuses it
+with `UNSUPPORTED`, and the allowlist and write scope apply to the target
+project exactly as for `add`. A protected project (`limits.protected_projects`
+or a matching `limits.protected_globs` entry, checked for the selector and the
+resolved id) is refused, because its proposal could never be accepted.
+
+The proposal stores the fields as sections `Title`, `Due`, `Priority` and
+`Body`, redacted like ingested text. Its connection is the reserved `agent`
+(a new connection cannot be created with that id; an existing one keeps loading its items) and its rule is `agent-propose`; it has no source item, so it is never stale,
+orphaned or local-only and the owner does not need `--force` or `--yes`. The
+id is derived from the content: proposing the same idea again returns the
+stored proposal with `already: true`, and a rejected idea stays rejected.
+
+The result is `{proposal: {id, project_id, kind, title, status, sections}, already}`.
+Accepting creates the idea with `source: {type: proposal, id: <proposal-id>}`;
+a repeated accept returns the same idea. An idea proposal can only be promoted
+as an idea (`as` naming another kind is refused), and `source.type: proposal`
+is reserved for that accept path: a direct `add` with it is refused.
+
 ## 7. Pagination
 
 The list-like actions take `limit` (page size) and `cursor`, and return `page`,
-`page_size`, `has_more` and `next_cursor` next to their items. Ordering is
-stable, so a walk over the pages neither repeats nor skips a row.
+`page_size`, `has_more` and `next_cursor` next to their items, except
+`brain_memo(action=list)`, which has its own, weaker contract (see the memo
+bullet below). Ordering is stable, so a walk over the pages neither repeats nor
+skips a row.
 
 | Action | Default page | Max page | Largest offset served |
 |---|---|---|---|
 | `brain_search` | 20 | 100 | 200 (index hit cap) |
 | `brain_record(action=list)` | 50 | 200 | unbounded |
 | `brain_idea(action=list)` | 50 | 200 | unbounded (no cursor) |
+| `brain_memo(action=list)` | 50 | 200 | unbounded (offset cursor, see below) |
 | `brain_catchup(mode=journal)` | 20 | 500 | 1000 (journal read cap) |
 | `brain_record(action=relations)` / `brain_judge(action=list)` | 50 | 200 | unbounded |
 
@@ -369,6 +416,12 @@ stable, so a walk over the pages neither repeats nor skips a row.
   (project, kinds, since, status, query text). A cursor from another query is
   refused with `INVALID_ARGUMENTS`, so a caller cannot silently mix two result
   sets. Cursors issued before 0.17 for the journal still decode.
+- `brain_memo(action=list)` is the exception to the two rules above: it returns
+  only `memos`, `problems`, `total` and `next_cursor` (no `page`, `page_size`
+  or `has_more`; `next_cursor` is always present and is the empty string on the last page), and its cursor is a
+  plain decimal offset that is not bound to the action or the query. A cursor
+  from another query is accepted and simply continues at that offset; only a
+  non-numeric cursor is refused. Re-send the same filters with each page.
 - A cursor past the served offset is refused with `UNSUPPORTED` and
   `try_instead: narrow the query ...`. Nothing is dropped silently.
 - `next_cursor` is present only when `has_more` is true. The text content of the
@@ -389,7 +442,7 @@ actions. The four hints are always present (MCP defaults would otherwise apply):
 | Read | `brain_open`, `brain_context`, `brain_search`, `brain_record`, `brain_catchup`, `brain_review`, `brain_projects`, `brain_graph`, `brain_capabilities` | true | false | true | false |
 | Append | `brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff` | false | false | false | false |
 | Mixed | `brain_code` | false | false | true | false |
-| Mixed | `brain_idea` | false | false | false | false |
+| Mixed | `brain_idea`, `brain_memo` | false | false | false | false |
 | Destructive | `brain_state`, `brain_judge` | false | true | true | false |
 | Destructive | `brain_prompt` | false | true | false | false |
 
@@ -450,8 +503,8 @@ Rules:
   every registered project.
 - `--read-only` removes `brain_note`, `brain_decision`, `brain_attempt`,
   `brain_handoff`, `brain_state`, `brain_judge` and `brain_prompt` from
-  `tools/list`; the nine read tools and the mixed `brain_code`/`brain_idea`
-  remain, for 11 listed tools. A call
+  `tools/list`; the nine read tools and the mixed `brain_code`/`brain_idea`/`brain_memo`
+  remain, for 12 listed tools. A call
   to an omitted tool is refused before the store is touched, and the read action
   of a writable-only tool (for example `brain_judge(action=list)`) is not served
   either: use `brain_record(action=relations)`. `brain_code` keeps
@@ -491,7 +544,7 @@ two names for the same intent. `--profile-version` pins the revision
 or version is a startup error with exit code 2, never a silent downgrade.
 
 ```sh
-brain mcp --profile=lv24                     # default: 18 native tools
+brain mcp --profile=lv24                     # default: 19 native tools
 brain mcp --profile=engram [--strict]        # 27 engram names + brain_capabilities
 brain mcp --profile=codegraph                # 8 codegraph names mapped to brain_code
 brain mcp --profile=graphify                 # 10 graphify names mapped to brain_code/brain_graph
@@ -499,7 +552,7 @@ brain mcp --profile=graphify                 # 10 graphify names mapped to brain
 
 | Profile | Listed names | Read | Append | Destructive | Aliases | Grades |
 |---|---:|---:|---:|---:|---|---|
-| `lv24` (default) | 18 | 9 | 6 | 3 | – | – |
+| `lv24` (default) | 19 | 9 | 7 | 3 | – | – |
 | `engram` | 28 | 12 | 7 | 9 | 27 | A 3, B 15, C 7, D 2 |
 | `codegraph` | 9 | 9 | 0 | 0 | 8 | B 5, C 3 |
 | `graphify` | 11 | 11 | 0 | 0 | 10 | B 2, C 5, D 3 |
@@ -710,7 +763,7 @@ brain mcp --list-tools --json                          # profile, policy, tools,
 brain mcp --list-tools --profile=engram                # the engram vocabulary with grades
 brain mcp --list-tools --json --profile=engram --strict
 brain mcp --list-tools --json --profile=codegraph      # the 8 mapped codegraph names
-brain mcp --list-tools --json --read-only              # the 11 tools a read-only server exposes
+brain mcp --list-tools --json --read-only              # the 12 tools a read-only server exposes
 ```
 
 The JSON document keeps the 0.16 keys (`server`, `protocol_versions`, `policy`,

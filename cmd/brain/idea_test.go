@@ -220,6 +220,52 @@ func TestIdeaCLIAddShowAndFields(t *testing.T) {
 	}
 }
 
+func TestIdeaCLIDueNaturalLanguage(t *testing.T) {
+	f := newIdeaFixture(t)
+	f.register("demo")
+
+	tomorrow := time.Now().In(time.Local).AddDate(0, 0, 1).Format("2006-01-02")
+	row := ideaJSONRow(t, ideaJSONData(t, f.addRaw("demo", "Tomorrow NL", "--due", "tomorrow", "--json")))
+	if row["due_date"] != tomorrow || row["due_at"] != nil {
+		t.Fatalf("--due tomorrow = %v/%v, want all-day %s", row["due_at"], row["due_date"], tomorrow)
+	}
+	inThree := time.Now().In(time.Local).AddDate(0, 0, 3).Format("2006-01-02")
+	row = ideaJSONRow(t, ideaJSONData(t, f.addRaw("demo", "In three days", "--due", "in 3 days", "--json")))
+	if row["due_date"] != inThree || row["title"] != "In three days" {
+		t.Fatalf("--due \"in 3 days\" = %v (title %v), want %s", row["due_date"], row["title"], inThree)
+	}
+	id := f.add("demo", "Edit me")
+	ideaCLIOK(t, "idea", "edit", id, "--config", f.cfg, "--due", "завтра 9:30")
+	edited := f.showRow(id)
+	next := time.Now().In(time.Local).AddDate(0, 0, 1)
+	if want := time.Date(next.Year(), next.Month(), next.Day(), 9, 30, 0, 0, time.Local).Format(time.RFC3339); edited["due_at"] != want {
+		t.Fatalf("edit --due \"завтра 9:30\" = %v, want %s", edited["due_at"], want)
+	}
+}
+
+func TestParseIdeaDueNaturalLanguageFallback(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
+	got, err := parseIdeaDue("next week", "", now)
+	if err != nil || got.Date != now.AddDate(0, 0, 2).Format("2006-01-02") || got.At != nil {
+		t.Fatalf("next week = %+v, %v", got, err)
+	}
+	got, err = parseIdeaDue("mon", "18:00", now)
+	want := time.Date(2026, 11, 30, 18, 0, 0, 0, time.Local)
+	if err != nil || got.At == nil || !got.At.Equal(want) {
+		t.Fatalf("mon --at 18:00 = %+v, %v", got, err)
+	}
+	if _, err := parseIdeaDue("fri 9:00", "18:00", now); err == nil {
+		t.Fatal("a timed phrase with --at must be refused")
+	}
+	if _, err := parseIdeaDue("someday soon", "", now); err == nil {
+		t.Fatal("an unknown phrase must be refused")
+	}
+	got, err = parseIdeaDue("2030-05-08T10:00:00Z", "", now)
+	if err != nil || got.At == nil || got.At.Format(time.RFC3339) != "2030-05-08T10:00:00Z" {
+		t.Fatalf("RFC3339 = %+v, %v", got, err)
+	}
+}
+
 func TestIdeaCLIDueForms(t *testing.T) {
 	f := newIdeaFixture(t)
 	f.register("demo")
@@ -991,5 +1037,68 @@ func TestIdeaCLIUsageErrors(t *testing.T) {
 	}
 	if code, _, _ := ideaCLI(t, "idea", "add", "--help"); code != 0 {
 		t.Fatalf("idea add --help exit %d, want 0", code)
+	}
+}
+
+func TestIdeaCLISnooze(t *testing.T) {
+	f := newIdeaFixture(t)
+	f.register("demo")
+	allDay := f.add("demo", "All day", "--due", "2026-12-01")
+	timed := f.add("demo", "Timed", "--due", "2026-12-01", "--at", "15:30")
+
+	out := ideaCLIOK(t, "idea", "snooze", allDay, "--config", f.cfg, "--until", "2026-12-24")
+	if want := "snoozed idea " + allDay + " until 2026-12-24\n"; strings.ReplaceAll(out, "\r\n", "\n") != want {
+		t.Fatalf("snooze output = %q, want %q", out, want)
+	}
+	if row := f.showRow(allDay); row["due_date"] != "2026-12-24" || row["due_at"] != nil {
+		t.Fatalf("all-day row = %#v", row)
+	}
+
+	row := ideaJSONRow(t, ideaJSONData(t, ideaCLIOK(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "2026-12-24", "--json")))
+	got, _ := row["due_at"].(string)
+	parsed, err := time.Parse(time.RFC3339, got)
+	if err != nil || parsed.In(time.Local).Format("2006-01-02 15:04") != "2026-12-24 15:30" || row["due_date"] != "" && row["due_date"] != nil {
+		t.Fatalf("timed row = %#v (%v)", row, err)
+	}
+
+	if code, _, _ := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg); code != 2 {
+		t.Fatalf("missing --until exit %d, want 2", code)
+	}
+	if code, _, _ := ideaCLI(t, "idea", "snooze", "--config", f.cfg, "--until", "tomorrow"); code != 2 {
+		t.Fatalf("missing id exit %d, want 2", code)
+	}
+	if code, _, _ := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "gibberish"); code != 1 {
+		t.Fatalf("bad --until exit %d, want 1", code)
+	}
+	if code, _, stderr := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "tomorrow",
+		"--expected-updated-at", "2020-01-01T00:00:00Z"); code != 1 || stderr == "" {
+		t.Fatalf("stale revision exit %d, %q", code, stderr)
+	}
+	ideaCLIOK(t, "idea", "done", timed, "--config", f.cfg)
+	if code, _, stderr := ideaCLI(t, "idea", "snooze", timed, "--config", f.cfg, "--until", "tomorrow"); code != 1 || !strings.Contains(stderr, "cannot snooze") {
+		t.Fatalf("done snooze exit %d, %q", code, stderr)
+	}
+}
+
+// TestIdeaCLIListLimitFeedsFooterTotal pins the truncation footer: the total
+// is the match count before --limit, so three ideas listed with --limit 2
+// show two rows and "showing 2 of 3".
+func TestIdeaCLIListLimitFeedsFooterTotal(t *testing.T) {
+	// Arrange
+	f := newIdeaFixture(t)
+	f.register("demo")
+	for _, title := range []string{"First idea", "Second idea", "Third idea"} {
+		f.add("demo", title)
+	}
+
+	// Act
+	out := ideaCLIOK(t, "idea", "list", "--config", f.cfg, "--project", "demo", "--limit", "2")
+
+	// Assert
+	if !strings.Contains(out, "showing 2 of 3 · --limit 0 for all") {
+		t.Fatalf("footer missing or wrong total:\n%s", out)
+	}
+	if !strings.Contains(out, "OPEN (2)") {
+		t.Fatalf("want two listed rows:\n%s", out)
 	}
 }
