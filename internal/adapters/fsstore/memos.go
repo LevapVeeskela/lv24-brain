@@ -105,12 +105,13 @@ func readMemoFile(path, projectID string, trashed bool) (domain.Memo, error) {
 	if err != nil {
 		return domain.Memo{}, memoProblem(path, err.Error())
 	}
+	// validateRecordFrontmatter refuses another kind and a newer schema; it
+	// tolerates a missing kind (legacy notes), which a memo file never is.
 	if err := validateRecordFrontmatter(path, frontmatter.Frontmatter, ports.RecordMemo); err != nil {
 		return domain.Memo{}, memoProblem(path, err.Error())
 	}
-	if frontmatter.Kind != ports.RecordMemo {
-		return domain.Memo{}, memoProblem(path,
-			fmt.Sprintf("expected kind %q, found %q", ports.RecordMemo, frontmatter.Kind))
+	if frontmatter.Kind == "" {
+		return domain.Memo{}, memoProblem(path, fmt.Sprintf("kind is required (expected %q)", ports.RecordMemo))
 	}
 	if err := checkProjectMatch(path, frontmatter.ProjectID, projectID); err != nil {
 		return domain.Memo{}, memoProblem(path, err.Error())
