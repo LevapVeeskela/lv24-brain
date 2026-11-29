@@ -228,3 +228,51 @@ func TestIdeaProblemsIgnoresOtherKinds(t *testing.T) {
 		t.Fatalf("good idea unreadable: %+v", listed)
 	}
 }
+
+// TestGetDuplicateIdeaCreatesNoLock pins the read-only lookup: waiting for an
+// in-flight move to settle must not create a lock file, so GetIdea on a
+// duplicated id writes nothing into the data directory.
+func TestGetDuplicateIdeaCreatesNoLock(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"alpha", "beta"} {
+		if err := store.PutProject(ctx, domain.Project{ID: id, Name: id, Kind: domain.ProjectKindOther}); err != nil {
+			t.Fatalf("PutProject(%s): %v", id, err)
+		}
+	}
+	id := ideaID("2026-11-26", "nolock")
+	if _, err := store.AppendIdea(ctx, domain.Idea{
+		ID: id, ProjectID: "beta", Title: "No lock", Status: domain.IdeaOpen,
+		Priority: domain.IdeaPriorityNormal, CreatedAt: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("AppendIdea: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(store.Root(), "projects", "beta", "ideas", id+".md"))
+	if err != nil {
+		t.Fatalf("read idea: %v", err)
+	}
+	alphaPath := filepath.Join(store.Root(), "projects", "alpha", "ideas", id+".md")
+	if err := os.MkdirAll(filepath.Dir(alphaPath), 0o755); err != nil {
+		t.Fatalf("create alpha ideas dir: %v", err)
+	}
+	copied := strings.Replace(string(raw), "project_id: beta", "project_id: alpha", 1)
+	if err := os.WriteFile(alphaPath, []byte(copied), 0o644); err != nil {
+		t.Fatalf("write alpha copy: %v", err)
+	}
+	var created []string
+	lockCreateHook = func(lockPath string) { created = append(created, lockPath) }
+	t.Cleanup(func() { lockCreateHook = nil })
+
+	// Act
+	_, getErr := store.GetIdea(ctx, id)
+
+	// Assert
+	var problem *domain.ProblemError
+	if !errors.As(getErr, &problem) {
+		t.Fatalf("GetIdea = %v, want the duplicate ProblemError", getErr)
+	}
+	if len(created) != 0 {
+		t.Fatalf("a read-only lookup created lock files: %v", created)
+	}
+}
