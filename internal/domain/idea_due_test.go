@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"testing"
@@ -25,8 +26,12 @@ func TestIdeaDueStateAtFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fixture stays a bare array (the desktop TypeScript and Rust tests
+	// copy it verbatim); an unknown key is a contract change, not noise.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
 	var cases []ideaDueFixtureCase
-	if err := json.Unmarshal(raw, &cases); err != nil {
+	if err := decoder.Decode(&cases); err != nil {
 		t.Fatal(err)
 	}
 	if len(cases) < 14 {
@@ -54,5 +59,15 @@ func TestIdeaDueStateAtFixture(t *testing.T) {
 				t.Fatalf("IdeaDueStateAt = %q, want %q", got, tc.Want)
 			}
 		})
+	}
+}
+
+// TestIdeaDueStateMalformedDateIsNone pins the documented fallback: a
+// due_date that is not YYYY-MM-DD classifies as none, never as an error.
+func TestIdeaDueStateMalformedDateIsNone(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	idea := Idea{Status: IdeaOpen, DueDate: "28.11.2026"}
+	if got := IdeaDueStateAt(idea, now, time.UTC); got != IdeaDueNone {
+		t.Fatalf("IdeaDueStateAt(malformed) = %q, want none", got)
 	}
 }
