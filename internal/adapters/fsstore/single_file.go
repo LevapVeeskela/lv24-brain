@@ -251,6 +251,9 @@ type singleFileScan[T any] struct {
 	// (for example a duplicated id); "" parses it.
 	precheck func(path string) string
 	read     func(path string) (T, error)
+	// keepPaths, when set, narrows the directory listing before any file is
+	// read (the trash keeps one copy per id).
+	keepPaths func(paths []string) []string
 }
 
 // scanRecordFiles reads every record file of dir. Unparsable files are skipped
@@ -260,6 +263,9 @@ func scanRecordFiles[T any](ctx context.Context, dir string, scan singleFileScan
 	paths, err := recordPaths(dir)
 	if err != nil {
 		return nil, nil, err
+	}
+	if scan.keepPaths != nil {
+		paths = scan.keepPaths(paths)
 	}
 	items := make([]T, 0, len(paths))
 	problems := make([]Problem, 0)
@@ -442,30 +448,91 @@ func (s *Store) restoreGuard(ctx context.Context, kindDir, kind, projectID, id s
 
 // findTrashedRecord returns the trashed file of id. A repeated trash of the
 // same record gains a numeric suffix, so the plain name and "<id>-N" are both
-// valid.
+// valid; the most recent copy (the highest suffix) wins, the same copy the
+// trash listing shows.
 func findTrashedRecord(dir, kind, id string) (string, error) {
 	paths, err := recordPaths(dir)
 	if err != nil {
 		return "", err
 	}
+	found, best := "", 0
 	for _, path := range paths {
 		stem := strings.TrimSuffix(filepath.Base(path), ".md")
-		if trashStemMatches(stem, id) {
-			return path, nil
+		if n := trashStemSuffix(stem, id); n > best {
+			found, best = path, n
 		}
 	}
-	return "", notFound(kind, id)
+	if found == "" {
+		return "", notFound(kind, id)
+	}
+	return found, nil
 }
 
 // trashStemMatches reports whether a trash file stem is id or "<id>-N".
 func trashStemMatches(stem, id string) bool {
+	return trashStemSuffix(stem, id) > 0
+}
+
+// trashStemSuffix is the trash generation of a stem: 1 for id itself, N for
+// "<id>-N", and 0 when the stem is not a trash name of id.
+func trashStemSuffix(stem, id string) int {
 	if stem == id {
-		return true
+		return 1
 	}
 	rest, ok := strings.CutPrefix(stem, id+"-")
 	if !ok || rest == "" {
-		return false
+		return 0
 	}
-	_, err := strconv.Atoi(rest)
-	return err == nil
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
+}
+
+// newestTrashPaths keeps one trash file per record id of kind: the most
+// recent copy, the highest "-N" suffix. A name that is not a trash name of a
+// record id is kept, so it is still read and reported as a problem.
+func newestTrashPaths(kind string) func(paths []string) []string {
+	return func(paths []string) []string {
+		type copyRef struct {
+			index int
+			n     int
+		}
+		newest := make(map[string]copyRef)
+		for index, path := range paths {
+			id, n := trashRecordID(kind, strings.TrimSuffix(filepath.Base(path), ".md"))
+			if n == 0 {
+				continue
+			}
+			if current, ok := newest[id]; !ok || n > current.n {
+				newest[id] = copyRef{index: index, n: n}
+			}
+		}
+		kept := make([]string, 0, len(paths))
+		for index, path := range paths {
+			id, n := trashRecordID(kind, strings.TrimSuffix(filepath.Base(path), ".md"))
+			if n == 0 || newest[id].index == index {
+				kept = append(kept, path)
+			}
+		}
+		return kept
+	}
+}
+
+// trashRecordID splits a trash stem into the record id of kind and its trash
+// generation; n is 0 when the stem is not a trash name of a record id.
+func trashRecordID(kind, stem string) (string, int) {
+	if domain.IsRecordID(kind, stem) {
+		return stem, 1
+	}
+	cut := strings.LastIndex(stem, "-")
+	if cut <= 0 {
+		return "", 0
+	}
+	id := stem[:cut]
+	if !domain.IsRecordID(kind, id) {
+		return "", 0
+	}
+	return id, trashStemSuffix(stem, id)
 }
