@@ -19,6 +19,19 @@ import (
 // cursor to the end. It equals the engine cap.
 const memoCLIPageLimit = app.MaxMemoListLimit
 
+// memoBodyInputLimit bounds what `brain memo add|edit` reads from a body file
+// or stdin: just above the 64 KiB memo body limit (slack for a trailing line
+// break), so an oversized body fails fast instead of reading megabytes.
+const memoBodyInputLimit = domain.MaxMemoBodyBytes + 1024
+
+// memoBodyLimitHint names the memo limit in the read-cap error.
+var memoBodyLimitHint = fmt.Sprintf("a memo body is at most %d bytes", domain.MaxMemoBodyBytes)
+
+// readMemoBody reads a memo body file or stdin under memoBodyInputLimit.
+func readMemoBody(name string, stdin io.Reader) (string, error) {
+	return readBodyInput(name, stdin, memoBodyInputLimit, memoBodyLimitHint)
+}
+
 // runMemo dispatches `brain memo <action>`. Memos are personal scratch notes:
 // the CLI always writes as the human author through the cli source. Bodies
 // are printed only by `show` (and by --json writes), never logged.
@@ -199,10 +212,10 @@ func memoBodyInput(bodyFile string, positional []string, stdin io.Reader) (strin
 		return "", errors.New("pass the text or --body-file, not both")
 	}
 	if bodyFile != "" {
-		return readRecordEditBody(bodyFile, stdin)
+		return readMemoBody(bodyFile, stdin)
 	}
 	if len(positional) == 1 && positional[0] == "-" {
-		return readRecordEditBody("-", stdin)
+		return readMemoBody("-", stdin)
 	}
 	return strings.Join(positional, " "), nil
 }
@@ -406,7 +419,7 @@ func runMemoEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		update.Title = &title
 	}
 	if *bodyFile != "" {
-		body, err := readRecordEditBody(*bodyFile, stdin)
+		body, err := readMemoBody(*bodyFile, stdin)
 		if err != nil {
 			fmt.Fprintf(stderr, "brain memo edit: %v\n", err)
 			return 2

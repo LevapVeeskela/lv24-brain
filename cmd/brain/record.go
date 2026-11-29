@@ -325,6 +325,12 @@ func runRecordEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 // limits apply. Trailing line breaks are dropped: Markdown bodies do not keep
 // the newline a text file ends with.
 func readRecordEditBody(name string, stdin io.Reader) (string, error) {
+	return readBodyInput(name, stdin, recordEditInputLimit, "")
+}
+
+// readBodyInput reads a body file or stdin, stopping after limit bytes. hint
+// names the record limit in the oversize error ("" for none).
+func readBodyInput(name string, stdin io.Reader, limit int, hint string) (string, error) {
 	var (
 		reader io.Reader
 		source string
@@ -339,12 +345,15 @@ func readRecordEditBody(name string, stdin io.Reader) (string, error) {
 		defer file.Close()
 		reader, source = file, fmt.Sprintf("--body-file %q", name)
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, recordEditInputLimit+1))
+	data, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", source, err)
 	}
-	if len(data) > recordEditInputLimit {
-		return "", fmt.Errorf("%s is larger than %d bytes", source, recordEditInputLimit)
+	if len(data) > limit {
+		if hint != "" {
+			return "", fmt.Errorf("%s is larger than %d bytes; %s", source, limit, hint)
+		}
+		return "", fmt.Errorf("%s is larger than %d bytes", source, limit)
 	}
 	return strings.TrimRight(string(data), "\r\n"), nil
 }
