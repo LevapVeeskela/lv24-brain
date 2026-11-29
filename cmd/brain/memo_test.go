@@ -403,3 +403,30 @@ func TestMemoAddOversizedBodyFailsFast(t *testing.T) {
 		t.Fatalf("stderr = %q, want the read-cap message naming the 65536-byte memo limit", stderr)
 	}
 }
+
+// TestShowTrashedRecordHintsRestore pins the trash hint: `brain memo show` and
+// `brain idea show` of a trashed id say it is in the trash and name the
+// restore command instead of a generic not-found.
+func TestShowTrashedRecordHintsRestore(t *testing.T) {
+	// Arrange
+	f := newIdeaFixture(t)
+	f.register("demo")
+	memoID := f.addMemo("--project", "demo", "trash me")
+	ideaID := f.add("demo", "Trash me too")
+	ideaCLIOK(t, "memo", "rm", memoID, "--config", f.cfg)
+	ideaCLIOK(t, "idea", "rm", ideaID, "--config", f.cfg)
+
+	for kind, id := range map[string]string{"memo": memoID, "idea": ideaID} {
+		// Act
+		code, _, stderr := ideaCLI(t, kind, "show", id, "--config", f.cfg)
+
+		// Assert
+		if code == 0 {
+			t.Fatalf("%s show of a trashed id succeeded", kind)
+		}
+		want := "use `brain " + kind + " restore " + id + "`"
+		if !strings.Contains(stderr, "in the trash") || !strings.Contains(stderr, want) {
+			t.Fatalf("%s show stderr = %q, want the trash hint %q", kind, stderr, want)
+		}
+	}
+}

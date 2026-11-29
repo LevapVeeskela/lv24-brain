@@ -205,6 +205,24 @@ func reportMemoError(stderr io.Writer, command, dataDir string, err error) int {
 // ---------------------------------------------------------------------------
 // Actions
 
+// reportTrashedShow turns the not-found of `brain <kind> show <id>` into a
+// restore hint when the id is in a project's trash. It reports whether it
+// printed the hint; any other error, or a lookup failure, is left to the
+// caller's normal report.
+func reportTrashedShow(stderr io.Writer, application *app.App, kind, id string, err error) bool {
+	if !errors.Is(err, domain.ErrNotFound) {
+		return false
+	}
+	id = strings.TrimSpace(id)
+	projectID, found, lookupErr := application.TrashedRecordProject(context.Background(), kind, id)
+	if lookupErr != nil || !found {
+		return false
+	}
+	fmt.Fprintf(stderr, "brain %s show: %s %s not found: this %s is in the trash of project %s; use `brain %s restore %s`\n",
+		kind, kind, id, kind, projectID, kind, id)
+	return true
+}
+
 // memoBodyInput resolves the body of `add`: positional text, --body-file, or a
 // lone - for stdin. Text and --body-file together are refused.
 func memoBodyInput(bodyFile string, positional []string, stdin io.Reader) (string, error) {
@@ -374,6 +392,9 @@ func runMemoShow(args []string, stdout, stderr io.Writer) int {
 	defer closeApp()
 	memo, err := application.GetMemo(context.Background(), positional[0])
 	if err != nil {
+		if reportTrashedShow(stderr, application, "memo", positional[0], err) {
+			return 1
+		}
 		return reportMemoError(stderr, "memo show", cfg.DataDir, err)
 	}
 	if *asJSON {

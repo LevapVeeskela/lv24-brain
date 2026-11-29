@@ -784,6 +784,9 @@ func runIdeaShow(args []string, stdout, stderr io.Writer) int {
 	defer closeApp()
 	idea, err := application.GetIdea(context.Background(), positional[0])
 	if err != nil {
+		if reportTrashedShow(stderr, application, "idea", positional[0], err) {
+			return 1
+		}
 		return reportIdeaError(stderr, "idea show", cfg.DataDir, err)
 	}
 	if *asJSON {
