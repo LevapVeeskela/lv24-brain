@@ -177,8 +177,8 @@ func (a *App) AddMemo(ctx context.Context, input MemoInput) (domain.Memo, error)
 	if err := memo.Validate(); err != nil {
 		return domain.Memo{}, err
 	}
-	if err := a.checkWriteProtection(project.ID,
-		recordDataPath(project.ID, ports.RecordMemo, recordFileHint(ports.RecordMemo, memo.EffectiveTitle())), false); err != nil {
+	if err := a.checkRecordWrite(project.ID, ports.RecordMemo,
+		recordFileHint(ports.RecordMemo, memo.EffectiveTitle()), memoWriteContent(memo), false); err != nil {
 		return domain.Memo{}, err
 	}
 	stored, err := store.AppendMemo(ctx, memo)
@@ -304,7 +304,7 @@ func (a *App) applyMemoUpdate(memo *domain.Memo, input MemoUpdateInput) error {
 	if err := memo.Validate(); err != nil {
 		return err
 	}
-	return a.checkWriteProtection(memo.ProjectID, recordDataPath(memo.ProjectID, ports.RecordMemo, memo.ID+".md"), false)
+	return a.enforceUpdateLimits(memo.ProjectID, ports.RecordMemo, memo.ID, memoWriteContent(*memo))
 }
 
 // TrashMemo moves one memo to its project's trash. The id is global; an
