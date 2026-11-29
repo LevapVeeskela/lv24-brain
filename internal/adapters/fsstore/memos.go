@@ -298,29 +298,15 @@ func (s *Store) duplicateMemoIDs(ctx context.Context) (map[string][]string, erro
 // MemoProblems reports the memo problem rows of the given projects only:
 // unreadable, conflicted or malformed memo files and ids duplicated in another
 // project. Unlike Problems it never scans notes, decisions, attempts, handoffs
-// or ideas, and it computes the duplicate ids once for all projects.
+// or ideas, and it computes the duplicate ids once for all projects. An empty
+// projectIDs means every lookup project, orphan memo directories included,
+// matching a global ListMemos.
 func (s *Store) MemoProblems(ctx context.Context, projectIDs []string) ([]Problem, error) {
-	if err := contextError(ctx); err != nil {
-		return nil, err
-	}
-	for _, projectID := range projectIDs {
-		if err := s.requireProject(projectID); err != nil {
-			return nil, err
-		}
-	}
-	duplicates, err := s.duplicateMemoIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	problems := make([]Problem, 0)
-	for _, projectID := range projectIDs {
-		_, projectProblems, err := s.scanMemos(ctx, projectID, false, duplicates)
-		if err != nil {
-			return nil, err
-		}
-		problems = append(problems, projectProblems...)
-	}
-	return problems, nil
+	return s.singleFileProblems(ctx, projectIDs, memosDir, s.duplicateMemoIDs,
+		func(projectID string, duplicates map[string][]string) ([]Problem, error) {
+			_, problems, err := s.scanMemos(ctx, projectID, false, duplicates)
+			return problems, err
+		})
 }
 
 var _ ports.MemoProblemReporter = (*Store)(nil)

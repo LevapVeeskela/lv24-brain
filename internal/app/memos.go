@@ -207,6 +207,8 @@ func (a *App) ListMemos(ctx context.Context, opts MemoListOptions) (MemoListResu
 		Limit:    clampMemoLimit(opts.Limit),
 		Cursor:   strings.TrimSpace(opts.Cursor),
 	}
+	// nil problem scope is every project directory holding memos: a global
+	// listing shows orphan memos, so it reports their problem rows too.
 	var projectIDs []string
 	if selector := strings.TrimSpace(opts.ProjectID); selector != "" && selector != "auto" {
 		project, err := a.explicitIdeaProject(ctx, selector)
@@ -215,14 +217,6 @@ func (a *App) ListMemos(ctx context.Context, opts MemoListOptions) (MemoListResu
 		}
 		filter.ProjectID = project.ID
 		projectIDs = []string{project.ID}
-	} else {
-		projects, err := a.deps.Store.ListProjects(ctx)
-		if err != nil {
-			return MemoListResult{}, err
-		}
-		for _, project := range projects {
-			projectIDs = append(projectIDs, project.ID)
-		}
 	}
 	memos, total, err := store.ListMemos(ctx, filter)
 	if err != nil {
@@ -235,7 +229,7 @@ func (a *App) ListMemos(ctx context.Context, opts MemoListOptions) (MemoListResu
 	if opts.Trashed {
 		return result, nil
 	}
-	problems, err := a.memoProblems(ctx, projectIDs)
+	problems, err := a.kindProblems(ctx, projectIDs, ports.RecordMemo)
 	if err != nil {
 		return MemoListResult{}, err
 	}
@@ -248,33 +242,6 @@ func clampMemoLimit(limit int) int {
 		return MaxMemoListLimit
 	}
 	return limit
-}
-
-// memoProblems returns the memo problem rows of the listed projects. A store
-// with a memo-only reporter is asked once for all of them, so a listing (every
-// Notes load and search keystroke) never scans notes, decisions, attempts or
-// handoffs; the full reporter is the per-project fallback.
-func (a *App) memoProblems(ctx context.Context, projectIDs []string) ([]ports.RecordProblem, error) {
-	if reporter, ok := a.deps.Store.(ports.MemoProblemReporter); ok {
-		return reporter.MemoProblems(ctx, projectIDs)
-	}
-	reporter, ok := a.deps.Store.(ports.ProblemReporter)
-	if !ok {
-		return nil, nil
-	}
-	out := make([]ports.RecordProblem, 0)
-	for _, projectID := range projectIDs {
-		problems, err := reporter.Problems(ctx, projectID)
-		if err != nil {
-			return nil, err
-		}
-		for _, problem := range problems {
-			if problem.Kind == ports.RecordMemo {
-				out = append(out, problem)
-			}
-		}
-	}
-	return out, nil
 }
 
 // GetMemo finds one live memo by its globally unique id. A problem file
