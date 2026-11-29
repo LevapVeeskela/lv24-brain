@@ -257,6 +257,15 @@ func TestCatchupHidesQuarantinedRecords(t *testing.T) {
 	}
 }
 
+func TestAutoCaptureProvenanceCarriesSession(t *testing.T) {
+	fixture := newContextFixture(t, true) // helper already in this package
+	p := fixture.app.AutoCaptureProvenance("ses_1", "opencode")
+	if p.Origin != domain.OriginAgent || p.Trust != domain.TrustStated ||
+		p.Session != "ses_1" || p.Harness != "opencode" {
+		t.Fatalf("provenance = %+v", p)
+	}
+}
+
 func TestReviewRecordsRejectsInvalidCombinations(t *testing.T) {
 	ctx := context.Background()
 	fixture := newContextFixture(t, false)

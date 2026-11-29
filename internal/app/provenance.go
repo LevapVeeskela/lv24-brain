@@ -10,10 +10,16 @@ import "github.com/levapveeskela/lv24-brain/internal/domain"
 // The record is reviewed by default, so the next session still sees the latest
 // handoff. With security.quarantine_agent it stays unreviewed and is excluded
 // from context until brain record review (or brain_review_record) clears it.
-func (a *App) AutoCaptureProvenance() domain.Provenance {
+//
+// session and harness name the hook run that produced the capture. Both may be
+// empty in a manual hook run, which still records the capture; a real harness
+// always supplies them.
+func (a *App) AutoCaptureProvenance(session, harness string) domain.Provenance {
 	return domain.Provenance{
 		Origin:   domain.OriginAgent,
 		Reviewed: !a.cfg.Security.QuarantineAgent,
 		Trust:    domain.TrustStated,
+		Session:  session,
+		Harness:  harness,
 	}
 }

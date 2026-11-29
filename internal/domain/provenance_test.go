@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +59,35 @@ func TestProvenanceValidateRejectsUnknownEnums(t *testing.T) {
 		if err := record.Validate(); !errors.Is(err, ErrValidation) {
 			t.Fatalf("%s: Validate() = %v, want a validation error", name, err)
 		}
+	}
+}
+
+func TestProvenanceAttributionValidation(t *testing.T) {
+	valid := Provenance{Session: "ses_1", Harness: "opencode",
+		LastSession: "ses_2", LastHarness: "claude"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid attribution rejected: %v", err)
+	}
+	for name, p := range map[string]Provenance{
+		"long session": {Session: strings.Repeat("s", 257)},
+		"long harness": {Harness: strings.Repeat("h", 65)},
+		"long last":    {LastSession: strings.Repeat("l", 257)},
+		"control char": {Session: "ses\n1"},
+		"outer spaces": {Harness: " opencode"},
+	} {
+		if err := p.Validate(); err == nil {
+			t.Fatalf("%s: expected validation error", name)
+		}
+	}
+}
+
+func TestProvenanceAttributionSurvivesNormalize(t *testing.T) {
+	in := Provenance{Origin: OriginAgent, Session: "ses_1", Harness: "codex",
+		LastSession: "ses_2", LastHarness: "claude"}
+	out := in.Normalized()
+	if out.Session != in.Session || out.Harness != in.Harness ||
+		out.LastSession != in.LastSession || out.LastHarness != in.LastHarness {
+		t.Fatalf("normalize dropped attribution: %+v", out)
 	}
 }
 

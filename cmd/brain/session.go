@@ -345,7 +345,7 @@ func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) erro
 	defer func() { _ = runtime.Close() }()
 	a := runtime.App
 	// Decisions are captured even when the handoff below is skipped.
-	captureDecisions(ctx, a, target.Project.ID, finalMessage(opts))
+	captureDecisions(ctx, a, target.Project.ID, finalMessage(opts), opts.input.SessionID, opts.hook)
 	_, _, handoffs, err := a.RecentRecords(ctx, target.Project.ID, 1)
 	if err != nil {
 		return err
@@ -366,7 +366,7 @@ func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) erro
 		Summary:    autoHandoffPrefix + truncateRunes(summary, sessionSummaryRunes),
 		GitContext: gitinfo.Read(ctx, gitDir(target)).Context(),
 		NextAction: state.NextAction,
-		Provenance: a.AutoCaptureProvenance(),
+		Provenance: a.AutoCaptureProvenance(opts.input.SessionID, opts.hook),
 	})
 	if err != nil {
 		var duplicate *domain.DuplicateError
@@ -422,7 +422,7 @@ const maxCapturedDecisions = 5
 // captureDecisions records "Decision:" lines of the final message as
 // proposed decisions for the owner to accept (brain record status). Repeats
 // within the retry window are deduplicated by the app.
-func captureDecisions(ctx context.Context, a *app.App, projectID, message string) int {
+func captureDecisions(ctx context.Context, a *app.App, projectID, message, sessionID, harness string) int {
 	captured := 0
 	for _, match := range capturedDecisionLine.FindAllStringSubmatch(message, -1) {
 		title := strings.TrimSpace(strings.Trim(match[1], "*` "))
@@ -434,7 +434,7 @@ func captureDecisions(ctx context.Context, a *app.App, projectID, message string
 			Title:      truncateRunes(title, 200),
 			Status:     domain.DecisionProposed,
 			Context:    "Captured from the agent's final message at session end; accept or reject with brain record status.",
-			Provenance: a.AutoCaptureProvenance(),
+			Provenance: a.AutoCaptureProvenance(sessionID, harness),
 		}); err == nil {
 			captured++
 		}

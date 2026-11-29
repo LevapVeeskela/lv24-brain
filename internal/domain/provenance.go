@@ -1,6 +1,18 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Attribution values are opaque tokens: a session id and a harness name. They
+// are bounded so a broken hook cannot turn a curated record into a blob.
+const (
+	maxProvenanceSessionBytes = 256
+	maxProvenanceHarnessBytes = 64
+)
 
 // Origin names the channel that authored a curated record. An empty origin is
 // human: files written before provenance existed, and every CLI write, are
@@ -73,9 +85,9 @@ func (t Trust) Effective() Trust {
 	}
 }
 
-// Provenance is the authorship, review state and trust level of a curated
-// record. It is embedded in Note, Decision, Attempt and Handoff, so the fields
-// serialize next to the record fields.
+// Provenance is the authorship, review state, trust level and session
+// attribution of a curated record. It is embedded in Note, Decision, Attempt
+// and Handoff, so the fields serialize next to the record fields.
 //
 // The zero value keeps the pre-provenance behavior: a human write, reviewed,
 // verified. A record that must be quarantined sets Reviewed to false and an
@@ -84,17 +96,63 @@ type Provenance struct {
 	Origin   Origin `json:"origin,omitempty"`
 	Reviewed bool   `json:"reviewed,omitempty"`
 	Trust    Trust  `json:"trust,omitempty"`
+	// Session is the session that created the record, as reported by the
+	// harness. It is optional on read and required of agent writes at the MCP
+	// surface, so imports and legacy records stay valid.
+	Session string `json:"session,omitempty"`
+	// Harness is the agent harness that created the record, for example
+	// opencode, claude or codex.
+	Harness string `json:"harness,omitempty"`
+	// LastSession and LastHarness name the writer of the current body after a
+	// topic upsert. Empty means the last write was human or predates 0.29.
+	LastSession string `json:"lastSession,omitempty"`
+	LastHarness string `json:"lastHarness,omitempty"`
 }
 
-// Validate rejects origin and trust values outside the documented enums. An
-// empty value is valid and means human/verified. Reads preserve unknown values
-// instead of rejecting the file, so only write paths call Validate.
+// Validate rejects origin and trust values outside the documented enums and
+// attribution values that cannot be stored verbatim. An empty value is valid
+// and means human/verified or unknown attribution. Reads preserve unknown
+// values instead of rejecting the file, so only write paths call Validate.
 func (p Provenance) Validate() error {
 	if p.Origin != "" && !p.Origin.Valid() {
 		return NewValidationError("origin", fmt.Sprintf("unknown origin %q (human, agent, connector, import)", p.Origin))
 	}
 	if p.Trust != "" && !p.Trust.Valid() {
 		return NewValidationError("trust", fmt.Sprintf("unknown trust %q (verified, stated, inferred)", p.Trust))
+	}
+	if p.Session != "" {
+		if err := validateProvenanceAttribution("session", p.Session, maxProvenanceSessionBytes); err != nil {
+			return err
+		}
+	}
+	if p.Harness != "" {
+		if err := validateProvenanceAttribution("harness", p.Harness, maxProvenanceHarnessBytes); err != nil {
+			return err
+		}
+	}
+	if p.LastSession != "" {
+		if err := validateProvenanceAttribution("lastSession", p.LastSession, maxProvenanceSessionBytes); err != nil {
+			return err
+		}
+	}
+	if p.LastHarness != "" {
+		if err := validateProvenanceAttribution("lastHarness", p.LastHarness, maxProvenanceHarnessBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateProvenanceAttribution rejects an attribution value that cannot be
+// stored verbatim. Surrounding whitespace is rejected rather than trimmed: a
+// value that differs from what the harness reported is not the same session.
+func validateProvenanceAttribution(field, value string, maxBytes int) error {
+	if value != strings.TrimSpace(value) {
+		return NewValidationError(field, "must not contain surrounding whitespace")
+	}
+	if len(value) > maxBytes || !utf8.ValidString(value) ||
+		strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return NewValidationError(field, fmt.Sprintf("must be valid UTF-8 without control characters and at most %d bytes", maxBytes))
 	}
 	return nil
 }

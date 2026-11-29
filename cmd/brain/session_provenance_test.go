@@ -35,9 +35,12 @@ func TestSessionEndWritesAgentProvenance(t *testing.T) {
 	trustedCheckout := project("demo")
 	quarantinedCheckout := project("strict")
 
-	// Default: reviewed agent handoff + captured decision, trust stated.
+	// Default: reviewed agent handoff + captured decision, trust stated, from a
+	// hook run that supplied a session id.
 	hook := func(cwd, message string) string {
-		raw, err := json.Marshal(map[string]string{"cwd": cwd, "last_assistant_message": message})
+		raw, err := json.Marshal(map[string]string{
+			"cwd": cwd, "last_assistant_message": message, "session_id": "ses_trusted",
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
