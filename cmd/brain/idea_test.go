@@ -1079,3 +1079,26 @@ func TestIdeaCLISnooze(t *testing.T) {
 		t.Fatalf("done snooze exit %d, %q", code, stderr)
 	}
 }
+
+// TestIdeaCLIListLimitFeedsFooterTotal pins the truncation footer: the total
+// is the match count before --limit, so three ideas listed with --limit 2
+// show two rows and "showing 2 of 3".
+func TestIdeaCLIListLimitFeedsFooterTotal(t *testing.T) {
+	// Arrange
+	f := newIdeaFixture(t)
+	f.register("demo")
+	for _, title := range []string{"First idea", "Second idea", "Third idea"} {
+		f.add("demo", title)
+	}
+
+	// Act
+	out := ideaCLIOK(t, "idea", "list", "--config", f.cfg, "--project", "demo", "--limit", "2")
+
+	// Assert
+	if !strings.Contains(out, "showing 2 of 3 · --limit 0 for all") {
+		t.Fatalf("footer missing or wrong total:\n%s", out)
+	}
+	if !strings.Contains(out, "OPEN (2)") {
+		t.Fatalf("want two listed rows:\n%s", out)
+	}
+}
