@@ -552,3 +552,44 @@ func TestMemoFileKindIsRequired(t *testing.T) {
 		})
 	}
 }
+
+// TestTrashedMemoListingKeepsNewestCopy pins the trash dedupe: a memo trashed
+// twice has <id>.md and <id>-2.md in the trash. The listing shows the id once,
+// as the most recent trash copy (the highest suffix), and restore brings back
+// that same copy.
+func TestTrashedMemoListingKeepsNewestCopy(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	ctx := context.Background()
+	seeded := seedMemo(t, store, domain.Memo{ID: memoID("twice"), Body: "old copy"})
+	if err := store.TrashMemo(ctx, seeded.ProjectID, seeded.ID); err != nil {
+		t.Fatalf("TrashMemo: %v", err)
+	}
+	trashDirPath := filepath.Join(store.Root(), "projects", seeded.ProjectID, "trash", "memos")
+	older, err := os.ReadFile(filepath.Join(trashDirPath, seeded.ID+".md"))
+	if err != nil {
+		t.Fatalf("read trash copy: %v", err)
+	}
+	newer := strings.Replace(string(older), "old copy", "new copy", 1)
+	if err := os.WriteFile(filepath.Join(trashDirPath, seeded.ID+"-2.md"), []byte(newer), 0o644); err != nil {
+		t.Fatalf("write second trash copy: %v", err)
+	}
+
+	// Act
+	listed, total, listErr := store.ListMemos(ctx, ports.MemoFilter{ProjectID: seeded.ProjectID, Trashed: true})
+	restoreErr := store.RestoreMemo(ctx, seeded.ProjectID, seeded.ID)
+
+	// Assert
+	if listErr != nil || total != 1 || len(listed) != 1 || listed[0].Body != "new copy" {
+		t.Fatalf("trash listing = %+v (%d, %v), want the id once as the newest copy", listed, total, listErr)
+	}
+	if restoreErr != nil {
+		t.Fatalf("RestoreMemo: %v", restoreErr)
+	}
+	if restored, err := store.GetMemo(ctx, seeded.ID); err != nil || restored.Body != "new copy" {
+		t.Fatalf("restored = %+v, %v; want the newest copy", restored, err)
+	}
+	if left, _, _ := store.ListMemos(ctx, ports.MemoFilter{ProjectID: seeded.ProjectID, Trashed: true}); len(left) != 1 || left[0].Body != "old copy" {
+		t.Fatalf("trash after restore = %+v, want the older copy", left)
+	}
+}

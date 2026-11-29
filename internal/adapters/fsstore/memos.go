@@ -174,11 +174,17 @@ func (s *Store) scanMemos(ctx context.Context, projectID string, trashed bool, d
 	if err != nil {
 		return nil, nil, err
 	}
-	return scanRecordFiles(ctx, filepath.Join(projectPath, memoKindDir(trashed)), singleFileScan[domain.Memo]{
+	scan := singleFileScan[domain.Memo]{
 		kind:     ports.RecordMemo,
 		precheck: duplicatePrecheck(duplicates),
 		read:     func(path string) (domain.Memo, error) { return readMemoFile(path, projectID, trashed) },
-	})
+	}
+	if trashed {
+		// A memo trashed twice has <id>.md and <id>-N.md; the listing shows
+		// the id once, as the copy restore brings back.
+		scan.keepPaths = newestTrashPaths(ports.RecordMemo)
+	}
+	return scanRecordFiles(ctx, filepath.Join(projectPath, memoKindDir(trashed)), scan)
 }
 
 // AppendMemo writes projects/<project>/memos/<memo-id>.md create-only and
