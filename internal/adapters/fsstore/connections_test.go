@@ -388,16 +388,24 @@ func TestConnectionStoreUpdateNeverCreates(t *testing.T) {
 // agent id is accepted for a rewrite, the other reserved names and duplicates
 // are not.
 func TestConnectionStoreRecreateSkipsOnlyTheNewIDReservation(t *testing.T) {
+	// Arrange
 	store, err := NewConnectionStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "github"}); err != nil {
-		t.Fatalf("Recreate(agent) = %v", err)
+
+	// Act: recreate the id reserved since 0.29, then the same id again.
+	recreateErr := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "github"})
+	duplicateErr := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "gitlab"})
+
+	// Assert: only the new reservation is skipped; a duplicate and the older
+	// reserved names are still refused.
+	if recreateErr != nil {
+		t.Fatalf("Recreate(agent) = %v", recreateErr)
 	}
-	if err := store.Recreate(ctx, domain.Connection{ID: "agent", Provider: "gitlab"}); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("duplicate Recreate = %v, want conflict", err)
+	if !errors.Is(duplicateErr, domain.ErrConflict) {
+		t.Fatalf("duplicate Recreate = %v, want conflict", duplicateErr)
 	}
 	for _, id := range []string{"runs", "con"} {
 		if err := store.Recreate(ctx, domain.Connection{ID: id, Provider: "github"}); err == nil {
@@ -405,6 +413,7 @@ func TestConnectionStoreRecreateSkipsOnlyTheNewIDReservation(t *testing.T) {
 		}
 	}
 }
+
 func TestConnectionStoreRejectsReservedIDs(t *testing.T) {
 	for _, id := range []string{"runs", "agent", "con", "nul", "com1"} {
 		t.Run(id, func(t *testing.T) {
