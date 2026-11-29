@@ -28,6 +28,7 @@ document and every surface in one change.
 - [14. Problem rows and conflicts](#14-problem-rows-and-conflicts)
 - [15. Limits, redaction, privacy](#15-limits-redaction-privacy)
 - [16. Compatibility and non-goals](#16-compatibility-and-non-goals)
+- [17. Contract test checklist](#17-contract-test-checklist)
 - [18. Weekly review (K6)](#18-weekly-review-k6)
 
 ## 1. Record model
@@ -408,7 +409,9 @@ One rule classifies an idea for the brief, the list, the desktop UI and the
 reminders: `domain.IdeaDueStateAt(idea, now, loc)`. The shared cases live in
 `internal/domain/testdata/idea-due-state.v1.json` (keys `name`, `now` RFC3339,
 `tz` IANA, `status`, `due_at` RFC3339 or `due_date` `YYYY-MM-DD`, `want`); every
-consumer replays that file verbatim.
+consumer replays that file verbatim. The file is a bare JSON array, because the
+desktop TypeScript and Rust tests copy it as is; the file name carries the
+version (`.v1`), so an incompatible change is a new file, not a wrapper object.
 
 | Idea | State |
 | --- | --- |
@@ -418,6 +421,7 @@ consumer replays that file verbatim.
 | due on the local date of `now` | `today` |
 | due 1 to 6 local days after today | `week` |
 | due 7 or more local days after today | `later` |
+| malformed `due_date` (not `YYYY-MM-DD`) | `none`, never an error (a stored file with one fails validation and is a problem row) |
 
 Days are local calendar dates in `tz`, never 24h multiples, so a DST change
 does not shift the day or week boundary.
