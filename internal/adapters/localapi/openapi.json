@@ -2455,11 +2455,11 @@
           },
           "lastSession": {
             "type": "string",
-            "description": "Session that wrote the current body of a topic record; omitted when the last write was human or predates 0.29."
+            "description": "Session that wrote the last content-changing topic_key upsert of a topic record; omitted when that write was human or predates 0.29."
           },
           "lastHarness": {
             "type": "string",
-            "description": "Harness that wrote the current body of a topic record."
+            "description": "Harness that wrote the last content-changing topic_key upsert of a topic record."
           }
         }
       },

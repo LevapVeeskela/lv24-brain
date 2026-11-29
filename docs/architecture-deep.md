@@ -468,16 +468,19 @@ before 0.16 behaves.
 ## Provenance and quarantine (0.15)
 
 Notes, decisions, attempts and handoffs embed a `domain.Provenance`: `Origin`,
-`Reviewed` and `Trust`. The zero value is backward compatible (human, reviewed,
-verified), so a record built without provenance behaves exactly like data written
-before 0.15.
+`Reviewed` and `Trust`, plus the optional session attribution `Session`,
+`Harness`, `LastSession` and `LastHarness` (0.29). The creator pair and the
+last-writer pair are empty on human, legacy and imported records. The zero value
+is backward compatible (human, reviewed, verified), so a record built without
+provenance behaves exactly like data written before 0.15.
 
 - **Storage.** Decisions, attempts and handoffs carry `origin`, `reviewed` and
-  `trust` in their YAML frontmatter; a note carries them in its per-entry
-  `<!-- brain:note {…} -->` marker, because one daily file mixes entries from
-  different channels. The writer omits `reviewed` unless it is false and omits
-  `trust` unless it is not verified; the reader fills the defaults. State has no
-  provenance fields yet.
+  `trust`, and when supplied `session`, `harness`, `last_session` and
+  `last_harness`, in their YAML frontmatter; a note carries them in its
+  per-entry `<!-- brain:note {…} -->` marker, because one daily file mixes
+  entries from different channels. The writer omits `reviewed` unless it is
+  false, `trust` unless it is not verified, and attribution unless it is
+  non-empty; the reader fills the defaults. State has no provenance fields yet.
 - **Validation.** `Origin` and `Trust` are closed enums on write. Reads keep an
   unknown value so `brain record show` and review can report it, but
   `Provenance.Quarantined` treats it as untrusted.
@@ -587,7 +590,7 @@ Persistence:
   refuses to start until a backup is taken and
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. A fresh database migrates
   immediately.
-- `postgres.SchemaVersion` is 10. Migration `0002_auth_tokens.sql` adds the
+- `postgres.SchemaVersion` is 11. Migration `0002_auth_tokens.sql` adds the
   `api_tokens` and `refresh_tokens` tables, so API tokens and refresh-token
   families survive restarts. Migration `0003_auth_revocations.sql` adds durable
   family/session revocation tombstones with no expiry, so pruning expired token
@@ -614,7 +617,10 @@ Persistence:
   used by the native item-level ingestion.
 - Migration `0010_record_provenance.sql` adds record `origin`, `reviewed` and
   `trust` columns; the server review route rewrites only those columns and
-  compare-and-swaps the record revision. `project_state` has no provenance
+  compare-and-swaps the record revision. Migration
+  `0011_record_attribution.sql` adds `session`, `harness`, `last_session` and
+  `last_harness` to the same four tables, so server reads, exchange imports and
+  the create endpoints keep attribution. `project_state` has no provenance
   columns yet, so server state writes store no provenance.
 - The authenticated login is attached to the request context through
   `ports.WithActor`, which both the HTTP layer and the Postgres adapter use, so
@@ -700,7 +706,7 @@ pagination (`Link` / `X-Next-Page`, at most 10 pages, `limit` up to 1000).
 In server mode the command calls `POST /v1/connectors/run`; the server builds
 the native item-level connection from environment/OS secrets, runs it with
 `BRAIN_CONNECTOR_TIMEOUT`, stores raw items and checkpoints in PostgreSQL
-(schema 10) plus the run record through `httpapi.Store`, and maps items to an
+(schema 11) plus the run record through `httpapi.Store`, and maps items to an
 existing project when the request carries `projectId`. The in-memory
 development store has no raw zone and rejects the run as unsupported instead
 of discarding output. Viewers can list and fetch runs
@@ -880,9 +886,11 @@ read; when the record has no revision the route answers `409` instead of
 falling back to last-write-wins. The HTTP client implements
 `ports.RecordReviewer`, so `brain record review` works against a server.
 
-Server API-created records are stamped `human/reviewed/verified` by the create
-handlers, and server search plus the project listings drop records whose
-provenance is explicitly quarantined. `project_state` has no provenance
-columns yet: a server state write stores no provenance, and `brain state
-review` remains local/git.
+Server API-created records take the optional `provenance` object from the create
+request: absent (or `null`/`{}`) stamps `human/reviewed/verified`, a present
+object is validated and stored, and the update endpoints keep the stored
+provenance and ignore a new one. Server search plus the project listings drop
+records whose provenance is explicitly quarantined. `project_state` has no
+provenance columns yet: a server state write stores no provenance, and
+`brain state review` remains local/git.
 

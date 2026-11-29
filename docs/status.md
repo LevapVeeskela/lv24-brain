@@ -16,7 +16,7 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | Go | 1.27 (`go.mod`) |
 | Data schema | 1 (Markdown + YAML frontmatter) |
 | Local index schema | 11 (SQLite FTS5) |
-| Postgres schema | 10 (server mode) |
+| Postgres schema | 11 (server mode) |
 | MCP profile | `lv24`, 18 tools plus `memory://` resources |
 | Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.28.0` (`linux/amd64`, `linux/arm64`; published 2026-11-27) |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
@@ -39,7 +39,7 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | Ideas | One Markdown file per idea under `projects/<id>/ideas/` (data schema 1): statuses `open`/`doing`/`done`/`dropped`/`someday`, timed `due_at` or all-day `due_date`, priority, tags, reminder lead, reversible trash and problem rows for conflicted files. CLI `brain idea`, MCP `brain_idea`, local API `/v1/ideas`, a capped session-start block and a one-way `.ics` export; local and git modes only. |
 | Local search | SQLite FTS5 index (`index/brain.db`, schema 11), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
 | Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry and raw items; conflict artifacts are committed. |
-| Server | Single Go binary on `net/http`; health/readiness/version/OpenAPI; JWT access + rotating refresh; API tokens with scopes and project allow-lists; OIDC PKCE/state/nonce; roles `admin`/`member`/`viewer`; per-project ACL; audit log; SSE with `Last-Event-ID` and single-use tickets; Postgres schema 10 with forward-only migrations; in-memory fallback for development. |
+| Server | Single Go binary on `net/http`; health/readiness/version/OpenAPI; JWT access + rotating refresh; API tokens with scopes and project allow-lists; OIDC PKCE/state/nonce; roles `admin`/`member`/`viewer`; per-project ACL; audit log; SSE with `Last-Event-ID` and single-use tickets; Postgres schema 11 with forward-only migrations; in-memory fallback for development. |
 | MCP | `brain mcp` over stdio, profile `lv24`, 18 tools: open/context/search/record/catchup/review/projects/graph/capabilities (read), note/decision/attempt/handoff (append), code/idea (mixed; read-only keeps 11 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
 | Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`; legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
 | Background agent | `brain agent`: foreground engine with one process per data dir, persisted schedules, bounded workers, watchdog, rotating redacted logs, and the authenticated desktop local API (SSE run logs, connections, projects, memory routes, merge, digest, sync, update, shutdown). |

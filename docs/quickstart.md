@@ -357,7 +357,7 @@ In local or `git` mode it writes dumps below the data directory and
 persists each run as Markdown under `connectors/runs/`; `connection run`
 instead writes raw items/checkpoints under `connectors/<id>/`. In server mode the same
 snapshot command calls `POST /v1/connectors/run`; with PostgreSQL the server persists
-raw items and checkpoints (schema 10) plus the run record, while the in-memory
+raw items and checkpoints (schema 11) plus the run record, while the in-memory
 development store has no raw zone and rejects the run as unsupported. The server
 has no local-only raw zone, so it stores items only when the run is explicitly
 shared: pass `--publish shared`. A provider whose raw zone defaults to
@@ -476,11 +476,13 @@ writer; a human upsert clears them because the last body was human. The creator
 pair never changes. Notes carry the same attribution in their per-note marker.
 
 Records written before 0.29, and every human or imported record, simply have no
-attribution: they read, search and render exactly as before. The record detail
-(`brain record show <id>`, also with `--json`, and MCP
-`brain_record(action=get)`) prints the four fields. Session ids are
-machine-local; to reopen the context on the machine
-that hosted it, run `opencode --session <id>`, `claude --resume <id>` or
+attribution: they stay valid, their stored data and search results are
+unchanged, and the record detail additionally prints the folded
+`origin`/`reviewed`/`trust` defaults (`brain record show <id>`, also with
+`--json`, and MCP `brain_record(action=get)`). The four attribution fields are
+printed when present, and the `memory://record/{id}` resource adds the same
+Provenance lines. Session ids are machine-local; to reopen the context on the
+machine that hosted it, run `opencode --session <id>`, `claude --resume <id>` or
 `codex resume <id>`.
 
 ### Edit a record in place

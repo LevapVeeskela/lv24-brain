@@ -584,9 +584,10 @@ Translation rules that matter to a client:
   `mem_capture_passive` (note), and `mem_session_summary`,
   `mem_session_finalize` and `mem_session_end` (handoff). A write through any of
   them without `session_id` is refused with the same actionable error as the
-  native tools, because the alias could not otherwise attribute the write. The
-  one exception is `mem_session_end` with an empty summary: it closes the
-  synthetic session without writing and needs no pair.
+  native tools, because the alias could not otherwise attribute the write. Two
+  calls write nothing and need no pair: `mem_session_end` with an empty summary
+  closes the synthetic session, and `mem_session_finalize` replaying an
+  existing handoff returns its id.
 - `mem_search` accepts `match_mode=all|any` (the native `match_mode`),
   `response_format=compact|full`, `scope`, `all_projects`, `types`/`type` and
   `since`. Hits carry `type` and `content` next to the native fields.
@@ -674,7 +675,7 @@ the two parameterised memory forms and, when the backend can open the graph, the
 |---|---|---|---:|---:|
 | `memory://projects` | `application/json` | Allowed projects, their kind and checkout paths | 8 KiB | 30 s |
 | `memory://project/{id}/state` | `text/markdown` | Curated state as Markdown (`state.md` projection) | 16 KiB | 30 s |
-| `memory://record/{id}` | `text/markdown` | One record with YAML frontmatter, body, links and relations | 1 MiB | 300 s |
+| `memory://record/{id}` | `text/markdown` | One record with YAML frontmatter, a Provenance section, body, links and relations | 1 MiB | 300 s |
 | `memory://review` | `application/json` | Stale-knowledge findings, one project with `?project=`, every allowed project otherwise | 64 KiB | 60 s |
 | `code://{project}/symbol/{id}` | `text/markdown` | One indexed symbol: declaration, numbered source, direct callers and callees | 32 KiB | 30 s |
 

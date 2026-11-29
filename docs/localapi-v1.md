@@ -176,9 +176,9 @@ when the physical file also carries a date and slug.
 `provenance` carries `origin`, `trust`, `reviewed`, `quarantined` and
 `needs_review`, plus the optional session attribution: `session` and `harness`
 name the writer that created the record (0.29 agent writes and session hooks),
-and `lastSession`/`lastHarness` name the writer of the current body after a
-topic upsert. Empty attribution is omitted, so imports, hand-written records
-and human CLI writes keep the pre-0.29 shape and an old client stays
+and `lastSession`/`lastHarness` name the writer of the last content-changing
+`topic_key` upsert. Empty attribution is omitted, so imports, hand-written
+records and human CLI writes keep the pre-0.29 shape and an old client stays
 compatible.
 
 `GET /v1/records/{id}?project=&max_tokens=&history=` adds the `body` bounded by
@@ -579,8 +579,8 @@ record detail and list rows already carried `provenance` with `origin`,
 
 Session attribution is served additively on every `provenance` block: `session`
 and `harness` for the writer that created a record, and `lastSession` /
-`lastHarness` for the writer of the current body after a topic upsert. All four
-are optional strings and are omitted when empty, so imports, hand-written
+`lastHarness` for the writer of the last content-changing `topic_key` upsert.
+All four are optional strings and are omitted when empty, so imports, hand-written
 records and human CLI writes keep the pre-0.29 shape. Records written before
 0.29 stay readable and the folded defaults (`origin=human`, `reviewed=true`,
 `trust=verified`) do not change. The attribution is informational: it never

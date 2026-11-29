@@ -127,7 +127,7 @@ matching `.gitignore` into the data directory.
   `git checkout <commit>^ -- mail/gmail/2026-11-05.md`. No history is rewritten.
   Server mode runs the same
   native item-level path through `POST /v1/connectors/run` (admin only): with
-  PostgreSQL it persists raw items, checkpoints and the run record (schema 10);
+  PostgreSQL it persists raw items, checkpoints and the run record (schema 11);
   the in-memory development store has no raw zone and rejects connector runs
   as unsupported instead of discarding output. The server has no local-only
   raw zone, so it enforces the policy at admission: a connection whose publish
@@ -210,7 +210,11 @@ external text cannot become "truth" in an agent's context on its own.
   `origin: agent` with `reviewed: true`; `brain promote` writes
   `origin: connector, reviewed: true, trust: stated` because promotion is the
   review; an importer writes `origin: import` and may set `reviewed: false`.
-  Project state (`state.md`) carries the same keys: `brain state set` writes
+  MCP record writes, CLI writes with `--session`/`--harness` and session-hook
+  captures also carry `session` and `harness`; a content-changing `topic_key`
+  upsert keeps the creator pair and records the last writer in `last_session` /
+  `last_harness`. Project state (`state.md`) carries the same keys:
+  `brain state set` writes
   `origin: human, reviewed: true, trust: verified` and MCP `brain_state set`
   writes `origin: agent, trust: stated` (reviewed unless
   `security.quarantine_agent` is set). Partial field updates keep the stored
@@ -414,7 +418,7 @@ Implemented in `internal/adapters/httpapi` and `internal/auth`:
   refresh-token reuse, deletion and role changes take effect immediately.
 - Rotating refresh tokens stored as SHA-256 hashes; reuse revokes the token
   family. In a Postgres deployment they are persisted by migrations
-  `0002_auth_tokens.sql` and `0003_auth_revocations.sql` (server schema 10), so
+  `0002_auth_tokens.sql` and `0003_auth_revocations.sql` (server schema 11), so
   restarts do not invalidate sessions. Revocation tombstones have no expiry, so
   pruning expired token rows cannot resurrect a revoked family or session.
 - Opaque API tokens with the `brain_` prefix, stored as SHA-256 hashes in the
@@ -523,7 +527,7 @@ Current limits, stated plainly:
   applies embedded migrations on startup; startup logs redact the database URL.
 - An existing Postgres schema with pending migrations refuses to start until a
   backup is taken and `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. Migrations are
-  forward-only; every upgrade (currently to schema 10) is gated this way.
+  forward-only; every upgrade (currently to schema 11) is gated this way.
 - API tokens and refresh-token families are durable in Postgres (migrations
   `0002_auth_tokens.sql` and `0003_auth_revocations.sql`), so restart no longer
   forces re-authentication.
@@ -609,4 +613,9 @@ ignore a new one in the body. The HTTP store client sends a record's provenance
 whenever it differs from the normalized human default, so connector, import and
 session-less agent writes keep their origin, review state and trust, while a
 plain human write keeps the previous request body.
+
+HTTP API record responses embed the stored `domain.Provenance`, so an
+unreviewed record omits `reviewed: false` under `omitempty`; the local API
+`provenance` view always exposes `reviewed` and `quarantined`. This is a
+response-shape limitation, not a route change.
 
