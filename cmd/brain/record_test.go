@@ -200,8 +200,10 @@ func TestRecordShowPrintsSessionAttribution(t *testing.T) {
 			t.Fatalf("show missing %q in:\n%s", want, human)
 		}
 	}
-	if strings.Contains(human, "last_session:") {
-		t.Fatalf("no topic upsert happened, yet show names a last writer:\n%s", human)
+	for _, unwanted := range []string{"last_session:", "last_harness:"} {
+		if strings.Contains(human, unwanted) {
+			t.Fatalf("no topic upsert happened, yet show names a last writer (%q):\n%s", unwanted, human)
+		}
 	}
 
 	shown := recordJSONData(t, recordCLIOK(t, "record", "show", id, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
@@ -212,6 +214,54 @@ func TestRecordShowPrintsSessionAttribution(t *testing.T) {
 	for field, want := range map[string]any{
 		"origin": "agent", "reviewed": true, "trust": "stated",
 		"session": "ses_readback", "harness": "claude",
+	} {
+		if provenance[field] != want {
+			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
+		}
+	}
+	for _, field := range []string{"lastSession", "lastHarness"} {
+		if value, ok := provenance[field]; ok {
+			t.Fatalf("record without a topic upsert carries %q = %v (block %v)", field, value, provenance)
+		}
+	}
+}
+
+// TestRecordShowPrintsLastWriterAttribution proves the read-back of the
+// last-writer pair: a topic upsert keeps the creator pair and records the
+// session and harness that supplied the current body.
+func TestRecordShowPrintsLastWriterAttribution(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+	first := strings.Fields(recordCLIOK(t, "note", "--create", "--config", cfg, "--project", "demo",
+		"--topic", "architecture/auth", "--title", "Auth", "--body", "v1",
+		"--session", "ses_creator", "--harness", "opencode"))[1]
+	recordCLIOK(t, "note", "--config", cfg, "--project", "demo",
+		"--topic", "architecture/auth", "--title", "Auth", "--body", "v2",
+		"--session", "ses_writer", "--harness", "claude")
+
+	human := recordCLIOK(t, "record", "show", first, "--project", "demo", "--config", cfg)
+	for _, want := range []string{
+		"origin: agent", "reviewed: yes", "trust: verified",
+		"session: ses_creator", "harness: opencode",
+		"last_session: ses_writer", "last_harness: claude",
+	} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("show missing %q in:\n%s", want, human)
+		}
+	}
+
+	shown := recordJSONData(t, recordCLIOK(t, "record", "show", first, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
+	provenance, ok := shown["record"].(map[string]any)["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("record has no provenance block: %v", shown["record"])
+	}
+	for field, want := range map[string]any{
+		"origin": "agent", "reviewed": true, "trust": "verified",
+		"session": "ses_creator", "harness": "opencode",
+		"lastSession": "ses_writer", "lastHarness": "claude",
 	} {
 		if provenance[field] != want {
 			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
