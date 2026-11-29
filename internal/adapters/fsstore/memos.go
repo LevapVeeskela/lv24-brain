@@ -134,7 +134,8 @@ func readMemoFile(path, projectID string, trashed bool) (domain.Memo, error) {
 		Source:    frontmatter.Source,
 		Pinned:    frontmatter.Pinned,
 		CreatedAt: frontmatter.CreatedAt.UTC(),
-		UpdatedAt: frontmatter.UpdatedAt.UTC(),
+		// Whole seconds, like the RFC3339 revision token (see readIdeaFileAs).
+		UpdatedAt: frontmatter.UpdatedAt.UTC().Truncate(time.Second),
 		UpdatedBy: frontmatter.UpdatedBy,
 	}
 	if frontmatter.Links != nil {
