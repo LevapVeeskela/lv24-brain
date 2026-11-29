@@ -305,8 +305,10 @@ timeout because the default is very short:
 ## Session attribution and resuming a session
 
 The Claude Code, Codex and OpenCode session-start hooks pass the harness's
-`session_id` to `brain session start`. When the project resolves, the injected
-context ends with a block naming the exact values to use:
+`session_id` to `brain session start`. When the project resolves, including the
+workspace-overview branch, the injected context includes a block naming the
+exact values to use. The reproduction below is illustrative; the hook prints
+each instruction on one line:
 
 ```text
 ## Session attribution

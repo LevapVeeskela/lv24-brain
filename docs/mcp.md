@@ -321,7 +321,8 @@ it. The call must carry both `session_id` and `harness`; a blank or whitespace
 value counts as missing. `brain_note(action=suggest_topic)` only reads topics
 and does not need them.
 
-The session-start context prints the exact values to pass:
+The session-start context prints the exact values to pass. This reproduction is
+illustrative; the hook prints each instruction on one line:
 
 ```text
 ## Session attribution
@@ -343,8 +344,8 @@ A write without the pair is refused before anything is stored:
 The stored fields are `session` and `harness`; a `topic_key` upsert keeps the
 creator pair and records the latest writer in `last_session`/`last_harness`
 (frontmatter; `lastSession`/`lastHarness` in JSON). `brain_record(action=get)`
-returns all four in the `provenance` object, and `brain record show` prints
-them.
+returns the attribution fields when present (`omitempty`, next to `origin`,
+`reviewed` and `trust`), and `brain record show` prints them.
 
 `brain_state` and `brain_idea` are out of scope: they keep their current
 provenance and carry no session. Ideas already record their own
@@ -406,9 +407,11 @@ differs from a writable server. That is why the tool list is
 `cacheScope: private` for a read-only profile (`public` otherwise): a cache must
 not serve one profile's list to another.
 
-Agent writes carry `origin: agent` and the `session_id`/`harness` pair (§6.4);
-with `security.quarantine_agent: true` they are unreviewed and stay out of
-`brain_open`/`brain_context` until `brain_judge(action=review)` clears them.
+Agent writes carry `origin: agent`; the four record writes also carry the
+`session_id`/`harness` pair (§6.4), while `brain_state` and `brain_idea` stay
+unattributed. With `security.quarantine_agent: true` they are unreviewed and
+stay out of `brain_open`/`brain_context` until `brain_judge(action=review)`
+clears them.
 
 ## 9. Least-privilege profiles
 
@@ -574,13 +577,14 @@ Translation rules that matter to a client:
 
 - `mem_save` routes by `type`: `decision`/`policy` → `brain_decision`,
   `attempt`/`failed_attempt` → `brain_attempt`, everything else →
-  `brain_note(subtype=type)`. `session_id` becomes the record's `session`, and
-  the alias family sets `harness: engram`; `project_choice_reason`,
-  `recovery_token` and `org` are dropped and echoed in `ignored_fields`.
-  `session_id` is required: a client that omits it is refused with the same
-  actionable error as the native tools, because the alias could not otherwise
-  attribute the write. `mem_session_summary` and `mem_capture_passive` map
-  `session_id` the same way.
+  `brain_note(subtype=type)`. `project_choice_reason`, `recovery_token` and
+  `org` are dropped and echoed in `ignored_fields`.
+- Writing aliases map `session_id` to the record's `session` and set
+  `harness: engram`: `mem_save` (note, decision or attempt), `mem_capture_passive`
+  (note), and `mem_session_summary`, `mem_session_finalize` and
+  `mem_session_end` (handoff). A write through any of them without `session_id`
+  is refused with the same actionable error as the native tools, because the
+  alias could not otherwise attribute the write.
 - `mem_search` accepts `match_mode=all|any` (the native `match_mode`),
   `response_format=compact|full`, `scope`, `all_projects`, `types`/`type` and
   `since`. Hits carry `type` and `content` next to the native fields.

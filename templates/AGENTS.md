@@ -12,7 +12,7 @@ brain data repository; secrets never do.
 - Pass the `session_id` and `harness` values from the session-start attribution
   block to MCP writes (`brain_note`, `brain_decision`, `brain_attempt`,
   `brain_handoff`) or add `--session`/`--harness` to the CLI writes; a record
-  without them is human or legacy.
+  without them is human, legacy or imported.
 - Run `brain doctor` before editing data after an engine update.
 - Never write tokens, passwords, mail bodies, or machine-local paths into the
   brain data repository.

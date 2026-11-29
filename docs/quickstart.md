@@ -459,6 +459,7 @@ the flags stays human, and imports or connectors still work without a session.
 ---
 project_id: demo
 kind: decision
+updated_at: 2026-11-29T10:00:00Z
 schema_version: 1
 created_at: 2026-11-29T10:00:00Z
 origin: agent
@@ -470,9 +471,9 @@ last_harness: claude
 ```
 
 `session` and `harness` name the creator. `last_session` and `last_harness`
-appear only after a `topic_key` upsert by another writer, and stay empty when
-the last body was human; the creator pair never changes. Notes carry the same
-attribution in their per-note marker.
+appear after any content-changing `topic_key` upsert, including one by the same
+writer; a human upsert clears them because the last body was human. The creator
+pair never changes. Notes carry the same attribution in their per-note marker.
 
 Records written before 0.29, and every human or imported record, simply have no
 attribution: they read, search and render exactly as before. The record detail

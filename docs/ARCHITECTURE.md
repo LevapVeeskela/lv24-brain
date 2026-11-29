@@ -107,8 +107,8 @@ report nothing.
    proposed records for `brain review`; they are not silently accepted.
 5. `brain sync` commits, fetches, rebases and optionally pushes to the private data repository.
 6. The next session, on any machine, reads the same curated state through the same commands.
-   A record written by an agent names its harness and session, so the reading agent can reopen
-   that session on the machine that hosted it.
+   A record written through one of the four record tools names its harness and session, so the
+   reading agent can reopen that session on the machine that hosted it.
 
 ## 6. Data ownership and storage
 
@@ -137,13 +137,14 @@ notes.
 
 Provenance keys are `origin`, `reviewed`, `trust`, `session`, `harness`, `last_session` and
 `last_harness`; the attribution pair is written only when the writer supplied it (MCP
-`session_id`/`harness` or CLI `--session`/`--harness`), and notes carry the same attribution in
-their per-note marker:
+`session_id`/`harness`, CLI `--session`/`--harness`, or the session-end hook). This decision was
+written through MCP and later evolved under its `topic_key`:
 
 ```yaml
 ---
 project_id: demo
 kind: decision
+updated_at: 2026-11-29T10:00:00Z
 schema_version: 1
 origin: agent
 session: ses_01jcs6example
@@ -153,9 +154,10 @@ last_harness: claude
 ---
 ```
 
-`last_session`/`last_harness` name the writer of the current body after a `topic_key` upsert; the
-creator pair never changes. Records written before 0.29, human CLI writes and imports carry no
-attribution and stay valid: an absent field reads as empty and means unknown.
+Notes carry the same attribution in their per-note marker. `last_session`/`last_harness` name the
+writer of the current body after a content-changing `topic_key` upsert; the creator pair never
+changes. Records written before 0.29, human CLI writes and imports carry no attribution and stay
+valid: an absent field reads as empty and means unknown.
 
 The index is derived data: `brain search` reads it, `brain index` refreshes it, `brain index
 --rebuild` discards it. When a write cannot update it, or a pull changes records, the engine writes
@@ -266,7 +268,8 @@ read-only `memory://` resources.
 | Mixed | `brain_code`, `brain_idea` |
 | Destructive | `brain_state`, `brain_judge`, `brain_prompt` (confirmation rules apply) |
 
-Stdout carries protocol messages only; diagnostics go to stderr. The four append tools require the
+Stdout carries protocol messages only; diagnostics go to stderr. The four record writes
+(`brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff`) require the
 `session_id`/`harness` pair, and `brain_record(action=get)` returns the attribution in
 `provenance`; reads never require it. The contract, refusal codes, pagination and the retired 0.16
 names are documented in [mcp.md](mcp.md). Raw excerpt reads are
@@ -289,7 +292,7 @@ requires a JWT signing key of at least 32 bytes.
 | Audit | `GET /v1/audit` (admin); security events never enter revisions or SSE |
 | Events | `GET /v1/events` SSE with retry, ready, revision events, heartbeat and `Last-Event-ID` replay; header auth or a single-use one-minute ticket from `POST /v1/events/ticket` |
 | Search | Postgres full-text over generated `search_tsv`, ranked before `LIMIT`; raw item hits for admins only |
-| Knowledge writes | Note, decision, attempt and handoff creates accept an optional `provenance` object (`origin`, `reviewed`, `trust`, `session`, `harness`); absent means human/reviewed/verified, updates keep the stored provenance |
+| Knowledge writes | Note, decision, attempt and handoff creates accept an optional `provenance` object (`origin`, `reviewed`, `trust`, `session`, `harness`, `lastSession`, `lastHarness`); absent means human/reviewed/verified, updates keep the stored provenance |
 
 The authenticated login is attached to the request context through `ports.WithActor`, so revisions
 and audit rows record who made the change. `brain sync` and `brain index` are unavailable in server
