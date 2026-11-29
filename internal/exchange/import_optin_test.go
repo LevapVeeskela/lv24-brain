@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -235,5 +236,66 @@ func TestImportIntoNewProjectRefusesCrossProjectDuplicateID(t *testing.T) {
 	}
 	if got, err := dst.GetMemo(ctx, memo.ID); err != nil || got.ProjectID != "other" {
 		t.Fatalf("GetMemo = %+v, %v, want the single copy in other", got, err)
+	}
+}
+
+// fractionTimestamps rewrites created_at and updated_at of a record file to
+// carry fractional seconds, as an older or hand-written file may.
+func fractionTimestamps(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	for index, line := range lines {
+		for _, key := range []string{"created_at: ", "updated_at: "} {
+			if value, ok := strings.CutPrefix(line, key); ok && !strings.Contains(value, ".") {
+				lines[index] = key + strings.TrimSuffix(value, "Z") + ".123456789Z"
+			}
+		}
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// A bundle whose idea and memo carry sub-second timestamps imports with the
+// timestamps truncated to whole seconds; re-importing it is "unchanged", not a
+// conflict, because the comparison ignores the dropped fraction.
+func TestReimportSubsecondBundleIsUnchanged(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	srcDir := filepath.Join(t.TempDir(), "src")
+	src := newTestStore(t, srcDir)
+	seedProject(t, ctx, src, "p1")
+	idea := domain.Idea{ID: "idea-2026-11-28-fraction-01m8e754802qery8nksv8xtajp", ProjectID: "p1",
+		Title: "Fraction", Status: domain.IdeaOpen, CreatedAt: optInClock, UpdatedAt: optInClock}
+	if _, err := src.AppendIdea(ctx, idea); err != nil {
+		t.Fatalf("AppendIdea: %v", err)
+	}
+	memo, err := src.AppendMemo(ctx, domain.Memo{ProjectID: "p1", Body: "fraction memo", Author: domain.MemoAuthorHuman,
+		Source: domain.MemoSourceCLI, CreatedAt: optInClock, UpdatedAt: optInClock})
+	if err != nil {
+		t.Fatalf("AppendMemo: %v", err)
+	}
+	fractionTimestamps(t, filepath.Join(srcDir, "projects", "p1", "ideas", idea.ID+".md"))
+	fractionTimestamps(t, filepath.Join(srcDir, "projects", "p1", "memos", memo.ID+".md"))
+	bundle := filepath.Join(t.TempDir(), "bundle")
+	if _, err := Export(ctx, src, ExportOptions{Out: bundle, IncludeIdeas: true, IncludeMemos: true}); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	dst := newTestStore(t, filepath.Join(t.TempDir(), "dst"))
+	first, err := Import(ctx, dst, ImportOptions{From: bundle, CreateProjects: true})
+	if err != nil || first.Created != 2 {
+		t.Fatalf("first Import = %+v, %v; want 2 created", first, err)
+	}
+
+	// Act
+	rerun, err := Import(ctx, dst, ImportOptions{From: bundle, CreateProjects: true})
+
+	// Assert
+	if err != nil || rerun.Conflicts != 0 || rerun.Unchanged != 2 {
+		t.Fatalf("rerun Import = %+v, %v; want 2 unchanged and no conflict", rerun, err)
 	}
 }

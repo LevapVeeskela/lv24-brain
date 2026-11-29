@@ -273,6 +273,31 @@ func contentHashAt(e RecordEntry, version int) string {
 	return contentHashOf(e)
 }
 
+// sameImportedContent reports whether the stored record existing already
+// holds the content of the bundle line re. The bundle's hash is the fast path.
+// Ideas and memos are stored with whole-second created_at and updated_at, so a
+// line with a sub-second timestamp (an older or hand-written file) is compared
+// again with both sides truncated to whole seconds: re-importing it is
+// unchanged, not a conflict.
+func sameImportedContent(existing, re RecordEntry) bool {
+	version := entryVersion(re.V)
+	if contentHashAt(existing, version) == re.ContentHash {
+		return true
+	}
+	if !isOptInKind(re.Kind) {
+		return false
+	}
+	return contentHashAt(wholeSecondTimestamps(existing), version) == contentHashAt(wholeSecondTimestamps(re), version)
+}
+
+// wholeSecondTimestamps truncates created_at and updated_at the way the idea
+// and memo stores do on write.
+func wholeSecondTimestamps(e RecordEntry) RecordEntry {
+	e.CreatedAt = e.CreatedAt.Truncate(time.Second)
+	e.UpdatedAt = e.UpdatedAt.Truncate(time.Second)
+	return e
+}
+
 func entryVersion(v int) int {
 	if v <= 0 {
 		return 1

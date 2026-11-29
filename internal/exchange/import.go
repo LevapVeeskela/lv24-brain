@@ -282,7 +282,7 @@ func planImport(ctx context.Context, dst Source, opts ImportOptions, stagedDir s
 			return nil, err
 		}
 		if existing != nil {
-			if contentHashAt(*existing, entryVersion(re.V)) == re.ContentHash {
+			if sameImportedContent(*existing, re) {
 				actions = append(actions, importAction{kind: "record", status: "unchanged", record: re})
 			} else {
 				actions = append(actions, importAction{kind: "record", status: "conflict", record: re})
