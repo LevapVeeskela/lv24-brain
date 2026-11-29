@@ -425,7 +425,9 @@ func (h *Handler) snoozeIdea(w http.ResponseWriter, r *http.Request, id string) 
 		h.writeIdeaError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, ideasview.Write{Idea: ideasview.RowOf(idea, true)})
+	// IdeaShow in openapi.json: {idea} without project_source, which a
+	// snooze never resolves.
+	writeJSON(w, http.StatusOK, ideasview.Show{Idea: ideasview.RowOf(idea, true)})
 }
 
 // ideasBrief serves GET /v1/ideas/brief: the same capped session block the CLI,

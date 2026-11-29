@@ -1229,3 +1229,17 @@ func TestIdeasReviewRouteAndBounds(t *testing.T) {
 		t.Fatalf("review post = %d allow %q", response.Code, response.Header().Get("Allow"))
 	}
 }
+
+// TestIdeasSnoozeWireIsIdeaShow pins the snooze response to the IdeaShow shape
+// of openapi.json: exactly {idea}, never project_source.
+func TestIdeasSnoozeWireIsIdeaShow(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.ideas.snoozed = testIdea("idea-1", "Snoozed")
+
+	response := request(fixture, http.MethodPost, "/v1/ideas/idea-1/snooze", `{"until":"2026-12-24"}`, nil)
+
+	payload := decodeIdeaJSON(t, response.Body.Bytes())
+	if response.Code != http.StatusOK || len(payload) != 1 || payload["idea"] == nil {
+		t.Fatalf("snooze = %d %v, want exactly {idea}", response.Code, payload)
+	}
+}
