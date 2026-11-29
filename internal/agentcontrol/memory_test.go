@@ -377,6 +377,47 @@ func TestJournalViewKeepsOnlySafeCommitFields(t *testing.T) {
 	}
 }
 
+// TestMemoryServiceProvenanceAttribution proves the local API record rows and
+// the detail view carry the stored session attribution: the creator pair and
+// the writer of the current body after a topic upsert.
+func TestMemoryServiceProvenanceAttribution(t *testing.T) {
+	fixture := newMemoryFixture(t)
+	ctx := context.Background()
+	note := fixture.note(t, "Attributed note", "written by an agent", domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustVerified,
+		Session: "ses_creator", Harness: "opencode",
+		LastSession: "ses_writer", LastHarness: "claude",
+	})
+
+	detail, err := fixture.service.RecordDetail(ctx, localapi.RecordDetailQuery{ProjectID: "demo", ID: note.ID, MaxTokens: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provenance := detail.Provenance
+	if provenance.Session != "ses_creator" || provenance.Harness != "opencode" {
+		t.Fatalf("detail creator pair = %+v", provenance)
+	}
+	if provenance.LastSession != "ses_writer" || provenance.LastHarness != "claude" {
+		t.Fatalf("detail last-writer pair = %+v", provenance)
+	}
+	if provenance.Origin != "agent" || provenance.Trust != "verified" || !provenance.Reviewed {
+		t.Fatalf("detail folded provenance = %+v", provenance)
+	}
+
+	rows, err := fixture.service.ListRecords(ctx, localapi.RecordQuery{ProjectID: "demo", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	row := rows[0]
+	if row.Provenance.Session != "ses_creator" || row.Provenance.Harness != "opencode" ||
+		row.Provenance.LastSession != "ses_writer" || row.Provenance.LastHarness != "claude" {
+		t.Fatalf("row provenance = %+v", row.Provenance)
+	}
+}
+
 // TestControlEndToEndMemoryRoutes proves the composition: a running agent with
 // the memory use cases wired serves the record, state, review and catchup routes
 // over the same authenticated loopback listener as the connection routes.

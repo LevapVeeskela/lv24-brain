@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 type recordFake struct {
@@ -26,6 +28,11 @@ func (f *recordFake) GetRecord(_ context.Context, projectID, id string) (RecordD
 	}
 	return RecordDetail{
 		Kind: "decision", ID: id, ProjectID: projectID, Title: "Use fsstore", Status: "proposed", Context: "Need persistence",
+		Provenance: domain.Provenance{
+			Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
+			Session: "ses_creator", Harness: "opencode",
+			LastSession: "ses_writer", LastHarness: "claude",
+		},
 		Links: []RecordLink{{Field: "evidence", Ref: "note-alpha-1", ProjectID: projectID, ID: "note-alpha-1", State: "found", Kind: "note", Title: "cache"}},
 	}, nil
 }
@@ -102,6 +109,39 @@ func TestMCPServerRecordGetAction(t *testing.T) {
 	}
 	if got = callTool(t, backend, "brain_record", `{}`); got["isError"] != true {
 		t.Fatalf("record without id accepted: %+v", got)
+	}
+}
+
+// TestMCPServerRecordGetCarriesProvenance proves brain_record(action=get)
+// returns the session attribution block: structured content keeps the domain
+// JSON spelling and the text half prints the same values.
+func TestMCPServerRecordGetCarriesProvenance(t *testing.T) {
+	got := callTool(t, &recordFake{}, "brain_record", `{"id":"decision-alpha-1","project":"alpha"}`)
+	if got["isError"] == true {
+		t.Fatalf("brain_record error: %+v", got)
+	}
+	provenance, ok := got["structuredContent"].(map[string]any)["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("detail has no provenance block: %+v", got["structuredContent"])
+	}
+	for field, want := range map[string]any{
+		"origin": "agent", "reviewed": true, "trust": "stated",
+		"session": "ses_creator", "harness": "opencode",
+		"lastSession": "ses_writer", "lastHarness": "claude",
+	} {
+		if provenance[field] != want {
+			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
+		}
+	}
+	text := textOf(t, got)
+	for _, want := range []string{
+		"origin: agent", "reviewed: yes", "trust: stated",
+		"session: ses_creator", "harness: opencode",
+		"last_session: ses_writer", "last_harness: claude",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text missing %q in:\n%s", want, text)
+		}
 	}
 }
 

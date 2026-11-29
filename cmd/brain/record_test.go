@@ -2,9 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/mcpserver"
 )
 
 func recordCLI(t *testing.T, args ...string) (int, string, string) {
@@ -162,4 +167,89 @@ func TestRecordCLIErrors(t *testing.T) {
 // second share a prefix, so a plain substring check is ambiguous.
 func hasID(out, id string) bool {
 	return strings.Contains(out, "  "+id+"  ")
+}
+
+// TestRecordShowPrintsSessionAttribution proves the read-back half of session
+// attribution: a record written by a session hook carries its session and
+// harness into `record show`, in text and in JSON.
+func TestRecordShowPrintsSessionAttribution(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+	checkout := filepath.Join(root, "demo")
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recordCLIOK(t, "project", "set", "demo", "--add-path", checkout, "--config", cfg)
+	payload := `{"cwd":` + strconv.Quote(checkout) +
+		`,"last_assistant_message":"Done: expose attribution","session_id":"ses_readback"}`
+	if code, _, stderr := runWithInputForTest(t, payload, "session", "end", "--hook", "claude", "--config", cfg); code != 0 {
+		t.Fatalf("session end: exit %d: %s", code, stderr)
+	}
+	rows, ok := recordJSONData(t, recordCLIOK(t, "record", "list", "--project", "demo", "--kind", "handoff", "--json", "--config", cfg)).([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("handoffs = %v", rows)
+	}
+	id := rows[0].(map[string]any)["id"].(string)
+
+	human := recordCLIOK(t, "record", "show", id, "--project", "demo", "--config", cfg)
+	for _, want := range []string{"origin: agent", "reviewed: yes", "trust: stated", "session: ses_readback", "harness: claude"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("show missing %q in:\n%s", want, human)
+		}
+	}
+	if strings.Contains(human, "last_session:") {
+		t.Fatalf("no topic upsert happened, yet show names a last writer:\n%s", human)
+	}
+
+	shown := recordJSONData(t, recordCLIOK(t, "record", "show", id, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
+	provenance, ok := shown["record"].(map[string]any)["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("record has no provenance block: %v", shown["record"])
+	}
+	for field, want := range map[string]any{
+		"origin": "agent", "reviewed": true, "trust": "stated",
+		"session": "ses_readback", "harness": "claude",
+	} {
+		if provenance[field] != want {
+			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
+		}
+	}
+}
+
+// TestPrintRecordDetailProvenance pins the attribution block of a record
+// view: the documented defaults for a record that predates provenance, and
+// every stored field once a record carries one.
+func TestPrintRecordDetailProvenance(t *testing.T) {
+	var plain strings.Builder
+	printRecordDetail(&plain, mcpserver.RecordDetail{Kind: "note", ID: "note-1"})
+	for _, want := range []string{"origin: human", "reviewed: yes", "trust: verified"} {
+		if !strings.Contains(plain.String(), want) {
+			t.Fatalf("default provenance missing %q in:\n%s", want, plain.String())
+		}
+	}
+	if strings.Contains(plain.String(), "session:") || strings.Contains(plain.String(), "harness:") {
+		t.Fatalf("a human record names an attribution:\n%s", plain.String())
+	}
+
+	var attributed strings.Builder
+	printRecordDetail(&attributed, mcpserver.RecordDetail{
+		Kind: "note", ID: "note-2",
+		Provenance: domain.Provenance{
+			Origin: domain.OriginAgent, Reviewed: false, Trust: domain.TrustStated,
+			Session: "ses_creator", Harness: "opencode",
+			LastSession: "ses_writer", LastHarness: "claude",
+		},
+	})
+	for _, want := range []string{
+		"origin: agent", "reviewed: no", "trust: stated",
+		"session: ses_creator", "harness: opencode",
+		"last_session: ses_writer", "last_harness: claude",
+	} {
+		if !strings.Contains(attributed.String(), want) {
+			t.Fatalf("attributed provenance missing %q in:\n%s", want, attributed.String())
+		}
+	}
 }

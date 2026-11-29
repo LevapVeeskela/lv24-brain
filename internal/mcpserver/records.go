@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 // RecordSummary is one record in a listing.
@@ -48,6 +50,11 @@ type RecordDetail struct {
 	// Relations are the typed relations the record carries, pending ones
 	// included.
 	Relations []RecordRelation `json:"relations"`
+	// Provenance is the authorship, review state, trust and session
+	// attribution of the record. Origin, review and trust always carry their
+	// documented defaults; the attribution fields stay empty for records that
+	// predate them or were written without a session.
+	Provenance domain.Provenance `json:"provenance"`
 }
 
 // RecordRelation is one typed relation of a record.
@@ -229,6 +236,7 @@ func (s *Server) recordTool() tool {
 			"updated_at":   stringProp("RFC3339 last update."),
 			"links":        arrayProp("Outgoing [[id]] references, resolved.", objectProp("One resolved reference.")),
 			"backlinks":    arrayProp("Records of the same project that reference this one.", objectProp("One backlink.")),
+			"provenance":   objectProp("Authorship, review state, trust and session attribution: origin, reviewed, trust, session, harness, lastSession, lastHarness. The attribution fields are absent when the record has none."),
 		}), "project_id"),
 		Limits:      limitsOf(pageLimitsFor("brain_records")),
 		ReadActions: []string{"get", "list", "relations", "history", "links"},
@@ -611,6 +619,34 @@ func summaryLine(record RecordSummary) string {
 	return fmt.Sprintf("%s %s [%s] %s", record.Kind, record.ID, record.Status, record.Title)
 }
 
+// ProvenanceLines renders the authorship, review state, trust and session
+// attribution of a record as `<label>: <value>` lines. Origin, review and trust
+// fold to their documented defaults, so a record that predates provenance reads
+// as a reviewed human write; session, harness and the last-writer pair appear
+// only when the record carries them.
+func ProvenanceLines(provenance domain.Provenance) []string {
+	reviewed := "no"
+	if provenance.ReviewedState() {
+		reviewed = "yes"
+	}
+	lines := []string{
+		"origin: " + string(provenance.Origin.Effective()),
+		"reviewed: " + reviewed,
+		"trust: " + string(provenance.Trust.Effective()),
+	}
+	for _, field := range [][2]string{
+		{"session", provenance.Session},
+		{"harness", provenance.Harness},
+		{"last_session", provenance.LastSession},
+		{"last_harness", provenance.LastHarness},
+	} {
+		if field[1] != "" {
+			lines = append(lines, field[0]+": "+field[1])
+		}
+	}
+	return lines
+}
+
 // detailText renders the non-empty fields of a record, one per line.
 func detailText(detail RecordDetail) string {
 	fields := [][2]string{
@@ -626,6 +662,7 @@ func detailText(detail RecordDetail) string {
 			lines = append(lines, field[0]+": "+field[1])
 		}
 	}
+	lines = append(lines, ProvenanceLines(detail.Provenance)...)
 	for _, link := range detail.Links {
 		lines = append(lines, "link: "+LinkLine(link))
 	}

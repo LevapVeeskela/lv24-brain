@@ -894,7 +894,8 @@ func recordView(record app.RecordSummary, now time.Time) localapi.RecordView {
 	return view
 }
 
-// provenanceView folds the stored provenance to its documented defaults.
+// provenanceView folds the stored provenance to its documented defaults and
+// passes the session attribution through unchanged.
 func provenanceView(provenance domain.Provenance) localapi.ProvenanceView {
 	return localapi.ProvenanceView{
 		Origin:      string(provenance.Origin.Effective()),
@@ -902,6 +903,10 @@ func provenanceView(provenance domain.Provenance) localapi.ProvenanceView {
 		Reviewed:    provenance.ReviewedState(),
 		Quarantined: provenance.Quarantined(),
 		NeedsReview: provenance.NeedsReview(),
+		Session:     provenance.Session,
+		Harness:     provenance.Harness,
+		LastSession: provenance.LastSession,
+		LastHarness: provenance.LastHarness,
 	}
 }
 
