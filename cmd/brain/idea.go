@@ -112,31 +112,20 @@ func parseIdeaDue(dueValue, atValue string, now time.Time) (ideaDueValue, error)
 		}
 		return ideaDueValue{}, nil
 	}
-	switch due {
-	case "today", "tomorrow":
-		offset := 0
-		if due == "tomorrow" {
-			offset = 1
-		}
-		date := now.In(time.Local).AddDate(0, 0, offset).Format(domain.IdeaDateLayout)
-		return finishIdeaDueDate(date, at)
-	}
-	if len(due) == len(domain.IdeaDateLayout) {
-		if _, err := time.Parse(domain.IdeaDateLayout, due); err == nil {
-			return finishIdeaDueDate(due, at)
-		}
-	}
-	if when, err := domain.ParseIdeaWhen(due, now, time.Local); err == nil {
+	// One grammar with brain idea snooze and the API: domain.ParseIdeaUntilForm.
+	// The CLI adds only the --at rules, which depend on the matched form.
+	when, form, err := domain.ParseIdeaUntilForm(due, now, time.Local)
+	switch {
+	case err == nil && form == domain.IdeaUntilDate:
+		return finishIdeaDueDate(when.DueDate, at)
+	case err == nil && form == domain.IdeaUntilPhrase:
 		return finishIdeaDueWhen(when, at)
-	}
-	if at != "" {
+	case at != "":
 		return ideaDueValue{}, fmt.Errorf("--at needs a date from --due (today, tomorrow, YYYY-MM-DD or an all-day phrase such as mon, next week, in 3 days), not %q", due)
-	}
-	timed, err := time.Parse(time.RFC3339, due)
-	if err != nil {
+	case err != nil:
 		return ideaDueValue{}, fmt.Errorf("--due %q: want today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase such as \"fri 9:00\", \"in 3 days\", \"через 2 ч\"", dueValue)
 	}
-	return ideaDueValue{At: &timed}, nil
+	return ideaDueValue{At: when.DueAt}, nil
 }
 
 // finishIdeaDueWhen applies --at to a natural-language due: an all-day phrase
