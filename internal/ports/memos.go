@@ -47,7 +47,9 @@ type MemoStore interface {
 	// projects/<project>/memos/<id>.md. It sets created_at/updated_at when
 	// zero, defaults updated_by to author, allocates an id with
 	// domain.NewMemoID(createdAt, memo.EffectiveTitle()) when empty and refuses
-	// an existing id (domain.ErrTargetExists). It returns the memo as stored.
+	// an existing id (domain.ErrTargetExists). A supplied id whose date part
+	// is not the UTC date of a supplied created_at is a validation error; it
+	// is never regenerated. It returns the memo as stored.
 	AppendMemo(ctx context.Context, memo domain.Memo) (domain.Memo, error)
 	// ListMemos returns the page of memos matching filter and the total
 	// number of matches. Order: pinned first, updated_at descending, id

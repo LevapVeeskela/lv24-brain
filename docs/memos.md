@@ -69,6 +69,9 @@ Files are written atomically and create-only. A file that cannot be parsed or wh
 with its name is reported as a problem row (`brain memo list` prints a `PROBLEMS` section); it is
 never rewritten or returned as an empty memo.
 
+The date in the id is the UTC date of `created_at`. A write that brings its own id (an import)
+must keep that rule: a mismatch is a validation error, and the id is never regenerated.
+
 ## Limits
 
 | Field | Limit |
