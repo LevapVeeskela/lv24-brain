@@ -62,7 +62,7 @@ Detailed capability, known gaps and release history: [docs/status.md](docs/statu
 
 | Stack | Entry points | Ports | Data | Deploy |
 |---|---|---|---|---|
-| Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 10 | npm, PyPI, signed installers, Docker Compose, GHCR |
+| Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 11 | npm, PyPI, signed installers, Docker Compose, GHCR |
 
 ## Three modes
 
@@ -134,7 +134,7 @@ failed. Raw connector text stays out unless `--raw` is passed and an explicit gr
   `projects/<id>/`; the SQLite FTS5 index is derived and rebuildable.
 - **Git is the sync protocol.** Deterministic merge drivers for state, notes, registry and raw items
   preserve both sides in committed conflict artifacts; sync never force-pushes.
-- **The server is optional.** One Go binary, Postgres schema 10, JWT/API tokens/OIDC, roles,
+- **The server is optional.** One Go binary, Postgres schema 11, JWT/API tokens/OIDC, roles,
   per-project ACL, audit log and SSE revisions.
 - **The desktop app talks to a frozen local contract.** `localapi-v1` is loopback-only, bearer-token
   authenticated, exact-Host checked and additive.

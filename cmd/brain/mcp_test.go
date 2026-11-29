@@ -81,7 +81,7 @@ func TestMCPServesBrainTools(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		mcpToolCall(3, "brain_note", `{"text":"Fixed the search cache layer","title":"Search cache","project":"demo"}`),
+		mcpToolCall(3, "brain_note", `{"text":"Fixed the search cache layer","title":"Search cache","project":"demo","session_id":"s1","harness":"opencode"}`),
 		mcpToolCall(4, "brain_search", `{"query":"cache","project":"demo"}`),
 		mcpToolCall(5, "brain_open", `{"project":"demo"}`),
 		mcpToolCall(6, "brain_note", `{"text":"unregistered","project":"ghost"}`),

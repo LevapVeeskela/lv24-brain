@@ -449,8 +449,25 @@ func (g graphStoreWriter) Close() error { return closeGraphIndex(g.GraphWriter) 
 // writeProvenance is the provenance of every record an agent writes through
 // MCP. Agent writes are reviewed immediately unless the instance asks to
 // quarantine them; a quarantined write can only be cleared by an explicit
-// review.
-func (b mcpBackend) writeProvenance() domain.Provenance {
+// review. The session-start pair is required: the MCP surface refuses a write
+// without it, and this check is defence in depth for any other caller.
+func (b mcpBackend) writeProvenance(session, harness string) (domain.Provenance, error) {
+	// Trim like the CLI and the session hooks, so a padded value is the same
+	// session the hook printed instead of a validation failure.
+	session, harness = strings.TrimSpace(session), strings.TrimSpace(harness)
+	if session == "" || harness == "" {
+		return domain.Provenance{}, domain.NewValidationError("provenance", "session and harness are required for agent writes")
+	}
+	return domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: !b.quarantineAgent,
+		Session: session, Harness: harness,
+	}, nil
+}
+
+// unattributedProvenance keeps the pre-0.29 provenance of brain_state and
+// brain_idea. Both are out of scope for session attribution (design §5.3):
+// they keep origin/reviewed and carry no session.
+func (b mcpBackend) unattributedProvenance() domain.Provenance {
 	return domain.Provenance{Origin: domain.OriginAgent, Reviewed: !b.quarantineAgent}
 }
 
@@ -572,6 +589,10 @@ func (b mcpBackend) SearchReport(ctx context.Context, in mcpserver.SearchInput) 
 }
 
 func (b mcpBackend) Note(ctx context.Context, in mcpserver.NoteInput) (mcpserver.Record, error) {
+	provenance, err := b.writeProvenance(in.SessionID, in.Harness)
+	if err != nil {
+		return mcpserver.Record{}, err
+	}
 	var source *domain.SourceRef
 	if strings.TrimSpace(in.Source) != "" {
 		source = &domain.SourceRef{ExternalID: strings.TrimSpace(in.Source)}
@@ -579,7 +600,7 @@ func (b mcpBackend) Note(ctx context.Context, in mcpserver.NoteInput) (mcpserver
 	result, err := b.app.Note(ctx, app.NoteInput{
 		ProjectID: in.ProjectID, Title: in.Title, Body: in.Body,
 		Subtype: in.Subtype, Scope: domain.RecordScope(in.Scope), Topic: in.TopicKey, Source: source,
-		Provenance: b.writeProvenance(),
+		Provenance: provenance,
 	})
 	if err != nil {
 		return mcpserver.Record{}, err
@@ -592,6 +613,10 @@ func (b mcpBackend) Note(ctx context.Context, in mcpserver.NoteInput) (mcpserver
 }
 
 func (b mcpBackend) Decision(ctx context.Context, in mcpserver.DecisionInput) (mcpserver.Record, error) {
+	provenance, err := b.writeProvenance(in.SessionID, in.Harness)
+	if err != nil {
+		return mcpserver.Record{}, err
+	}
 	result, err := b.app.Decision(ctx, app.DecisionInput{
 		ProjectID:    in.ProjectID,
 		Title:        in.Title,
@@ -600,7 +625,7 @@ func (b mcpBackend) Decision(ctx context.Context, in mcpserver.DecisionInput) (m
 		Alternatives: in.Alternatives,
 		Consequences: in.Consequences,
 		Paths:        in.Paths,
-		Provenance:   b.writeProvenance(),
+		Provenance:   provenance,
 	})
 	if err != nil {
 		return mcpserver.Record{}, err
@@ -609,13 +634,17 @@ func (b mcpBackend) Decision(ctx context.Context, in mcpserver.DecisionInput) (m
 }
 
 func (b mcpBackend) Attempt(ctx context.Context, in mcpserver.AttemptInput) (mcpserver.Record, error) {
+	provenance, err := b.writeProvenance(in.SessionID, in.Harness)
+	if err != nil {
+		return mcpserver.Record{}, err
+	}
 	result, err := b.app.Attempt(ctx, app.AttemptInput{
 		ProjectID:  in.ProjectID,
 		Title:      in.Title,
 		Hypothesis: in.Hypothesis,
 		Result:     in.Result,
 		Reason:     in.Reason,
-		Provenance: b.writeProvenance(),
+		Provenance: provenance,
 	})
 	if err != nil {
 		return mcpserver.Record{}, err
@@ -626,6 +655,10 @@ func (b mcpBackend) Attempt(ctx context.Context, in mcpserver.AttemptInput) (mcp
 // Handoff captures the git context of the project checkout, as `brain
 // handoff` does, before recording the handoff.
 func (b mcpBackend) Handoff(ctx context.Context, in mcpserver.HandoffInput) (mcpserver.Record, error) {
+	provenance, err := b.writeProvenance(in.SessionID, in.Harness)
+	if err != nil {
+		return mcpserver.Record{}, err
+	}
 	resolved, err := b.app.ResolveSelector(ctx, in.ProjectID)
 	if err != nil {
 		return mcpserver.Record{}, err
@@ -636,7 +669,7 @@ func (b mcpBackend) Handoff(ctx context.Context, in mcpserver.HandoffInput) (mcp
 		Summary:    in.Summary,
 		GitContext: gitContext,
 		NextAction: in.NextAction,
-		Provenance: b.writeProvenance(),
+		Provenance: provenance,
 	})
 	if err != nil {
 		return mcpserver.Record{}, err
@@ -705,7 +738,8 @@ func (b mcpBackend) SetState(ctx context.Context, in mcpserver.StateInput) (mcps
 	state, err := b.app.SetState(ctx, app.StateInput{
 		ProjectID: in.ProjectID, Goal: in.Goal, NextAction: in.NextAction,
 		Active: in.Active, Blocked: in.Blocked, OpenQuestions: in.OpenQuestions, FreshUntil: in.FreshUntil,
-		Provenance: b.writeProvenance(),
+		// brain_state is out of scope for session attribution.
+		Provenance: b.unattributedProvenance(),
 	})
 	if err != nil {
 		return mcpserver.State{}, err
@@ -720,7 +754,8 @@ func (b mcpBackend) SetStateIfRevision(ctx context.Context, in mcpserver.StateIn
 	state, err := b.app.SetStateIfRevision(ctx, app.StateInput{
 		ProjectID: in.ProjectID, Goal: in.Goal, NextAction: in.NextAction,
 		Active: in.Active, Blocked: in.Blocked, OpenQuestions: in.OpenQuestions, FreshUntil: in.FreshUntil,
-		Provenance: b.writeProvenance(),
+		// brain_state is out of scope for session attribution.
+		Provenance: b.unattributedProvenance(),
 	}, expected)
 	if err != nil {
 		return mcpserver.State{}, err
@@ -818,7 +853,8 @@ func (b mcpBackend) AddIdea(ctx context.Context, in mcpserver.IdeaAddInput) (mcp
 		RemindBeforeMinutes: in.RemindBeforeMinutes,
 		Tags:                in.Tags,
 		Source:              in.Source,
-		Provenance:          b.writeProvenance(),
+		// brain_idea is out of scope for session attribution.
+		Provenance: b.unattributedProvenance(),
 	})
 	if err != nil {
 		return mcpserver.IdeaWrite{}, err

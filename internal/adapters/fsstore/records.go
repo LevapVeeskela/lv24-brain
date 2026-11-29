@@ -27,16 +27,27 @@ type noteFileFrontmatter struct {
 // record frontmatter and note markers. A nil Reviewed means the key was
 // absent: the record predates provenance and is reviewed by default. Only an
 // unreviewed record writes reviewed: false, and only a non-default trust level
-// writes trust.
+// writes trust. The attribution pair is written only when the harness supplied
+// it, so legacy and human records keep a clean frontmatter.
 type provenanceFrontmatter struct {
-	Origin   string `yaml:"origin,omitempty" json:"origin,omitempty"`
-	Reviewed *bool  `yaml:"reviewed,omitempty" json:"reviewed,omitempty"`
-	Trust    string `yaml:"trust,omitempty" json:"trust,omitempty"`
+	Origin      string `yaml:"origin,omitempty" json:"origin,omitempty"`
+	Reviewed    *bool  `yaml:"reviewed,omitempty" json:"reviewed,omitempty"`
+	Trust       string `yaml:"trust,omitempty" json:"trust,omitempty"`
+	Session     string `yaml:"session,omitempty" json:"session,omitempty"`
+	Harness     string `yaml:"harness,omitempty" json:"harness,omitempty"`
+	LastSession string `yaml:"last_session,omitempty" json:"lastSession,omitempty"`
+	LastHarness string `yaml:"last_harness,omitempty" json:"lastHarness,omitempty"`
 }
 
 func provenanceToFrontmatter(provenance domain.Provenance) provenanceFrontmatter {
 	provenance = provenance.Normalized()
-	out := provenanceFrontmatter{Origin: string(provenance.Origin)}
+	out := provenanceFrontmatter{
+		Origin:      string(provenance.Origin),
+		Session:     provenance.Session,
+		Harness:     provenance.Harness,
+		LastSession: provenance.LastSession,
+		LastHarness: provenance.LastHarness,
+	}
 	if provenance.Trust != domain.TrustVerified {
 		out.Trust = string(provenance.Trust)
 	}
@@ -60,7 +71,11 @@ func provenanceFromFrontmatter(provenance provenanceFrontmatter) domain.Provenan
 	if trust == "" {
 		trust = domain.TrustVerified
 	}
-	return domain.Provenance{Origin: origin, Reviewed: reviewed, Trust: trust}
+	return domain.Provenance{
+		Origin: origin, Reviewed: reviewed, Trust: trust,
+		Session: provenance.Session, Harness: provenance.Harness,
+		LastSession: provenance.LastSession, LastHarness: provenance.LastHarness,
+	}
 }
 
 type noteMetadata struct {

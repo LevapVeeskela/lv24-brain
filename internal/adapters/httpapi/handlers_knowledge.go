@@ -41,12 +41,30 @@ func filterQuarantined[T any](items []T, include bool, provenance func(T) domain
 	return kept
 }
 
+// requestProvenance resolves the optional provenance of a create request. An
+// absent object keeps the historical human/reviewed/verified default; a present
+// one is normalized and validated, so an invalid value is refused with 400
+// instead of being stored or silently replaced by the default.
+func requestProvenance(p *domain.Provenance) (domain.Provenance, error) {
+	if p == nil {
+		return domain.Provenance{}.Normalized(), nil
+	}
+	prov := p.Normalized()
+	if err := prov.Validate(); err != nil {
+		return domain.Provenance{}, err
+	}
+	return prov, nil
+}
+
 type noteRequest struct {
 	Title     string   `json:"title"`
 	Body      string   `json:"body"`
 	Tags      []string `json:"tags"`
 	Permalink string   `json:"permalink"`
 	Revision  int64    `json:"revision"`
+	// Provenance is accepted on create only: an update keeps the provenance
+	// stored on the record, so the field is parsed and ignored there.
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +101,11 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
 		return
 	}
+	provenance, err := requestProvenance(body.Provenance)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	a.redactWrite(r, "note", r.PathValue("id"), redactTexts(&body.Title, &body.Body)+redactList(body.Tags))
 	record, revision, err := a.store.CreateNote(r.Context(), domain.Note{
 		ProjectID:  r.PathValue("id"),
@@ -90,7 +113,7 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		Body:       body.Body,
 		Tags:       body.Tags,
 		Permalink:  body.Permalink,
-		Provenance: domain.Provenance{}.Normalized(),
+		Provenance: provenance,
 	})
 	if err != nil {
 		a.writeError(w, r, err)
@@ -170,6 +193,9 @@ type decisionRequest struct {
 	Evidence     []string              `json:"evidence"`
 	Permalink    string                `json:"permalink"`
 	Revision     int64                 `json:"revision"`
+	// Provenance is accepted on create only: an update keeps the provenance
+	// stored on the record, so the field is parsed and ignored there.
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +232,11 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
 		return
 	}
+	provenance, err := requestProvenance(body.Provenance)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	redactions := redactTexts(&body.Title, &body.Context)
 	redactions += redactList(body.Alternatives) + redactList(body.Consequences) + redactList(body.Evidence)
 	a.redactWrite(r, "decision", r.PathValue("id"), redactions)
@@ -218,7 +249,7 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 		Consequences: body.Consequences,
 		Evidence:     body.Evidence,
 		Permalink:    body.Permalink,
-		Provenance:   domain.Provenance{}.Normalized(),
+		Provenance:   provenance,
 	})
 	if err != nil {
 		a.writeError(w, r, err)
@@ -295,12 +326,13 @@ func (a *API) deleteDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 type attemptRequest struct {
-	Title      string `json:"title"`
-	Hypothesis string `json:"hypothesis"`
-	Result     string `json:"result"`
-	Reason     string `json:"reason"`
-	Permalink  string `json:"permalink"`
-	Revision   int64  `json:"revision"`
+	Title      string             `json:"title"`
+	Hypothesis string             `json:"hypothesis"`
+	Result     string             `json:"result"`
+	Reason     string             `json:"reason"`
+	Permalink  string             `json:"permalink"`
+	Revision   int64              `json:"revision"`
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
@@ -337,6 +369,11 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
 		return
 	}
+	provenance, err := requestProvenance(body.Provenance)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	a.redactWrite(r, "attempt", r.PathValue("id"),
 		redactTexts(&body.Title, &body.Hypothesis, &body.Result, &body.Reason))
 	record, revision, err := a.store.CreateAttempt(r.Context(), domain.Attempt{
@@ -346,7 +383,7 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		Result:     body.Result,
 		Reason:     body.Reason,
 		Permalink:  body.Permalink,
-		Provenance: domain.Provenance{}.Normalized(),
+		Provenance: provenance,
 	})
 	if err != nil {
 		a.writeError(w, r, err)
@@ -420,10 +457,11 @@ func (a *API) deleteAttempt(w http.ResponseWriter, r *http.Request) {
 }
 
 type handoffRequest struct {
-	Summary    string `json:"summary"`
-	GitContext string `json:"gitContext"`
-	NextAction string `json:"nextAction"`
-	Permalink  string `json:"permalink"`
+	Summary    string             `json:"summary"`
+	GitContext string             `json:"gitContext"`
+	NextAction string             `json:"nextAction"`
+	Permalink  string             `json:"permalink"`
+	Provenance *domain.Provenance `json:"provenance,omitempty"`
 }
 
 func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
@@ -460,6 +498,11 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
 		return
 	}
+	provenance, err := requestProvenance(body.Provenance)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	a.redactWrite(r, "handoff", r.PathValue("id"),
 		redactTexts(&body.Summary, &body.GitContext, &body.NextAction))
 	record, revision, err := a.store.CreateHandoff(r.Context(), domain.Handoff{
@@ -468,7 +511,7 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 		GitContext: body.GitContext,
 		NextAction: body.NextAction,
 		Permalink:  body.Permalink,
-		Provenance: domain.Provenance{}.Normalized(),
+		Provenance: provenance,
 	})
 	if err != nil {
 		a.writeError(w, r, err)

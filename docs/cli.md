@@ -54,6 +54,25 @@ brain record list --as-of 2026-11-01         # historical view
 | `2` | Usage or validation error |
 | `3` | Unmerged git conflict (reported by `sync` and `onboard`) |
 
+## Session attribution
+
+`brain note`, `brain decision`, `brain attempt` and `brain handoff` accept
+`--session <id>` and `--harness <name>`. Pass both or neither:
+
+- both absent or blank: the write stays human (`origin: human`, `reviewed: true`,
+  `trust: verified`), exactly as before.
+- both present: the record is attributed with `origin: agent`, `session`,
+  `harness` and the default `trust: verified`; it gets `reviewed: true` unless
+  `security.quarantine_agent` is set, which writes `reviewed: false`.
+- exactly one present: the command exits with code 2:
+  `pass both --session and --harness`.
+
+The session-start context prints the exact pair to pass in a
+`## Session attribution` block; use the harness value it prints (`claude`,
+`codex` and `opencode` are this release's hook names). The same pair is the
+required `session_id`/`harness` arguments of the four MCP record writes
+([mcp.md](mcp.md#64-session-attribution)).
+
 ## Agent surfaces
 
 - MCP over stdio: `brain mcp` — see [mcp.md](mcp.md).

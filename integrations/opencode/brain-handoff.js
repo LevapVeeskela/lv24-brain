@@ -7,8 +7,10 @@
  *
  *   - Session start: the first `context` call of a session runs
  *     `brain session start --hook opencode` once and appends its plain-text
- *     output to the system prompt. Later calls of the same session append the
- *     cached text again (the system prompt is rebuilt every turn), but the
+ *     output to the system prompt. The session id is passed as JSON on stdin,
+ *     so the output carries the attribution block (session_id/harness) the
+ *     agent must send with its writes. Later calls of the same session append
+ *     the cached text again (the system prompt is rebuilt every turn), but the
  *     command never runs twice for one session. Empty output, errors and a
  *     10 s timeout inject nothing.
  *   - Session end: the event stream runs `brain session end --hook opencode`
@@ -176,8 +178,12 @@ function decodeStdout(chunks) {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
-/** Resolves to the trimmed start context, or "" on any failure. Never rejects. */
-function runBrainStart(deps, directory) {
+/**
+ * Runs the session-start command and writes the hook JSON to its stdin. The
+ * engine needs the session id to print the attribution block that tells the
+ * agent which session_id/harness pair to pass to its writes.
+ */
+function runBrainStart(deps, directory, sessionID) {
   return new Promise((resolvePromise) => {
     const chunks = [];
     let settled = false;
@@ -194,11 +200,25 @@ function runBrainStart(deps, directory) {
       child = deps.spawn(deps.bin, brainArgs("start", directory, deps.config), {
         cwd: directory,
         windowsHide: true,
-        stdio: ["ignore", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "ignore"],
       });
     } catch {
       finish("");
       return;
+    }
+
+    try {
+      child.stdin?.on?.("error", () => {});
+      child.stdin?.end?.(
+        JSON.stringify({
+          session_id: sessionID || "",
+          cwd: directory,
+          hook_event_name: "SessionStart",
+          source: "startup",
+        })
+      );
+    } catch {
+      // A child without a writable stdin still runs the start hook.
     }
 
     timer = setTimeout(() => {
@@ -285,7 +305,7 @@ export function createServer(ctx, deps = {}) {
   const getStartContext = (directory, sessionID) => {
     let pending = startContexts.get(sessionID);
     if (!pending) {
-      pending = runBrainStart(d, directory);
+      pending = runBrainStart(d, directory, sessionID);
       rememberSession(startContexts, sessionID, pending);
     }
     return pending;

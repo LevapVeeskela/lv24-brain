@@ -26,6 +26,14 @@ type ProvenanceView struct {
 	Reviewed    bool   `json:"reviewed"`
 	Quarantined bool   `json:"quarantined"`
 	NeedsReview bool   `json:"needs_review"`
+	// Session and Harness name the session that created the record. LastSession
+	// and LastHarness name the writer of the current body after a topic upsert.
+	// All four are omitted when the record has no attribution: imports, legacy
+	// records and human CLI writes.
+	Session     string `json:"session,omitempty"`
+	Harness     string `json:"harness,omitempty"`
+	LastSession string `json:"lastSession,omitempty"`
+	LastHarness string `json:"lastHarness,omitempty"`
 }
 
 // ValidityView is the temporal validity and supersede state of a record.

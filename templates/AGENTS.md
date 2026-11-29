@@ -9,6 +9,11 @@ brain data repository; secrets never do.
 - Record durable choices with `brain decision`.
 - Record failed approaches with `brain attempt` so they are not repeated.
 - End a session with `brain handoff` including the next action.
+- Pass the `session_id` and `harness` values from the session-start attribution
+  block to MCP writes (`brain_note`, `brain_decision`, `brain_attempt`,
+  `brain_handoff`) or add `--session`/`--harness` to the CLI writes; a record
+  without them is human, legacy, imported, a manual hook run without a session
+  id, or a `brain_state`/`brain_idea` write (outside this pair).
 - Run `brain doctor` before editing data after an engine update.
 - Never write tokens, passwords, mail bodies, or machine-local paths into the
   brain data repository.

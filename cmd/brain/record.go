@@ -809,6 +809,9 @@ func printRecordDetail(w io.Writer, detail mcpserver.RecordDetail) {
 	printRecordText(w, "reason", detail.Reason)
 	printRecordLine(w, "next_action", detail.NextAction)
 	printRecordText(w, "git_context", detail.GitContext)
+	for _, line := range mcpserver.ProvenanceLines(detail.Provenance) {
+		fmt.Fprintln(w, line)
+	}
 	if !detail.CreatedAt.IsZero() {
 		printRecordLine(w, "created", detail.CreatedAt.Local().Format(recordTimeLayout))
 	}
@@ -940,14 +943,15 @@ func toRecordSummary(summary app.RecordSummary) mcpserver.RecordSummary {
 func toRecordDetail(record app.Record) mcpserver.RecordDetail {
 	summary := record.Summary()
 	detail := mcpserver.RecordDetail{
-		Kind:      summary.Kind,
-		ID:        summary.ID,
-		ProjectID: summary.ProjectID,
-		Title:     summary.Title,
-		Status:    summary.Status,
-		CreatedAt: summary.CreatedAt,
-		UpdatedAt: summary.UpdatedAt,
-		Relations: toMCPRelations(record.Relations()),
+		Kind:       summary.Kind,
+		ID:         summary.ID,
+		ProjectID:  summary.ProjectID,
+		Title:      summary.Title,
+		Status:     summary.Status,
+		CreatedAt:  summary.CreatedAt,
+		UpdatedAt:  summary.UpdatedAt,
+		Relations:  toMCPRelations(record.Relations()),
+		Provenance: mcpserver.ProvenanceViewOf(record.Provenance()),
 	}
 	switch {
 	case record.Note != nil:

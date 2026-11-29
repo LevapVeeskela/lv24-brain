@@ -641,6 +641,9 @@ func renderRecordMarkdown(detail RecordDetail) string {
 	default:
 		writeResourceBody(&b, detail.Body)
 	}
+	// Provenance sits with the cross-cutting metadata: the folded defaults
+	// always, the session attribution only when the record carries it.
+	writeResourceSection(&b, "Provenance", ProvenanceLines(detail.Provenance))
 	if len(detail.Links) > 0 {
 		b.WriteString("\n## Links\n")
 		for _, link := range detail.Links {

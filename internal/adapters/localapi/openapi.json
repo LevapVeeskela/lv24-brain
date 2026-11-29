@@ -2444,6 +2444,22 @@
           },
           "needs_review": {
             "type": "boolean"
+          },
+          "session": {
+            "type": "string",
+            "description": "Session that created the record; omitted when the record has no attribution."
+          },
+          "harness": {
+            "type": "string",
+            "description": "Agent harness that created the record, for example opencode, claude or codex."
+          },
+          "lastSession": {
+            "type": "string",
+            "description": "Session that wrote the last content-changing topic_key upsert of a topic record; omitted when that write was human or predates 0.29."
+          },
+          "lastHarness": {
+            "type": "string",
+            "description": "Harness that wrote the last content-changing topic_key upsert of a topic record."
           }
         }
       },

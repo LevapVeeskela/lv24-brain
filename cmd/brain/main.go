@@ -1328,6 +1328,8 @@ func runNote(args []string, stdout, stderr io.Writer) int {
 	allowDuplicate := fs.Bool("allow-duplicate", false, "write even though an existing note holds the same normalized text")
 	var relationFlags repeatedFlag
 	fs.Var(&relationFlags, "relation", "declare a relation as <target>:<relation>[:<reason>] (repeatable)")
+	session := fs.String("session", "", "session id of the agent that authored the record (requires --harness)")
+	harness := fs.String("harness", "", "agent harness that authored the record, for example opencode (requires --session)")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -1352,6 +1354,11 @@ func runNote(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "note", err)
 	}
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	if err != nil {
+		fmt.Fprintf(stderr, "brain note: %v\n", err)
+		return 2
+	}
 	useCase, err := bootstrap.Build(cfg)
 	if err != nil {
 		return reportError(stderr, "note", err)
@@ -1372,6 +1379,7 @@ func runNote(args []string, stdout, stderr io.Writer) int {
 		AllowProtected: *allowProtected,
 		AllowDuplicate: *allowDuplicate,
 		Relations:      relations,
+		Provenance:     provenance,
 	})
 	if err != nil {
 		return reportError(stderr, "note", err)
@@ -1406,6 +1414,8 @@ func runDecision(args []string, stdout, stderr io.Writer) int {
 	similar := fs.Bool("similar", false, "after the write, list up to 3 similar existing records and a supersedes hint")
 	var relationFlags repeatedFlag
 	fs.Var(&relationFlags, "relation", "declare a relation as <target>:<relation>[:<reason>] (repeatable)")
+	session := fs.String("session", "", "session id of the agent that authored the record (requires --harness)")
+	harness := fs.String("harness", "", "agent harness that authored the record, for example opencode (requires --session)")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -1426,6 +1436,11 @@ func runDecision(args []string, stdout, stderr io.Writer) int {
 	cfg, err := loadRequiredConfig(*cfgPath)
 	if err != nil {
 		return reportError(stderr, "decision", err)
+	}
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	if err != nil {
+		fmt.Fprintf(stderr, "brain decision: %v\n", err)
+		return 2
 	}
 	useCase, err := bootstrap.Build(cfg)
 	if err != nil {
@@ -1451,6 +1466,7 @@ func runDecision(args []string, stdout, stderr io.Writer) int {
 		AllowProtected: *allowProtected,
 		AllowDuplicate: *allowDuplicate,
 		Relations:      relations,
+		Provenance:     provenance,
 	})
 	if err != nil {
 		return reportError(stderr, "decision", err)
@@ -1482,6 +1498,8 @@ func runAttempt(args []string, stdout, stderr io.Writer) int {
 	similar := fs.Bool("similar", false, "after the write, list up to 3 similar existing records and a supersedes hint")
 	var relationFlags repeatedFlag
 	fs.Var(&relationFlags, "relation", "declare a relation as <target>:<relation>[:<reason>] (repeatable)")
+	session := fs.String("session", "", "session id of the agent that authored the record (requires --harness)")
+	harness := fs.String("harness", "", "agent harness that authored the record, for example opencode (requires --session)")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -1502,6 +1520,11 @@ func runAttempt(args []string, stdout, stderr io.Writer) int {
 	cfg, err := loadRequiredConfig(*cfgPath)
 	if err != nil {
 		return reportError(stderr, "attempt", err)
+	}
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	if err != nil {
+		fmt.Fprintf(stderr, "brain attempt: %v\n", err)
+		return 2
 	}
 	useCase, err := bootstrap.Build(cfg)
 	if err != nil {
@@ -1524,6 +1547,7 @@ func runAttempt(args []string, stdout, stderr io.Writer) int {
 		AllowProtected: *allowProtected,
 		AllowDuplicate: *allowDuplicate,
 		Relations:      relations,
+		Provenance:     provenance,
 	})
 	if err != nil {
 		return reportError(stderr, "attempt", err)
@@ -1554,6 +1578,8 @@ func runHandoff(args []string, stdout, stderr io.Writer) int {
 	allowDuplicate := fs.Bool("allow-duplicate", false, "write even though an existing handoff holds the same summary and next action")
 	var relationFlags repeatedFlag
 	fs.Var(&relationFlags, "relation", "declare a relation as <target>:<relation>[:<reason>] (repeatable)")
+	session := fs.String("session", "", "session id of the agent that authored the record (requires --harness)")
+	harness := fs.String("harness", "", "agent harness that authored the record, for example opencode (requires --session)")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -1574,6 +1600,11 @@ func runHandoff(args []string, stdout, stderr io.Writer) int {
 	cfg, err := loadRequiredConfig(*cfgPath)
 	if err != nil {
 		return reportError(stderr, "handoff", err)
+	}
+	provenance, err := agentProvenanceFromFlags(*session, *harness, cfg.Security.QuarantineAgent)
+	if err != nil {
+		fmt.Fprintf(stderr, "brain handoff: %v\n", err)
+		return 2
 	}
 	useCase, err := bootstrap.Build(cfg)
 	if err != nil {
@@ -1608,6 +1639,7 @@ func runHandoff(args []string, stdout, stderr io.Writer) int {
 		AllowProtected: *allowProtected,
 		AllowDuplicate: *allowDuplicate,
 		Relations:      relations,
+		Provenance:     provenance,
 	})
 	if err != nil {
 		return reportError(stderr, "handoff", err)

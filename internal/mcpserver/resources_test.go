@@ -206,6 +206,51 @@ func TestResourcesExcludeQuarantinedRecordsUnlessAsked(t *testing.T) {
 	}
 }
 
+// TestResourcesRecordCarriesProvenance proves the record resource renders the
+// session attribution next to the other metadata, and that a record which
+// predates attribution stays readable with the folded defaults only.
+func TestResourcesRecordCarriesProvenance(t *testing.T) {
+	backend := newResourceFake()
+	backend.detail.Provenance = ProvenanceViewOf(domain.Provenance{
+		Origin: domain.OriginAgent, Reviewed: true, Trust: domain.TrustStated,
+		Session: "ses_creator", Harness: "opencode",
+		LastSession: "ses_writer", LastHarness: "claude",
+	})
+	server := newProfileServer(t, backend, ProfileLV24, false, Policy{})
+	record, refusal := resourceRead(t, server, "memory://record/note-alpha-1?project=alpha")
+	if refusal != nil {
+		t.Fatalf("record refusal = %v", refusal)
+	}
+	body := record["contents"].([]any)[0].(map[string]any)["text"].(string)
+	for _, want := range []string{
+		"## Provenance",
+		"- origin: agent", "- reviewed: yes", "- trust: stated",
+		"- session: ses_creator", "- harness: opencode",
+		"- last_session: ses_writer", "- last_harness: claude",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("record body missing %q:\n%s", want, body)
+		}
+	}
+
+	legacyServer := newProfileServer(t, newResourceFake(), ProfileLV24, false, Policy{})
+	plain, refusal := resourceRead(t, legacyServer, "memory://record/note-alpha-1?project=alpha")
+	if refusal != nil {
+		t.Fatalf("legacy record refusal = %v", refusal)
+	}
+	plainBody := plain["contents"].([]any)[0].(map[string]any)["text"].(string)
+	for _, want := range []string{"- origin: human", "- reviewed: yes", "- trust: verified"} {
+		if !strings.Contains(plainBody, want) {
+			t.Fatalf("legacy record body missing the default %q:\n%s", want, plainBody)
+		}
+	}
+	for _, unwanted := range []string{"- session:", "- harness:", "- last_session:", "- last_harness:"} {
+		if strings.Contains(plainBody, unwanted) {
+			t.Fatalf("legacy record body names an attribution %q:\n%s", unwanted, plainBody)
+		}
+	}
+}
+
 func TestResourcesReadReview(t *testing.T) {
 	backend := newResourceFake()
 	backend.review = Review{Summary: "one finding", Findings: []ReviewFinding{{

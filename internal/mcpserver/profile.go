@@ -497,6 +497,19 @@ func requireAliasText(a aliasArgs, key string) (string, error) {
 	return strings.TrimSpace(value), nil
 }
 
+// aliasAttribution maps the legacy session_id to the native attribution and
+// stamps the alias family as the harness. A missing session_id is left unset,
+// so the native tool refuses with the same actionable error as a native call.
+func aliasAttribution(native nativeArgs, a aliasArgs) error {
+	session, _, err := a.text("session_id")
+	if err != nil {
+		return err
+	}
+	native.setText("session_id", session)
+	native.set("harness", "engram")
+	return nil
+}
+
 // ---------------------------------------------------------------------------
 // engram profile (27 names)
 
@@ -505,11 +518,11 @@ func engramAliasSpecs() []aliasSpec {
 		{
 			AliasSpec: AliasSpec{
 				Legacy: "mem_save", Target: "brain_note", Grade: GradeEnvelope,
-				Unsupported: []string{"session_id", "project_choice_reason", "recovery_token", "org"},
-				Note:        "type routes to brain_decision/brain_attempt; content/observation becomes text; session_id and the other dropped fields are reported",
+				Unsupported: []string{"project_choice_reason", "recovery_token", "org"},
+				Note:        "type routes to brain_decision/brain_attempt; content/observation becomes text; session_id attributes the write to the engram session; the other dropped fields are reported",
 			},
 			Title:       "Save an observation",
-			Description: "Save an observation. type=decision or policy records a decision; attempt or failed_attempt records an attempt; every other type is a note subtype.",
+			Description: "Save an observation. type=decision or policy records a decision; attempt or failed_attempt records an attempt; every other type is a note subtype. session_id is required.",
 			Kind:        "append",
 			InputSchema: engramSchema(nil, map[string]any{
 				"content":               stringProp("Observation text."),
@@ -519,7 +532,7 @@ func engramAliasSpecs() []aliasSpec {
 				"topic_key":             stringProp("Stable topic key; a write with an existing key evolves that note."),
 				"title":                 stringProp("Optional title."),
 				"source":                stringProp("Optional external id the observation came from."),
-				"session_id":            stringProp("Dropped: sessions are not modelled."),
+				"session_id":            stringProp("Session id recorded as the record session; required."),
 				"project_choice_reason": stringProp("Dropped: project resolution is the registry."),
 				"recovery_token":        stringProp("Dropped: no recovery protocol."),
 				"org":                   stringProp("Dropped: one local brain per machine."),
@@ -684,6 +697,7 @@ func engramAliasSpecs() []aliasSpec {
 				"observation": stringProp("Alias of content."),
 				"topic_key":   stringProp("Stable topic key to evolve."),
 				"title":       stringProp("Optional title."),
+				"session_id":  stringProp("Session id recorded as the new body's session; required."),
 				"find":        stringProp("Not available: no in-place edit."),
 				"replace":     stringProp("Not available: no in-place edit."),
 			}),
@@ -790,13 +804,13 @@ func engramAliasSpecs() []aliasSpec {
 		{
 			AliasSpec: AliasSpec{
 				Legacy: "mem_session_end", Target: "brain_handoff", Grade: GradeApproximate,
-				Note: "the session handle is synthetic; a non-empty summary writes a handoff, an empty one writes nothing",
+				Note: "the session handle is synthetic; a non-empty summary writes a handoff attributed to session_id, an empty one writes nothing",
 			},
 			Title:       "End a session (synthetic)",
-			Description: "Close a synthetic session. A non-empty summary is forwarded to brain_handoff.",
+			Description: "Close a synthetic session. A non-empty summary is forwarded to brain_handoff and needs session_id.",
 			Kind:        "append",
 			InputSchema: engramSchema(nil, map[string]any{
-				"session_id": stringProp("Synthetic session handle."),
+				"session_id": stringProp("Session id of the ending session; recorded with the handoff."),
 				"summary":    stringProp("What the session accomplished."),
 			}),
 			handler: sessionEndAlias,
@@ -804,11 +818,10 @@ func engramAliasSpecs() []aliasSpec {
 		{
 			AliasSpec: AliasSpec{
 				Legacy: "mem_session_summary", Target: "brain_handoff", Grade: GradeEnvelope,
-				Unsupported: []string{"session_id"},
-				Note:        "the template is parsed into handoff sections; session_id is dropped",
+				Note: "the template is parsed into handoff sections; session_id attributes the handoff to the engram session",
 			},
 			Title:       "Record a session summary",
-			Description: "Record a handoff from the Goal/Instructions/Discoveries/Accomplished/Next/Relevant-files template.",
+			Description: "Record a handoff from the Goal/Instructions/Discoveries/Accomplished/Next/Relevant-files template. session_id is required.",
 			Kind:        "append",
 			InputSchema: engramSchema(nil, map[string]any{
 				"summary":        stringProp("Full summary, instead of or next to the sections."),
@@ -818,18 +831,17 @@ func engramAliasSpecs() []aliasSpec {
 				"accomplished":   stringProp("Accomplished section."),
 				"next_steps":     stringProp("Next steps section."),
 				"relevant_files": stringArrayProp("Relevant files."),
-				"session_id":     stringProp("Dropped: sessions are not modelled."),
+				"session_id":     stringProp("Session id recorded with the handoff; required."),
 			}),
 			handler: summaryAlias,
 		},
 		{
 			AliasSpec: AliasSpec{
 				Legacy: "mem_session_finalize", Target: "brain_handoff", Grade: GradeEnvelope,
-				Unsupported: []string{"session_id"},
-				Note:        "idempotent by project and summary: replaying the latest identical handoff returns its id",
+				Note: "idempotent by project and summary: replaying the latest identical handoff returns its id; session_id attributes a new handoff",
 			},
 			Title:       "Finalize a session",
-			Description: "Record the final handoff. An identical latest handoff is returned instead of written twice.",
+			Description: "Record the final handoff. An identical latest handoff is returned instead of written twice. session_id is required to write.",
 			Kind:        "append",
 			InputSchema: engramSchema(nil, map[string]any{
 				"summary":        stringProp("Full summary, instead of or next to the sections."),
@@ -839,24 +851,23 @@ func engramAliasSpecs() []aliasSpec {
 				"accomplished":   stringProp("Accomplished section."),
 				"next_steps":     stringProp("Next steps section."),
 				"relevant_files": stringArrayProp("Relevant files."),
-				"session_id":     stringProp("Dropped: sessions are not modelled."),
+				"session_id":     stringProp("Session id recorded with the handoff; required."),
 			}),
 			handler: finalizeAlias,
 		},
 		{
 			AliasSpec: AliasSpec{
 				Legacy: "mem_capture_passive", Target: "brain_note", Grade: GradeApproximate,
-				Unsupported: []string{"session_id"},
-				Note:        "stores the raw text as a capture note; no learnings extraction and no dedupe",
+				Note: "stores the raw text as a capture note; no learnings extraction and no dedupe; session_id attributes the capture to the engram session",
 			},
 			Title:       "Capture text passively",
-			Description: "Store raw text as a note with subtype capture. No extraction or dedupe is performed.",
+			Description: "Store raw text as a note with subtype capture. No extraction or dedupe is performed. session_id is required.",
 			Kind:        "append",
 			InputSchema: engramSchema(nil, map[string]any{
 				"content":     stringProp("Text to store."),
 				"observation": stringProp("Alias of content."),
 				"source":      stringProp("Optional source label."),
-				"session_id":  stringProp("Dropped: sessions are not modelled."),
+				"session_id":  stringProp("Session id recorded as the note session; required."),
 			}),
 			translate: func(a aliasArgs) (nativeArgs, error) {
 				content, _, ok, err := a.firstText("content", "observation")
@@ -878,6 +889,9 @@ func engramAliasSpecs() []aliasSpec {
 				}
 				native.set("source", source)
 				setProjectFromAlias(native, a)
+				if err := aliasAttribution(native, a); err != nil {
+					return nil, err
+				}
 				return native, nil
 			},
 		},
@@ -1161,6 +1175,9 @@ func saveAlias(ctx context.Context, s *Server, a aliasArgs) (toolResult, error) 
 		native.set("title", title)
 		native.set("context", content)
 		native.setText("project", project)
+		if err := aliasAttribution(native, a); err != nil {
+			return toolResult{}, err
+		}
 		out, err := s.runNative(ctx, "brain_decision", native)
 		if err != nil {
 			return toolResult{}, err
@@ -1171,6 +1188,9 @@ func saveAlias(ctx context.Context, s *Server, a aliasArgs) (toolResult, error) 
 		native.set("title", title)
 		native.set("result", content)
 		native.setText("project", project)
+		if err := aliasAttribution(native, a); err != nil {
+			return toolResult{}, err
+		}
 		out, err := s.runNative(ctx, "brain_attempt", native)
 		if err != nil {
 			return toolResult{}, err
@@ -1197,6 +1217,9 @@ func saveAlias(ctx context.Context, s *Server, a aliasArgs) (toolResult, error) 
 		return toolResult{}, err
 	} else if ok {
 		native.set("source", source)
+	}
+	if err := aliasAttribution(native, a); err != nil {
+		return toolResult{}, err
 	}
 	out, err := s.runNative(ctx, "brain_note", native)
 	if err != nil {
@@ -1408,6 +1431,9 @@ func updateAlias(ctx context.Context, s *Server, a aliasArgs) (toolResult, error
 	native.setText("title", title)
 	native.set("topic_key", topic)
 	native.setText("project", project)
+	if err := aliasAttribution(native, a); err != nil {
+		return toolResult{}, err
+	}
 	out, err := s.runNative(ctx, "brain_note", native)
 	if err != nil {
 		return toolResult{}, err
@@ -1474,6 +1500,9 @@ func sessionEndAlias(ctx context.Context, s *Server, a aliasArgs) (toolResult, e
 	} else {
 		native.setText("project", project)
 	}
+	if err := aliasAttribution(native, a); err != nil {
+		return toolResult{}, err
+	}
 	out, err := s.runNative(ctx, "brain_handoff", native)
 	if err != nil {
 		return toolResult{}, err
@@ -1524,6 +1553,9 @@ func handoffAliasArgs(a aliasArgs) (nativeArgs, error) {
 	}
 	if strings.TrimSpace(summary) == "" && len(sections) == 0 {
 		return nil, refusalInvalid("pass summary or at least one section")
+	}
+	if err := aliasAttribution(native, a); err != nil {
+		return nil, err
 	}
 	return native, nil
 }

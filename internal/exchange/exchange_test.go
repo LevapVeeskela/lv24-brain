@@ -54,16 +54,19 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("PutState: %v", err)
 	}
 	note := domain.Note{
-		ID:         "note-foo",
-		ProjectID:  "p1",
-		Title:      "title",
-		Body:       "body line",
-		Tags:       []string{"t"},
-		Provenance: domain.Provenance{Origin: domain.OriginAgent, Reviewed: false, Trust: domain.TrustInferred},
-		Validity:   domain.Validity{Confidence: 0.5},
-		Relations:  domain.RelationList{{Target: "note-bar", Relation: domain.RelationRelatesTo}},
-		CreatedAt:  fixed,
-		UpdatedAt:  fixed,
+		ID:        "note-foo",
+		ProjectID: "p1",
+		Title:     "title",
+		Body:      "body line",
+		Tags:      []string{"t"},
+		Provenance: domain.Provenance{
+			Origin: domain.OriginAgent, Reviewed: false, Trust: domain.TrustInferred,
+			Session: "ses_1", Harness: "opencode", LastSession: "ses_2", LastHarness: "claude",
+		},
+		Validity:  domain.Validity{Confidence: 0.5},
+		Relations: domain.RelationList{{Target: "note-bar", Relation: domain.RelationRelatesTo}},
+		CreatedAt: fixed,
+		UpdatedAt: fixed,
 	}
 	if _, err := src.AppendNote(ctx, note); err != nil {
 		t.Fatalf("AppendNote: %v", err)
@@ -143,6 +146,10 @@ func TestExportImportRoundTrip(t *testing.T) {
 	}
 	if found.Provenance.Trust != domain.TrustInferred {
 		t.Fatalf("trust not preserved: %v", found.Provenance.Trust)
+	}
+	if found.Provenance.Session != "ses_1" || found.Provenance.Harness != "opencode" ||
+		found.Provenance.LastSession != "ses_2" || found.Provenance.LastHarness != "claude" {
+		t.Fatalf("attribution not preserved: %+v", found.Provenance)
 	}
 	if len(found.Relations) != 1 || found.Relations[0].Target != "note-bar" {
 		t.Fatalf("relations not preserved: %+v", found.Relations)

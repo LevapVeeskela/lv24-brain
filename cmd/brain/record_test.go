@@ -2,9 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/levapveeskela/lv24-brain/internal/config"
+	"github.com/levapveeskela/lv24-brain/internal/mcpserver"
 )
 
 func recordCLI(t *testing.T, args ...string) (int, string, string) {
@@ -162,4 +167,192 @@ func TestRecordCLIErrors(t *testing.T) {
 // second share a prefix, so a plain substring check is ambiguous.
 func hasID(out, id string) bool {
 	return strings.Contains(out, "  "+id+"  ")
+}
+
+// TestRecordShowPrintsSessionAttribution proves the read-back half of session
+// attribution: a record written by a session hook carries its session and
+// harness into `record show`, in text and in JSON.
+func TestRecordShowPrintsSessionAttribution(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+	checkout := filepath.Join(root, "demo")
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recordCLIOK(t, "project", "set", "demo", "--add-path", checkout, "--config", cfg)
+	payload := `{"cwd":` + strconv.Quote(checkout) +
+		`,"last_assistant_message":"Done: expose attribution","session_id":"ses_readback"}`
+	if code, _, stderr := runWithInputForTest(t, payload, "session", "end", "--hook", "claude", "--config", cfg); code != 0 {
+		t.Fatalf("session end: exit %d: %s", code, stderr)
+	}
+	rows, ok := recordJSONData(t, recordCLIOK(t, "record", "list", "--project", "demo", "--kind", "handoff", "--json", "--config", cfg)).([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("handoffs = %v", rows)
+	}
+	id := rows[0].(map[string]any)["id"].(string)
+
+	human := recordCLIOK(t, "record", "show", id, "--project", "demo", "--config", cfg)
+	for _, want := range []string{"origin: agent", "reviewed: yes", "trust: stated", "session: ses_readback", "harness: claude"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("show missing %q in:\n%s", want, human)
+		}
+	}
+	for _, unwanted := range []string{"last_session:", "last_harness:"} {
+		if strings.Contains(human, unwanted) {
+			t.Fatalf("no topic upsert happened, yet show names a last writer (%q):\n%s", unwanted, human)
+		}
+	}
+
+	shown := recordJSONData(t, recordCLIOK(t, "record", "show", id, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
+	provenance, ok := shown["record"].(map[string]any)["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("record has no provenance block: %v", shown["record"])
+	}
+	for field, want := range map[string]any{
+		"origin": "agent", "reviewed": true, "trust": "stated",
+		"quarantined": false, "needs_review": false,
+		"session": "ses_readback", "harness": "claude",
+	} {
+		if provenance[field] != want {
+			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
+		}
+	}
+	for _, field := range []string{"lastSession", "lastHarness"} {
+		if value, ok := provenance[field]; ok {
+			t.Fatalf("record without a topic upsert carries %q = %v (block %v)", field, value, provenance)
+		}
+	}
+}
+
+// TestRecordShowJSONMarksAQuarantinedRecord proves the review state survives
+// the JSON projection: a reviewed record says so, and a quarantined one emits
+// reviewed=false plus quarantined/needs_review=true instead of looking
+// defaulted.
+func TestRecordShowJSONMarksAQuarantinedRecord(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+	reviewed := strings.Fields(recordCLIOK(t, "note", "--create", "--config", cfg, "--project", "demo",
+		"--title", "Owner note", "--body", "owner text",
+		"--session", "ses_owner", "--harness", "opencode"))[1]
+
+	loaded, err := config.Load(cfg)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	loaded.Security.QuarantineAgent = true
+	if err := config.Save(cfg, loaded); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	quarantined := strings.Fields(recordCLIOK(t, "note", "--config", cfg, "--project", "demo",
+		"--title", "Agent note", "--body", "agent text",
+		"--session", "ses_quarantined", "--harness", "claude"))[1]
+
+	for record, want := range map[string]map[string]any{
+		reviewed:    {"reviewed": true, "quarantined": false, "needs_review": false, "origin": "agent"},
+		quarantined: {"reviewed": false, "quarantined": true, "needs_review": true, "origin": "agent"},
+	} {
+		shown := recordJSONData(t, recordCLIOK(t, "record", "show", record, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
+		provenance, ok := shown["record"].(map[string]any)["provenance"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no provenance block: %v", record, shown["record"])
+		}
+		for field, value := range want {
+			if provenance[field] != value {
+				t.Fatalf("%s provenance[%q] = %v, want %v (block %v)", record, field, provenance[field], value, provenance)
+			}
+		}
+	}
+
+	human := recordCLIOK(t, "record", "show", quarantined, "--project", "demo", "--config", cfg)
+	for _, want := range []string{"reviewed: no", "quarantined: yes", "needs_review: yes"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("quarantined show missing %q in:\n%s", want, human)
+		}
+	}
+}
+
+// TestRecordShowPrintsLastWriterAttribution proves the read-back of the
+// last-writer pair: a topic upsert keeps the creator pair and records the
+// session and harness that supplied the current body.
+func TestRecordShowPrintsLastWriterAttribution(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+	first := strings.Fields(recordCLIOK(t, "note", "--create", "--config", cfg, "--project", "demo",
+		"--topic", "architecture/auth", "--title", "Auth", "--body", "v1",
+		"--session", "ses_creator", "--harness", "opencode"))[1]
+	recordCLIOK(t, "note", "--config", cfg, "--project", "demo",
+		"--topic", "architecture/auth", "--title", "Auth", "--body", "v2",
+		"--session", "ses_writer", "--harness", "claude")
+
+	human := recordCLIOK(t, "record", "show", first, "--project", "demo", "--config", cfg)
+	for _, want := range []string{
+		"origin: agent", "reviewed: yes", "trust: verified",
+		"session: ses_creator", "harness: opencode",
+		"last_session: ses_writer", "last_harness: claude",
+	} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("show missing %q in:\n%s", want, human)
+		}
+	}
+
+	shown := recordJSONData(t, recordCLIOK(t, "record", "show", first, "--project", "demo", "--json", "--config", cfg)).(map[string]any)
+	provenance, ok := shown["record"].(map[string]any)["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("record has no provenance block: %v", shown["record"])
+	}
+	for field, want := range map[string]any{
+		"origin": "agent", "reviewed": true, "trust": "verified",
+		"session": "ses_creator", "harness": "opencode",
+		"lastSession": "ses_writer", "lastHarness": "claude",
+	} {
+		if provenance[field] != want {
+			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
+		}
+	}
+}
+
+// TestPrintRecordDetailProvenance pins the attribution block of a record
+// view: the documented defaults for a record that predates provenance, and
+// every stored field once a record carries one.
+func TestPrintRecordDetailProvenance(t *testing.T) {
+	var plain strings.Builder
+	printRecordDetail(&plain, mcpserver.RecordDetail{Kind: "note", ID: "note-1"})
+	for _, want := range []string{"origin: human", "reviewed: yes", "trust: verified"} {
+		if !strings.Contains(plain.String(), want) {
+			t.Fatalf("default provenance missing %q in:\n%s", want, plain.String())
+		}
+	}
+	if strings.Contains(plain.String(), "session:") || strings.Contains(plain.String(), "harness:") {
+		t.Fatalf("a human record names an attribution:\n%s", plain.String())
+	}
+
+	var attributed strings.Builder
+	printRecordDetail(&attributed, mcpserver.RecordDetail{
+		Kind: "note", ID: "note-2",
+		Provenance: mcpserver.ProvenanceView{
+			Origin: "agent", Reviewed: false, Trust: "stated",
+			Quarantined: true, NeedsReview: true,
+			Session: "ses_creator", Harness: "opencode",
+			LastSession: "ses_writer", LastHarness: "claude",
+		},
+	})
+	for _, want := range []string{
+		"origin: agent", "reviewed: no", "trust: stated",
+		"quarantined: yes", "needs_review: yes",
+		"session: ses_creator", "harness: opencode",
+		"last_session: ses_writer", "last_harness: claude",
+	} {
+		if !strings.Contains(attributed.String(), want) {
+			t.Fatalf("attributed provenance missing %q in:\n%s", want, attributed.String())
+		}
+	}
 }

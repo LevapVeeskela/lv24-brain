@@ -198,7 +198,7 @@ func TestMCPProjectsRejectsEmptyEntry(t *testing.T) {
 func TestMCPDefaultWriteScopeIsTheWorkingDirectory(t *testing.T) {
 	env := newMCPPolicyEnv(t)
 	code, responses, stderr := env.run(t, nil,
-		mcpToolCall(1, "brain_note", `{"text":"in the checkout","project":"cwd"}`),
+		mcpToolCall(1, "brain_note", `{"text":"in the checkout","project":"cwd","session_id":"s1","harness":"opencode"}`),
 		mcpToolCall(2, "brain_note", `{"text":"another project","project":"beta"}`),
 		mcpToolCall(3, "brain_open", `{"project":"beta"}`),
 	)
@@ -227,7 +227,7 @@ func TestMCPDefaultWriteScopeIsTheWorkingDirectory(t *testing.T) {
 func TestMCPAllowWriteWidensTheWriteScope(t *testing.T) {
 	env := newMCPPolicyEnv(t)
 	code, responses, stderr := env.run(t, []string{"--allow-write"},
-		mcpToolCall(1, "brain_note", `{"text":"another project","project":"beta"}`))
+		mcpToolCall(1, "brain_note", `{"text":"another project","project":"beta","session_id":"s1","harness":"opencode"}`))
 	if code != 0 {
 		t.Fatalf("runMCP exit code = %d (stderr: %s)", code, stderr)
 	}
@@ -243,7 +243,7 @@ func TestMCPAllowWriteIsBoundedByProjects(t *testing.T) {
 	env := newMCPPolicyEnv(t)
 	code, responses, stderr := env.run(t, []string{"--allow-write", "--projects", "alpha"},
 		mcpToolCall(1, "brain_note", `{"text":"x","project":"beta"}`),
-		mcpToolCall(2, "brain_note", `{"text":"x","project":"alpha"}`),
+		mcpToolCall(2, "brain_note", `{"text":"x","project":"alpha","session_id":"s1","harness":"opencode"}`),
 	)
 	if code != 0 {
 		t.Fatalf("runMCP exit code = %d (stderr: %s)", code, stderr)

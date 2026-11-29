@@ -1017,3 +1017,82 @@ func TestOpenAPIRecordAndStateSchemasParse(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordDetailViewCarriesAttribution proves the record views serialize the
+// session attribution additively: the four fields are present when a record
+// has them and omitted when it does not, so old records stay valid.
+func TestRecordDetailViewCarriesAttribution(t *testing.T) {
+	attributed := RecordDetailView{RecordView: RecordView{
+		ID: "note-1", ProjectID: "brain", Kind: "note", Title: "Written by an agent",
+		Provenance: ProvenanceView{
+			Origin: "agent", Trust: "stated", Reviewed: true,
+			Session: "ses_creator", Harness: "opencode",
+			LastSession: "ses_writer", LastHarness: "claude",
+		},
+	}}
+	raw, err := json.Marshal(attributed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	provenance, ok := decoded["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("detail view has no provenance block: %s", raw)
+	}
+	for field, want := range map[string]any{
+		"session": "ses_creator", "harness": "opencode",
+		"lastSession": "ses_writer", "lastHarness": "claude",
+	} {
+		if provenance[field] != want {
+			t.Fatalf("provenance[%q] = %v, want %v (block %v)", field, provenance[field], want, provenance)
+		}
+	}
+
+	empty, err := json.Marshal(ProvenanceView{Origin: "human", Trust: "verified", Reviewed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"session", "harness", "lastSession", "lastHarness"} {
+		if strings.Contains(string(empty), `"`+field+`"`) {
+			t.Fatalf("empty provenance serialized %q: %s", field, empty)
+		}
+	}
+}
+
+// TestOpenAPIProvenanceCarriesAttribution proves the documented Provenance
+// schema lists the optional attribution properties and keeps them out of the
+// required set, so a client that predates them stays compatible.
+func TestOpenAPIProvenanceCarriesAttribution(t *testing.T) {
+	data, err := os.ReadFile("openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Components struct {
+			Schemas map[string]json.RawMessage `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	var provenance map[string]any
+	if err := json.Unmarshal(document.Components.Schemas["Provenance"], &provenance); err != nil {
+		t.Fatalf("Provenance schema: %v", err)
+	}
+	properties, _ := provenance["properties"].(map[string]any)
+	for _, field := range []string{"origin", "trust", "reviewed", "quarantined", "needs_review", "session", "harness", "lastSession", "lastHarness"} {
+		if _, ok := properties[field]; !ok {
+			t.Fatalf("Provenance schema is missing %s", field)
+		}
+	}
+	required, _ := provenance["required"].([]any)
+	for _, entry := range required {
+		switch entry {
+		case "session", "harness", "lastSession", "lastHarness":
+			t.Fatalf("Provenance schema requires the optional attribution field %v", entry)
+		}
+	}
+}

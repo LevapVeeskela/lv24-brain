@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +59,58 @@ func TestProvenanceValidateRejectsUnknownEnums(t *testing.T) {
 		if err := record.Validate(); !errors.Is(err, ErrValidation) {
 			t.Fatalf("%s: Validate() = %v, want a validation error", name, err)
 		}
+	}
+}
+
+func TestProvenanceAttributionValidation(t *testing.T) {
+	valid := Provenance{Session: "ses_1", Harness: "opencode",
+		LastSession: "ses_2", LastHarness: "claude"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid attribution rejected: %v", err)
+	}
+	for name, p := range map[string]Provenance{
+		"long session": {Session: strings.Repeat("s", 257)},
+		"long harness": {Harness: strings.Repeat("h", 65)},
+		"long last":    {LastSession: strings.Repeat("l", 257)},
+		"control char": {Session: "ses\n1"},
+		"outer spaces": {Harness: " opencode"},
+	} {
+		if err := p.Validate(); err == nil {
+			t.Fatalf("%s: expected validation error", name)
+		}
+	}
+}
+
+// TestProvenanceAttributionLimits pins the byte limits and the UTF-8 rule: the
+// exact limit is accepted, one byte over is rejected.
+func TestProvenanceAttributionLimits(t *testing.T) {
+	for name, p := range map[string]Provenance{
+		"max session": {Session: strings.Repeat("s", 256)},
+		"max harness": {Harness: strings.Repeat("h", 64)},
+	} {
+		if err := p.Validate(); err != nil {
+			t.Fatalf("%s: exact limit rejected: %v", name, err)
+		}
+	}
+	for name, p := range map[string]Provenance{
+		"session over":      {Session: strings.Repeat("s", 257)},
+		"harness over":      {Harness: strings.Repeat("h", 65)},
+		"last harness over": {LastHarness: strings.Repeat("l", 65)},
+		"invalid utf8":      {Session: string([]byte{0xff, 0xfe})},
+	} {
+		if err := p.Validate(); err == nil {
+			t.Fatalf("%s: expected validation error", name)
+		}
+	}
+}
+
+func TestProvenanceAttributionSurvivesNormalize(t *testing.T) {
+	in := Provenance{Origin: OriginAgent, Session: "ses_1", Harness: "codex",
+		LastSession: "ses_2", LastHarness: "claude"}
+	out := in.Normalized()
+	if out.Session != in.Session || out.Harness != in.Harness ||
+		out.LastSession != in.LastSession || out.LastHarness != in.LastHarness {
+		t.Fatalf("normalize dropped attribution: %+v", out)
 	}
 }
 
