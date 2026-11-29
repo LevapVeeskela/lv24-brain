@@ -2082,7 +2082,7 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("search", stderr)
 	project := fs.String("project", "", "project id, alias or checkout path; unknown values are an error")
 	limit := fs.Int("limit", app.DefaultSearchLimit, "maximum results on this page")
-	kinds := fs.String("kind", "", "comma-separated kinds to keep: note, decision, attempt, handoff, dump, item (raw-zone external items; excluded by default)")
+	kinds := fs.String("kind", "", "comma-separated kinds to keep: note, decision, attempt, handoff, idea, memo (memos only with an explicit --kind memo), dump, item (raw-zone external items; excluded by default)")
 	dumps := fs.Bool("dumps", false, "include connector dumps (mail, GitHub/GitLab issues and PRs)")
 	includeStubs := fs.Bool("include-stubs", false, "include low-signal stub records (generated titles, \"nothing new\" bodies) that search hides by default")
 	since := fs.String("since", "", "only documents updated since: duration (24h, 7d), date (2026-11-01) or RFC3339 time")
