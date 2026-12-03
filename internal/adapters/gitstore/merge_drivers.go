@@ -30,11 +30,16 @@ func MergeDrivers() []MergeDriver {
 	}
 }
 
-// MissingMergeDrivers reports managed drivers that have no
-// merge.<name>.driver in the local repository configuration. A data directory
-// that is not the root of a git work tree reports domain.ErrUnsupported: the
-// drivers are registered per clone, so there is nowhere to store them yet.
-func (p *Provider) MissingMergeDrivers(ctx context.Context) ([]string, error) {
+// MissingMergeDrivers reports managed drivers that are not registered in the
+// local clone, or whose command no longer points at executable (for example
+// after the brain binary moved). A data directory that is not the root of a
+// git work tree reports domain.ErrUnsupported: the drivers are registered per
+// clone, so there is nowhere to store them yet.
+func (p *Provider) MissingMergeDrivers(ctx context.Context, executable string) ([]string, error) {
+	executable = strings.TrimSpace(executable)
+	if executable == "" {
+		return nil, domain.NewValidationError("gitstore.executable", "is required")
+	}
 	root, err := p.workTreeRoot(ctx)
 	if err != nil {
 		return nil, err
@@ -53,11 +58,30 @@ func (p *Provider) MissingMergeDrivers(ctx context.Context) ([]string, error) {
 			}
 			return nil, err
 		}
-		if strings.TrimSpace(value) == "" {
+		if strings.TrimSpace(value) == "" || !mergeDriverCommandMatches(value, executable, driver.Name) {
 			missing = append(missing, driver.Name)
 		}
 	}
 	return missing, nil
+}
+
+// mergeDriverCommandMatches compares the stored driver command with the one
+// this executable would write. Git may keep or drop the quotes around the
+// path and older clones may use either slash direction, so both sides are
+// normalized before the comparison.
+func mergeDriverCommandMatches(stored, executable, driverName string) bool {
+	expected := quoteExecutable(executable) + " merge-driver " + driverCommand(driverName)
+	got := normalizeMergeDriverCommand(stored)
+	want := normalizeMergeDriverCommand(expected)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(got, want)
+	}
+	return got == want
+}
+
+func normalizeMergeDriverCommand(value string) string {
+	value = filepath.ToSlash(strings.ReplaceAll(value, `"`, ""))
+	return strings.Join(strings.Fields(value), " ")
 }
 
 // RegisterMergeDrivers writes merge.<name>.name and merge.<name>.driver for

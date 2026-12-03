@@ -76,7 +76,7 @@ func TestSyncPreflightSelfHealsAttributesAndDrivers(t *testing.T) {
 			t.Fatalf(".gitattributes misses %q:\n%s", want, raw)
 		}
 	}
-	missing, err := provider.MissingMergeDrivers(context.Background())
+	missing, err := provider.MissingMergeDrivers(context.Background(), mustExecutable(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +91,57 @@ func TestSyncPreflightSelfHealsAttributesAndDrivers(t *testing.T) {
 	if got := strings.Count(string(raw), "projects/*/state.md merge=lv24-state"); got != 1 {
 		t.Fatalf("state attribute appears %d times", got)
 	}
+}
+
+func TestSyncPreflightRepairsStaleDriverPath(t *testing.T) {
+	gitOrSkip(t)
+	dataDir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dataDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "--quiet", "-b", "main")
+	store, err := fsstore.New(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := gitstore.Open(dataDir, gitstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another checkout registered its own absolute path; this clone moved on.
+	stale := filepath.Join(t.TempDir(), "old-checkout", "brain")
+	if _, err := provider.RegisterMergeDrivers(context.Background(), stale); err != nil {
+		t.Fatalf("RegisterMergeDrivers: %v", err)
+	}
+	cfg := config.Default()
+	cfg.Mode = config.ModeGit
+	cfg.DataDir = dataDir
+	a := New(cfg, Dependencies{Store: store, Sync: provider, MergeDrivers: provider})
+
+	if err := a.syncPreflight(context.Background()); err != nil {
+		t.Fatalf("syncPreflight: %v", err)
+	}
+	missing, err := provider.MissingMergeDrivers(context.Background(), mustExecutable(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("drivers still point at the stale executable after preflight: %v", missing)
+	}
+}
+
+func mustExecutable(t *testing.T) string {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	return executable
 }
 
 func TestSyncPreflightRejectsNestedDataDir(t *testing.T) {

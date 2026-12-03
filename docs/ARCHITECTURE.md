@@ -221,7 +221,9 @@ A conflict aborts the rebase, restores the autostash, prints the unmerged paths 
 of the next `App.Sync`, before the conflict pre-check, so no manual `git rebase --abort` is needed.
 
 The data repository's `.gitattributes` routes single mutable files through deterministic three-way
-drivers registered per clone by `brain init`, `brain doctor --fix` and the sync preflight:
+drivers registered per clone by `brain init`, `brain doctor --fix` and the sync preflight. The
+preflight and `doctor --fix` also replace a stored driver path that no longer matches the running
+binary, so a moved `brain` executable cannot silently fall back to content conflicts:
 
 | Driver | Files | Merge behavior |
 |---|---|---|

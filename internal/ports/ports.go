@@ -433,9 +433,10 @@ type SyncLocker interface {
 // local clone of a data repository.
 type MergeDriverInstaller interface {
 	// MissingMergeDrivers names drivers configured in .gitattributes that the
-	// local repository has not registered. A data directory that is not a git
-	// repository reports domain.ErrUnsupported.
-	MissingMergeDrivers(ctx context.Context) ([]string, error)
+	// local repository has not registered, or whose command points at a
+	// different executable (a stale path after the binary moved). A data
+	// directory that is not a git repository reports domain.ErrUnsupported.
+	MissingMergeDrivers(ctx context.Context, executable string) ([]string, error)
 	// RegisterMergeDrivers writes the managed driver definitions for
 	// executable and reports whether anything changed. It is idempotent and
 	// does nothing when the data directory is not a git work tree.

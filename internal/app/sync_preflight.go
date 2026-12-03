@@ -49,7 +49,11 @@ func (a *App) syncPreflight(ctx context.Context) error {
 		}
 		return nil
 	}
-	missing, err := installer.MissingMergeDrivers(ctx)
+	executable, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("brain sync: resolve the executable for merge drivers: %w", err)
+	}
+	missing, err := installer.MissingMergeDrivers(ctx, executable)
 	if errors.Is(err, domain.ErrUnsupported) {
 		// Not a git repository yet: there is nowhere to register drivers and
 		// no pull to protect. init/onboarding registers them later.
@@ -60,10 +64,6 @@ func (a *App) syncPreflight(ctx context.Context) error {
 	}
 	if len(missing) == 0 && len(missingAttributes) == 0 {
 		return nil
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("brain sync: resolve the executable for merge drivers: %w", err)
 	}
 	if _, err := installer.RegisterMergeDrivers(ctx, executable); err != nil {
 		return err

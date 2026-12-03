@@ -19,7 +19,7 @@ func TestRegisterMergeDriversIsIdempotent(t *testing.T) {
 	repo := initRepo(t, t.TempDir(), false)
 	provider := newTestProvider(t, repo.dir)
 
-	missing, err := provider.MissingMergeDrivers(context.Background())
+	missing, err := provider.MissingMergeDrivers(context.Background(), filepath.Join(t.TempDir(), "brain"))
 	if err != nil {
 		t.Fatalf("MissingMergeDrivers: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestRegisterMergeDriversIsIdempotent(t *testing.T) {
 	if !changed {
 		t.Fatal("first registration reported no change")
 	}
-	missing, err = provider.MissingMergeDrivers(context.Background())
+	missing, err = provider.MissingMergeDrivers(context.Background(), executable)
 	if err != nil {
 		t.Fatalf("MissingMergeDrivers after register: %v", err)
 	}
@@ -62,12 +62,50 @@ func TestRegisterMergeDriversIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestMissingMergeDriversReportsStaleExecutablePath(t *testing.T) {
+	requireGit(t)
+	repo := initRepo(t, t.TempDir(), false)
+	provider := newTestProvider(t, repo.dir)
+	ctx := context.Background()
+
+	registered := filepath.Join(t.TempDir(), "brain")
+	if _, err := provider.RegisterMergeDrivers(ctx, registered); err != nil {
+		t.Fatalf("RegisterMergeDrivers: %v", err)
+	}
+	missing, err := provider.MissingMergeDrivers(ctx, registered)
+	if err != nil {
+		t.Fatalf("MissingMergeDrivers: %v", err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("missing = %v, want none", missing)
+	}
+
+	outdated := registered + " merge-driver notes %O %A %B %L"
+	repo.run("config", "--local", "merge.lv24-notes.driver", outdated)
+	missing, err = provider.MissingMergeDrivers(ctx, registered)
+	if err != nil {
+		t.Fatalf("MissingMergeDrivers with outdated command: %v", err)
+	}
+	if len(missing) != 1 || missing[0] != "lv24-notes" {
+		t.Fatalf("missing with outdated command = %v, want [lv24-notes]", missing)
+	}
+
+	moved := filepath.Join(t.TempDir(), "brain")
+	missing, err = provider.MissingMergeDrivers(ctx, moved)
+	if err != nil {
+		t.Fatalf("MissingMergeDrivers after move: %v", err)
+	}
+	if len(missing) != len(MergeDrivers()) {
+		t.Fatalf("missing after move = %v, want every driver", missing)
+	}
+}
+
 func TestRegisterMergeDriversOutsideRepositoryIsNoop(t *testing.T) {
 	requireGit(t)
 	dir := t.TempDir()
 	provider := newTestProvider(t, dir)
 
-	missing, err := provider.MissingMergeDrivers(context.Background())
+	missing, err := provider.MissingMergeDrivers(context.Background(), filepath.Join(dir, "brain"))
 	if !errors.Is(err, domain.ErrUnsupported) {
 		t.Fatalf("MissingMergeDrivers error = %v, want ErrUnsupported", err)
 	}

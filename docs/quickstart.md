@@ -1058,8 +1058,9 @@ by `brain config use` (stored under the OS user config directory).
 - `brain sync` exits `3` вЂ” the rebase conflicted; the engine already aborted it
   and restored the autostash, so fix the listed paths (and any
   `state-conflicts/` record), then rerun. The engine never discards changes.
-- `brain doctor` warns about missing merge drivers вЂ” run
-  `brain doctor --fix` on that clone.
+- `brain doctor` warns about missing or outdated merge drivers (for example
+  after the `brain` binary moved) — run `brain doctor --fix` on that clone;
+  the next `brain sync` preflight repairs the same condition automatically.
 - Server exits with `BRAIN_JWT_SECRET is required` вЂ” set a signing key of at
   least 32 bytes.
 - `401` on server requests вЂ” the HTTP client refreshes once automatically, so a

@@ -753,7 +753,11 @@ func (a *App) doctorMergeDrivers(ctx context.Context, fix bool) DoctorCheck {
 	if installer == nil {
 		return DoctorCheck{Name: "merge-drivers", Status: doctorWarn, Message: "git merge driver registration is not available"}
 	}
-	missing, err := installer.MissingMergeDrivers(ctx)
+	executable, execErr := os.Executable()
+	if execErr != nil {
+		return DoctorCheck{Name: "merge-drivers", Status: doctorFail, Message: "resolve the brain executable: " + execErr.Error()}
+	}
+	missing, err := installer.MissingMergeDrivers(ctx, executable)
 	if errors.Is(err, domain.ErrUnsupported) {
 		return DoctorCheck{Name: "merge-drivers", Status: doctorOK, Message: "data directory is not a git repository yet"}
 	}
@@ -764,10 +768,6 @@ func (a *App) doctorMergeDrivers(ctx context.Context, fix bool) DoctorCheck {
 		return DoctorCheck{Name: "merge-drivers", Status: doctorOK, Message: "state, notes, registry, and items drivers are registered"}
 	}
 	if fix {
-		executable, execErr := os.Executable()
-		if execErr != nil {
-			return DoctorCheck{Name: "merge-drivers", Status: doctorFail, Message: "resolve the brain executable: " + execErr.Error()}
-		}
 		if _, err := installer.RegisterMergeDrivers(ctx, executable); err != nil {
 			return DoctorCheck{Name: "merge-drivers", Status: doctorFail, Message: err.Error()}
 		}
@@ -781,7 +781,7 @@ func (a *App) doctorMergeDrivers(ctx context.Context, fix bool) DoctorCheck {
 		Name:    "merge-drivers",
 		Status:  doctorWarn,
 		Code:    "merge-drivers-missing",
-		Message: "missing " + strings.Join(missing, ", ") + "; run brain doctor --fix",
+		Message: "missing or outdated " + strings.Join(missing, ", ") + "; run brain doctor --fix",
 	}
 }
 

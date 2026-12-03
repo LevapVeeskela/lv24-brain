@@ -321,11 +321,13 @@ connectors/*/*.lock -merge -text
 
 Git stores drivers per clone in `.git/config`; `brain init`,
 `brain doctor --fix` and the `brain sync` preflight register
-`merge.<name>.driver` pointing at the current `brain` executable, and
-`brain doctor` warns when they are missing. The preflight also appends missing
-managed `.gitattributes` lines and refuses a data directory nested in a larger
-work tree, where the drivers would apply to unrelated files. A clone without
-drivers falls back to a normal content conflict, which is safe.
+`merge.<name>.driver` pointing at the current `brain` executable. The preflight
+and `brain doctor --fix` also re-register drivers whose stored path no longer
+matches the running binary (for example after the binary moved), and
+`brain doctor` warns when they are missing or outdated. The preflight also
+appends missing managed `.gitattributes` lines and refuses a data directory
+nested in a larger work tree, where the drivers would apply to unrelated files.
+A clone without drivers falls back to a normal content conflict, which is safe.
 
 - **state** merges `goal` and `next_action` three-way and unions the ordered
   lists `active`, `blocked`, and `open questions`. When both sides changed the
