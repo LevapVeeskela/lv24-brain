@@ -113,6 +113,10 @@ type SearchReport struct {
 	Hits     []Hit
 	Support  Support
 	Excluded []ExcludedHit
+	// Notice explains a withheld raw-zone result or an index refresh running
+	// in another process (the page may miss the newest records). Optional:
+	// empty adds nothing to the response.
+	Notice string
 }
 
 // SearchReporter is implemented by a backend that can say whether a page is an
@@ -620,6 +624,7 @@ func (s *Server) searchTool() tool {
 				}, "id", "project_id", "kind", "title", "reason")),
 			"compact":  boolProp("Whether bodies were withheld from the hits."),
 			"expanded": arrayProp("Records returned in full, when expand, expand_ids or compact=false asked for them.", objectProp("One expanded record: its detail fields plus truncated and tokens.")),
+			"notice":   stringProp("Optional advisory, absent when empty: the search index is being refreshed by another process (results may miss the newest records), or raw-zone results were withheld."),
 		}), "hits", "page", "page_size", "has_more"),
 		Limits: limitsOf(pageLimitsFor("brain_search")),
 		run:    s.search}
@@ -703,12 +708,13 @@ func (s *Server) search(ctx context.Context, raw json.RawMessage) (toolResult, e
 	hits := []Hit{}
 	support := Support{}
 	excluded := []ExcludedHit{}
+	notice := ""
 	if reporter, ok := s.backend.(SearchReporter); ok {
 		report, reportErr := reporter.SearchReport(ctx, input)
 		if reportErr != nil {
 			return toolResult{}, reportErr
 		}
-		hits, support, excluded = report.Hits, report.Support, report.Excluded
+		hits, support, excluded, notice = report.Hits, report.Support, report.Excluded, strings.TrimSpace(report.Notice)
 	} else {
 		var searchErr error
 		hits, searchErr = s.backend.Search(ctx, input)
@@ -768,6 +774,9 @@ func (s *Server) search(ctx context.Context, raw json.RawMessage) (toolResult, e
 		text.WriteString("\n\n")
 		text.WriteString(expandedText(expanded))
 	}
+	if notice != "" {
+		fmt.Fprintf(&text, "\nnotice: %s", notice)
+	}
 	return toolResult{
 		Text: strings.TrimRight(text.String(), "\n"),
 		Structured: struct {
@@ -777,7 +786,8 @@ func (s *Server) search(ctx context.Context, raw json.RawMessage) (toolResult, e
 			Expanded []ExpandedHit `json:"expanded"`
 			Support  Support       `json:"support"`
 			Excluded []ExcludedHit `json:"excluded"`
-		}{Hits: pageHits, Page: page, Compact: compact, Expanded: expanded, Support: support, Excluded: excluded},
+			Notice   string        `json:"notice,omitempty"`
+		}{Hits: pageHits, Page: page, Compact: compact, Expanded: expanded, Support: support, Excluded: excluded, Notice: notice},
 	}, nil
 }
 

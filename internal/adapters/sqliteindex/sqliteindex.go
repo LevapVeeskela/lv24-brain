@@ -256,13 +256,44 @@ type schemaExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func applySchema(ctx context.Context, db schemaExecer) error {
+// schemaConn is the schema transaction's connection: it executes statements
+// and reads the catalog.
+type schemaConn interface {
+	schemaExecer
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// applySchema creates every missing table, index and trigger. A fingerprint
+// table that existed without its guard triggers may describe rows written
+// while nothing invalidated it, so it is emptied before the triggers return.
+func applySchema(ctx context.Context, db schemaConn) error {
+	guarded, err := fingerprintGuardPresent(ctx, db)
+	if err != nil {
+		return err
+	}
 	for _, statement := range schemaStatements {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("sqliteindex: apply schema: %w", err)
 		}
 	}
+	if !guarded {
+		if _, err := db.ExecContext(ctx, `DELETE FROM document_fingerprints`); err != nil {
+			return fmt.Errorf("sqliteindex: reset document fingerprints: %w", err)
+		}
+	}
 	return nil
+}
+
+// fingerprintGuardPresent reports whether every fingerprint guard trigger
+// exists.
+func fingerprintGuardPresent(ctx context.Context, db schemaConn) (bool, error) {
+	var count int
+	query := `SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?, ?)`
+	if err := db.QueryRowContext(ctx, query,
+		fingerprintGuardTriggers[0], fingerprintGuardTriggers[1], fingerprintGuardTriggers[2]).Scan(&count); err != nil {
+		return false, fmt.Errorf("sqliteindex: read fingerprint triggers: %w", err)
+	}
+	return count == len(fingerprintGuardTriggers), nil
 }
 
 // Index metadata keys stored in the meta table.
@@ -557,10 +588,19 @@ type docWriter interface {
 	upsertDocument(ctx context.Context, doc ports.Document, projection projectionColumns) error
 	clearRelations(ctx context.Context, id string) error
 	addRelation(ctx context.Context, doc ports.Document, relation ports.RelationLink) error
+	setFingerprint(ctx context.Context, id, fingerprint string) error
 }
 
-// writeDocument replaces one document and its relation projection.
+// writeDocument replaces one document and its relation projection, then
+// records the fingerprint of what it wrote. The fingerprint goes last: the
+// guard trigger fired by the documents upsert deleted the previous one.
 func writeDocument(ctx context.Context, writer docWriter, doc ports.Document, projection projectionColumns) error {
+	return writeDocumentWithFingerprint(ctx, writer, doc, projection, documentFingerprint(doc, projection))
+}
+
+// writeDocumentWithFingerprint is writeDocument with a fingerprint the caller
+// already computed for the same document and projection.
+func writeDocumentWithFingerprint(ctx context.Context, writer docWriter, doc ports.Document, projection projectionColumns, fingerprint string) error {
 	if err := writer.upsertDocument(ctx, doc, projection); err != nil {
 		return err
 	}
@@ -572,7 +612,7 @@ func writeDocument(ctx context.Context, writer docWriter, doc ports.Document, pr
 			return err
 		}
 	}
-	return nil
+	return writer.setFingerprint(ctx, doc.ID, fingerprint)
 }
 
 // txWriter runs the statements unprepared, for the single-document path.
@@ -599,12 +639,20 @@ func (w txWriter) addRelation(ctx context.Context, doc ports.Document, relation 
 	return nil
 }
 
+func (w txWriter) setFingerprint(ctx context.Context, id, fingerprint string) error {
+	if _, err := w.tx.ExecContext(ctx, upsertFingerprintSQL, id, fingerprint); err != nil {
+		return fmt.Errorf("sqliteindex: record fingerprint of %q: %w", id, err)
+	}
+	return nil
+}
+
 // stmtWriter runs the prepared statements of one batch transaction. The
 // statements belong to the transaction, so Commit or Rollback releases them.
 type stmtWriter struct {
-	upsert   *sql.Stmt
-	clear    *sql.Stmt
-	relation *sql.Stmt
+	upsert      *sql.Stmt
+	clear       *sql.Stmt
+	relation    *sql.Stmt
+	fingerprint *sql.Stmt
 }
 
 func newStmtWriter(ctx context.Context, tx *sql.Tx) (stmtWriter, error) {
@@ -616,6 +664,7 @@ func newStmtWriter(ctx context.Context, tx *sql.Tx) (stmtWriter, error) {
 		{upsertSQL, &writer.upsert},
 		{deleteRelationsSQL, &writer.clear},
 		{upsertRelationSQL, &writer.relation},
+		{upsertFingerprintSQL, &writer.fingerprint},
 	} {
 		stmt, err := tx.PrepareContext(ctx, spec.sql)
 		if err != nil {
@@ -643,6 +692,13 @@ func (w stmtWriter) clearRelations(ctx context.Context, id string) error {
 func (w stmtWriter) addRelation(ctx context.Context, doc ports.Document, relation ports.RelationLink) error {
 	if _, err := w.relation.ExecContext(ctx, relationArgs(doc, relation)...); err != nil {
 		return fmt.Errorf("sqliteindex: index relation %q of %q: %w", relation.Target, doc.ID, err)
+	}
+	return nil
+}
+
+func (w stmtWriter) setFingerprint(ctx context.Context, id, fingerprint string) error {
+	if _, err := w.fingerprint.ExecContext(ctx, id, fingerprint); err != nil {
+		return fmt.Errorf("sqliteindex: record fingerprint of %q: %w", id, err)
 	}
 	return nil
 }

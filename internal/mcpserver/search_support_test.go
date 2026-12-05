@@ -103,6 +103,31 @@ func TestSearchSupportNoneCarriesReason(t *testing.T) {
 	}
 }
 
+// A notice (index refresh in another process, withheld raw results) reaches
+// both halves of the result; an empty one adds nothing.
+func TestSearchNoticeReachesTheResultOnlyWhenSet(t *testing.T) {
+	const notice = "the search index is being refreshed by another process; results may miss the newest records"
+	hit := Hit{ID: "note-1", ProjectID: "alpha", Kind: "note", Title: "Kiwi", Snippet: "kiwi", Score: 0.5}
+
+	withNotice := &reportingSearchFake{report: SearchReport{Hits: []Hit{hit}, Notice: notice}}
+	result := toolCall(t, withNotice, "brain_search", `{"query":"kiwi"}`)
+	if got := structured(t, result)["notice"]; got != notice {
+		t.Fatalf("structured notice = %v, want %q", got, notice)
+	}
+	if text := resultText(t, result); !strings.Contains(text, "notice: "+notice) {
+		t.Fatalf("text = %q, want the notice line", text)
+	}
+
+	without := &reportingSearchFake{report: SearchReport{Hits: []Hit{hit}}}
+	result = toolCall(t, without, "brain_search", `{"query":"kiwi"}`)
+	if got, present := structured(t, result)["notice"]; present {
+		t.Fatalf("structured notice = %v, want the key absent", got)
+	}
+	if text := resultText(t, result); strings.Contains(text, "notice") {
+		t.Fatalf("text = %q, want no notice line", text)
+	}
+}
+
 // A backend that does not report support keeps the old response shape: the new
 // keys are present and empty, never a guessed tier.
 func TestSearchWithoutReporterKeepsAdditiveShape(t *testing.T) {

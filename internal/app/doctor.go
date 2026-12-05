@@ -620,10 +620,22 @@ func (a *App) doctorIndexGeneration(ctx context.Context) DoctorCheck {
 	if status.Generation == "" {
 		return DoctorCheck{Name: name, Status: doctorWarn, Message: "the index has no generation yet (never indexed or just rebuilt); run brain index"}
 	}
+	if status.RepairPending {
+		return DoctorCheck{Name: name, Status: doctorWarn, Message: "an index repair is pending (index/dirty); the next search repairs it, or run brain index"}
+	}
 	if status.IndexedFrom == "" {
 		return DoctorCheck{Name: name, Status: doctorWarn, Message: "the index has no indexed_from marker; run brain index"}
 	}
 	behind, comparable := indexCommitDistance(ctx, a.cfg.DataDir, status.IndexedFrom)
+	if comparable && behind == 0 {
+		// Same HEAD, so the uncommitted changes the index was built with
+		// vanished without a commit.
+		return DoctorCheck{
+			Name:    name,
+			Status:  doctorWarn,
+			Message: fmt.Sprintf("the index was built at %s and those uncommitted changes are gone (HEAD %s); run brain index", status.IndexedFrom, valueOr(status.Head, "(unknown)")),
+		}
+	}
 	if !comparable {
 		return DoctorCheck{
 			Name:    name,

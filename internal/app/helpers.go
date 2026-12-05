@@ -282,19 +282,6 @@ func upsertProjected(ctx context.Context, index ports.Index, doc ports.Document)
 	return index.Upsert(ctx, doc)
 }
 
-// projectionColumns derives the hash and stub slices of one batch in document
-// order, which is the shape UpsertProjectionBatch expects.
-func projectionColumns(docs []ports.Document) ([]string, []bool) {
-	hashes := make([]string, len(docs))
-	stubs := make([]bool, len(docs))
-	for idx, doc := range docs {
-		projection := projectDocument(doc)
-		hashes[idx] = projection.ContentHash
-		stubs[idx] = projection.Stub
-	}
-	return hashes, stubs
-}
-
 // provenanceColumns projects a record's provenance into the two index columns
 // the ranking reads. The empty values of a record written before provenance
 // existed are filled with their documented defaults (human, verified), so the

@@ -727,6 +727,12 @@ func indexLine(status app.IndexStatus, err error, mode string) string {
 		return "n/a"
 	}
 	if status.Stale {
+		if status.OnlyRepairPending() {
+			if status.IndexedFrom == "" {
+				return "repair pending (the next search or brain index completes it)"
+			}
+			return "repair pending at " + status.IndexedFrom + " (the next search or brain index completes it)"
+		}
 		if status.IndexedFrom == "" {
 			if status.Head == "" {
 				return "stale (never indexed)"

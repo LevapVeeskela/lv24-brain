@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -74,6 +75,10 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 		return result, fmt.Errorf("sync: %w: unresolved conflicts in %s", domain.ErrConflict, strings.Join(status.Conflicts, ", "))
 	}
 
+	// Whether the index is complete for the tree about to be committed. Only
+	// then may the run move the freshness stamp across its own commits.
+	indexComplete := a.indexCompleteNow(ctx)
+
 	// Commit before pulling: local writes belong to the shared history. The
 	// stash in Pull covers a file written between this commit and the rebase.
 	message := "brain sync: " + a.now().Format(time.RFC3339)
@@ -103,14 +108,15 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	if pulled.Changed > 0 {
 		// Records written on other machines arrived as files; the search
 		// projection must pick them up.
-		a.markIndexDirty()
-		if err := a.repairIndexIfDirty(ctx); err != nil {
+		reindexed, err := a.refreshIndexAfterPull(ctx)
+		if err != nil {
 			return result, fmt.Errorf("sync pulled %d commits but the search index refresh failed (run brain index): %w", pulled.Changed, err)
 		}
-		result.Reindexed = a.deps.Index != nil
+		result.Reindexed = reindexed
 	}
 
 	if opts.Push {
+		headBeforePush, _ := a.dataDirGitMarker(ctx)
 		pushed, err := a.deps.Sync.Push(ctx)
 		result.Conflicts = pushed.Conflicts
 		result.ConflictRecords = appendUnique(result.ConflictRecords, pushed.ConflictRecords...)
@@ -133,7 +139,21 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 			result.Changed += again.Changed
 			result.Conflicts = again.Conflicts
 		}
+		// A successful push leaves HEAD alone. A moved HEAD means a rejected
+		// push rebased onto the remote (and maybe committed the conflict
+		// records that rebase wrote): records written elsewhere arrived
+		// exactly as in a pull, so they are indexed the same way. An unreadable
+		// HEAD (git probe timeout) counts as moved: a refresh of an unchanged
+		// corpus is cheap, a stamp over unindexed records is not.
+		if headAfterPush, _ := a.dataDirGitMarker(ctx); headBeforePush == "" || headAfterPush != headBeforePush {
+			reindexed, err := a.refreshIndexAfterPull(ctx)
+			if err != nil {
+				return result, fmt.Errorf("sync rebased onto the remote while pushing but the search index refresh failed (run brain index): %w", err)
+			}
+			result.Reindexed = result.Reindexed || reindexed
+		}
 	}
+	a.advanceIndexStamp(ctx, indexComplete)
 
 	if after, afterErr := a.deps.Sync.Status(ctx); afterErr == nil {
 		result.Ahead = after.Ahead
@@ -144,6 +164,26 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 		result.LastSynced = after.LastSynced
 	}
 	return result, nil
+}
+
+// refreshIndexAfterPull marks the index dirty for records that arrived from
+// the remote and repairs it, waiting (bounded) for a repair another process is
+// running. It reports whether this run completed a refresh. When the other
+// repair outlasts the wait, the marker stays set, the next search repairs, and
+// the sync itself succeeds without claiming a refresh.
+func (a *App) refreshIndexAfterPull(ctx context.Context) (bool, error) {
+	if a.deps.Index == nil {
+		return false, nil
+	}
+	a.markIndexDirty()
+	err := a.repairIndexIfDirty(ctx, indexRepairWait)
+	if errors.Is(err, errIndexRepairBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // lockSync serializes sync runs on the data directory when the store supports

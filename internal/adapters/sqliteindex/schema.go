@@ -84,7 +84,41 @@ var schemaStatements = []string{
 		VALUES ('delete', old.rowid, old.title, old.body);
 		INSERT INTO documents_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
 	END`,
+	// document_fingerprints holds, per document, the digest of the exact row
+	// and relation values this engine wrote (documentFingerprint). A reindex
+	// compares it with the digest of the document it is about to write and
+	// skips an unchanged one. It is additive within schema version 11: an older
+	// binary ignores the table, and the guard triggers below delete the
+	// fingerprint of every documents row any binary inserts, updates or
+	// deletes, so a write that did not refresh the fingerprint can only make
+	// the next reindex rewrite that document, never skip it.
+	`CREATE TABLE IF NOT EXISTS document_fingerprints (
+		id TEXT PRIMARY KEY,
+		fingerprint TEXT NOT NULL
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS documents_fingerprint_insert AFTER INSERT ON documents BEGIN
+		DELETE FROM document_fingerprints WHERE id = new.id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS documents_fingerprint_update AFTER UPDATE ON documents BEGIN
+		DELETE FROM document_fingerprints WHERE id = old.id OR id = new.id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS documents_fingerprint_delete AFTER DELETE ON documents BEGIN
+		DELETE FROM document_fingerprints WHERE id = old.id;
+	END`,
 }
+
+// fingerprintGuardTriggers are the triggers that invalidate fingerprints. When
+// any of them is missing at open (first open by this engine, or a schema
+// rebuild by a binary that does not know them), no stored fingerprint can be
+// trusted and the table is emptied.
+var fingerprintGuardTriggers = []string{
+	"documents_fingerprint_insert",
+	"documents_fingerprint_update",
+	"documents_fingerprint_delete",
+}
+
+const upsertFingerprintSQL = `INSERT INTO document_fingerprints (id, fingerprint) VALUES (?, ?)
+ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`
 
 const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -159,6 +193,10 @@ const schemaVersion = 11
 // dropStatements remove everything schemaStatements creates. Triggers go
 // first because they reference the tables.
 var dropStatements = []string{
+	`DROP TRIGGER IF EXISTS documents_fingerprint_insert`,
+	`DROP TRIGGER IF EXISTS documents_fingerprint_update`,
+	`DROP TRIGGER IF EXISTS documents_fingerprint_delete`,
+	`DROP TABLE IF EXISTS document_fingerprints`,
 	`DROP TRIGGER IF EXISTS documents_after_insert`,
 	`DROP TRIGGER IF EXISTS documents_after_delete`,
 	`DROP TRIGGER IF EXISTS documents_after_update`,

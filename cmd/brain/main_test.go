@@ -1885,6 +1885,14 @@ func TestIndexLineFormats(t *testing.T) {
 	if got := indexLine(app.IndexStatus{Stale: true}, nil, config.ModeLocal); got != "stale (never indexed)" {
 		t.Fatalf("headless never-indexed line = %q", got)
 	}
+	pending := app.IndexStatus{Stale: true, RepairPending: true, IndexedFrom: "abc1234", Head: "abc1234", Generation: "g1"}
+	if got := indexLine(pending, nil, config.ModeGit); got != "repair pending at abc1234 (the next search or brain index completes it)" {
+		t.Fatalf("pending-repair index line = %q", got)
+	}
+	pendingMoved := app.IndexStatus{Stale: true, RepairPending: true, IndexedFrom: "abc1234", Head: "def5678", Generation: "g1"}
+	if got := indexLine(pendingMoved, nil, config.ModeGit); got != "stale at abc1234 (HEAD def5678)" {
+		t.Fatalf("pending repair with a moved HEAD = %q, want the stale line", got)
+	}
 }
 
 // --include-stubs must reach the application options, and leaving it out must

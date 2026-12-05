@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -130,9 +131,13 @@ type SearchReport struct {
 	// Relaxed reports that the strict pass found fewer than
 	// SearchFallbackThreshold hits and the page was widened with an OR pass.
 	Relaxed bool
-	// Notice explains a withheld raw-zone result, empty when nothing was
-	// withheld.
+	// Notice explains a withheld raw-zone result or an index refresh running
+	// in another process (IndexRefreshNotice), empty when neither applies.
 	Notice string
+	// IndexRefreshing reports that the index needed a repair another process
+	// was already running: the page comes from the projection as it was,
+	// which may miss the newest records. Local and git mode only.
+	IndexRefreshing bool
 	// Support says whether the page answers the query or is only lexically
 	// nearby. Tier is one of the Support* constants.
 	Support Support
@@ -262,9 +267,25 @@ func (a *App) SearchWithReport(ctx context.Context, opts SearchOptions) (SearchR
 		return SearchReport{}, fmt.Errorf("%w: local search index is not available", domain.ErrUnsupported)
 	}
 	// A stale projection is still searchable; a failed repair keeps the
-	// marker and is retried by the next search.
-	_ = a.repairIndexIfDirty(ctx)
-	return a.search(ctx, opts, []string{KindDump, KindItem}, a.deps.Index.Search, true)
+	// marker and is retried by the next search. A search never waits for a
+	// repair another process runs and never starts a second one: it answers
+	// from the current projection and says so.
+	refreshing := errors.Is(a.repairIndexIfDirty(ctx, 0), errIndexRepairBusy)
+	report, err := a.search(ctx, opts, []string{KindDump, KindItem}, a.deps.Index.Search, true)
+	if err != nil || !refreshing {
+		return report, err
+	}
+	report.IndexRefreshing = true
+	report.Notice = joinNotice(report.Notice, IndexRefreshNotice)
+	return report, nil
+}
+
+// joinNotice appends one notice sentence to another.
+func joinNotice(current, extra string) string {
+	if current == "" {
+		return extra
+	}
+	return current + "; " + extra
 }
 
 // search runs the query; rawKinds are excluded from an unfiltered search

@@ -579,7 +579,8 @@ func (b mcpBackend) SearchReport(ctx context.Context, in mcpserver.SearchInput) 
 		})
 	}
 	return mcpserver.SearchReport{
-		Hits: hits,
+		Notice: report.Notice,
+		Hits:   hits,
 		Support: mcpserver.Support{
 			Tier: report.Support.Tier, Best: report.Support.Best,
 			Threshold: report.Support.Threshold, Reason: report.Support.Reason,

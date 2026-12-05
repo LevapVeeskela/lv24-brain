@@ -389,9 +389,14 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   `priority`. A schema mismatch recreates the index and sets the reindex flag,
   and the next command reindexes once from Markdown; an explicit `brain index`
   does the same work up front. `brain open`/`brain status` report `index: complete at <sha>`
-  or `index: stale at <sha> (HEAD <sha>)`; `brain doctor` reports the
-  `index-generation` check and warns only when the data directory is dirty or
-  the index is more than one commit behind. A one-commit lag is normal.
+  or `index: stale at <sha> (HEAD <sha>)`. The index is stale when it was never
+  built, a repair is pending (`index/dirty`), HEAD moved since it was last
+  known complete, or uncommitted changes it was built with were discarded
+  outside brain. Uncommitted brain writes do not make it stale, and `brain
+  sync` moves the stamp across its own commits, so the index stays `complete`
+  through the normal write-and-sync cycle. A commit made outside brain (or a
+  hand edit) needs `brain index`. `brain doctor` reports the `index-generation`
+  check; a one-commit lag is not a warning.
 - Server mode also supports `brain record list|show|status|supersede|review`,
   `catchup`, `review` and `journal --repair` reads; trash and restore are
   local/git only, and `record review --review-after/--clear-review-after` and
@@ -400,6 +405,14 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   reindexes after pulling records from another machine. Markdown changed by
   hand needs `brain index` (or `brain index --rebuild` to rebuild it from
   Markdown).
+- Index repair is single-flight and incremental. Only one process repairs a
+  data directory at a time (`index/repair.lock`); a search that finds a repair
+  running does not wait or start a second one: it answers from the current
+  index and `brain search` prints `the search index is being refreshed by
+  another process` on stderr. A repair rewrites only changed documents, so on
+  an unchanged corpus it costs the Markdown read, not a rebuild. If a killed
+  process leaves the lock, it is broken once its owner is dead and the lock is
+  older than 60 seconds.
 
 ### Retrieval quality evaluation (0.16)
 

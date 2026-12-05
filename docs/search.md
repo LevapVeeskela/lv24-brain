@@ -309,6 +309,49 @@ labels live in `eval/realqueries.json`; each query names one record a human
 would pick, so the fixture can be reviewed without the live corpus.
 `docs/eval.md` covers the authored fixtures and `brain eval`.
 
+## Index repair
+
+The index is derived from Markdown. A write that cannot update it, or a sync
+that pulls records from another machine, sets `index/dirty`; the next search
+(or the sync itself) repairs it.
+
+- **One repair at a time.** The repair holds `index/repair.lock` in the data
+  directory. A search that finds a repair running in another process (or
+  another MCP request) does not wait and does not start a second pass: it
+  answers from the current index, `SearchReport.IndexRefreshing` is set and the
+  notice says `the search index is being refreshed by another process`. `brain
+  sync` and `brain index` wait up to two minutes for the running repair, then
+  run their own; if it is still running, sync leaves the marker for the next
+  search instead of failing.
+- **Only changed documents are written.** The index keeps a fingerprint of the
+  exact row and relation values it wrote for each document
+  (`document_fingerprints`). A reindex still reads every source and digests
+  every document into the generation, but it writes only the documents whose
+  fingerprint differs, and prunes the ones whose source is gone. Triggers on
+  `documents` delete the fingerprint of any row any binary writes, so an older
+  engine's write can only cause a rewrite, never a skip.
+- **Compaction only when it pays.** FTS5 `optimize` merges the whole index; it
+  runs on `brain index --rebuild` and when at least 2,000 documents were written
+  or pruned. On a 22,000-document test corpus, queries after 500 or 2,000
+  incremental rewrites were as fast as after an optimize (FTS5 automerge keeps
+  the segment count bounded), while an optimize rewrites the whole full-text
+  index, which is what made a no-op repair of a large index expensive.
+- What remains in a no-op repair is reading the Markdown and raw item files.
+
+Known limits:
+
+- **Hand edits without a commit are not detected.** A file edited by hand in
+  the data directory and not committed leaves HEAD unchanged and sets no
+  marker, so `brain status`, `brain open` and `brain doctor` still report the
+  index as complete. The next repair or `brain index` indexes the edit.
+- **A hung repair keeps the lock while its process lives.** A live holder of
+  `index/repair.lock` is never broken. Other searches keep answering from the
+  existing index with the refresh notice; after their two-minute wait `brain
+  index` fails with "an index refresh is already running" and `brain sync`
+  leaves the marker. Once that process is stopped, the next
+  attempt breaks the lock if it is older than the 60-second TTL, counted from
+  when the lock was taken; `index/dirty` is kept, so the next search repairs.
+
 ## Compatibility
 
 - Every pre-0.16 flag keeps its meaning: `--limit`, `--kind`, `--dumps`,
