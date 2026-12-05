@@ -55,6 +55,9 @@ type BrainConfig struct {
 	// Prompts configures the opt-in, machine-local prompt zone. The zero
 	// value keeps it disabled.
 	Prompts PromptsConfig `yaml:"prompts,omitempty"`
+	// Capture sets how much a hooked session records. An omitted block keeps
+	// the metadata level and the other documented defaults.
+	Capture CaptureConfig `yaml:"capture,omitempty"`
 	// Graph selects the code-graph engine behind `brain code`. The zero value
 	// keeps it off.
 	Graph GraphConfig `yaml:"graph,omitempty"`
@@ -545,6 +548,9 @@ func (c BrainConfig) Validate() error {
 		return err
 	}
 	if err := c.Prompts.Validate(); err != nil {
+		return err
+	}
+	if err := c.Capture.Validate(); err != nil {
 		return err
 	}
 	if err := c.Graph.Validate(); err != nil {
