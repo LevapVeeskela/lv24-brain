@@ -1,0 +1,311 @@
+# S1 — Sessions as records, machine identity and wider capture hooks — design
+
+- Date: 2026-12-06
+- Status: **approved by the owner 2026-12-06** (program decisions Q1–Q10, recommended answers); the open questions at the end of this file proceed on their recommended defaults until the owner says otherwise
+- Scope: engine 0.30, local and git modes; the server half is S4
+- Program: `2026-12-06-program-overview-and-audit.md`
+- Supersedes two non-goals of `2026-11-29-session-attribution-design.md` §2: "no machine-id field"
+  and "no session content". Everything else in that spec stays.
+
+## 1. Intent
+
+Records already name the harness and session that wrote them, but the session itself is not
+stored anywhere: there is no start or end time, no machine, no outcome, nothing to list. Capture
+runs at two moments only (start and end), on three harnesses, and loses everything a context
+compaction throws away. This spec makes the work session a first-class record, names the machine,
+and widens the hooks so a session leaves a bounded trace without the agent calling a tool.
+
+## 2. Goals, non-goals, anti-goals
+
+Goals
+
+- G1. Every hooked session produces one `session` record with machine, harness, project, time
+  range, git range, counters and end reason.
+- G2. A session can be listed, shown and searched (`brain session list|show`, MCP, local API).
+- G3. New hook events: PreCompact checkpoint, prompt submit, tool use, stop, sub-agent stop.
+- G4. Capture level is one setting with four values; the default stores no prompt text and no
+  transcript.
+- G5. Hooks keep their contract: 10 s budget, exit 0 in hook mode, never block the agent.
+- G6. More harnesses through one adapter table, not one code path per harness.
+- G7. In server mode a hook that cannot reach the server queues its write and replays it later.
+
+Non-goals
+
+- Storing transcripts in the git data repository at any capture level.
+- A `brain session resume` command (native harness commands stay the way to reopen a session).
+- Server storage and access rules for sessions (S4).
+- Reflection (S2). This spec only gives S2 the event digest it needs.
+
+Anti-goals
+
+- A hook that makes the agent slower in a way a person notices, or that fails the agent turn.
+- Prompt or tool-output text in a committed file when the capture level did not ask for it.
+- A session record invented for a session that produced no event besides start.
+
+## 3. Current state (evidence)
+
+| Place | Today |
+|---|---|
+| `cmd/brain/session.go:43-51` | Hook input: `cwd`, `transcript_path`, `source`, `reason`, `last_assistant_message`, `session_id`, `hook_event_name` |
+| `cmd/brain/session.go:277-318` | `session start` prints context; writes nothing |
+| `cmd/brain/session.go:383-405` | `session end` captures `Decision:` lines, then writes an `[auto]` handoff unless one exists from the last 30 minutes |
+| `cmd/brain/session.go:444-524` | Only Claude's transcript is read, and only for the last assistant text |
+| `cmd/brain/agenthooks.go:38` | Hosts: `claude`, `codex`, `opencode` |
+| `cmd/brain/agenthooks.go:114-144` | Claude: SessionStart, SessionEnd. Codex: SessionStart, Stop, SessionEnd |
+| `integrations/opencode/brain-handoff.js:54-61` | OpenCode: `session.idle` (10 min debounce), `session.deleted`, `global.disposed` |
+| `cmd/brain/agenthooks.go:1069-1121` | Host name and session id go to `index/hooks.log` only |
+| `internal/config/config.go:65-69` | `machine_id` in `brain.yaml`, falls back to the OS host name; used for path provenance |
+| `internal/app/prompts.go:38-49`, `internal/config/config.go:212-214` | Prompt store exists, opt-in, machine-local; no hook writes to it |
+| `internal/ports/journal.go:11-22` | Journal row: `Time, Event, User, Project, ID, Title, Fields`, stored in `journal/<user>.jsonl` |
+
+## 4. Domain model
+
+### 4.1 Machine
+
+`domain.Machine{ID, Name, OS, Arch}`. `ID` is a ULID created on first use and stored outside the
+data directory, in the per-user config directory that already holds the second config pointer:
+`<home>/.config/lv24-brain/machine.json` on every OS, Windows included (0600). `%APPDATA%` is not
+used, because a packaged app sees a virtualised `%APPDATA%` and would get a different id; this is
+the reason the second config pointer lives there too (`cmd/brain/configcmd.go:34-39`). `Name` is
+`machine_id` from `brain.yaml` when set, else the OS host name. One machine has one id across all
+data directories. Path provenance keeps reading `machine_id`/host name and is not migrated.
+
+The host name is personal data in a shared repository. In git mode the session record stores
+`machine` = `Name`; `brain.yaml` gains `capture.machine_name: name|id` (default `name`) so a user
+can publish only the opaque id.
+
+### 4.2 Session
+
+New kind `session`. One file per session, written only by the machine that hosts it:
+
+```text
+projects/<id>/sessions/ses-YYYY-MM-DD-<harness>-<key>.md
+```
+
+`<key>` is the first 16 hex characters of `sha256(harness \0 native_session_id \0 machine_id)`, so
+start, checkpoint and end of one session address the same file and two machines never collide.
+
+```yaml
+---
+project_id: demo
+kind: session
+schema_version: 1
+id: ses-2026-12-06-claude-3fa9c1d2e4b5a601
+harness: claude
+session: 0f3c…            # native id, as stored in record attribution
+machine: DEV-LAPTOP-1     # or the machine ULID, see 4.1
+machine_id: 01JD…
+user: owner               # journal user
+status: open | closed | abandoned
+started_at: 2026-12-06T09:00:00Z
+ended_at: 2026-12-06T10:42:10Z
+end_reason: exit | clear | logout | idle | compact | unknown
+git: {branch: feat/x, head_start: abc1234, head_end: def5678, commits: 3}
+counters: {prompts: 14, tool_calls: 212, tool_errors: 9, files_touched: 17, compactions: 1, subagents: 4, records_written: 6}
+model: claude-…           # only when the harness reports it
+capture: metadata | prompts | excerpt | full
+outcome: unknown          # set by S2
+updated_at: …
+---
+<summary — the handoff summary, or empty>
+```
+
+Rules: `status` moves `open → closed`; a session with no end event becomes `abandoned` when a later
+session start on the same machine finds it older than 24 h. The file is rewritten atomically with
+compare-and-swap on `updated_at` (the memo model). `session` joins
+`ports.RetrievalExcludedKinds`: no context packs, plain search needs `--kind session`. Records
+written in the session are not listed in the file; they are found through the existing
+`session`/`harness` attribution in the index.
+
+### 4.3 Session event log
+
+Machine-local, git-ignored, append-only JSONL: `index/sessions/<session-id>.jsonl`. One line per
+hook event:
+
+```json
+{"t":"2026-12-06T09:01:02Z","e":"prompt","n":1,"chars":412,"hash":"sha256:…","text":"…"}
+{"t":"…","e":"tool","tool":"Bash","target":"go test ./...","ok":false,"ms":8421}
+{"t":"…","e":"compact","trigger":"auto"}
+{"t":"…","e":"stop"}
+```
+
+`text` and `target` are present only at the capture level that allows them (§5). Every string
+passes `redact` before it is written. Limits: 2,000 events and 2 MiB per session; past the limit
+only counters grow. Files older than `capture.retention_days` (default 30) are removed at session
+start. The log is the input for S2 (reflection digest) and S6 (trajectory datasets).
+
+## 5. Capture levels
+
+`brain.yaml`:
+
+```yaml
+capture:
+  level: metadata        # off | metadata | prompts | excerpt | full
+  retention_days: 30
+  machine_name: name     # name | id
+  tools: [Bash, Edit, Write]   # tool names recorded at excerpt/full; empty = all
+```
+
+| Level | Session record | Event log | Prompt store | Transcript |
+|---|---|---|---|---|
+| `off` | none | none | no | no |
+| `metadata` (default) | yes | event type, tool name, ok flag, duration, sizes, hashes | no | no |
+| `prompts` | yes | + prompt text | yes (`prompts.enabled` implied) | no |
+| `excerpt` | yes | + tool target (command line or file path), first 500 runes of failing output | yes | no |
+| `full` | yes | same as `excerpt` | yes | redacted copy in `index/transcripts/<session-id>.jsonl`, machine-local |
+
+`BRAIN_HOOK_OFF` still disables everything. A server policy (S4 §7) can lower or raise the level
+for server-mode clients; the lower of the two wins unless the policy is marked `enforce`.
+
+## 6. Hooks
+
+### 6.1 One entry point
+
+```text
+brain session event --hook <harness> [--event <name>]     # reads the hook JSON on stdin
+```
+
+`session start` and `session end` stay and call the same use case. The command maps the harness
+event to one internal event through a per-harness adapter table:
+
+| Internal event | Claude Code | Codex | OpenCode plugin | Effect |
+|---|---|---|---|---|
+| `start` | SessionStart | SessionStart | first event of a session | open the session record; print context (today's behaviour) |
+| `prompt` | UserPromptSubmit | — (verify) | `message.updated` from a user (verify) | counter; text at `prompts`+ |
+| `tool` | PostToolUse | — (verify) | `tool.execute.after` (verify) | counter; detail at `excerpt`+ |
+| `compact` | PreCompact | — (verify) | `session.compacted` (verify) | checkpoint, §6.2 |
+| `subagent_stop` | SubagentStop | — | — | counter |
+| `stop` | Stop | Stop | `session.idle` | refresh counters; S2 trigger |
+| `end` | SessionEnd | SessionEnd | `session.deleted`, `global.disposed` | close the record; handoff; `Decision:` lines |
+
+Cells marked "verify" are assumptions: the implementer reads the current hook documentation of
+each harness, fills the table from it and records the result in `docs/hooks.md`. A harness
+without an event simply does not produce it.
+
+### 6.2 PreCompact checkpoint (CAP-1)
+
+On `compact` the engine writes a handoff titled `[checkpoint]` from data it already holds: state,
+git range, counters, the last assistant text if the harness passes a transcript path, and
+`Decision:` lines found so far. No LLM is involved. A checkpoint does not count for the
+"handoff within 30 minutes" rule of `session end`, and at most one checkpoint is kept per
+compaction.
+
+### 6.3 Performance contract
+
+`prompt` and `tool` fire on every turn or tool call, so they must not start the full application.
+`brain session event` for these two opens no store and no index: it resolves the data directory
+from the config pointer, appends one line to the event log and exits. Budget: 50 ms p95 on the
+owner's Windows machine, measured by a benchmark test that spawns the binary. `start`, `compact`,
+`stop` and `end` keep the 10 s budget.
+
+### 6.4 Installation
+
+`brain agents sync --hooks` writes the new events for each host, keeps the `.pre-brain-hooks`
+backup and the trust state, and prints which events it installed. `--hooks-events
+start,end,compact,stop,prompt,tool` selects a subset; the default is all events the capture level
+needs (`metadata` installs `tool` and `prompt` for counters; a user who wants the old footprint
+passes `--hooks-events start,end`).
+
+### 6.5 New harnesses
+
+The adapter table makes a harness a data entry plus a config writer. Candidates, in order:
+Cursor, Gemini CLI, GitHub Copilot CLI, Windsurf. Each is added only after its hook mechanism is
+confirmed from its documentation; a harness with no hook mechanism gets an entry in
+`docs/hooks.md` saying so and falls back to the instruction block in `AGENTS.md`.
+
+### 6.6 Outbox for server mode
+
+In server mode a hook write that fails with a network error or 5xx is stored as one JSON file in
+`<config-dir>/outbox/<ulid>.json` (method, path, body, idempotency key) and the hook exits 0. The
+next `start` event, and `brain sync --outbox`, replay the queue in order with the idempotency key;
+the server treats a repeated key as a no-op. Limits: 500 entries or 20 MiB; when full the oldest
+`tool`/`prompt` batches are dropped first and a line goes to `hooks.log`.
+
+## 7. Surfaces
+
+- CLI: `brain session list [--project] [--harness] [--machine] [--since] [--status] [--json]`,
+  `brain session show <id> [--events] [--json]`, `brain session event` (§6.1),
+  `brain session prune` (removes event logs past retention).
+- MCP: new tool `brain_session` (read class): actions `list`, `get`, `current`. The profile grows
+  from 19 to 20 tools; the read-only profile from 12 to 13.
+- Local API (additive): `GET /v1/sessions`, `GET /v1/sessions/{id}`,
+  `GET /v1/sessions/{id}/events`.
+- Index: local schema 11 → 12, documents of kind `session`, columns `machine`, `status`,
+  `started_at`, `ended_at`.
+- Exchange: `brain export --include-sessions` (opt-in, like ideas and memos); event logs and
+  transcripts are never exported by LvEF.
+- Session-start context gains one line: the machine name and the id of the previous session of
+  this project on this machine.
+
+## 8. Security and privacy
+
+- Default level stores counts, tool names and hashes only.
+- All text is redacted before it reaches the event log; S6 adds the PII pass used for datasets.
+- Event logs and transcripts are under `index/`, which is git-ignored; a test asserts that a sync
+  never stages them.
+- The session record carries a host name only when `capture.machine_name: name`.
+- Hook input is untrusted: sizes are capped (prompt 64 KiB, target 4 KiB), unknown fields ignored.
+
+## 9. Acceptance
+
+1. A Claude Code session with two prompts and three tool calls at the default level leaves one
+   session record with the right counters and an event log without any prompt or command text.
+2. The same session at `excerpt` records the command lines, redacted; a planted fake token does
+   not appear in any file.
+3. A compaction produces exactly one `[checkpoint]` handoff, and `session end` still writes its
+   own handoff.
+4. Two machines with the same native session id produce two different files; git sync merges
+   without a conflict.
+5. `brain session event` for a `tool` event returns in under 50 ms p95.
+6. With the server stopped, a server-mode `end` hook exits 0 and leaves one outbox entry;
+   after the server returns, one replay creates the record exactly once.
+7. Old records and old hook installs keep working; `brain doctor` reports hooks that predate the
+   new events.
+
+## 10. Work packages
+
+| WP | Content | File zone | Depends on |
+|---|---|---|---|
+| WP1 | `domain.Machine`, `domain.Session`, validation, machine id file | `internal/domain/session.go`, `internal/domain/machine.go`, `internal/config` (capture block) | — |
+| WP2 | fsstore session store (atomic, CAS), `ports.SessionStore`, index schema 12 | `internal/adapters/fsstore/sessions.go`, `internal/ports/sessions.go`, `internal/adapters/sqliteindex` | WP1 |
+| WP3 | Event log writer and reader, limits, retention, fast path | `internal/app/sessionevents.go`, `internal/adapters/fsstore/sessionlog.go` | WP1 |
+| WP4 | `brain session event`, adapter table, start/end refactor onto the use case, PreCompact checkpoint | `cmd/brain/session.go`, `cmd/brain/sessionevent.go`, `internal/app/session.go` | WP2, WP3 |
+| WP5 | Hook installers for the new events; harness documentation check; `docs/hooks.md` | `cmd/brain/agenthooks.go`, `integrations/opencode/` | WP4 |
+| WP6 | CLI list/show/prune, MCP `brain_session`, local API routes, exchange opt-in | `cmd/brain/sessioncmd.go`, `internal/mcpserver`, `internal/adapters/localapi`, `internal/exchange` | WP2 |
+| WP7 | Outbox for server mode | `internal/adapters/httpclient/outbox.go`, `internal/app/outbox.go` | WP4 |
+
+WP1 runs alone first. WP2 and WP3 then run side by side; WP4 follows; WP5, WP6 and WP7 have
+disjoint zones except `internal/mcpserver`, which WP6 owns.
+
+### 10.1 Notes from WP1 for the later packages (2026-12-06)
+
+WP1 is implemented: `internal/domain/session.go`, `internal/domain/machine.go`,
+`internal/config/capture.go` and the new package `internal/machineid`.
+
+- Build ids and file names only with `domain.NewSessionID`, `SessionFileName`, `IsSessionID` and
+  `SessionKey`. The id carries the UTC start date, which a checkpoint or end event does not know:
+  the store (WP2) must find an existing session by its key (`ses-*-<harness>-<key>.md`), never by
+  rebuilding the id from the current date.
+- `domain` has no list of kinds. WP2 adds `ports.RecordSession`, equal to `domain.SessionKind`,
+  and adds it to `ports.RetrievalExcludedKinds`.
+- The front-matter key of the native session id is `session` (struct field `NativeID`).
+- A harness name must pass `domain.ValidateSessionHarness` (`[a-z][a-z0-9-]{0,31}`, no trailing
+  dash). Record attribution allows more; WP4 lowercases and slugs the hook's harness name before
+  it builds an id.
+- The machine comes from `machineid.New(dir).Machine(cfg.MachineID)` with the raw config value.
+  The label stored in the record follows `cfg.EffectiveCapture().MachineName`. Hooks treat
+  `machineid.ErrCorrupt` as non-fatal and exit 0.
+- An open session is abandoned when its last activity, the later of `started_at` and
+  `updated_at`, is more than 24 h old; exactly 24 h is not abandoned.
+- `Session.Validate` requires the id to match the one derived from harness, native id, machine id
+  and start date, so none of these four may change after the first write.
+- `outcome` is free text of at most 64 bytes until S2 defines its values.
+- Event-log retention is `cfg.EffectiveCapture().RetentionDays`; `retention_days: 0` means the
+  default of 30.
+
+## 11. Open questions
+
+- Q-S1-1. Should `metadata` install the per-tool hook by default, or only start/end/compact/stop?
+  Recommended: install it; the fast path keeps the cost under 50 ms.
+- Q-S1-2. Retention of event logs: 30 days by default; datasets (S6) may want longer.
+- Q-S1-3. Which extra harnesses matter to the owner first (§6.5)?

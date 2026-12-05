@@ -1,0 +1,272 @@
+# S3 — Unify: import from other memory and vector stores, optional embeddings, graph export — design
+
+- Date: 2026-12-06
+- Status: **approved by the owner 2026-12-06** (program decisions Q1–Q10, recommended answers); the open questions at the end of this file proceed on their recommended defaults until the owner says otherwise
+- Scope: engine 0.32, local and git modes; server vectors are an optional follow-up (§8)
+- Program: `2026-12-06-program-overview-and-audit.md`
+- Changes an earlier non-goal (no embeddings); see the program file §4.
+
+## 1. Intent
+
+Knowledge about one person's or one team's work is scattered over the memory stores of several
+tools: agent memory products, vector databases behind RAG prototypes, note folders. The owner
+wants to pull it out of those stores and keep it in one brain. Two things are needed: importers
+that read those stores, and a place for vectors, because today the brain is lexical only.
+
+## 2. Goals, non-goals, anti-goals
+
+Goals
+
+- G1. Read memories (text, metadata and, where present, vectors) from other stores into the raw
+  zone, through the existing connector contract.
+- G2. Bring imported items into curated records through the existing path (digest → proposals →
+  promote), with dedup against what the brain already holds.
+- G3. An optional embedding sidecar that is derived, rebuildable and never the source of truth.
+- G4. Hybrid search that is switched on only if the eval says it helps.
+- G5. Reuse foreign vectors only when they are compatible; otherwise re-embed the text.
+- G6. Export the knowledge graph in open formats and serve it to UIs.
+
+Non-goals
+
+- Writing back to the source stores.
+- An approximate-nearest-neighbour index, a graph database, a bundled model runtime.
+- Importing into curated records directly, bypassing review.
+- Live two-way sync with another memory tool.
+
+Anti-goals
+
+- Search results that get worse, or slower than 100 ms p95 on the owner's corpus, when the
+  sidecar is on.
+- A brain that stops working when the embedding endpoint is down.
+- Mixing vectors from different models in one comparison.
+
+## 3. Current state (evidence)
+
+| Topic | Today |
+|---|---|
+| Search | FTS5 only: AND then OR, prefix and stem expansion (`internal/adapters/sqliteindex/match.go:25-76`). Score 0.55 bm25 + 0.20 recency + 0.15 pin + 0.05 importance + 0.05 trust (`docs/search.md:21-26`). Zero hits for `embedding|vector|cosine|hnsw|sqlite-vec|pgvector` in `*.go` |
+| Eval | 63 tasks, recall@5 0.984, MRR 0.944, p95 1.53 ms (`eval/baseline.json`); 30 real queries gate at top-5 ≥ 0.80 (`eval/realqueries.json`) |
+| Import | Engram (`internal/migrate/engram.go:106`, id key `engram:<sync_id>`); legacy `.brain`; LvEF brain-to-brain (`internal/exchange`) |
+| Connector contract | `ports.Source{Descriptor, Check, Read}` (`internal/ports/ingestion.go:61-69`); item has no vector field (`internal/domain/source.go:483-497`); registration in `internal/connectorbuild` (`legacy.go:99-115`, `registry.go:65`) |
+| Sources | github, gitlab, imap, folders, jira, confluence, linear, slack, notion, sentry, postgres-schema, sqlite-schema, rss, web, mcp. The two schema sources read catalogs only (`internal/adapters/dbschema/dbschema.go:1-5`) |
+| Dedup | Content hash over kind + title + body; shingles + simhash near-duplicates at 0.6 written as pending `relates_to`; `brain duplicates`, `consolidate`, `record merge` |
+| Graph | 11 relation verbs (`internal/domain/relations.go:25-46`), frontmatter is the source, SQLite `relations` is a projection. Analytics only through MCP `brain_graph`. No export format, no local API route |
+| Earlier plan | Brute-force int8 cosine in Go, no CGO, no ANN (`ideas/_audit/12-tech-embeddings.md`); importer order and raw-zone-first rule (`ideas/_audit/13-import-interop.md`) |
+
+## 4. Importers
+
+### 4.1 Shape
+
+Each store is a connector source of a new family `memory`. It implements `ports.Source`
+unchanged, so checkpoints, locks, publish policy, the raw zone and run logs come for free.
+A memory item maps to `domain.Item` like this:
+
+| Item field | Value |
+|---|---|
+| `Ref` | `<source>:<collection>:<foreign id>` — the idempotency key |
+| `Kind` | `document` (new item kind `memory` is added to the closed set) |
+| `Title` | first line or a metadata title, capped |
+| `Body` | the memory text, redacted on ingest |
+| `Author`, `Labels`, `CreatedAt`, `UpdatedAt` | from the foreign metadata when present |
+| `URL` | empty unless the store has one |
+
+Vectors do not travel in `Item`. A source that can read them implements one more optional
+interface:
+
+```go
+// ports.VectorSource is implemented by sources that can return stored vectors.
+type VectorSource interface {
+    Vectors(ctx context.Context, refs []string) ([]domain.ForeignVector, error)
+    VectorSpace() domain.VectorSpace   // model name, dimension, metric, normalised?
+}
+```
+
+The host calls it after `Read` only when the sidecar is enabled and the space matches (§6.3).
+
+### 4.2 Sources in this release
+
+| Source | Reads | Notes |
+|---|---|---|
+| `memory-jsonl` | A file or directory of JSONL lines `{id, text, metadata?, vector?, created_at?}` | The universal bridge: anything that can be dumped can be imported. First to build; every other source is tested against it |
+| `chroma` | A local Chroma persistence directory | Read-only file open |
+| `qdrant` | A Qdrant collection over its HTTP API, paged | Needs URL and optional key from the secret store |
+| `pgvector` | A Postgres table with a column mapping in the connection config (`id`, `text`, `metadata`, `vector` columns, optional `where`) | Read-only role; statement timeout; never `SELECT *` |
+| `sqlite-vec` | A SQLite file with a mapped table, including virtual vector tables | Read-only open |
+| `mem0` | A preset over `qdrant`/`pgvector`/`chroma` with mem0's payload mapping (user, agent, run ids to labels) | — |
+| `claude-memory` | The file-based memory directories that agent harnesses keep (`MEMORY.md` plus one file per fact with frontmatter) | A preset over `folders` with a frontmatter mapping |
+| `engram` | The existing migration, also reachable as a source so repeated pulls work | Wraps `internal/migrate/engram.go` |
+
+Storage layouts and APIs of these products were not checked against their current documentation
+while writing this spec. Each source's implementer does that first, pins the supported versions
+in `docs/import-memory.md` and refuses unknown layouts with a clear error instead of guessing.
+
+Next candidates, not in this release: LanceDB (through a JSONL export), basic-memory and Trilium
+(folder presets), Letta (Postgres preset), graph stores (Neo4j behind Graphiti) with relations
+mapped to the relation verbs.
+
+### 4.3 From raw items to records
+
+1. `brain connection add <name> --source chroma …`, `brain connector run --name <name>`: items
+   land in the raw zone. Raw items are untrusted text and stay out of context without a grant.
+2. `brain digest --source <name>` proposes records. New for memory sources: a rule set that
+   classifies an item as `note` by default, `decision` when the text states a choice and a
+   reason, and skips items shorter than 40 runes. Each proposal records
+   `source.external_id = <Ref>`.
+3. Dedup before proposing: exact content hash against curated records → skip and count as
+   `duplicate`; simhash ≥ 0.6 → the proposal is marked `near_duplicate_of: <id>` so review can
+   merge instead of adding; with the sidecar on, cosine ≥ 0.92 is a third signal.
+4. `brain promote` writes curated records with `origin: import`, `trust: stated`,
+   `reviewed: false`.
+5. `brain unify report [--source]` prints, per source: items read, duplicates, near-duplicates,
+   proposed, promoted, rejected, and vectors reused or re-embedded.
+
+A repeated run is a no-op for unchanged items (same `Ref` and hash). A foreign delete is honoured
+only when the source reports a tombstone.
+
+## 5. Identity map
+
+One memory can come from several stores (the same note in a vault and in a vector store). The
+index gains a table `external_ids(record_key, system, external_id, first_seen)`, a projection of
+the `source.external_id` list in frontmatter, which becomes a list (the single value stays
+readable). `brain record show` prints all origins. Merging two records unions their origins.
+
+## 6. Embedding sidecar
+
+### 6.1 Storage
+
+`index/vectors.db`, a separate SQLite file, git-ignored, removable at any time:
+
+```sql
+CREATE TABLE spaces(id INTEGER PRIMARY KEY, model TEXT, dim INTEGER, metric TEXT, normalised INTEGER, UNIQUE(model, dim, metric));
+CREATE TABLE vectors(doc_key TEXT, content_hash TEXT, space_id INTEGER, vec BLOB, origin TEXT, PRIMARY KEY(doc_key, space_id));
+```
+
+`vec` is int8-quantised (one byte per dimension, scale stored per row). `origin` is `embedded` or
+`foreign:<source>`. The main index schema is not touched, so a damaged or absent sidecar can
+never block lexical search.
+
+### 6.2 Embedder
+
+New port `ports.Embedder{Embed(ctx, texts) ([][]float32, error); Space() domain.VectorSpace}`.
+One adapter in this release: an OpenAI-compatible `/v1/embeddings` client, which also covers
+Ollama, LM Studio and a corporate gateway. Nothing is bundled into the binary.
+
+```yaml
+embeddings:
+  enabled: false
+  base_url: http://127.0.0.1:11434/v1
+  model: …
+  api_key: $keychain
+  allow_remote: false       # a non-loopback base_url is refused unless true
+  batch: 32
+  kinds: [note, decision, attempt, handoff, takeaway]
+```
+
+`brain index --vectors` embeds records whose `(doc_key, content_hash)` has no row in the active
+space, in batches, resumable, with a progress line. Writes never wait for it: a new record gets
+its vector on the next index pass or from the background agent.
+
+### 6.3 Foreign vectors
+
+A foreign vector is stored only when its space equals the active space exactly (model name,
+dimension, metric, normalisation). Otherwise the text is embedded locally and the report counts
+it under "re-embedded". With the sidecar disabled, vectors are not read from the source at all.
+`brain unify report` shows the spaces seen per source so the owner can decide which model to
+make active.
+
+### 6.4 Hybrid search
+
+- Lexical candidates as today (top 50) plus vector candidates: brute-force cosine over the active
+  space (top 50). The query vector comes from the embedder with a 300 ms timeout; on timeout or
+  error the search is lexical and the response says so in `explain`.
+- Fusion by reciprocal rank (k = 60) produces the relevance term that replaces the 0.55 bm25
+  share; recency, pin, importance and trust keep their weights. Support tiers keep their meaning:
+  a result with no lexical hit can be at most `related`.
+- Switch: `search.hybrid: off | on` (default `off`), and `--hybrid`/`--lexical` per call.
+
+### 6.5 The gate
+
+Hybrid becomes selectable only when all hold on the repository fixtures and on the real-query set
+with a local model: recall@5 and MRR not below the lexical baseline, superseded-leak still 0,
+p95 under 100 ms at 10,000 records. `brain eval --hybrid` prints both columns. The numbers go
+into the release notes. If the gate fails, the importers and the sidecar still ship and hybrid
+stays hidden.
+
+A 10,000-record corpus at 384 dimensions is about 4 MB of int8 data and one pass over it per
+query; the brute-force choice is revisited only if a real corpus passes 200,000 vectors.
+
+## 7. Graph export and local route
+
+- `brain graph export [--project] [--kinds] [--since] --format json|graphml|dot|mermaid [--out]`.
+  The JSON shape is the contract shared with S5:
+
+```json
+{"nodes":[{"id":"decision-…","kind":"decision","label":"…","project":"demo","ts":"…","weight":3}],
+ "edges":[{"from":"…","to":"…","type":"supersedes","status":"accepted"}],
+ "truncated":false,"stats":{"nodes":120,"edges":211}}
+```
+
+- Nodes: projects, records of every curated kind, sessions (S1), takeaways (S2), tags. Edges:
+  typed relations, `[[id]]` links, record → session (`written_in`), takeaway → evidence,
+  record → project. Pending relations are included with their status so a UI can dim them.
+- Local API (additive): `GET /v1/graph` with the same filters and a node cap (default 2,000,
+  ranked by degree then recency; `truncated: true` when cut).
+- MCP `brain_graph` gains `action=knowledge` returning the same JSON, capped at 200 nodes.
+
+## 8. Server follow-up (not in 0.32)
+
+On the server the sidecar maps to a `vectors` table. Two options for the owner: brute force in Go
+over rows loaded per project (no new dependency, fine for tens of thousands of records), or the
+`vector` Postgres extension, which needs a different database image than the pinned
+`postgres:17-alpine`. Recommended: brute force first; the migration number is reserved (0021).
+
+## 9. Security
+
+- Import sources open files and databases read-only, with size and row limits per run.
+- Imported text is redacted on ingest and is untrusted: it enters context only after promotion,
+  and digests of it are proposals.
+- Embedding sends record text to the configured endpoint; a remote endpoint needs
+  `allow_remote: true`, and `brain doctor` states where text is sent.
+- Database credentials for `pgvector` and `qdrant` come from the secret store.
+
+## 10. Acceptance
+
+1. `memory-jsonl` with 100 lines, 10 of them exact duplicates of curated records: the report
+   shows 100 read, 10 duplicates, 90 proposed; a second run reads 0 new.
+2. Each store source passes the same fixture set as `memory-jsonl` (a fixture store of that type
+   built in the test).
+3. An unknown store layout is refused with an error that names the supported versions.
+4. With the sidecar off, no vector is read and `index/vectors.db` does not exist.
+5. With a matching space, foreign vectors are stored as `foreign:<source>`; with a different
+   space the same items are re-embedded.
+6. Deleting `index/vectors.db` leaves search working; `brain index --vectors` rebuilds it.
+7. With the embedder stopped, a hybrid search returns lexical results within the lexical time
+   plus the 300 ms timeout and says it fell back.
+8. `brain eval --hybrid` prints lexical and hybrid columns; the gate result is recorded.
+9. `brain graph export --format json` validates against the schema; GraphML opens in a standard
+   graph tool; the Mermaid output renders for a 30-node project.
+
+## 11. Work packages
+
+| WP | Content | File zone | Depends on |
+|---|---|---|---|
+| WP1 | Item kind `memory`, `VectorSource`, `VectorSpace`, `memory-jsonl` source, digest rules for memory items | `internal/domain/source.go`, `internal/ports/ingestion.go`, `internal/adapters/memsource/jsonl/`, `internal/app/digest*.go` | — |
+| WP2 | Identity map: `external_id` list, index table, show output, merge union | `internal/domain/knowledge.go`, `internal/adapters/sqliteindex`, `internal/app/merge.go` | — |
+| WP3 | Sources `chroma`, `sqlite-vec`, `claude-memory`, `engram` wrapper | `internal/adapters/memsource/{chroma,sqlitevec,claudememory,engram}/` | WP1 |
+| WP4 | Sources `qdrant`, `pgvector`, `mem0` preset | `internal/adapters/memsource/{qdrant,pgvector,mem0}/` | WP1 |
+| WP5 | Sidecar store, `ports.Embedder`, HTTP adapter, `brain index --vectors`, foreign vector intake | `internal/adapters/vectorindex/`, `internal/adapters/embedhttp/`, `internal/ports/embedder.go`, `internal/app/index.go` | WP1 |
+| WP6 | Hybrid search, fusion, fallback, `brain eval --hybrid`, gate report | `internal/app/search.go`, `eval/` | WP5 |
+| WP7 | Graph export, local API route, MCP action | `internal/app/graphexport.go`, `cmd/brain/graph.go`, `internal/adapters/localapi`, `internal/mcpserver` | — |
+| WP8 | `brain unify report`, docs `import-memory.md`, `search.md`, `relations.md` | `cmd/brain/unify.go`, `docs/` | WP3–WP6 |
+
+WP1, WP2 and WP7 have disjoint zones and can start together. WP3 and WP4 run side by side after
+WP1. WP6 is alone in `internal/app/search.go`.
+
+## 12. Open questions
+
+- Q-S3-1. Which stores does the owner actually have data in today? The list in §4.2 is ordered
+  by guess; real stores go first.
+- Q-S3-2. Default embedding model for the gate run (multilingual, because the corpus is English
+  and Russian). The earlier research suggested `multilingual-e5-small`.
+- Q-S3-3. Should promoted imports default to `reviewed: false` (recommended) or go through
+  quarantine like agent writes?
