@@ -76,7 +76,10 @@ the desktop with the engine.
 - **Multi-replica server deployment is unsupported.** The SSE broker and login rate limiter are
   per-process even with durable Postgres tokens.
 - **Server raw items require Postgres.** The in-memory development store returns `unsupported` for
-  connector runs instead of discarding output. There is no server-side Markdown import/export.
+connector runs instead of discarding output. The server has no Markdown import/export route; the
+only server Markdown export is one connector run. `brain export` and `brain import` also run in
+server mode through the API, for notes, decisions, attempts and handoffs only (ideas and memos are
+skipped).
 - **`brain sync` and `brain index` are local/git only.** In server mode the API is the sync path and
   search goes through `GET /v1/search`.
 - **There is no CLI OIDC flow.** `brain login` supports local accounts; OIDC is browser-based.

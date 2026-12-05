@@ -147,8 +147,14 @@ none of them. Writes are atomic
 derived data: new writes upsert into it. `brain index` refreshes it from
 existing Markdown, and `brain index --rebuild` deletes the database and sidecar
 files before rebuilding. When a write cannot update the index, or `brain sync`
-pulls commits from another machine, the engine sets `index/dirty`; sync then
-reindexes at once, and the next search repairs the index if that failed.
+pulls commits from another machine (including a rebase after a rejected
+push), the engine sets `index/dirty`; sync then reindexes at once, and the next
+search repairs the index if that failed. One repair runs per data directory at
+a time (`index/repair.lock`): a search that finds one running answers from the
+current projection with a refresh notice, sync waits up to two minutes. A
+reindex rewrites only documents whose stored row changed (per-document
+fingerprints guarded by triggers) and optimizes FTS5 only on `--rebuild` or
+after 2,000+ changed documents, so a no-op repair is a read-only pass.
 `brain doctor` warns while the marker is set. A reindex removes entries whose
 source files are gone. `context-allow.json` is a plain committed data file,
 like `connectors/connections.json`, and holds no secrets. The data revision
@@ -864,7 +870,7 @@ left untouched and the command exits non-zero.
 | MCP surface is the 15-tool `lv24` profile | `--profile=lv24` is the only profile; retired 0.16 tool names return `NOT_FOUND` with `try_instead`; no `engram`, `codegraph` or `graphify` alias profiles and no legacy aliases exist yet |
 | No code graph or native code indexer yet | code symbols and impact (0.18) and optional embeddings are absent; search stays lexical, and `brain_capabilities` reports `brain_code`/`brain_graph` as false |
 | CLI index is local-only | `brain search` in server mode uses `GET /v1/search`; no local index is built |
-| No server-side Markdown import/export | migrate into Markdown first; server records go through the API |
+| Server Markdown exchange is partial | no server exchange route; `brain export`/`brain import` in server mode cover notes, decisions, attempts and handoffs only (ideas and memos skipped); the only server Markdown export is one connector run |
 | Server auto-update not implemented | upgrade by pulling a new image; `BRAIN_SERVER_AUTO_UPDATE` is reserved |
 
 ## Non-goals v1
