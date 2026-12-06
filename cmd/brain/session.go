@@ -9,13 +9,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/gitinfo"
 )
@@ -33,7 +36,12 @@ const (
 	// sessionIdeasTimeout bounds the best-effort ideas lookup so a slow store
 	// cannot consume the whole session timeout; a failure drops only the block.
 	sessionIdeasTimeout = 2 * time.Second
-	autoHandoffPrefix   = "[auto] "
+	// sessionLessonsBudget bounds the ## Lessons block in runes. It is its own
+	// budget next to sessionContextBudget, so lessons never push out the
+	// bootstrap summary; lessons that do not fit are dropped whole, from the
+	// end (the least important by the §8 order).
+	sessionLessonsBudget = 2500
+	autoHandoffPrefix    = "[auto] "
 )
 
 // hookInput is the subset of the JSON a coding agent passes to a session hook
@@ -50,6 +58,9 @@ type hookInput struct {
 	HookEventName        string `json:"hook_event_name"`
 	// Model is the model a SessionStart hook reports (Claude Code, Codex).
 	Model string `json:"model"`
+	// StopHookActive is true on a Stop that a stop hook already continued
+	// (Claude Code and Codex); the reflection ask never fires on it.
+	StopHookActive bool `json:"stop_hook_active"`
 }
 
 // jsonHook reports hook protocols that expect the Claude-style
@@ -97,13 +108,20 @@ func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, sessionUsage)
 		return 2
 	}
-	action := args[0]
+	return runHookSafely(stdout, stderr, func(out io.Writer, hookMode *bool) int {
+		return runSessionStartEnd(args[0], args[1:], stdin, out, stderr, hookMode)
+	})
+}
+
+// runSessionStartEnd is `brain session start|end`; hookMode is set once the
+// flags say it runs as a hook, so a panic then exits 0 (runHookSafely).
+func runSessionStartEnd(action string, args []string, stdin io.Reader, stdout, stderr io.Writer, hookMode *bool) int {
 	rec := &firstLineWriter{w: stderr}
 	fs := newFlagSet("session "+action, rec)
 	hook := fs.String("hook", "", "agent hook protocol: claude or codex (JSON output), opencode; all read JSON on stdin")
 	cwd := fs.String("cwd", "", "project directory (default: from the hook input, else the working directory)")
 	cfgPath := configFlag(fs)
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
@@ -118,6 +136,7 @@ func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	opts := sessionOptions{hook: *hook, cwd: strings.TrimSpace(*cwd), cfgPath: *cfgPath,
 		noCapture: hookLogDisabled(), warn: rec}
+	*hookMode = opts.hook != ""
 	started := time.Now()
 	if opts.hook != "" {
 		opts.input = readHookInput(stdin)
@@ -141,6 +160,9 @@ func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = sessionStart(ctx, opts, stdout)
 	case opts.hook == "codex":
 		err = codexSessionEnd(ctx, opts, stdout)
+		if opts.input.HookEventName == "Stop" {
+			err = errors.Join(err, codexStop(ctx, opts, stdout))
+		}
 	default:
 		err = sessionEnd(ctx, opts, stdout)
 	}
@@ -322,6 +344,9 @@ func sessionContext(ctx context.Context, a *app.App, target app.Resolved, opts s
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Company Brain: %s (from `brain session start`)\n\n", target.Project.ID)
 	b.WriteString(strings.TrimSpace(summary.Summary))
+	if block := sessionLessonsBlock(ctx, a, target.Project.ID, opts); block != "" {
+		b.WriteString("\n\n" + block)
+	}
 	b.WriteString("\n\n## Since the latest handoff\n")
 	printCatchup(&b, catchup)
 	if findings, err := a.Findings(ctx, target.Project.ID); err == nil && len(findings) > 0 {
@@ -397,6 +422,41 @@ func sessionIdeasBlock(ctx context.Context, a *app.App, projectID string) string
 	return block
 }
 
+// sessionLessonsBlock renders the ## Lessons block (spec S2 §8): accepted
+// takeaways of the project and global ones for this harness, at most
+// reflection.inject of them. reflection.mode off and inject 0 show no block,
+// and so does server mode. It is best effort like the ideas block: a failure
+// or a timeout drops only the block, with one line on the warning writer.
+func sessionLessonsBlock(ctx context.Context, a *app.App, projectID string, opts sessionOptions) string {
+	cfg, err := loadRequiredConfig(opts.cfgPath)
+	if a == nil || err != nil || cfg.Reflection.EffectiveMode() == config.ReflectionModeOff {
+		return ""
+	}
+	lessonsCtx, cancel := context.WithTimeout(ctx, sessionIdeasTimeout)
+	defer cancel()
+	lessons, err := a.SessionLessons(lessonsCtx, app.SessionLessonsOptions{ProjectID: projectID, Harness: opts.hook})
+	if errors.Is(err, domain.ErrUnsupported) {
+		return ""
+	}
+	if err != nil {
+		warnSession(opts, "lessons", err)
+		return ""
+	}
+	return fitSessionLessons(lessons, sessionLessonsBudget)
+}
+
+// fitSessionLessons renders the lessons and drops them from the end until the
+// block fits budget runes; nothing that fits renders as "".
+func fitSessionLessons(lessons []app.Lesson, budget int) string {
+	for count := len(lessons); count > 0; count-- {
+		block := strings.TrimRight(app.FormatLessons(lessons[:count]), "\n")
+		if utf8.RuneCountInString(block) <= budget {
+			return block
+		}
+	}
+	return ""
+}
+
 func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) error {
 	opts.outbox = &outboxTally{}
 	defer reportOutboxTally(opts)
@@ -426,7 +486,87 @@ func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) erro
 	// The session record closes after the handoff, so its summary and its
 	// records_written counter include what session end just wrote.
 	closeSessionRecord(ctx, a, target, opts, summary)
-	return errors.Join(err, queueErr)
+	var keptErr error
+	if opts.hook == "claude" && err == nil && queueErr == nil {
+		if cfg, cfgErr := loadRequiredConfig(opts.cfgPath); cfgErr == nil {
+			keptErr = removePreAskMessage(cfg, opts.input.SessionID)
+		}
+	}
+	return errors.Join(err, queueErr, keptErr)
+}
+
+// preAskMessage is the final message of a Claude Code session at the moment
+// the stop hook asked it to reflect, kept machine-local under index/sessions
+// (git-ignored, never synced) until session end uses it or a later stop that
+// ended new work replaces it. The text is redacted and capped.
+type preAskMessage struct {
+	Message string    `json:"message"`
+	At      time.Time `json:"at"`
+}
+
+// preAskPath names the kept message of one Claude Code session.
+func preAskPath(dataDir, nativeID string) string {
+	return sessionStatePath(filepath.Join(dataDir, filepath.FromSlash(fsstore.SessionLogDir)), "claude-preask-", nativeID)
+}
+
+// savePreAskMessage keeps the final message of this stop: the Stop input's
+// last_assistant_message, else the last assistant text of the transcript.
+// Nothing to keep is not an error.
+func savePreAskMessage(cfg config.BrainConfig, opts sessionOptions) error {
+	message := strings.TrimSpace(opts.input.LastAssistantMessage)
+	if message == "" && opts.input.TranscriptPath != "" {
+		message = strings.TrimSpace(lastAssistantText(opts.input.TranscriptPath))
+	}
+	if message == "" {
+		return nil
+	}
+	redacted, _ := app.RedactIngest(message)
+	raw, err := json.Marshal(preAskMessage{
+		Message: domain.TruncateSessionBytes(redacted, domain.MaxSessionPromptBytes), At: time.Now().UTC(),
+	})
+	if err != nil {
+		return err
+	}
+	path := preAskPath(cfg.DataDir, opts.input.SessionID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// readPreAskMessage returns the kept message of the session, "" when there is
+// none or it cannot be read (the transcript is the fallback).
+func readPreAskMessage(opts sessionOptions) string {
+	cfg, err := loadRequiredConfig(opts.cfgPath)
+	if err != nil || strings.TrimSpace(cfg.DataDir) == "" || strings.TrimSpace(opts.input.SessionID) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(preAskPath(cfg.DataDir, opts.input.SessionID))
+	if err != nil {
+		return ""
+	}
+	var kept preAskMessage
+	if json.Unmarshal(raw, &kept) != nil {
+		return ""
+	}
+	return strings.TrimSpace(kept.Message)
+}
+
+// removePreAskMessage drops the kept message of the session; a missing file
+// is not an error.
+func removePreAskMessage(cfg config.BrainConfig, nativeID string) error {
+	if strings.TrimSpace(cfg.DataDir) == "" || strings.TrimSpace(nativeID) == "" {
+		return nil
+	}
+	err := os.Remove(preAskPath(cfg.DataDir, nativeID))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // sessionEndHandoffScan is how many recent handoffs session end looks at to
@@ -528,7 +668,14 @@ func sessionSummary(ctx context.Context, a *app.App, target app.Resolved, opts s
 
 // finalMessage is the agent's last message as written (line breaks kept):
 // Codex passes it in the Stop input, Claude Code leaves it in the transcript.
+// For a Claude Code session that the stop hook asked to reflect, the message
+// kept at the ask wins: the reflection turn's reply is not the work summary.
 func finalMessage(opts sessionOptions) string {
+	if opts.hook == "claude" {
+		if text := readPreAskMessage(opts); text != "" {
+			return text
+		}
+	}
 	if text := strings.TrimSpace(opts.input.LastAssistantMessage); text != "" {
 		return text
 	}

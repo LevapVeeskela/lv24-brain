@@ -27,6 +27,9 @@ func TestSessionEventValidate(t *testing.T) {
 		{"tool without name", SessionEvent{At: sessionEventTime, Kind: SessionEventTool, Tool: " "}, true},
 		{"negative duration", SessionEvent{At: sessionEventTime, Kind: SessionEventTool, Tool: "Bash", DurationMS: -1}, true},
 		{"negative ordinal", SessionEvent{At: sessionEventTime, Kind: SessionEventPrompt, N: -1}, true},
+		{"reflection asked", SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionAsked}, false},
+		{"takeaway feedback", SessionEvent{At: sessionEventTime, Kind: SessionEventTakeawayFeedback, Hash: SessionTextHash("tk-1")}, false},
+		{"takeaway feedback without hash", SessionEvent{At: sessionEventTime, Kind: SessionEventTakeawayFeedback}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,6 +139,71 @@ func TestReduceSessionEventCompactKeepsTrigger(t *testing.T) {
 
 	if !ok || got.Trigger != "auto" || got.Text != "" {
 		t.Fatalf("got %+v ok %v", got, ok)
+	}
+}
+
+func TestSessionEventKindClasses(t *testing.T) {
+	hooks := []SessionEventKind{
+		SessionEventStart, SessionEventPrompt, SessionEventTool, SessionEventCompact,
+		SessionEventSubagentStop, SessionEventStop, SessionEventEnd,
+	}
+	markers := []SessionEventKind{SessionEventReflectionAsked, SessionEventTakeawayFeedback}
+
+	for _, kind := range hooks {
+		if !kind.Valid() || !kind.IsHookEvent() || kind.IsMarker() {
+			t.Errorf("%s: want a valid hook event, not a marker", kind)
+		}
+	}
+	for _, kind := range markers {
+		if !kind.Valid() || kind.IsHookEvent() || !kind.IsMarker() {
+			t.Errorf("%s: want a valid marker, not a hook event", kind)
+		}
+	}
+	if SessionEventKind("teleport").Valid() {
+		t.Error("an unknown kind is valid")
+	}
+}
+
+func TestReduceSessionEventMarkersKeepOnlyKindTimeAndHash(t *testing.T) {
+	hash := SessionTextHash("tk-1")
+	feedback := SessionEvent{At: sessionEventTime, Kind: SessionEventTakeawayFeedback, Hash: hash, Text: "stray", Tool: "stray", Target: "stray"}
+	asked := SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionAsked, Hash: hash, Text: "stray"}
+
+	gotFeedback, okFeedback := ReduceSessionEvent(feedback, CaptureMetadata, nil)
+	gotAsked, okAsked := ReduceSessionEvent(asked, CaptureFull, nil)
+	_, okOff := ReduceSessionEvent(asked, CaptureOff, nil)
+
+	wantFeedback := SessionEvent{At: sessionEventTime, Kind: SessionEventTakeawayFeedback, Hash: hash}
+	if !okFeedback || gotFeedback != wantFeedback {
+		t.Errorf("feedback = %+v ok %v, want %+v", gotFeedback, okFeedback, wantFeedback)
+	}
+	wantAsked := SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionAsked}
+	if !okAsked || gotAsked != wantAsked {
+		t.Errorf("asked = %+v ok %v, want %+v", gotAsked, okAsked, wantAsked)
+	}
+	if okOff {
+		t.Error("a marker is stored with capture off")
+	}
+}
+
+func TestHasSessionMarker(t *testing.T) {
+	events := []SessionEvent{
+		{At: sessionEventTime, Kind: SessionEventTool, Tool: "Bash", Hash: SessionTextHash("tk-1")},
+		{At: sessionEventTime, Kind: SessionEventTakeawayFeedback, Hash: SessionTextHash("tk-1")},
+	}
+
+	if !HasSessionMarker(events, SessionEventTakeawayFeedback, "tk-1") {
+		t.Error("the vote on tk-1 is not found")
+	}
+	if HasSessionMarker(events, SessionEventTakeawayFeedback, "tk-2") {
+		t.Error("a vote on tk-2 is found")
+	}
+	if HasSessionMarker(events, SessionEventReflectionAsked, "") {
+		t.Error("an ask is found in a log without one")
+	}
+	asked := append(events, SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionAsked})
+	if !HasSessionMarker(asked, SessionEventReflectionAsked, "") {
+		t.Error("the ask is not found")
 	}
 }
 

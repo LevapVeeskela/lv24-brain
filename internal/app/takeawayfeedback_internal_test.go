@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
@@ -186,5 +187,142 @@ func TestTakeawayFeedbackProjectAndGlobal(t *testing.T) {
 	}
 	if !errors.Is(missing, domain.ErrNotFound) {
 		t.Errorf("err = %v, want not found", missing)
+	}
+}
+
+// failingAppendLog is a session event log whose appends fail.
+type failingAppendLog struct {
+	ports.SessionEventLog
+}
+
+func (failingAppendLog) AppendSessionEvent(context.Context, string, domain.SessionEvent) error {
+	return errors.New("disk full")
+}
+
+func TestTakeawayFeedbackOneVotePerSessionAndTakeaway(t *testing.T) {
+	// Arrange
+	f, first := newFeedbackFixture(t)
+	second := f.submit(t, "n1", f.item(domain.TakeawayPositive,
+		"Running the formatter on a checkout with core.autocrlf enabled",
+		"Normalise line endings to LF before running gofmt -l")).Items[0].ID
+	voter := f.session(t, "voter", reflectClock)
+	other := f.session(t, "voter-2", reflectClock)
+	log := fsstore.NewSessionLog(f.dataDir)
+	vote := func(session, id string) error {
+		_, err := f.feedback(TakeawayFeedbackOptions{ReflectionSessionRef: ReflectionSessionRef{
+			SessionID: session, Harness: "claude"}, ID: id, Helpful: true, Events: log})
+		return err
+	}
+	// Act
+	firstVote := vote(voter, first)
+	again := vote("voter", first) // the native id resolves to the same record
+	otherTakeaway := vote(voter, second)
+	otherSession := vote(other, first)
+	// Assert
+	if firstVote != nil || otherTakeaway != nil || otherSession != nil {
+		t.Fatalf("votes = %v, %v, %v", firstVote, otherTakeaway, otherSession)
+	}
+	if reflectCallCode(again) != ReflectCodeAlreadyVoted || !errors.Is(again, domain.ErrValidation) {
+		t.Fatalf("second vote err = %v, want already_voted", again)
+	}
+	if got := f.get(t, first).Helpful.Up; got != 2 {
+		t.Errorf("helpful.up of the first takeaway = %d, want 2 (the refused vote changed nothing)", got)
+	}
+	events, err := log.ReadSessionEvents(context.Background(), voter, 0)
+	if err != nil || len(events) != 2 || events[0].Kind != domain.SessionEventTakeawayFeedback ||
+		events[0].Hash != domain.SessionTextHash(first) {
+		t.Fatalf("voter log = %+v, %v", events, err)
+	}
+}
+
+func TestTakeawayFeedbackUnboundedWithoutLogOrRecord(t *testing.T) {
+	// Arrange
+	f, id := newFeedbackFixture(t)
+	voter := f.session(t, "voter", reflectClock)
+	log := fsstore.NewSessionLog(f.dataDir)
+	// Act: no log at all, then a session id that names no record.
+	var errs []error
+	for range 2 {
+		_, err := f.feedback(TakeawayFeedbackOptions{ReflectionSessionRef: ReflectionSessionRef{
+			SessionID: voter, Harness: "claude"}, ID: id, Helpful: true})
+		errs = append(errs, err)
+		_, err = f.feedback(TakeawayFeedbackOptions{ReflectionSessionRef: ReflectionSessionRef{
+			SessionID: "no-record", Harness: "codex"}, ID: id, Helpful: true, Events: log})
+		errs = append(errs, err)
+	}
+	// Assert
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("votes: %v", err)
+	}
+	if got := f.get(t, id).Helpful.Up; got != 4 {
+		t.Errorf("helpful.up = %d, want 4", got)
+	}
+}
+
+// A marker that cannot be written refuses the vote: the session must never be
+// able to count twice, so losing a vote is the safe direction.
+func TestTakeawayFeedbackMarkerFailureRefusesTheVote(t *testing.T) {
+	// Arrange
+	f, id := newFeedbackFixture(t)
+	voter := f.session(t, "voter", reflectClock)
+	// Act
+	result, err := f.feedback(TakeawayFeedbackOptions{ReflectionSessionRef: ReflectionSessionRef{
+		SessionID: voter, Harness: "claude"}, ID: id, Helpful: false,
+		Events: failingAppendLog{SessionEventLog: fsstore.NewSessionLog(f.dataDir)}})
+	// Assert
+	if err == nil || result.ID != "" || f.get(t, id).Helpful.Down != 0 {
+		t.Fatalf("result = %+v, err = %v; want no vote and an error", result, err)
+	}
+}
+
+// beforeMutateStore runs before once, right before the first mutation reaches
+// the store: a second call of the same session that slips in between the
+// first call's read and its write.
+type beforeMutateStore struct {
+	ports.TakeawayStore
+	before func()
+}
+
+func (s *beforeMutateStore) MutateTakeaway(ctx context.Context, projectID, id string, expected time.Time,
+	mutate func(*domain.Takeaway) error) (domain.Takeaway, error) {
+	if before := s.before; before != nil {
+		s.before = nil
+		before()
+	}
+	return s.TakeawayStore.MutateTakeaway(ctx, projectID, id, expected, mutate)
+}
+
+// Two feedback calls of one session racing on one takeaway count once: the
+// second one in (the interleaved call) wins, the first retries on the
+// revision conflict and finds the marker.
+func TestTakeawayFeedbackConcurrentVotesOfOneSessionCountOnce(t *testing.T) {
+	// Arrange
+	f, id := newFeedbackFixture(t)
+	voter := f.session(t, "voter", reflectClock)
+	log := fsstore.NewSessionLog(f.dataDir)
+	opts := TakeawayFeedbackOptions{ReflectionSessionRef: ReflectionSessionRef{SessionID: voter, Harness: "claude"},
+		ID: id, Helpful: true, Events: log}
+	var interleaved error
+	racing := &beforeMutateStore{TakeawayStore: f.app.deps.Takeaways}
+	racing.before = func() { _, interleaved = f.feedback(opts) }
+	f.app.deps.Takeaways = racing
+	// Act
+	_, first := f.feedback(opts)
+	retry := func() error { _, err := f.feedback(opts); return err }()
+	// Assert
+	if interleaved != nil {
+		t.Fatalf("interleaved vote = %v", interleaved)
+	}
+	for name, err := range map[string]error{"first": first, "retry": retry} {
+		if reflectCallCode(err) != ReflectCodeAlreadyVoted {
+			t.Errorf("%s vote err = %v, want already_voted", name, err)
+		}
+	}
+	if got := f.get(t, id).Helpful.Up; got != 1 {
+		t.Fatalf("helpful.up = %d, want 1", got)
+	}
+	events, err := log.ReadSessionEvents(context.Background(), voter, 0)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("voter log = %+v, %v; want one marker", events, err)
 	}
 }

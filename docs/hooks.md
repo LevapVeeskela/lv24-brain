@@ -29,7 +29,7 @@ and no second process.
 | `tool` | Fast path: one event-log line and a counter |
 | `subagent_stop` | Fast path: a counter |
 | `compact` | Writes one `[checkpoint]` handoff (a re-fire within 60 s counts as the same compaction) |
-| `stop` | Refreshes the session counters |
+| `stop` | Refreshes the session counters; asks once for a reflection when due (see [Reflection at stop](#reflection-at-stop)) |
 | `end` | `Decision:` lines, `[auto]` handoff, closes the record |
 
 ## What is stored at each capture level
@@ -44,7 +44,7 @@ and no second process.
 | `tool` | nothing | tool name, ok flag, duration | same | + command line or file path, first 500 runes of a failing output | same |
 | `subagent_stop` | nothing | counter | same | same | same |
 | `compact` | nothing | `[checkpoint]` handoff, counter | same | same | same |
-| `stop` | nothing | counters refreshed | same | same | same |
+| `stop` | nothing | counters refreshed, reflection ask and its marker | same | same | same |
 | `end` | `[auto]` handoff, `Decision:` lines | + record closed | same | same | same |
 
 Spec S1 §5 also names a prompt-store write at `prompts` and a redacted transcript copy at `full`;
@@ -80,8 +80,112 @@ reflection:
   validation errors do not echo the rejected input.
 
 `BRAIN_HOOK_OFF=1` in the agent's environment switches off session capture: no session record, no
-event log, no prompt or tool events, no checkpoints and no `index/hooks.log` lines. The
-session-start context and the session-end handoff still run.
+event log, no prompt or tool events, no checkpoints, no reflection ask and no `index/hooks.log`
+lines. The session-start context and the session-end handoff still run.
+
+## Reflection at stop
+
+When the main agent stops, `stop` refreshes the counters and then asks whether the session is due
+for a reflection (spec S2 §5 step 1). It asks when all of these hold:
+
+- the harness can continue a stopped agent: Claude Code `Stop` and Codex `Stop` (table below);
+- `reflection.mode` is `agent` or `both`; `off` and `worker` never ask;
+- the session has a record (local or git mode, capture level `metadata` or higher, hooks on);
+- the session has at least `reflection.min_tool_calls` tool calls and no outcome yet;
+- the stop is not itself a continuation (`stop_hook_active` is false);
+- the session was never asked before;
+- the native session id is a plain id (letters, digits, `-` and `_`, at most 128 characters), since
+  it is written into the instruction; any other id means no ask.
+
+A sub-agent stop never asks (`SubagentStop` only counts). The ask is one fixed instruction: call
+`brain_reflect` with action `prepare`, then `submit` (passing `session_id` and `harness`), or
+without MCP run `brain reflect prepare --session "<id>" --harness "<h>"` and then
+`brain reflect submit --file - --session "<id>" --harness "<h>"` with the JSON on stdin. It names
+only the session id and the harness the agent already got at session start; it carries no takeaway
+text and no user data.
+
+**The handoff keeps the work summary.** The reply to the ask is about the reflection, not the
+work, so it must not become the session-end handoff or the source of its `Decision:` lines:
+
+- Claude Code: when the ask goes out, brain keeps the final message of that stop (redacted, capped
+  like a captured prompt) in a machine-local file, `index/sessions/claude-preask-<id>.json`. At
+  `SessionEnd` the handoff uses it instead of the transcript's last message and then removes it. A
+  later stop that is not the reflection turn (the agent did new work) removes it, so the newest
+  work summary wins.
+- Codex: the `Stop` of the reflection turn (`stop_hook_active` true, session already asked) leaves
+  the checkpoint alone, so the checkpoint still holds the message of the stop that asked.
+
+**Asked once.** Before the response is written, brain appends a `reflection_asked` marker to the
+machine-local event log (`index/sessions/<session-id>.jsonl`). A later stop of the same session
+finds the marker and passes. Markers count as neither prompts nor tool calls, and they are stored
+past the per-session event limits so a long session cannot lose them. A marker that cannot be read
+or written means no ask.
+
+A marker that would push the event log past its read limit is refused with an error (never
+dropped silently), so a session whose log is full is not asked at all.
+
+**Fail open.** Every failure (store, index, event log) writes one diagnostic line to stderr and
+exits 0 with nothing on stdout, so the agent stops normally. The hook never blocks on an error. A
+panic inside a hook run (`session event`, and `session start`/`session end` with `--hook`) is
+recovered the same way: one line `brain session: internal error: ...` on stderr, exit 0, nothing
+on stdout (anything already written to stdout by that run is discarded). Run by hand without
+`--hook`, the same panic exits 1.
+
+| Harness | Response when asking | Source |
+|---|---|---|
+| Claude Code | exit 0, stdout `{"decision":"block","reason":"<instruction>"}`; `reason` tells Claude why it continues. Input `stop_hook_active` is true on a continued stop. | <https://code.claude.com/docs/en/hooks>, "Stop input" and "Stop decision control" (verified 2026-12-06) |
+| Codex | exit 0, stdout `{"decision":"block","reason":"<instruction>"}`; Codex continues with `reason` as a new continuation prompt. Input `stop_hook_active` says the turn was already continued by `Stop`. | <https://learn.chatgpt.com/docs/hooks>, "Stop" (verified 2026-12-06) |
+| OpenCode | no ask: OpenCode documents no stop hook that can keep the agent going; the AGENTS.md working agreement is the only trigger (see below) | <https://opencode.ai/docs/build/plugins/server/> (verified 2026-12-06) |
+
+When nothing is asked, `stop` prints nothing, as before.
+
+Measured cost, in-process (the hook code called inside the test binary, so process start and
+config loading of a real hook run are not in the figure; 1500-event log, 30 runs each): a stop that
+asks takes 18 to 21 ms more at p50 and 19 to 24 ms more at p95 (two runs) than the same stop
+with `reflection.mode: off`; the 10 s budget of `stop` is unchanged.
+
+Codex runs `Stop` after every turn, so its stop first does a cheap check that needs no runtime:
+it reads the config, and skips when hooks are off, the stop is a continuation, `reflection.mode`
+is `off` or `worker`, or the session pointer and event log already hold a `reflection_asked`
+marker. Only a stop that may still ask opens the session record. After the ask, a Codex stop no
+longer refreshes the record's counters; `SessionEnd` and the next start still do.
+
+### The reflection lines in AGENTS.md
+
+The ask covers Claude Code and Codex. The other trigger, and the only one for OpenCode, is the
+working agreement every agent reads: two lines that say to reflect before the final message and to
+report lesson feedback, plus one line that agents never accept, reject, retire or promote takeaways
+themselves (a person reviews them).
+
+- `brain agents sync` distributes `<data_dir>/global/AGENTS.md` (runbook §3b). The repository file
+  `templates/AGENTS.md` is not used by any command: it is embedded in the binary, but neither
+  `brain init` nor `brain agents sync` writes it. It is the reference text of those lines, pinned
+  by a test.
+- On an existing installation, the owner copies the three lines from `templates/AGENTS.md` into
+  the shared block of `<data_dir>/global/AGENTS.md`, then runs `brain sync --push` and
+  `brain agents sync` on each machine.
+- OpenCode has no stop-hook trigger, so until that block has the lines, OpenCode sessions are not
+  prompted to reflect at all.
+
+To turn the ask off, set `reflection.mode: off` (this also hides the lessons below) or
+`reflection.mode: worker`, raise `reflection.min_tool_calls`, or set `BRAIN_HOOK_OFF=1`.
+
+## Lessons at session start
+
+The session-start context adds a `## Lessons` block right after the `## Ideas` block and before
+`## Since the latest handoff`: accepted takeaways of the project and global ones, negative first
+(spec S2 §8), including lessons scoped to the starting harness. It shows `reflection.inject`
+lessons (default 5). The block has its own budget of 2500 runes in addition to the 6000-rune
+session context, so the injected context is at most about 8500 runes; lessons that do not fit are
+dropped whole from the end. It is shown in local and git mode only.
+
+Lessons show on every start source, including `resume` and `compact` (intended: a compacted agent
+lost them with the rest of its context), while `## Ideas` shows only on `startup`.
+
+No block appears when `reflection.inject` is `0`, when `reflection.mode` is `off` (off hides
+accepted lessons as well), or when there is nothing eligible: a proposed, rejected or retired
+takeaway never shows, nor, with `security.quarantine_agent: true`, an agent takeaway only
+auto-accepted. A lookup failure drops only this block (fail open, a warning on stderr).
 
 ## Harness tables
 
@@ -133,8 +237,10 @@ Source: <https://developers.openai.com/codex/hooks>, now served at
 | `SubagentStop` | `session event` | `subagent_stop` | `session_id` | yes |
 
 - Codex `Stop` keeps running `session end`, as before 0.30: it stores the last assistant message
-  that `SessionEnd` (or the next start) turns into the handoff. Codex therefore has no separate
-  `stop` event; the counters are refreshed at end.
+  that `SessionEnd` (or the next start) turns into the handoff. When a reflection ask is possible
+  (capture records sessions and `reflection.mode` is `agent` or `both`), the same `Stop` run also
+  refreshes the counters and may ask once (see [Reflection at stop](#reflection-at-stop));
+  otherwise the counters are refreshed at end, as before.
 - Codex documents no `PostToolUseFailure`; `PostToolUse` also fires after a Bash command with a
   non-zero exit. It documents no success flag and no duration, so `ok` and `ms` stay unset.
 - Codex keeps new or changed hooks disabled until they are approved in `/hooks`: it records trust

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
@@ -18,19 +19,32 @@ type TakeawayFeedbackOptions struct {
 	// required; the takeaway is looked up in that project, then among the
 	// global takeaways. SessionID is optional: when it names a session record,
 	// the record must belong to Harness (session_mismatch otherwise); an id
-	// without a record is accepted. The voter is not stored: the takeaway
-	// file has no per-session vote list (spec S2 §11.4), so one session can
-	// vote more than once and the surface must bound votes per session.
+	// without a record is accepted. The voter is not stored in the takeaway
+	// file (it has no per-session vote list, spec S2 §11.4); Events bounds it.
 	ReflectionSessionRef
 	ID      string
 	Helpful bool
 	// Events is the machine-local session event log. When it is set and the
 	// voting session has a record, one session votes on one takeaway at most
 	// once: a second vote is refused with the stable code already_voted and
-	// changes nothing. Nil keeps the unbounded behaviour (tests, and callers
-	// without a log). Surfaces always pass the log.
+	// changes nothing. The check and the marker (a takeaway_feedback event
+	// carrying the hash of the takeaway id) run inside the takeaway mutation,
+	// under the takeaway's lock: marker absent, append the marker, then count
+	// the vote. If the takeaway write fails after the marker, the vote is lost
+	// and the session cannot vote again (the safe direction: never twice).
+	// Nil keeps the unbounded behaviour (tests, and callers without a log), and
+	// so does a session id without a record. Surfaces always pass the log.
 	Events ports.SessionEventLog
 }
+
+// ReflectCodeAlreadyVoted refuses a feedback vote of a session that already
+// voted on the same takeaway (the marker in the machine-local event log).
+const ReflectCodeAlreadyVoted ReflectRefusalCode = "already_voted"
+
+// feedbackMarkerReadLimit reads the whole event log when looking for a vote
+// marker: markers may sit past domain.MaxSessionEvents (the adapter stores
+// them past the hook-event limits) and a read is bounded by size anyway.
+const feedbackMarkerReadLimit = 1 << 30
 
 // TakeawayFeedbackResult is the takeaway after the vote.
 type TakeawayFeedbackResult struct {
@@ -57,16 +71,23 @@ func (a *App) TakeawayFeedback(ctx context.Context, opts TakeawayFeedbackOptions
 		return TakeawayFeedbackResult{}, &domain.TakeawayError{Code: domain.TakeawayCodeInvalidID,
 			Field: "takeaway.id", Message: "is not a takeaway id"}
 	}
-	if err := a.checkFeedbackSession(ctx, project.ID, opts.ReflectionSessionRef); err != nil {
+	voter, err := a.checkFeedbackSession(ctx, project.ID, opts.ReflectionSessionRef)
+	if err != nil {
 		return TakeawayFeedbackResult{}, err
+	}
+	vote := func(t *domain.Takeaway) error {
+		if err := addTakeawayVote(t, opts.Helpful); err != nil {
+			return err
+		}
+		return claimVote(ctx, opts.Events, voter, id, a.now())
 	}
 	current, err := feedbackTakeaway(ctx, store, project.ID, id)
 	for attempt := 0; err == nil; attempt++ {
 		var stored domain.Takeaway
-		stored, err = store.MutateTakeaway(ctx, current.ProjectID, current.ID, current.UpdatedAt,
-			func(t *domain.Takeaway) error { return addTakeawayVote(t, opts.Helpful) })
+		stored, err = store.MutateTakeaway(ctx, current.ProjectID, current.ID, current.UpdatedAt, vote)
 		if stored.ID != "" {
-			return TakeawayFeedbackResult{ID: stored.ID, ProjectID: stored.ProjectID, Helpful: stored.Helpful}, err
+			result := TakeawayFeedbackResult{ID: stored.ID, ProjectID: stored.ProjectID, Helpful: stored.Helpful}
+			return result, err
 		}
 		var conflict *domain.RevisionConflictError
 		if !errors.As(err, &conflict) || attempt+1 >= takeawayCASAttempts {
@@ -93,25 +114,53 @@ func feedbackTakeaway(ctx context.Context, store ports.TakeawayStore, projectID,
 
 // checkFeedbackSession binds the voting session to the harness when the id
 // names a session record, found with the resolver of the other reflection
-// use cases (sessionInProject). An id without a record is accepted.
-func (a *App) checkFeedbackSession(ctx context.Context, projectID string, ref ReflectionSessionRef) error {
+// use cases (sessionInProject), and returns that record's id. An id without a
+// record is accepted and returns "": such a vote is not bounded per session.
+func (a *App) checkFeedbackSession(ctx context.Context, projectID string, ref ReflectionSessionRef) (string, error) {
 	if strings.TrimSpace(ref.SessionID) == "" {
-		return nil
+		return "", nil
 	}
 	if !validNativeID(strings.TrimSpace(ref.SessionID)) {
-		return domain.NewValidationError("session.id", "must be valid UTF-8 without control characters")
+		return "", domain.NewValidationError("session.id", "must be valid UTF-8 without control characters")
 	}
 	sessions, err := a.sessionStore()
 	if err != nil {
-		return err
+		return "", err
 	}
 	session, found, err := a.sessionInProject(ctx, sessions, projectID, ref)
 	if err != nil || !found {
-		return err
+		return "", err
 	}
 	if session.Harness != reflectHarness(ref.Harness) {
-		return reflectCallError(ReflectCodeSessionMismatch, "session.id",
+		return "", reflectCallError(ReflectCodeSessionMismatch, "session.id",
 			"belongs to another harness than the one given")
+	}
+	return session.ID, nil
+}
+
+// claimVote runs inside the takeaway mutation, under the takeaway's lock. It
+// refuses with ReflectCodeAlreadyVoted when the event log of the voting
+// session holds a feedback marker for the takeaway, and otherwise appends the
+// marker before the vote is written. A read or append failure refuses the
+// vote. No log or no session record means no bound.
+func claimVote(ctx context.Context, events ports.SessionEventLog, sessionID, takeawayID string, now time.Time) error {
+	if events == nil || sessionID == "" {
+		return nil
+	}
+	logged, err := events.ReadSessionEvents(ctx, sessionID, feedbackMarkerReadLimit)
+	if err != nil {
+		return fmt.Errorf("takeaway feedback: read the session event log: %w", err)
+	}
+	if domain.HasSessionMarker(logged, domain.SessionEventTakeawayFeedback, takeawayID) {
+		return reflectCallError(ReflectCodeAlreadyVoted, "takeaway.id",
+			"this session already gave feedback on this takeaway")
+	}
+	err = events.AppendSessionEvent(ctx, sessionID, domain.SessionEvent{
+		At: now.UTC(), Kind: domain.SessionEventTakeawayFeedback,
+		Hash: domain.SessionTextHash(takeawayID),
+	})
+	if err != nil {
+		return fmt.Errorf("takeaway feedback: the session marker could not be written, the vote is not counted: %w", err)
 	}
 	return nil
 }

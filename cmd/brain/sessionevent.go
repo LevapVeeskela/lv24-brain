@@ -106,8 +106,10 @@ func resolveSessionEvent(harness, flagEvent, hookEvent string) (domain.SessionEv
 		if kind, ok := adapter.events[name]; ok {
 			return kind, true
 		}
+		// Only hook kinds: the marker kinds are written by brain itself and a
+		// hook must never be able to forge one.
 		kind := domain.SessionEventKind(name)
-		return kind, kind.Valid()
+		return kind, kind.IsHookEvent()
 	}
 	kind, ok := adapter.events[strings.TrimSpace(hookEvent)]
 	return kind, ok
@@ -194,6 +196,9 @@ func (in *sessionEventInput) set(name string, raw json.RawMessage) {
 		}
 	case "trigger":
 		in.Trigger = rawString(raw)
+	case "stop_hook_active":
+		var active bool
+		in.StopHookActive = json.Unmarshal(raw, &active) == nil && active
 	}
 }
 
@@ -269,6 +274,40 @@ func (in sessionEventInput) sessionEvent(kind domain.SessionEventKind) domain.Se
 // agent: past flag parsing it exits 0 and logs failures to the hook log.
 // Only start prints (the session context, as `session start` does).
 func runSessionEvent(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runHookSafely(stdout, stderr, func(out io.Writer, hookMode *bool) int {
+		*hookMode = true
+		return runSessionEventHook(args, stdin, out, stderr)
+	})
+}
+
+// hookPanicRunes bounds the one-line panic diagnostic.
+const hookPanicRunes = 200
+
+// runHookSafely runs one hook invocation with its stdout buffered. A panic in
+// hook mode writes one diagnostic line to stderr and exits 0 with nothing on
+// stdout: Go's own exit code 2 on a panic would read as "block" to a Claude
+// Code or Codex Stop hook, which keeps the agent going forever. Outside hook
+// mode a panic exits 1. Without a panic the buffered output is written as is.
+func runHookSafely(stdout, stderr io.Writer, run func(out io.Writer, hookMode *bool) int) (code int) {
+	var out bytes.Buffer
+	hookMode := false
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			_, _ = out.WriteTo(stdout)
+			return
+		}
+		line := truncateRunes(strings.Join(strings.Fields(fmt.Sprint(recovered)), " "), hookPanicRunes)
+		fmt.Fprintf(stderr, "brain session: internal error: %s\n", line)
+		code = 1
+		if hookMode {
+			code = 0
+		}
+	}()
+	return run(&out, &hookMode)
+}
+
+func runSessionEventHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	rec := &firstLineWriter{w: stderr}
 	fs := newFlagSet("session event", rec)
 	hook := fs.String("hook", "", "agent hook protocol: claude, codex or opencode (reads the hook JSON on stdin)")
@@ -353,7 +392,7 @@ func runSlowSessionEvent(ctx context.Context, kind domain.SessionEventKind, opts
 			errs = append(errs, codexSessionEnd(ctx, stop, io.Discard))
 		}
 		if !opts.noCapture {
-			errs = append(errs, sessionStop(ctx, opts))
+			errs = append(errs, sessionStop(ctx, opts, stdout))
 		}
 		return errors.Join(errs...)
 	case domain.SessionEventCompact:
@@ -548,8 +587,11 @@ func openSessionRuntime(ctx context.Context, opts sessionOptions) (*bootstrap.Ru
 	return runtime, cfg, target, nil
 }
 
-// sessionStop records a stop and refreshes the session counters.
-func sessionStop(ctx context.Context, opts sessionOptions) error {
+// sessionStop records a stop, refreshes the session counters and then, at
+// most once per session, asks the agent to reflect (spec S2 §5 step 1). The
+// ask is the only stdout output; every failure is returned for stderr and the
+// hook still exits 0, so the stop passes through (fail open).
+func sessionStop(ctx context.Context, opts sessionOptions, stdout io.Writer) error {
 	if _, ok := sessionRef(opts, app.Resolved{}); !ok {
 		return nil
 	}
@@ -559,8 +601,128 @@ func sessionStop(ctx context.Context, opts sessionOptions) error {
 	}
 	defer func() { _ = runtime.Close() }()
 	ref, _ := sessionRef(opts, target)
-	_, _, err = sessionHooksFor(runtime.App, cfg).Stop(ctx, ref)
-	return err
+	session, recorded, err := sessionHooksFor(runtime.App, cfg).Stop(ctx, ref)
+	if !recorded || session.ID == "" {
+		return err
+	}
+	if opts.hook == "claude" && !opts.input.StopHookActive {
+		// A stop that is not the reflection turn ends new work: its final
+		// message, not the one kept at the ask, is the session's final message.
+		err = errors.Join(err, removePreAskMessage(cfg, opts.input.SessionID))
+	}
+	return errors.Join(err, askReflection(ctx, runtime.App, cfg, opts, session, stdout))
+}
+
+// reflectionAskText is the one instruction the stop hook returns when a
+// session should reflect. It names the session pair the agent already got in
+// the session-start attribution block and carries no takeaway text and no
+// user data. Arguments: session id and harness, twice (MCP, then CLI).
+const reflectionAskText = "Before you finish, reflect on this session once. " +
+	"Call brain_reflect with action prepare (session_id=%[1]q, harness=%[2]q), then with action submit: " +
+	"the outcome plus the takeaways the rubric asks for (zero is fine for a routine session). " +
+	"Without MCP: brain reflect prepare --session %[1]q --harness %[2]q, then " +
+	"brain reflect submit --file - --session %[1]q --harness %[2]q with the JSON on stdin. " +
+	"Then finish as you intended."
+
+// reflectionAskHarnesses are the harnesses whose stop hook can ask for one
+// more turn with {"decision":"block","reason":...} on stdout and exit 0
+// (docs/hooks.md cites the documentation). OpenCode has no stop hook that can
+// keep the agent going; there the AGENTS.md block is the only trigger.
+var reflectionAskHarnesses = map[string]bool{"claude": true, "codex": true}
+
+// reflectionAskMarkerReadLimit reads the whole event log: the marker may lie
+// past domain.MaxSessionEvents on a long session (the log stores markers past
+// the hook-event limits) and a read is bounded by size anyway.
+const reflectionAskMarkerReadLimit = 1 << 30
+
+// askReflection writes the harness's "continue" response when the session is
+// due (ReflectionDue reads the counters Stop just refreshed), the harness
+// supports it, this stop was not itself a continuation and the session was
+// never asked. The native session id must be a plain id (safeSessionID, at
+// most 128 runes) before it is put into the instruction. For Claude Code the
+// final message of this stop is kept first (the session-end handoff and its
+// Decision: lines use it, not the reflection turn's reply); then the marker is
+// appended, then the response is written, so a crash can never make the hook
+// ask again. A message or marker that cannot be read or written means no ask.
+func askReflection(ctx context.Context, a *app.App, cfg config.BrainConfig, opts sessionOptions,
+	session domain.Session, stdout io.Writer) error {
+	if !reflectionAskHarnesses[opts.hook] || opts.input.StopHookActive || strings.TrimSpace(cfg.DataDir) == "" ||
+		!safeSessionID.MatchString(opts.input.SessionID) {
+		return nil
+	}
+	due, err := a.ReflectionDue(ctx, app.ReflectionSessionRef{
+		ProjectID: session.ProjectID, SessionID: session.ID, Harness: opts.hook,
+	})
+	if err != nil || !due.Due {
+		return err
+	}
+	log := fsstore.NewSessionLog(cfg.DataDir)
+	logged, err := log.ReadSessionEvents(ctx, session.ID, reflectionAskMarkerReadLimit)
+	if err != nil {
+		return fmt.Errorf("reflection ask: %w", err)
+	}
+	if domain.HasSessionMarker(logged, domain.SessionEventReflectionAsked, "") {
+		return nil
+	}
+	if opts.hook == "claude" {
+		if err := savePreAskMessage(cfg, opts); err != nil {
+			return fmt.Errorf("reflection ask: keep the final message: %w", err)
+		}
+	}
+	marker := domain.SessionEvent{Kind: domain.SessionEventReflectionAsked}
+	if err := app.NewSessionEvents(log, nil, cfg.EffectiveCapture(), nil).Record(ctx, session.ID, marker); err != nil {
+		return fmt.Errorf("reflection ask: %w", err)
+	}
+	return writeReflectionAsk(stdout, opts.input.SessionID, opts.hook)
+}
+
+// reflectionAskedBefore reports whether the session of a hook already holds
+// the reflection_asked marker. It uses only the fast-path adapters (the
+// session pointer and the event log): no store, no index, no runtime. A
+// session without a pointer has no marker.
+func reflectionAskedBefore(ctx context.Context, cfg config.BrainConfig, opts sessionOptions) (bool, error) {
+	harness, ok := app.SessionHarnessSlug(opts.hook)
+	nativeID := strings.TrimSpace(opts.input.SessionID)
+	if !ok || nativeID == "" || strings.TrimSpace(cfg.DataDir) == "" {
+		return false, nil
+	}
+	log := fsstore.NewSessionLog(cfg.DataDir)
+	pointer, err := log.ReadSessionPointer(ctx, harness, nativeID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reflection ask: %w", err)
+	}
+	events, err := log.ReadSessionEvents(ctx, pointer.SessionID, reflectionAskMarkerReadLimit)
+	if err != nil {
+		return false, fmt.Errorf("reflection ask: %w", err)
+	}
+	return domain.HasSessionMarker(events, domain.SessionEventReflectionAsked, ""), nil
+}
+
+// reflectionAsk is the Stop decision Claude Code and Codex both read: block
+// the stop, and use the reason as the next instruction.
+type reflectionAsk struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+}
+
+func writeReflectionAsk(stdout io.Writer, nativeID, harness string) error {
+	return json.NewEncoder(stdout).Encode(reflectionAsk{
+		Decision: "block", Reason: fmt.Sprintf(reflectionAskText, nativeID, harness),
+	})
+}
+
+// reflectionAskWanted reports whether a stop could ask for a reflection at
+// all, read from the config alone: local or git mode, a capture level that
+// records sessions and reflection.mode agent or both. The Codex Stop path uses
+// it to skip the runtime on every other turn.
+func reflectionAskWanted(cfg config.BrainConfig) bool {
+	mode := cfg.Reflection.EffectiveMode()
+	return cfg.Mode != config.ModeServer && strings.TrimSpace(cfg.DataDir) != "" &&
+		cfg.EffectiveCapture().Level.RecordsSession() &&
+		(mode == config.ReflectionModeAgent || mode == config.ReflectionModeBoth)
 }
 
 // sessionCompact records a compaction and writes the [checkpoint] handoff.

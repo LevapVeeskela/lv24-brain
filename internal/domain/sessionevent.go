@@ -23,8 +23,27 @@ const (
 	SessionEventEnd          SessionEventKind = "end"
 )
 
-// Valid reports whether k is one of the seven event kinds.
+// Marker kinds are written by brain itself, never mapped from a hook event.
+// They record what this machine already did for a session (spec S2 §5, §11.5)
+// and count neither as a prompt nor as a tool call.
+const (
+	// SessionEventReflectionAsked marks that the stop hook asked the agent to
+	// reflect; a session is asked at most once.
+	SessionEventReflectionAsked SessionEventKind = "reflection_asked"
+	// SessionEventTakeawayFeedback marks one feedback vote of the session on
+	// one takeaway; Hash is SessionTextHash of the takeaway id.
+	SessionEventTakeawayFeedback SessionEventKind = "takeaway_feedback"
+)
+
+// Valid reports whether k is one of the seven hook event kinds or one of the
+// two marker kinds.
 func (k SessionEventKind) Valid() bool {
+	return k.IsHookEvent() || k.IsMarker()
+}
+
+// IsHookEvent reports whether k is one of the seven kinds a harness hook
+// produces (spec S1 §6.1).
+func (k SessionEventKind) IsHookEvent() bool {
 	switch k {
 	case SessionEventStart, SessionEventPrompt, SessionEventTool, SessionEventCompact,
 		SessionEventSubagentStop, SessionEventStop, SessionEventEnd:
@@ -32,6 +51,26 @@ func (k SessionEventKind) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// IsMarker reports whether k is a marker kind written by brain itself.
+func (k SessionEventKind) IsMarker() bool {
+	return k == SessionEventReflectionAsked || k == SessionEventTakeawayFeedback
+}
+
+// HasSessionMarker reports whether events hold a marker of kind; for a
+// takeaway_feedback marker the hash must also equal SessionTextHash(target).
+func HasSessionMarker(events []SessionEvent, kind SessionEventKind, target string) bool {
+	hash := ""
+	if kind == SessionEventTakeawayFeedback {
+		hash = SessionTextHash(target)
+	}
+	for _, event := range events {
+		if event.Kind == kind && (hash == "" || event.Hash == hash) {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -93,7 +132,10 @@ func (e SessionEvent) Failed() bool {
 func (e SessionEvent) Validate() error {
 	if !e.Kind.Valid() {
 		return NewValidationError("sessionEvent.e", fmt.Sprintf(
-			"must be start, prompt, tool, compact, subagent_stop, stop or end, got %q", e.Kind))
+			"must be start, prompt, tool, compact, subagent_stop, stop, end, reflection_asked or takeaway_feedback, got %q", e.Kind))
+	}
+	if e.Kind == SessionEventTakeawayFeedback && !strings.HasPrefix(e.Hash, sessionEventHashPrefix) {
+		return NewValidationError("sessionEvent.hash", "is required on a takeaway_feedback event")
 	}
 	if e.At.IsZero() {
 		return NewValidationError("sessionEvent.t", "is required")
@@ -177,6 +219,8 @@ func SessionTextHash(text string) string {
 //   - excerpt and full: add the tool target and, for a failing tool, its
 //     output, only for tools on the allow-list.
 //
+// Marker kinds keep only their kind, time and (takeaway_feedback) hash.
+//
 // Fields that do not belong to the event kind are dropped. The result is not
 // redacted or capped; callers redact every string, then CapSessionEvent.
 func ReduceSessionEvent(event SessionEvent, level CaptureLevel, tools []string) (SessionEvent, bool) {
@@ -206,6 +250,9 @@ func ReduceSessionEvent(event SessionEvent, level CaptureLevel, tools []string) 
 		}
 	case SessionEventCompact:
 		out.Trigger = event.Trigger
+	case SessionEventTakeawayFeedback:
+		// The takeaway id is kept as its hash only, at every level.
+		out.Hash = event.Hash
 	}
 	return out, true
 }

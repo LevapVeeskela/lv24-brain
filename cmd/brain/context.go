@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ func runContext(args []string, stdout, stderr io.Writer) int {
 	printSummary(stdout, result.Summary)
 	if *explain {
 		fmt.Fprintln(stdout)
-		fmt.Fprintln(stdout, result.Pack.ExplainText())
+		fmt.Fprintln(stdout, strings.Join(contextExplainLines(result.Pack), "\n"))
 	}
 	return 0
 }
@@ -149,6 +150,7 @@ func toMCPContext(result app.ContextResult, explain bool) mcpserver.TaskContext 
 			}
 		}),
 		RawExcerpts: mapAll(result.RawExcerpts, toMCPContextExcerpt),
+		Lessons:     mapAll(result.Lessons, toMCPContextLesson),
 		Skipped:     result.Skipped,
 		Quarantined: result.Quarantined,
 		Summary:     result.Summary,
@@ -157,9 +159,27 @@ func toMCPContext(result app.ContextResult, explain bool) mcpserver.TaskContext 
 		out.Handoff = toMCPContextHandoff(*result.Handoff)
 	}
 	if explain {
-		out.Explain = result.Pack.ExplainLines()
+		out.Explain = contextExplainLines(result.Pack)
 	}
 	return out
+}
+
+// contextExplainLines is the per-layer budget table plus the lessons line
+// right after the core line; the packer's own table does not know the layer
+// (it is filled before the packer, outside it).
+func contextExplainLines(pack app.ContextPack) []string {
+	lines := pack.ExplainLines()
+	if line, ok := app.ContextLessonsExplainLine(pack); ok && len(lines) > 0 {
+		lines = slices.Insert(lines, 1, line)
+	}
+	return lines
+}
+
+func toMCPContextLesson(lesson app.Lesson) mcpserver.ContextLesson {
+	return mcpserver.ContextLesson{
+		ID: lesson.ID, Polarity: string(lesson.Polarity), Trigger: lesson.Trigger,
+		Recommendation: lesson.Recommendation,
+	}
 }
 
 // contextBudgetOf reports the token budget actually applied. The legacy rune

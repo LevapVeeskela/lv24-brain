@@ -42,7 +42,18 @@ const (
 	tokenSubagent byte = 'a'
 	tokenStop     byte = 'o'
 	tokenEnd      byte = 'e'
+	// Marker tokens count nothing; they only keep the counter file one byte
+	// per appended event.
+	tokenReflectionAsked  byte = 'r'
+	tokenTakeawayFeedback byte = 'v'
 )
+
+// ErrSessionMarkerDoesNotFit is returned when a marker event (an ask, a
+// feedback vote) cannot be stored because the log reached the read limit. A
+// hook event past its limits only loses detail; a lost marker would let the
+// same thing happen again, so the caller must see the failure. Nothing is
+// written in that case, not even the counter token.
+var ErrSessionMarkerDoesNotFit = errors.New("session log: the marker does not fit the log")
 
 // eventLineStart is how every encoded event line begins; the reader uses it
 // to recover a whole line glued to the torn tail of a crashed write.
@@ -89,7 +100,8 @@ func (l *SessionLog) paths(sessionID string) (logPath, countPath string, err err
 }
 
 // AppendSessionEvent appends one event line (within the limits) and one
-// counter token (always).
+// counter token (always). A marker that does not fit is refused with
+// ErrSessionMarkerDoesNotFit and writes nothing.
 func (l *SessionLog) AppendSessionEvent(ctx context.Context, sessionID string, event domain.SessionEvent) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -116,15 +128,31 @@ func (l *SessionLog) AppendSessionEvent(ctx context.Context, sessionID string, e
 	if err != nil {
 		return err
 	}
+	fits := sessionLineFits(event.Kind, prior, logSize, len(line))
+	if !fits && event.Kind.IsMarker() {
+		return fmt.Errorf("%w (%s, %d bytes)", ErrSessionMarkerDoesNotFit, event.Kind, logSize)
+	}
 	// The token goes first: a crash between the two writes loses detail,
 	// never a count.
 	if err := appendOnce(countPath, []byte{sessionEventToken(event)}); err != nil {
 		return err
 	}
-	if prior >= domain.MaxSessionEvents || logSize+int64(len(line)) > domain.MaxSessionLogBytes {
+	if !fits {
 		return nil
 	}
 	return appendOnce(logPath, line)
+}
+
+// sessionLineFits reports whether an event line is still stored in the log. A
+// hook event stops at domain.MaxSessionEvents events or
+// domain.MaxSessionLogBytes bytes. A marker (domain.SessionEventKind.IsMarker)
+// must stay readable on a long session, so it ignores both limits and stops
+// only where a read stops (sessionLogReadLimit); markers are few per session.
+func sessionLineFits(kind domain.SessionEventKind, prior, logSize int64, lineBytes int) bool {
+	if kind.IsMarker() {
+		return logSize+int64(lineBytes) <= sessionLogReadLimit
+	}
+	return prior < domain.MaxSessionEvents && logSize+int64(lineBytes) <= domain.MaxSessionLogBytes
 }
 
 func encodeSessionEvent(event domain.SessionEvent) ([]byte, error) {
@@ -154,6 +182,10 @@ func sessionEventToken(event domain.SessionEvent) byte {
 		return tokenSubagent
 	case domain.SessionEventStop:
 		return tokenStop
+	case domain.SessionEventReflectionAsked:
+		return tokenReflectionAsked
+	case domain.SessionEventTakeawayFeedback:
+		return tokenTakeawayFeedback
 	default:
 		return tokenEnd
 	}

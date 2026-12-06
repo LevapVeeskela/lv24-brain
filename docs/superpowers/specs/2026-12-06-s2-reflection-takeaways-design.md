@@ -805,6 +805,102 @@ are never read from input.
   invented ids are bounded only by `max_per_session` per call. A session of another harness that is
   under 24 h old can be named by a caller that also names that harness.
 
+### 11.7 Notes from WP5 (stop trigger, lessons at start and in context, one vote per session)
+
+- **Stop trigger** (`cmd/brain/sessionevent.go`: `sessionStop`, `askReflection`,
+  `reflectionAskText`; Codex: `codexStop` in `codexsession.go`). After `Stop` refreshes the
+  counters, `ReflectionDue` decides. The ask goes out only for Claude Code and Codex, never on
+  `SubagentStop` (Q-S2-3: no), never with `stop_hook_active`, `reflection.mode` off or worker,
+  capture off, server mode or `BRAIN_HOOK_OFF`. Both harnesses read exit 0 with
+  `{"decision":"block","reason":"<instruction>"}` (sources and sections in `docs/hooks.md`,
+  "Reflection at stop"). OpenCode documents no stop hook that can continue the agent: there the
+  AGENTS.md line is the only trigger.
+- **The instruction** is the constant `reflectionAskText`, formatted only with the native session id
+  and the harness slug: brain_reflect prepare, then submit, with `session_id` and `harness`; CLI
+  `brain reflect prepare --session "<id>" --harness "<h>"`, then `brain reflect submit --file -
+  --session "<id>" --harness "<h>"`. No takeaway text, no user data. The native id must match the
+  plain-id check (`safeSessionID`: letters, digits, `-`, `_`, at most 128 characters) before it is
+  interpolated; any other id means no ask.
+- **The ask never replaces the work summary.** The reflection reply must not become the
+  session-end handoff or the source of its `Decision:` lines. Claude Code: when the marker is
+  written, the stop's final message (`last_assistant_message`, else the transcript's last text)
+  is kept, redacted with `RedactIngest` and capped at `MaxSessionPromptBytes`, in
+  `index/sessions/claude-preask-<id>.json` (machine-local, gitignored, 0600, atomic write);
+  `finalMessage` prefers it at `SessionEnd`, which removes it. A later stop that is not a
+  continuation (new work) removes it, so the newest work summary wins. Codex: a `Stop` with
+  `stop_hook_active` in a session that already has the marker (`keepCheckpointOfAsk`) leaves the
+  checkpoint alone, so `SessionEnd` flushes the message of the stop that asked.
+- **Asked once.** A machine-local `reflection_asked` marker is appended to the session event log
+  before the response is written; the hook reads the whole log (not only the last
+  `MaxSessionEvents`) and passes when a marker is there. Failure to read or write the marker means
+  no ask; every error goes to stderr with exit 0. A marker that would pass the read limit is refused
+  with `fsstore.ErrSessionMarkerDoesNotFit` (never a silent nil), so a full log is never asked.
+- **Codex cost.** Codex runs `Stop` after every turn. `codexStop` first checks, without the runtime:
+  hooks off or `stop_hook_active` → skip; config with `reflection.mode` off or worker → skip;
+  session pointer, then the event log (fsstore adapters) holds a `reflection_asked` marker → skip.
+  Only a stop that may still ask runs `sessionStop` (`MutateSession`, `ReflectionDue`). After the
+  ask, Codex stops no longer refresh the record's counters; `SessionEnd` and the next start do.
+- **Latency** (in-process: the hook code called inside the test binary, so process start and config
+  loading are not in the figure; 1500-event log, 30 runs each, Windows): the ask adds 18 to 21 ms
+  at p50 and 19 to 24 ms at p95 (two runs) over the same stop with `reflection.mode: off`.
+- **Panic safety.** `runSessionEvent` and the `start`/`end` path of `runSession` run through
+  `runHookSafely`: stdout is buffered; a panic writes one line `brain session: internal error: ...`
+  (capped at 200 runes) to stderr and, in hook mode, exits 0 with empty stdout (the buffer is
+  dropped). Without `--hook` it exits 1. The Codex stop path is covered because it runs inside
+  `session end --hook codex`.
+- **Marker kinds** (`domain.SessionEventReflectionAsked` = `reflection_asked`,
+  `domain.SessionEventTakeawayFeedback` = `takeaway_feedback`). `Valid` accepts them;
+  `IsHookEvent` (the seven S1 kinds) and `IsMarker` split them; `session event --event` accepts hook
+  kinds only, so a marker cannot be forged from a hook. The fsstore counter tokens are `r` and `v`
+  and count nothing. Markers are stored past the per-session event and byte limits, up to the read
+  limit (2 x `MaxSessionLogBytes`). `ReduceSessionEvent` keeps only kind, time and, for feedback,
+  the hash of the takeaway id. `lastEventAt` in the reflection pack skips markers, so an ask or a
+  vote does not move the reflection window. The session event views (`brain session show
+  --events`, the local API, MCP) list markers as plain rows (time and kind); nothing counts them.
+- **One vote per session per takeaway** (`TakeawayFeedback`, refusal code `already_voted` on
+  `takeaway.id`). With `Events` set and a session record found, the check and the marker append run
+  inside the `MutateTakeaway` callback (`claimVote`), under the takeaway's file lock and after its
+  revision check: marker present → `already_voted`; absent → append the marker, then apply the
+  vote. Two concurrent calls of one session cannot both count: the loser gets a revision conflict,
+  retries, and finds the marker. The failure direction is safe: if the marker is written but the
+  takeaway write then fails, that vote is lost (a retry gets `already_voted`); a failed marker
+  write refuses the vote with an error. A nil `Events` or no session record keeps the earlier
+  unbounded behaviour; every agent surface (MCP `brain_reflect`, CLI with `--session`/`--harness`)
+  requires the session pair, so the unbounded case only concerns the person's own local API calls.
+- **`## Lessons` at session start** (`sessionLessonsBlock` in `cmd/brain/session.go`). Placed after
+  the bootstrap summary (which ends with `## Ideas`) and before `## Since the latest handoff`, on
+  every session-start source, including `resume` and `compact` (intended), while `## Ideas` shows
+  only on `startup`. Own budget: 2500 runes (`sessionLessonsBudget`) in addition to the 6000-rune
+  session context, so the injected context is at most about 8500 runes; lessons are dropped whole
+  from the end. `inject: 0` or mode off gives no block; a lookup failure drops only the block with
+  a warning. Harness-scoped lessons reach this block (the hook knows the harness).
+- **`lessons` layer of `brain context`** (`internal/app/lessonscontext.go`). Index search with kind
+  takeaway, status accepted, `AlsoProjectIDs ["takeaway:global"]`, `SearchOrderLessons`; a strict
+  all-terms pass, then an any-term pass when it found fewer than 20 hits. Each hit is read back
+  through the takeaway store (stale rows inject nothing; the global index project maps back to "")
+  and filtered with `lessonEligible`. Ranking: the strict group and the relaxed group are each
+  sorted in lessons order, then joined (strict first), deduplicated and capped, so a relaxed hit
+  never precedes a strict one; with three or more task terms a relaxed hit must match at least two
+  (`relaxedMinTerms`). Cap: min(400, 10 % of the budget) tokens, at most 5 lessons, none below a
+  1000-token budget; the tokens are reserved before packing, and the section is inserted after
+  `core`. `ContextResult.Lessons`, MCP `TaskContext.lessons[]` (only `id`, `polarity`, `trigger`,
+  `recommendation`, sanitised and capped like the Markdown) and the `--explain` line `lessons:
+  t/cap tokens, n lessons`. Server mode, no index and mode off give no layer and no error. No
+  surface passes a harness to `brain context`, so harness-scoped lessons do not appear there.
+- **AGENTS.md.** The repo template (`templates/AGENTS.md`) carries the two reflection lines (with
+  the session pair on the CLI forms) and a third: agents never accept, reject, retire or promote
+  takeaways; a person reviews them. The template is embedded but no command writes it: `brain
+  agents sync` distributes the shared block from `<data_dir>/global/AGENTS.md` in the private data
+  repository, which WP5 did not touch; on an existing installation the owner adds the three lines
+  there. Until then OpenCode sessions, which have no stop-hook trigger, are not prompted to reflect.
+- **Risks.**
+  - Codex may count the reflection continuation as a user prompt in its own usage or turn counts
+    (not verified in its documentation).
+  - The Claude pre-ask file stays in `index/sessions/` when `SessionEnd` never fires; it is small,
+    machine-local and redacted, and the next stop that is not a continuation of that session
+    replaces or removes it. No sweep removes it otherwise.
+  - The latency figure is in-process; a real hook run adds process start and config loading.
+
 ## 12. Open questions
 
 - Q-S2-1. Kind name: `takeaway` (owner's word) or `lesson`. Recommended: `takeaway`.

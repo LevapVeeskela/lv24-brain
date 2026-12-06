@@ -192,6 +192,80 @@ func TestSessionLogByteLimitKeepsCounting(t *testing.T) {
 	}
 }
 
+func TestSessionLogMarkersDoNotCount(t *testing.T) {
+	log := NewSessionLog(t.TempDir())
+	ctx := context.Background()
+	mustAppend(t, log, testSessionID, toolEvent(true))
+	mustAppend(t, log, testSessionID, domain.SessionEvent{At: sessionLogNow, Kind: domain.SessionEventReflectionAsked})
+	mustAppend(t, log, testSessionID, domain.SessionEvent{
+		At: sessionLogNow, Kind: domain.SessionEventTakeawayFeedback, Hash: domain.SessionTextHash("tk-1"),
+	})
+
+	events, err := log.ReadSessionEvents(ctx, testSessionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counters, err := log.SessionEventCounters(ctx, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(events) != 3 || events[1].Kind != domain.SessionEventReflectionAsked || events[2].Hash != domain.SessionTextHash("tk-1") {
+		t.Fatalf("read %+v", events)
+	}
+	if want := (domain.SessionCounters{ToolCalls: 1}); counters != want {
+		t.Errorf("counters = %+v, want %+v", counters, want)
+	}
+}
+
+func TestSessionLogMarkersPassTheEventAndByteLimits(t *testing.T) {
+	log := NewSessionLog(t.TempDir())
+	ctx := context.Background()
+	seedSessionLog(t, log, testSessionID, domain.MaxSessionEvents)
+	logPath := filepath.Join(log.Dir(), testSessionID+sessionLogExt)
+	padding := append(bytes.Repeat([]byte(" "), domain.MaxSessionLogBytes), '\n')
+	appendRaw(t, logPath, padding)
+
+	mustAppend(t, log, testSessionID, toolEvent(true))
+	mustAppend(t, log, testSessionID, domain.SessionEvent{At: sessionLogNow, Kind: domain.SessionEventReflectionAsked})
+	events, err := log.ReadSessionEvents(ctx, testSessionID, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !domain.HasSessionMarker(events, domain.SessionEventReflectionAsked, "") {
+		t.Fatal("a marker past the hook event limits was dropped")
+	}
+	if len(events) != domain.MaxSessionEvents+1 {
+		t.Errorf("stored %d events, want %d hook events and the marker", len(events), domain.MaxSessionEvents)
+	}
+}
+
+// A marker past the read limit is refused, never dropped silently, and
+// writes neither a line nor a counter token.
+func TestSessionLogMarkerPastTheReadLimitIsAnError(t *testing.T) {
+	log := NewSessionLog(t.TempDir())
+	ctx := context.Background()
+	mustAppend(t, log, testSessionID, toolEvent(true))
+	logPath := filepath.Join(log.Dir(), testSessionID+sessionLogExt)
+	appendRaw(t, logPath, append(bytes.Repeat([]byte(" "), sessionLogReadLimit), '\n'))
+	countBefore, _ := os.ReadFile(filepath.Join(log.Dir(), testSessionID+sessionCountExt))
+
+	err := log.AppendSessionEvent(ctx, testSessionID, domain.SessionEvent{At: sessionLogNow, Kind: domain.SessionEventReflectionAsked})
+
+	if !errors.Is(err, ErrSessionMarkerDoesNotFit) {
+		t.Fatalf("error = %v, want ErrSessionMarkerDoesNotFit", err)
+	}
+	countAfter, _ := os.ReadFile(filepath.Join(log.Dir(), testSessionID+sessionCountExt))
+	if !bytes.Equal(countBefore, countAfter) {
+		t.Errorf("counter file changed: %q -> %q", countBefore, countAfter)
+	}
+	// A hook event past the limits still only loses its detail.
+	if err := log.AppendSessionEvent(ctx, testSessionID, toolEvent(true)); err != nil {
+		t.Errorf("hook event past the limits = %v, want nil", err)
+	}
+}
+
 func TestSessionLogSkipsTornLines(t *testing.T) {
 	tests := []struct {
 		name string

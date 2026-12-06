@@ -382,7 +382,8 @@ func reflectionEvents(ctx context.Context, log ports.SessionEventLog, sessionID 
 func lastEventAt(events []domain.SessionEvent) time.Time {
 	var last time.Time
 	for _, event := range events {
-		if event.At.After(last) {
+		// A marker (the stop-hook ask, a feedback vote) is not session work.
+		if !event.Kind.IsMarker() && event.At.After(last) {
 			last = event.At
 		}
 	}

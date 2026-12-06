@@ -30,6 +30,43 @@ truncated with a `(truncated)` marker and `truncated[]` gets an entry with
 There is no fixed record count: the budget decides how many records of a layer
 fit, so a large budget returns every matching record.
 
+### Lessons layer
+
+Besides the shared layers, the answer carries a `lessons` layer: accepted
+takeaways (spec S2 §8) of the project and global ones whose trigger or
+recommendation match the task, in lessons order (negative first). It works like
+the ideas pointer, with a fixed cap rather than a share:
+
+- **Cap:** `min(400, round(10 % of the total budget))` tokens, so 100 tokens at a
+  1 000-token budget and 400 tokens from 4 000 up; at most 5 lessons. A total
+  budget below 1 000 has no lessons layer.
+- **Placement:** the tokens are reserved before the other layers are packed, and
+  the section sits right after `core` in `sections[]` and in the Markdown. The
+  total never exceeds the budget.
+- **Eligibility:** the same as the session-start `## Lessons` block. Each index
+  hit is read back from the takeaway store, so a stale index row (a takeaway
+  retired, rejected, edited or removed since indexing) injects nothing; a
+  proposed takeaway, another project's, and with `security.quarantine_agent` an
+  agent takeaway only auto-accepted, never appear. A harness-scoped lesson
+  needs the matching harness; no surface of `brain context` (CLI, MCP,
+  local API) passes a harness, so harness-scoped lessons appear only in the
+  session-start block, never here.
+- **Ranking:** lessons matching every term of the task (strict hits) always come
+  before lessons matching only some (relaxed hits); within each group the
+  lessons order applies, then the groups are joined and capped at 5. With three
+  or more task terms a relaxed hit must match at least two of them, so a
+  heavily seen lesson sharing one word never outranks or displaces a lesson
+  that matches the whole task.
+- A lesson is never cut: lessons that do not fit the cap are dropped whole from
+  the end.
+- **Absent, never an error:** in server mode, without an index, with
+  `reflection.mode: off`, or when nothing matches. A search failure adds a
+  `skipped` entry and the rest of the answer is unchanged.
+- `--explain` adds `lessons: <tokens>/<cap> tokens, <n> lessons` after the
+  `core` line; `--json` and `brain_context` carry `lessons[]` with only `id`,
+  `polarity`, `trigger` and `recommendation`, each one line, sanitised and
+  capped like the Markdown block.
+
 ## Truncation policy
 
 - A record that does not fit the remaining room in its layer is skipped whole
