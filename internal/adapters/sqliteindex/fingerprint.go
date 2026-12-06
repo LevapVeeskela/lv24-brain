@@ -17,8 +17,9 @@ import (
 // relationArgs or the encoding below must bump it, so fingerprints written by
 // an older build no longer match and every document is rewritten once. fp2
 // adds the session columns of schema version 12 (machine, started_at,
-// ended_at).
-const fingerprintFormat = "fp2"
+// ended_at); fp3 adds the takeaway columns of schema version 13 (polarity,
+// helpful_up, helpful_down).
+const fingerprintFormat = "fp3"
 
 // documentFingerprint digests exactly the values a write binds: the document
 // row (documentArgs) and every relation row (relationArgs). Two documents with

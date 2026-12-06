@@ -183,7 +183,27 @@ type Document struct {
 	Machine   string
 	StartedAt time.Time
 	EndedAt   time.Time
+	// Polarity, HelpfulUp and HelpfulDown are the takeaway projection: the
+	// polarity (positive, negative) and the feedback counters. Other kinds
+	// leave them empty and zero. A takeaway also reuses the generic columns:
+	// Status (review state), Scope (project, harness, global), Subtype (the
+	// category), Occurrences (seen), Confidence, Origin and Trust.
+	Polarity    string
+	HelpfulUp   int
+	HelpfulDown int
 }
+
+// Search orders. The zero value keeps the composite score order.
+const (
+	// SearchOrderScore orders hits by composite score, then lexical
+	// relevance, recency and id (the default).
+	SearchOrderScore = ""
+	// SearchOrderLessons orders hits for a lessons listing: negative polarity
+	// first, then occurrences (a takeaway's seen counter) descending, net
+	// helpfulness (up minus down) descending, recency, score and id. MinScore
+	// and Limit still apply.
+	SearchOrderLessons = "lessons"
+)
 
 // Match modes of a query. The zero value keeps the historical behaviour: the
 // strict AND pass first, then the same terms joined with OR when it finds
@@ -267,6 +287,19 @@ type Query struct {
 	Machine       string
 	StartedFrom   time.Time
 	StartedBefore time.Time
+	// AlsoProjectIDs widens the project filter: a document passes when its
+	// project is ProjectID or one of these (a takeaway search uses it to add
+	// the global takeaways to a project's). With an empty ProjectID only
+	// these projects pass; empty keeps the ProjectID filter unchanged.
+	AlsoProjectIDs []string
+	// Polarity keeps only documents with exactly this indexed polarity
+	// (takeaways). Empty keeps every document.
+	Polarity string
+	// Order is SearchOrderScore (empty) or SearchOrderLessons; any other
+	// value is a validation error of the local index. A server-side search
+	// ignores AlsoProjectIDs, Polarity and Order (server mode has no
+	// takeaways).
+	Order string
 }
 
 // AllowsSince reports whether a document whose content changed at updatedAt
@@ -326,6 +359,13 @@ type Hit struct {
 	Scope       string
 	TopicKey    string
 	Occurrences int
+	// Polarity, HelpfulUp and HelpfulDown mirror the takeaway projection;
+	// other kinds leave them empty and zero. UpdatedAt is the indexed
+	// revision instant, so a caller can re-rank hits by recency.
+	Polarity    string
+	HelpfulUp   int
+	HelpfulDown int
+	UpdatedAt   time.Time
 	// Body is the full document text; it is set only when the query asked
 	// for it (Query.IncludeBody).
 	Body string

@@ -3,6 +3,7 @@ package sqliteindex
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,7 +11,8 @@ import (
 )
 
 // TestSchemaV11AddsIdeaColumns pins the idea columns added in v11 (the current
-// version is 12): the idea scheduling and priority columns on documents, in
+// version is schemaVersion): the idea scheduling and priority columns on
+// documents, in
 // addition to the v10 projection columns.
 func TestSchemaV11AddsIdeaColumns(t *testing.T) {
 	index := newTestIndex(t)
@@ -20,8 +22,8 @@ func TestSchemaV11AddsIdeaColumns(t *testing.T) {
 	if err := index.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 12 {
-		t.Fatalf("user_version = %d, want 12", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, schemaVersion)
 	}
 	columns := tableColumns(t, index, "documents")
 	for name, want := range map[string]string{"priority": "TEXT", "due_at": "INTEGER", "due_date": "TEXT"} {
@@ -33,8 +35,8 @@ func TestSchemaV11AddsIdeaColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaSchemaVersion] != "12" {
-		t.Fatalf("meta schema_version = %q, want 12", meta[metaSchemaVersion])
+	if meta[metaSchemaVersion] != strconv.Itoa(schemaVersion) {
+		t.Fatalf("meta schema_version = %q, want %d", meta[metaSchemaVersion], schemaVersion)
 	}
 }
 
@@ -77,7 +79,7 @@ func TestSchemaUpgradeFromV10RebuildsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaSchemaVersion] != "12" {
+	if meta[metaSchemaVersion] != strconv.Itoa(schemaVersion) {
 		t.Fatalf("meta after rebuild = %v", meta)
 	}
 }

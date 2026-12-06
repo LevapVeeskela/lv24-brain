@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -744,6 +745,11 @@ func documentArgs(doc ports.Document, projection projectionColumns) []any {
 		strings.TrimSpace(doc.Machine),
 		nullableNanos(doc.StartedAt),
 		nullableNanos(doc.EndedAt),
+		// polarity, helpful_up and helpful_down are the takeaway projection;
+		// other kinds keep the empty polarity and zero counters.
+		strings.TrimSpace(doc.Polarity),
+		doc.HelpfulUp,
+		doc.HelpfulDown,
 	}
 }
 
@@ -901,6 +907,9 @@ func (i *Index) deleteOnce(ctx context.Context, id string) error {
 // two or more terms the same terms are retried with OR. MatchModeAll skips the
 // retry, MatchModeAny starts with OR. Filters apply to every pass.
 func (i *Index) Search(ctx context.Context, query ports.Query) ([]ports.Hit, error) {
+	if err := validateOrder(query.Order); err != nil {
+		return nil, err
+	}
 	mode := strings.TrimSpace(query.MatchMode)
 	if mode == ports.MatchModeAny {
 		match, ok := matchExpression(query.Text, joinAny)
@@ -963,7 +972,8 @@ func (i *Index) runSearch(ctx context.Context, query ports.Query, match string) 
 		if err := rows.Scan(&hit.ID, &hit.ProjectID, &hit.Kind, &hit.Title, &snippet, &body, &score,
 			&contrib[0], &contrib[1], &contrib[2], &contrib[3], &contrib[4],
 			&validFrom, &validTo, &supersededBy, &status, &priority, &dueAt, &dueDate, &confidence,
-			&subtype, &scope, &topicKey, &occurrences, &pinnedFlag, &contentHash, &updatedAt); err != nil {
+			&subtype, &scope, &topicKey, &occurrences, &pinnedFlag, &contentHash, &updatedAt,
+			&hit.Polarity, &hit.HelpfulUp, &hit.HelpfulDown); err != nil {
 			return nil, fmt.Errorf("sqliteindex: scan hit: %w", err)
 		}
 		hit.ID = recordID(hit.ProjectID, hit.ID)
@@ -981,6 +991,7 @@ func (i *Index) runSearch(ctx context.Context, query ports.Query, match string) 
 		hit.Scope = scope
 		hit.TopicKey = topicKey
 		hit.Occurrences = normalizedOccurrences(occurrences)
+		hit.UpdatedAt = time.Unix(0, updatedAt).UTC()
 		fresh := isFresh(time.Unix(0, updatedAt), now)
 		hit.MatchReasons = matchReasons(hit.Kind, contributions(contrib), fresh, pinned(hit.Kind, status, confidence, pinnedFlag == 1))
 		if query.Explain {
@@ -1028,9 +1039,9 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 	// ranking instant (recency) and then the MATCH expression.
 	args := []any{snippetStart, snippetEnd, snippetEllipsis, snippetTokenSpan, query.NowOrClock().Unix(), match}
 
-	if query.ProjectID != "" {
-		builder.WriteString(" AND d.project_id = ?")
-		args = append(args, query.ProjectID)
+	if clause, projectArgs := projectCondition(query); clause != "" {
+		builder.WriteString(" AND " + clause)
+		args = append(args, projectArgs...)
 	}
 	if clause, kindArgs := kindCondition("d.kind", "IN", query.Kinds); clause != "" {
 		builder.WriteString(" AND " + clause)
@@ -1060,6 +1071,10 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 	if status := strings.TrimSpace(query.Status); status != "" {
 		builder.WriteString(" AND d.status = ?")
 		args = append(args, status)
+	}
+	if polarity := strings.TrimSpace(query.Polarity); polarity != "" {
+		builder.WriteString(" AND d.polarity = ?")
+		args = append(args, polarity)
 	}
 	if machine := strings.TrimSpace(query.Machine); machine != "" {
 		builder.WriteString(" AND d.machine = ?")
@@ -1094,9 +1109,40 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 		args = append(args, query.NowOrClock().UnixNano())
 	}
 
-	builder.WriteString(rankedSelectSuffix())
+	builder.WriteString(rankedSelectSuffix(strings.TrimSpace(query.Order)))
 	args = append(args, query.MinScore, normalizeLimit(query.Limit))
 	return builder.String(), args
+}
+
+// projectCondition returns the project filter: the exact ProjectID, widened
+// by AlsoProjectIDs. Empty ids are ignored; no id keeps every project. The
+// IN list reuses kindCondition, which is column-agnostic.
+func projectCondition(query ports.Query) (string, []any) {
+	ids := make([]string, 0, 1+len(query.AlsoProjectIDs))
+	for _, id := range append([]string{query.ProjectID}, query.AlsoProjectIDs...) {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", nil
+	case 1:
+		return "d.project_id = ?", []any{ids[0]}
+	default:
+		return kindCondition("d.project_id", "IN", ids)
+	}
+}
+
+// validateOrder accepts the search orders this index implements.
+func validateOrder(order string) error {
+	switch strings.TrimSpace(order) {
+	case ports.SearchOrderScore, ports.SearchOrderLessons:
+		return nil
+	default:
+		return domain.NewValidationError("search.order",
+			fmt.Sprintf("must be empty or %q, got %q", ports.SearchOrderLessons, order))
+	}
 }
 
 // kindCondition returns "column OP (?,?,...)" with one placeholder per kind,

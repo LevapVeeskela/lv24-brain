@@ -182,7 +182,8 @@ The data revision (`CurrentRevision`) covers `brain.yaml`, `registry.json`, `glo
 
 `index/brain.db` is local and git-ignored. It uses modernc SQLite with FTS5, stores the same
 validity and provenance projection as records, and matches English and Russian word forms as
-prefixes (`decisions` → `decision`, `решений` → `решение`). Local index schema is **12**. Raw
+prefixes (`decisions` → `decision`, `решений` → `решение`). Local index schema is **13** (adds the takeaway projection: polarity and helpful counters; one
+automatic rebuild on first open). Raw
 items, dumps and proposals are excluded from default search; `--kind item` (or `--dumps`) opts in.
 
 ### 6.3 Postgres (server mode)

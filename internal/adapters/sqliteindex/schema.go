@@ -32,7 +32,10 @@ var schemaStatements = []string{
 		due_date TEXT,
 		machine TEXT NOT NULL DEFAULT '',
 		started_at INTEGER,
-		ended_at INTEGER
+		ended_at INTEGER,
+		polarity TEXT NOT NULL DEFAULT '',
+		helpful_up INTEGER NOT NULL DEFAULT 0,
+		helpful_down INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS documents_project_idx ON documents(project_id)`,
 	`CREATE INDEX IF NOT EXISTS documents_content_hash_idx ON documents(project_id, content_hash)`,
@@ -124,8 +127,8 @@ var fingerprintGuardTriggers = []string{
 const upsertFingerprintSQL = `INSERT INTO document_fingerprints (id, fingerprint) VALUES (?, ?)
 ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`
 
-const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date, machine, started_at, ended_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date, machine, started_at, ended_at, polarity, helpful_up, helpful_down)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	project_id = excluded.project_id,
 	kind = excluded.kind,
@@ -153,7 +156,10 @@ ON CONFLICT(id) DO UPDATE SET
 	due_date = excluded.due_date,
 	machine = excluded.machine,
 	started_at = excluded.started_at,
-	ended_at = excluded.ended_at`
+	ended_at = excluded.ended_at,
+	polarity = excluded.polarity,
+	helpful_up = excluded.helpful_up,
+	helpful_down = excluded.helpful_down`
 
 const upsertMetaSQL = `INSERT INTO meta (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -200,7 +206,12 @@ ON CONFLICT(source_id, target_id, relation) DO UPDATE SET
 // reuses the status column. The rebuild drops document_fingerprints with the
 // other tables and recreates its guard triggers, and the fingerprint covers
 // the new columns because they are part of documentArgs.
-const schemaVersion = 12
+// Version 13 adds the takeaway projection (polarity, helpful_up,
+// helpful_down); a takeaway reuses status, scope, subtype (category),
+// occurrences (seen), confidence, origin and trust. Like version 12 it is a
+// drop-and-rebuild: the fingerprint table and its guard triggers are
+// recreated, and fingerprint format fp3 covers the new columns.
+const schemaVersion = 13
 
 // dropStatements remove everything schemaStatements creates. Triggers go
 // first because they reference the tables.

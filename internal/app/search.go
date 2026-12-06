@@ -331,9 +331,10 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 		query.ExcludeKinds = rawKinds
 	}
 	if len(query.Kinds) == 0 && local {
-		// Personal kinds (memos) need an explicit kind filter. Local only: the
-		// server has no memos and rejects kinds it does not know.
-		query.ExcludeKinds = append(slices.Clone(query.ExcludeKinds), ports.DefaultSearchExcludedKinds()...)
+		// Personal kinds (memos), sessions and takeaways need an explicit kind
+		// filter. Local only: the server has none of them and rejects kinds
+		// it does not know.
+		query.ExcludeKinds = append(slices.Clone(query.ExcludeKinds), defaultSearchExcludedKinds()...)
 	}
 	for _, kind := range opts.ExcludeKinds {
 		if kind = strings.TrimSpace(kind); kind != "" {

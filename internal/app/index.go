@@ -41,7 +41,11 @@ type IndexResult struct {
 	// Sessions counts session records. Like memos they are indexed for an
 	// explicit session kind search only.
 	Sessions int
-	Dumps    int
+	// Takeaways counts readable takeaways of every project, orphan
+	// directories and global/takeaways. Like sessions they are indexed for an
+	// explicit takeaway kind search only.
+	Takeaways int
+	Dumps     int
 	// Items counts live raw-zone items (connectors/<id>/items).
 	Items     int
 	Documents int
@@ -216,6 +220,12 @@ func (a *App) reindexLocked(ctx context.Context, opts IndexOptions) (IndexResult
 	sessions, err := a.indexSessions(ctx, upsert)
 	result.Sessions = sessions
 	result.Documents += sessions
+	if err != nil {
+		return result, err
+	}
+	takeaways, err := a.indexTakeaways(ctx, upsert)
+	result.Takeaways = takeaways
+	result.Documents += takeaways
 	if err != nil {
 		return result, err
 	}

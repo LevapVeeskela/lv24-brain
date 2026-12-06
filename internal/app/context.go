@@ -361,7 +361,8 @@ func (a *App) contextSearch(ctx context.Context, query, projectID string, kinds 
 		// Ideas are tasks and memos are personal scratch, not knowledge: the
 		// registry's retrieval-excluded kinds must never be ranked as a
 		// decision, attempt or note even when a future caller widens Kinds.
-		ExcludeKinds: ports.RetrievalExcludedKinds(),
+		// Takeaways reach context only through their own lessons layer.
+		ExcludeKinds: retrievalExcludedKinds(),
 	})
 }
 

@@ -56,6 +56,7 @@ func (a *App) Doctor(ctx context.Context, opts DoctorOptions) (DoctorReport, err
 	checks = append(checks, a.doctorRecordsCheck(problems))
 	checks = append(checks, a.doctorIdeas(ctx, problems))
 	checks = append(checks, a.doctorSessions(ctx))
+	checks = append(checks, a.doctorTakeaways(ctx))
 	checks = append(checks, a.doctorRecordLimits(ctx))
 	checks = append(checks, a.doctorJournal(ctx))
 	checks = append(checks, a.doctorIDs(ctx))
@@ -591,6 +592,45 @@ func (a *App) doctorSessions(ctx context.Context) DoctorCheck {
 	if len(sessions) > 0 {
 		summary = fmt.Sprintf("kind session: %s (%d open)", countLabel(len(sessions), "session", "sessions"), open)
 	}
+	return a.skippedRecordsCheck(name, "session-problems", summary, problems)
+}
+
+// doctorTakeaways reports the takeaways: the count, how many are accepted
+// and proposed, and the takeaway files the store skips as problems (never
+// indexed, never rewritten).
+func (a *App) doctorTakeaways(ctx context.Context) DoctorCheck {
+	const name = "takeaways"
+	if a.deps.Takeaways == nil {
+		message := "not checked for this store"
+		if a.cfg.Mode == config.ModeServer {
+			message = "takeaways are not supported in server mode"
+		}
+		return DoctorCheck{Name: name, Status: doctorOK, Message: message}
+	}
+	takeaways, problems, err := a.deps.Takeaways.ListTakeaways(ctx, ports.TakeawayFilter{})
+	if err != nil {
+		return DoctorCheck{Name: name, Status: doctorFail, Message: err.Error()}
+	}
+	accepted, proposed := 0, 0
+	for _, takeaway := range takeaways {
+		switch takeaway.Status {
+		case domain.TakeawayAccepted:
+			accepted++
+		case domain.TakeawayProposed:
+			proposed++
+		}
+	}
+	summary := "kind takeaway: no takeaways"
+	if len(takeaways) > 0 {
+		summary = fmt.Sprintf("kind takeaway: %s (%d accepted, %d proposed)",
+			countLabel(len(takeaways), "takeaway", "takeaways"), accepted, proposed)
+	}
+	return a.skippedRecordsCheck(name, "takeaway-problems", summary, problems)
+}
+
+// skippedRecordsCheck is the result of a record-kind check: OK with the
+// summary, or a warning that lists the first problem files the store skips.
+func (a *App) skippedRecordsCheck(name, code, summary string, problems []ports.RecordProblem) DoctorCheck {
 	if len(problems) == 0 {
 		return DoctorCheck{Name: name, Status: doctorOK, Message: summary}
 	}
@@ -602,7 +642,7 @@ func (a *App) doctorSessions(ctx context.Context) DoctorCheck {
 	return DoctorCheck{
 		Name:   name,
 		Status: doctorWarn,
-		Code:   "session-problems",
+		Code:   code,
 		Message: fmt.Sprintf("%s, %s: %s; resolve them in git (nothing is deleted or rewritten)",
 			summary, suffix, strings.Join(listed, "; ")),
 	}

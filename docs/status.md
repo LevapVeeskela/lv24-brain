@@ -15,7 +15,7 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | GitHub Release | [v0.29.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.29.0) (published 2026-11-29) |
 | Go | 1.27 (`go.mod`) |
 | Data schema | 1 (Markdown + YAML frontmatter) |
-| Local index schema | 11 (SQLite FTS5) |
+| Local index schema | 13 (SQLite FTS5; 13 adds the takeaway projection: polarity, helpful counters; one automatic rebuild on first open) |
 | Postgres schema | 11 (server mode) |
 | MCP profile | `lv24`, 20 tools plus `memory://` resources |
 | Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.29.0` (`linux/amd64`, `linux/arm64`; published 2026-11-29) |
@@ -59,7 +59,7 @@ the desktop with the engine.
 | CLI | `init`, `doctor`, `onboard`, `open`, `project`, `bootstrap`, `context`, `note`, `decision`, `attempt`, `handoff`, `idea`, `memo`, `status`, `review`, `duplicates`, `consolidate`, `promote`, `sync`, `index`, `search`, `get`, `timeline`, `eval`, `journal`, `event`, `hooks`, `config`, `discover`, `graphs`, `code`, `agents`, `state`, `record`, `prompt`, `relation`, `links`, `catchup`, `digest`, `session`, `mcp`, `connector`, `connection`, `agent`, `migrate`, `export`, `import`, `secret`, `login`, `logout`, `password`, `token`, `serve`, `update`, `completion`. `brain help` is authoritative; the docs site has the [CLI reference](https://brain.lv24.by/reference/cli/). |
 | Storage | `fsstore`: Markdown + YAML frontmatter, atomic writes, `registry.json`, per-project state/notes/decisions/attempts/handoffs/ideas/memos, machine-local proposals, local raw zone. Data schema 1. |
 | Ideas | One Markdown file per idea under `projects/<id>/ideas/` (data schema 1): statuses `open`/`doing`/`done`/`dropped`/`someday`, timed `due_at` or all-day `due_date`, priority, tags, reminder lead, reversible trash and problem rows for conflicted files. CLI `brain idea`, MCP `brain_idea`, local API `/v1/ideas`, a capped session-start block and a one-way `.ics` export; local and git modes only. |
-| Local search | SQLite FTS5 index (`index/brain.db`, schema 12), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
+| Local search | SQLite FTS5 index (`index/brain.db`, schema 13), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
 | Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry and raw items; conflict artifacts are committed. |
 | Server | Single Go binary on `net/http`; health/readiness/version/OpenAPI; JWT access + rotating refresh; API tokens with scopes and project allow-lists; OIDC PKCE/state/nonce; roles `admin`/`member`/`viewer`; per-project ACL; audit log; SSE with `Last-Event-ID` and single-use tickets; Postgres schema 11 with forward-only migrations; in-memory fallback for development. |
 | MCP | `brain mcp` over stdio, profile `lv24`, 20 tools: open/context/search/record/catchup/review/projects/graph/session/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo (mixed; read-only keeps 13 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |

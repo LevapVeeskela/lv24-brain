@@ -193,7 +193,8 @@ func rankedSelectPrefix(includeBody bool) string {
 	builder.WriteString("\t\t\td.subtype AS subtype, d.scope AS scope, d.topic_key AS topic_key, d.occurrences AS occurrences,\n")
 	builder.WriteString("\t\t\td.pinned AS pinned,\n")
 	builder.WriteString("\t\t\td.content_hash AS content_hash,\n")
-	builder.WriteString("\t\t\td.updated_at AS updated_at\n")
+	builder.WriteString("\t\t\td.updated_at AS updated_at,\n")
+	builder.WriteString("\t\t\td.polarity AS polarity, d.helpful_up AS helpful_up, d.helpful_down AS helpful_down\n")
 	builder.WriteString("\t\tFROM documents_fts\n")
 	builder.WriteString("\t\tJOIN documents d ON d.rowid = documents_fts.rowid\n")
 	builder.WriteString("\t\tWHERE documents_fts MATCH ?")
@@ -203,8 +204,8 @@ func rankedSelectPrefix(includeBody bool) string {
 // rankedSelectSuffix closes the CTEs and returns the ranked page. The score
 // threshold, the deterministic order and the page limit are applied after the
 // normalization, so a MinScore filters the same composite score the caller
-// sees.
-func rankedSelectSuffix() string {
+// sees. order is a validated ports search order.
+func rankedSelectSuffix(order string) string {
 	var builder strings.Builder
 	builder.WriteString(`
 	),
@@ -236,12 +237,27 @@ func rankedSelectSuffix() string {
 	)
 	SELECT id, project_id, kind, title, snippet, body, score,
 		c_bm25, c_recency, c_importance, c_pin, c_link,
-		valid_from, valid_to, superseded_by, status, priority, due_at, due_date, confidence, subtype, scope, topic_key, occurrences, pinned, content_hash, updated_at
+		valid_from, valid_to, superseded_by, status, priority, due_at, due_date, confidence, subtype, scope, topic_key, occurrences, pinned, content_hash, updated_at,
+		polarity, helpful_up, helpful_down
 	FROM ranked_contrib
 	WHERE score >= ?
-	ORDER BY score DESC, bm DESC, updated_at DESC, id ASC
+	ORDER BY `)
+	builder.WriteString(orderClause(order))
+	builder.WriteString(`
 	LIMIT ?`)
 	return builder.String()
+}
+
+// orderClause is the ORDER BY list of a search order. Every order ends with
+// the id so the page is deterministic.
+func orderClause(order string) string {
+	if order == ports.SearchOrderLessons {
+		// A negative takeaway warns of a known failure, so it goes first;
+		// then the most reinforced, the most helpful and the newest.
+		return "CASE WHEN polarity = '" + string(domain.TakeawayNegative) + "' THEN 0 ELSE 1 END ASC, " +
+			"occurrences DESC, (helpful_up - helpful_down) DESC, updated_at DESC, score DESC, id ASC"
+	}
+	return "score DESC, bm DESC, updated_at DESC, id ASC"
 }
 
 // floatLiteral renders a constant for the SQL text. Only package constants are

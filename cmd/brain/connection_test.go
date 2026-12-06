@@ -447,7 +447,7 @@ func TestConnectionItemsSearchAndIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut := runForTest(t, "index", "--config", cfg)
-	if code != 0 || !strings.Contains(out, "items: 1\n") {
+	if code != 0 || !strings.Contains(out, "items: 1\n") || !strings.Contains(out, "sessions: 0\ntakeaways: 0\ndumps: ") {
 		t.Fatalf("index: %d %s %s", code, out, errOut)
 	}
 	code, out, errOut = runForTest(t, "search", "uniquerawitem", "--kind", "item", "--json", "--config", cfg)

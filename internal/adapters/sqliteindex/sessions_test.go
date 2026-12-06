@@ -126,10 +126,10 @@ func TestUnchangedSessionIsNotRewrittenAfterSchema12(t *testing.T) {
 	}
 }
 
-// TestSchema11IndexIsRebuiltTo12 opens an index left by the previous engine:
+// TestSchema11IndexIsRebuilt opens an index left by an older engine:
 // the table cannot gain the session columns in place, so it is dropped and
 // recreated, empty, with the fingerprint table and its guard triggers.
-func TestSchema11IndexIsRebuiltTo12(t *testing.T) {
+func TestSchema11IndexIsRebuilt(t *testing.T) {
 	// Arrange
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "index.db")
@@ -165,8 +165,8 @@ func TestSchema11IndexIsRebuiltTo12(t *testing.T) {
 		t.Fatal("a v11 index did not ask for a reindex")
 	}
 	var version, documents, fingerprints, triggers int
-	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
-		t.Fatalf("user_version = %d, %v; want 12", version, err)
+	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("user_version = %d, %v; want %d", version, err, schemaVersion)
 	}
 	if err := reopened.db.QueryRow("SELECT count(*) FROM documents").Scan(&documents); err != nil || documents != 0 {
 		t.Fatalf("documents after rebuild = %d, %v", documents, err)
