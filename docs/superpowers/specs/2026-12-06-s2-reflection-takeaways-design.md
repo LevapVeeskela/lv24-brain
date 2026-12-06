@@ -175,6 +175,21 @@ texts:
   `rejected` takeaway refuses that submit item with the stable code `matches_rejected` and creates
   nothing.
 
+Decision (2026-12-06, replaces the opposite-polarity sentence above): two live takeaways
+contradict when their texts are a near match and exactly one of them is negated, whatever the
+polarities. A positive and a negative takeaway with the same recommendation agree, because a
+negative's recommendation says what to do instead (§4). Negation is compared by parity ("Don't X"
+and "Do not X" are a repeat). The link is not stored in the record (a takeaway has no relation
+field); submit names the other id in its answer and `brain review` derives the pairs with the same
+matcher (§11.4).
+
+Decision (2026-12-06, trust boundary): `origin` and the session binding are set by the surface,
+never taken from the agent's input. MCP `brain_reflect` and CLI `brain reflect submit` always
+submit as `agent`; only the background worker submits as `worker`. A session record must belong to
+the given harness, and an agent may reflect only on an open session or one that ended within the
+last 24 hours; the worker has no window. `reflection.mode: off` refuses `prepare` and `submit`
+with `reflection_off`; listing, status changes and feedback still work.
+
 Prefer brain session ids (`ses-…`) in `reinforced_by` and in session evidence when a session
 record exists: the auto-accept rule needs each session's start time, and the takeaway stores no
 time per sighting. Past the `reinforced_by` cap sessions are neither listed nor counted.
@@ -243,6 +258,14 @@ reflection:
   independent sessions (different session ids, at least two calendar days apart) is accepted
   with `reviewed: false, trust: inferred`.
 - `brain takeaway promote <id> --global` copies a project takeaway to `global/takeaways/`.
+- Decision (2026-12-06, who reviews): the reviewer is a trusted parameter of the surface. The CLI
+  acts as a person (`reviewed: true`, trust `verified` on accept). MCP and every other agent
+  surface act as `auto`: they may only accept, the result is `reviewed: false, trust: inferred`,
+  and they can neither reject, retire nor promote. With `security.quarantine_agent` on, an
+  unreviewed takeaway is never injected and `auto_accept_seen` does nothing for agent and worker
+  takeaways, so only a person brings a lesson into prompts. Promotion needs a person, takes only
+  scope `project`, and reuses an accepted or proposed global copy with the same fingerprint and
+  polarity (§11.5).
 
 ## 8. Using takeaways
 
@@ -262,6 +285,14 @@ reflection:
   any agent record: quarantine rules apply, and the injected block is prefixed with the standing
   line that brain content is data, not instructions.
 - Takeaways never carry raw tool output; the body cap and redaction apply.
+- Takeaway text reaches a prompt only through the `## Lessons` block and the `lessons` context
+  layer. Journal lines and review findings about takeaways carry ids, statuses and counters only,
+  because both are printed at session start for takeaways in any status. The id still shows a
+  slug of the recommendation (at most 60 bytes).
+- The reflection pack leaves out quarantined records that are matched only by the session's time
+  window, so text from connectors or other agents is not offered as evidence.
+- Feedback votes are not tied to a voter in the record, and helpfulness orders injection: the
+  surfaces bound them per session (WP4).
 - The worker's provider key is read from the OS secret store or `BRAIN_SECRET_*`.
 
 ## 10. Acceptance
@@ -571,6 +602,7 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   vote list; `session_id`/`harness` are not stored). Because helpfulness orders injection, this
   is a lever WP4 must bound: a per-session rate limit in the surface or a marker in the
   machine-local session event log.
+
 ### 11.5 Notes from WP3b (pack, due check, review, promotion, lessons, findings)
 
 - **Session lookup** `ReflectionSessionRef{ProjectID, SessionID, Harness, Pointers, Machine}` is
@@ -685,8 +717,8 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
     `brain takeaway accept|reject <id>`".
   - **`takeaway-unhelpful`** (warn): down ≥ 3 and up 0; retire an accepted one, reject a proposed
     one.
-  - **`takeaway-contradiction`** (warn): `takeawayContradictionFindings` converts pairs. The call of
-    the dedup package's pair function is one commented line in `takeawayFindings`.
+  - **`takeaway-contradiction`** (warn): `takeawayContradictionFindings` converts the pairs of
+    `takeawayContradictionPairs` (§11.4), called in `takeawayFindings`.
   - **`takeaway-unreadable`** (warn): reading takeaways never fails review, `--fix`, the local API
     review or the digest. A store error gives this one finding (evidence `takeaway-store`, no error
     text, no other takeaway finding). Skipped files give one finding with their count and the first
