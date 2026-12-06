@@ -89,13 +89,29 @@ func (f *reflectFixture) sessionOf(t *testing.T, harness, native string, started
 	return stored.ID
 }
 
-// submitErr submits with explicit options and returns the call error.
+// reflectMachineOf is this machine in the fixture: the machine of every
+// session record sessionOf creates.
+func reflectMachineOf(string) (domain.Machine, error) {
+	return domain.Machine{ID: reflectMachine, Name: "test-host"}, nil
+}
+
+// reflectRef names a session of project demo on the fixture machine, the
+// one ref a surface passes to prepare, due, submit and feedback.
+func reflectRef(sessionID, harness string) ReflectionSessionRef {
+	return ReflectionSessionRef{ProjectID: "demo", SessionID: sessionID, Harness: harness, Machine: reflectMachineOf}
+}
+
+// submitErr submits with explicit options and returns the call error. An
+// empty project, harness or machine is the fixture's.
 func (f *reflectFixture) submitErr(opts ReflectSubmitOptions) (ReflectSubmitResult, error) {
 	if opts.ProjectID == "" {
 		opts.ProjectID = "demo"
 	}
 	if opts.Harness == "" {
 		opts.Harness = "claude"
+	}
+	if opts.Machine == nil {
+		opts.Machine = reflectMachineOf
 	}
 	return f.app.SubmitReflection(context.Background(), opts)
 }
@@ -110,8 +126,8 @@ func reflectCallCode(err error) ReflectRefusalCode {
 
 func (f *reflectFixture) submit(t *testing.T, native string, items ...TakeawaySubmission) ReflectSubmitResult {
 	t.Helper()
-	result, err := f.app.SubmitReflection(context.Background(), ReflectSubmitOptions{ProjectID: "demo",
-		SessionID: native, Harness: "claude", Outcome: domain.SessionOutcomeSuccess,
+	result, err := f.app.SubmitReflection(context.Background(), ReflectSubmitOptions{
+		ReflectionSessionRef: reflectRef(native, "claude"), Outcome: domain.SessionOutcomeSuccess,
 		OutcomeNote: "Tests are green", Takeaways: items})
 	if err != nil {
 		t.Fatalf("SubmitReflection: %v", err)
@@ -502,8 +518,8 @@ func TestSubmitReflectionLaterOutcomeWins(t *testing.T) {
 	sessionID := f.session(t, "n1", reflectClock)
 	f.submit(t, "n1")
 	// Act
-	_, err := f.app.SubmitReflection(context.Background(), ReflectSubmitOptions{ProjectID: "demo",
-		SessionID: sessionID, Harness: "claude", Outcome: domain.SessionOutcomeFailed, OutcomeNote: "Deploy broke"})
+	_, err := f.app.SubmitReflection(context.Background(), ReflectSubmitOptions{
+		ReflectionSessionRef: reflectRef(sessionID, "claude"), Outcome: domain.SessionOutcomeFailed, OutcomeNote: "Deploy broke"})
 	// Assert
 	if err != nil {
 		t.Fatal(err)
@@ -549,8 +565,8 @@ func TestSubmitReflectionRedactsSecrets(t *testing.T) {
 		"Read the token "+secret+" from the credential manager instead")
 	item.Body = "The token " + secret + " leaked into the log."
 	// Act
-	result, err := f.app.SubmitReflection(context.Background(), ReflectSubmitOptions{ProjectID: "demo",
-		SessionID: "n1", Harness: "claude", Outcome: domain.SessionOutcomePartial,
+	result, err := f.app.SubmitReflection(context.Background(), ReflectSubmitOptions{
+		ReflectionSessionRef: reflectRef("n1", "claude"), Outcome: domain.SessionOutcomePartial,
 		OutcomeNote: "Rotated " + secret, Takeaways: []TakeawaySubmission{item}})
 	// Assert
 	if err != nil {
@@ -603,6 +619,9 @@ func TestSubmitReflectionValidatesCall(t *testing.T) {
 	f := newReflectFixture(t, nil)
 	cases := []ReflectSubmitOptions{
 		{ProjectID: "demo", Harness: "claude"},
+		{SessionID: "n1", Harness: "claude"},
+		{ProjectID: "auto", SessionID: "n1", Harness: "claude"},
+		{ProjectID: "demo", SessionID: "n1", Harness: "!!!"},
 		{ProjectID: "demo", SessionID: "n1", Harness: "claude", Origin: "robot"},
 		{ProjectID: "demo", SessionID: "n1", Harness: "claude", Outcome: "great"},
 		{ProjectID: "demo", SessionID: "n1", Harness: "claude", OutcomeNote: "note without outcome"},
@@ -634,12 +653,19 @@ func TestSubmitReflectionSessionBinding(t *testing.T) {
 		name string
 		opts ReflectSubmitOptions
 		want ReflectRefusalCode
+		// noRecord: takeaways are written, the outcome is skipped.
+		noRecord bool
 	}{
-		{name: "another harness's session id", opts: ReflectSubmitOptions{SessionID: codex, Harness: "claude"},
+		{name: "another harness's session id", opts: ReflectSubmitOptions{
+			ReflectionSessionRef: ReflectionSessionRef{SessionID: codex, Harness: "claude"}},
 			want: ReflectCodeSessionMismatch},
+		{name: "another harness's own id", opts: ReflectSubmitOptions{
+			ReflectionSessionRef: ReflectionSessionRef{SessionID: "c1", Harness: "claude"}}, noRecord: true},
 		{name: "agent on an old ended session", opts: ReflectSubmitOptions{SessionID: old}, want: ReflectCodeSessionClosed},
 		{name: "agent by harness id on an old ended session", opts: ReflectSubmitOptions{SessionID: "old"},
 			want: ReflectCodeSessionClosed},
+		{name: "harness id of another machine's session", opts: ReflectSubmitOptions{
+			ReflectionSessionRef: ReflectionSessionRef{SessionID: "old", Machine: otherMachineOf}}, noRecord: true},
 		{name: "agent within the window", opts: ReflectSubmitOptions{SessionID: recent}},
 		{name: "worker on an old ended session", opts: ReflectSubmitOptions{SessionID: old,
 			Origin: domain.TakeawayOriginWorker, Model: "local-model"}},
@@ -654,8 +680,12 @@ func TestSubmitReflectionSessionBinding(t *testing.T) {
 			if got := reflectCallCode(err); got != tc.want {
 				t.Fatalf("code = %q (err %v), want %q", got, err, tc.want)
 			}
-			if tc.want == "" && (len(result.Items) != 1 || result.Items[0].Status == ReflectItemRefused || !result.OutcomeStored) {
+			if tc.want == "" && (len(result.Items) != 1 || result.Items[0].Status == ReflectItemRefused ||
+				result.OutcomeStored == tc.noRecord) {
 				t.Fatalf("result = %+v", result)
+			}
+			if tc.noRecord && result.OutcomeSkipped != ReflectOutcomeSessionNotFound {
+				t.Fatalf("outcome skipped = %q, want session_not_found", result.OutcomeSkipped)
 			}
 		})
 	}
@@ -663,6 +693,11 @@ func TestSubmitReflectionSessionBinding(t *testing.T) {
 	if err != nil || session.Outcome != "" {
 		t.Errorf("mismatched session got an outcome: %+v, %v", session, err)
 	}
+}
+
+// otherMachineOf is a machine that holds no session record of the fixture.
+func otherMachineOf(string) (domain.Machine, error) {
+	return domain.Machine{ID: "01jdxk2m3n4p5q6r7s8t9v0w4z", Name: "other-host"}, nil
 }
 
 func TestSubmitReflectionCallRefusals(t *testing.T) {
@@ -850,5 +885,61 @@ func TestSubmitReflectionRejectedBeforeCASRetry(t *testing.T) {
 	wantRefused(t, result.Items[0], ReflectRefusalCode(domain.TakeawayCodeClosed))
 	if stored := f.get(t, first.Items[0].ID); stored.Status != domain.TakeawayRejected || stored.Seen != 1 {
 		t.Errorf("stored = %+v", stored)
+	}
+}
+
+func TestSubmitReflectionContradictionReachesReview(t *testing.T) {
+	const trigger = "Staging files on Windows after a case-only rename"
+	const advice = "Use git add with core.ignorecase false so the new path is recorded"
+	const negated = "Do not use git add with core.ignorecase false so the new path is recorded"
+	cases := []struct {
+		name   string
+		second TakeawaySubmission
+		want   int
+	}{
+		{name: "near match, exactly one side negated",
+			second: TakeawaySubmission{Polarity: domain.TakeawayPositive, Trigger: trigger, Recommendation: negated}, want: 1},
+		{name: "agreeing positive and negative pair",
+			second: TakeawaySubmission{Polarity: domain.TakeawayNegative, Trigger: trigger, Recommendation: advice}, want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange: two live takeaways of project demo, from two sessions.
+			f := newReflectFixture(t, nil)
+			f.session(t, "n1", reflectClock)
+			f.session(t, "n2", reflectClock)
+			first := f.submit(t, "n1", f.item(domain.TakeawayPositive, trigger, advice))
+			f.now = f.now.Add(time.Hour)
+			second := f.item(tc.second.Polarity, tc.second.Trigger, tc.second.Recommendation)
+			created := f.submit(t, "n2", second)
+			wantStatus(t, created.Items[0], ReflectItemCreated)
+			// Act: the entry point of brain review.
+			findings, err := f.app.Findings(context.Background(), "demo")
+			// Assert
+			if err != nil {
+				t.Fatalf("Findings: %v", err)
+			}
+			var got []Finding
+			for _, finding := range findings {
+				if finding.Kind == FindingTakeawayContradiction {
+					got = append(got, finding)
+				}
+			}
+			if len(got) != tc.want {
+				t.Fatalf("contradiction findings = %+v, want %d", got, tc.want)
+			}
+			if tc.want == 0 {
+				return
+			}
+			ids := []string{first.Items[0].ID, created.Items[0].ID}
+			if got[0].Evidence != ids[0]+", "+ids[1] {
+				t.Errorf("evidence = %q, want the ids %v", got[0].Evidence, ids)
+			}
+			for _, text := range []string{"Staging files", "core.ignorecase", "new path"} {
+				if strings.Contains(got[0].Message, text) || strings.Contains(got[0].Evidence, text) {
+					t.Errorf("finding carries takeaway text %q: %+v", text, got[0])
+				}
+			}
+		})
 	}
 }

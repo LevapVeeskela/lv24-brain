@@ -129,15 +129,12 @@ type TakeawaySubmission struct {
 
 // ReflectSubmitOptions is the input of SubmitReflection.
 type ReflectSubmitOptions struct {
-	// ProjectID is a project id or alias; empty resolves the working
-	// directory's project (or the only project). Evidence and the session are
-	// resolved in it; a global-scope takeaway is stored without a project.
-	ProjectID string
-	// SessionID is the session the takeaways come from: a brain session id
-	// (ses-…) or the harness's own id. It is required.
-	SessionID string
-	// Harness is the producing harness (claude, codex, …).
-	Harness string
+	// ReflectionSessionRef names the project and the session the takeaways
+	// come from, resolved exactly as PrepareReflection and ReflectionDue
+	// resolve it (reflectionProject, then sessionInProject). ProjectID is
+	// required; evidence is resolved in that project and a global-scope
+	// takeaway is stored without a project. Harness is the producing harness.
+	ReflectionSessionRef
 	// Outcome and OutcomeNote are stored on the session record; an empty
 	// outcome stores nothing.
 	Outcome     domain.SessionOutcome
@@ -262,18 +259,17 @@ func (a *App) prepareReflectSubmission(ctx context.Context, opts ReflectSubmitOp
 	if err != nil {
 		return nil, err
 	}
-	project, err := a.ensureProject(ctx, opts.ProjectID, false)
+	project, err := a.reflectionProject(ctx, opts.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-	sub := &reflectSubmission{opts: opts, store: store, project: project, note: note,
-		harness: reflectHarness(opts.Harness), limit: limit,
-		now: a.now(), evidence: map[domain.TakeawayEvidence]bool{}, startTimes: map[string]time.Time{}}
-	if sessions, err := a.sessionStore(); err == nil {
-		sub.sessions = sessions
-	} else if !errors.Is(err, domain.ErrUnsupported) {
+	sessions, err := a.sessionStore()
+	if err != nil {
 		return nil, err
 	}
+	sub := &reflectSubmission{opts: opts, store: store, sessions: sessions, project: project, note: note,
+		harness: reflectHarness(opts.Harness), limit: limit,
+		now: a.now(), evidence: map[domain.TakeawayEvidence]bool{}, startTimes: map[string]time.Time{}}
 	if err := a.resolveReflectSession(ctx, sub); err != nil {
 		return nil, err
 	}
@@ -342,21 +338,18 @@ func reflectHarness(harness string) string {
 	return strings.TrimSpace(harness)
 }
 
-// resolveReflectSession finds the session record of the submitted id: a
-// brain session id is read directly; a harness id is looked up among the
-// project's sessions of that harness (newest start first, so the latest
-// machine's session wins when two machines share a harness id). Without a
-// record the submitted id is used as is (takeaways are written, the outcome
-// is skipped and the session never counts for auto-accept). A record is
-// bound to the call: its harness must be the given one, and for origin agent
-// it must be open or have ended within reflectAgentSessionWindow.
+// resolveReflectSession finds the session record of the submitted id with the
+// resolver of PrepareReflection and ReflectionDue (sessionInProject): a brain
+// session id is read directly; a harness id goes through this machine's
+// session pointer, then the session key of harness, native id and machine.
+// Without a record the submitted id is used as is (takeaways are written, the
+// outcome is skipped and the session never counts for auto-accept). A record
+// is bound to the call: its harness must be the given one, and for origin
+// agent it must be open or have ended within reflectAgentSessionWindow.
 func (a *App) resolveReflectSession(ctx context.Context, sub *reflectSubmission) error {
 	sub.sessionID = sub.opts.SessionID
 	sub.aliases = []string{sub.opts.SessionID}
-	if sub.sessions == nil {
-		return nil
-	}
-	session, found, err := findReflectSession(ctx, sub.sessions, sub.project.ID, sub.harness, sub.opts.SessionID)
+	session, found, err := a.sessionInProject(ctx, sub.sessions, sub.project.ID, sub.opts.ReflectionSessionRef)
 	if err != nil || !found {
 		return err
 	}
@@ -398,32 +391,6 @@ func uniqueNonEmpty(values ...string) []string {
 		}
 	}
 	return out
-}
-
-func findReflectSession(ctx context.Context, store ports.SessionStore, projectID, harness, id string) (domain.Session, bool, error) {
-	if domain.IsSessionID(id) {
-		session, err := store.GetSession(ctx, projectID, id)
-		if errors.Is(err, domain.ErrNotFound) {
-			return domain.Session{}, false, nil
-		}
-		if err != nil {
-			return domain.Session{}, false, fmt.Errorf("reflect: read session %s: %w", id, err)
-		}
-		return session, true, nil
-	}
-	if domain.ValidateSessionHarness(harness) != nil {
-		return domain.Session{}, false, nil
-	}
-	sessions, _, err := store.ListSessions(ctx, ports.SessionFilter{ProjectID: projectID, Harness: harness})
-	if err != nil {
-		return domain.Session{}, false, fmt.Errorf("reflect: list sessions: %w", err)
-	}
-	for _, session := range sessions {
-		if session.NativeID == id {
-			return session, true, nil
-		}
-	}
-	return domain.Session{}, false, nil
 }
 
 // producedBySession counts the takeaways whose first producer is the session,

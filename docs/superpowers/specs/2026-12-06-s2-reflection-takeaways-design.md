@@ -540,10 +540,16 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   is needed even for a global-scope takeaway, because evidence and the session are resolved in
   it. A bad outcome or outcome note fails the call before any write; the note and `model` are
   redacted.
-- **Session binding**: a `ses-…` id is read directly; a harness id is looked up among the
-  project's sessions of that harness (slug), newest start first. A found record must match the
-  harness and, for an agent, the 24 h window; the binding covers attribution, the sightings and
-  the outcome write. With a record the takeaway stores the brain id; the brain id and the
+- **Session binding**: submit and feedback take the same `ReflectionSessionRef` as the pack and
+  the due check (embedded in `ReflectSubmitOptions` and `TakeawayFeedbackOptions`) and resolve it
+  with the one resolver of §11.5 (`reflectionProject`, then `sessionInProject`): `ProjectID` is
+  required for all four use cases (id, alias or checkout path; `auto` and empty are refused) and
+  is resolved once; no session file is scanned. A harness's own id therefore finds only the
+  record of that harness on this machine; another harness's or another machine's native id has
+  no record. A found record must match the harness (`session_mismatch`) and, for an agent, the
+  24 h window (`session_closed`); the binding covers attribution, the sightings and the outcome
+  write. Feedback looks the takeaway up in the project, then among the global takeaways (another
+  project's takeaway is not found); its session is optional and only checked for the harness. With a record the takeaway stores the brain id; the brain id and the
   harness id of one session are one session for the cap and for reinforce (no extra `seen`).
   Without a record the submitted id is used, the outcome is skipped (`session_not_found`) and the
   session never counts for auto-accept. Known limit: with no record any id is accepted, so a
@@ -606,7 +612,9 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
 ### 11.5 Notes from WP3b (pack, due check, review, promotion, lessons, findings)
 
 - **Session lookup** `ReflectionSessionRef{ProjectID, SessionID, Harness, Pointers, Machine}` is
-  shared by the pack and the due check. `ProjectID` is required (`auto` counts as missing). A brain
+  shared by the pack, the due check, submit and feedback (§11.4), so a surface passes one ref to
+  all four. `ProjectID` is required (`auto` counts as missing) and resolved once
+  (`reflectionProject`); `sessionInProject` then resolves the session in the resolved project. A brain
   id (`ses-…`) is read in that project. A harness's own id is resolved like `SessionHooks.locate`,
   without creating anything: this machine's session pointer first (`Pointers`, optional; used only
   when it names the same project, native id and machine), then `FindSession` by

@@ -262,12 +262,35 @@ func (a *App) reflectionSession(ctx context.Context, ref ReflectionSessionRef) (
 	if err != nil {
 		return domain.Session{}, false, err
 	}
-	project, err := a.explicitIdeaProject(ctx, selector)
+	project, err := a.reflectionProject(ctx, selector)
 	if err != nil {
 		return domain.Session{}, false, err
 	}
+	return a.sessionInProject(ctx, store, project.ID, ref)
+}
+
+// reflectionProject resolves the project selector of a reflection call: the
+// one rule of prepare, due, submit and feedback. The selector is required (an
+// id, alias or checkout path; "auto" is refused) and is resolved like an
+// explicit idea project.
+func (a *App) reflectionProject(ctx context.Context, selector string) (domain.Project, error) {
+	selector = strings.TrimSpace(selector)
+	if selector == "" || selector == "auto" {
+		return domain.Project{}, domain.NewValidationError("session.project", "is required")
+	}
+	return a.explicitIdeaProject(ctx, selector)
+}
+
+// sessionInProject resolves ref.SessionID in an already resolved project; see
+// reflectionSession. ref.ProjectID is not read.
+func (a *App) sessionInProject(ctx context.Context, store ports.SessionStore, projectID string,
+	ref ReflectionSessionRef) (domain.Session, bool, error) {
+	id := strings.TrimSpace(ref.SessionID)
+	if id == "" {
+		return domain.Session{}, false, domain.NewValidationError("session.id", "is required")
+	}
 	if domain.IsSessionID(id) {
-		return foundSession(store.GetSession(ctx, project.ID, id))
+		return foundSession(store.GetSession(ctx, projectID, id))
 	}
 	slug, ok := SessionHarnessSlug(ref.Harness)
 	if !ok {
@@ -285,10 +308,10 @@ func (a *App) reflectionSession(ctx context.Context, ref ReflectionSessionRef) (
 	if err != nil {
 		return domain.Session{}, false, fmt.Errorf("reflection: resolve machine: %w", err)
 	}
-	if session, ok := pointedSession(ctx, ref.Pointers, store, project.ID, slug, id, machine.ID); ok {
+	if session, ok := pointedSession(ctx, ref.Pointers, store, projectID, slug, id, machine.ID); ok {
 		return session, true, nil
 	}
-	return foundSession(store.FindSession(ctx, project.ID, slug, domain.SessionKey(slug, id, machine.ID)))
+	return foundSession(store.FindSession(ctx, projectID, slug, domain.SessionKey(slug, id, machine.ID)))
 }
 
 // pointedSession reads the session the machine-local pointer names, when it
