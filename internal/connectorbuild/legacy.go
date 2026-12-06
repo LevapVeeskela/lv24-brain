@@ -24,6 +24,9 @@ import (
 	memoryengram "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/engram"
 	memoryjsonl "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/jsonl"
 	memorysqlitevec "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/sqlitevec"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/mem0"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/pgvector"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/qdrant"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/notion"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/sentry"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/slack"
@@ -122,6 +125,9 @@ func Builtin() *Registry {
 		{Descriptor: memorysqlitevec.Descriptor(), Factory: newNativeMemorySQLiteVec},
 		{Descriptor: memoryclaude.Descriptor(), Factory: newNativeMemoryClaude},
 		{Descriptor: memoryengram.Descriptor(), Factory: newNativeMemoryEngram},
+		{Descriptor: qdrant.Descriptor(), Factory: newNativeQdrant},
+		{Descriptor: pgvector.Descriptor(), Factory: newNativePgvector},
+		{Descriptor: mem0.Descriptor(), Factory: newNativeMem0},
 	} {
 		if err := registry.Register(entry.Descriptor, entry.Factory); err != nil {
 			panic("connectorbuild: invalid built-in provider: " + err.Error())
@@ -217,6 +223,18 @@ func newNativeMemoryClaude(conn domain.Connection, deps Deps) (ports.Source, err
 
 func newNativeMemoryEngram(conn domain.Connection, deps Deps) (ports.Source, error) {
 	return memoryengram.NewSource(conn, deps.Now)
+}
+
+func newNativeQdrant(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return qdrant.NewSource(conn, deps.Credentials, httpClient(deps))
+}
+
+func newNativePgvector(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return pgvector.NewSource(conn, deps.Credentials)
+}
+
+func newNativeMem0(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return mem0.NewSource(conn, deps.Credentials, httpClient(deps))
 }
 
 func imapAddress(baseURL string) (string, error) {

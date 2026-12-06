@@ -710,6 +710,49 @@ Recorded by the WP1 implementer; they describe the code as built.
   `Updates`, `Unmapped{author,url}`; engram `Tombstones`, `Updates`, `Unmapped{author,url}` (+
   `Rescans`). Unknown layouts are tested with `memtest.UnknownLayout`.
 - **For WP8.** Every source exposes `Stats()` (rows/records/files read, items, skip counters).
+### 11.6 Notes from WP4
+
+- **Sources.** `qdrant` (Qdrant REST API 1.x: `GET /`, collection info, scroll, retrieve),
+  `pgvector` (one mapped table/view, column types checked before reading) and `mem0` (a preset
+  with mem0's payload mapping over either; `store=qdrant|pgvector`; `store: chroma` is not
+  available in this package yet). They pass `memtest.Run` against loopback fakes (`qdrantfake`,
+  `pgvectorfake`). Not run against a
+  live Qdrant or PostgreSQL in this release cycle; the pgvector integration test (column mode,
+  payload mode, updated-mode late rows) runs when `BRAIN_TEST_DATABASE_URL` points at a database
+  with the `vector` extension. Shared mapping helpers live in `memsource/memmap`; the read-only
+  Postgres session rules moved from `dbschema` to `internal/adapters/pgread` (behaviour kept).
+- **Ids.** `qdrant:<collection>:<point id>` (uint64 decimal or lower-case hyphenated UUID),
+  `pgvector:<schema>.<table>:<id>`, `mem0:<collection or schema.table>:<id>`. Qdrant point ids
+  cannot hold the kit's fixture ids, so `idkey` (a payload key with a stable id) was added; the
+  kit runs with it, a separate test covers plain point ids. `idkey` must be unique per
+  collection (duplicates in a page are counted, the first kept); integer payload ids are looked
+  up with a typed `should` filter. Ids are never trimmed: surrounding whitespace is a bad id.
+  pgvector skips ids over 1 KiB in SQL so a cursor never holds one.
+- **Incremental.** Qdrant and mem0 rescan the whole collection every run (no change feed;
+  mem0's update time is inside the JSONB payload). pgvector with `updatedcolumn` keeps a strict
+  keyset `(COALESCE(updated, -infinity), id)` inside a pass; a finished pass stores its highest
+  updated time K and the next pass reads `updated IS NULL OR updated >= K - 5 min`
+  (`UpdatedOverlap`), so NULL-updated rows, boundary-instant updates and late commits inside the
+  window are read; the column must only grow and be set by the writer. A second run over an
+  unchanged table therefore re-emits the NULL rows and the overlap window with identical hashes.
+  Updated mode passes `memtest.Run` with the kit's `Overlap` capability (fake, and the DB-gated
+  run). Without `updatedcolumn` pgvector rescans. Deletes are not detected.
+- **Payload typing.** In payload mode the text is read only when `jsonb_typeof(payload -> key) =
+  'string'`; other keys come back as JSON and memmap checks their types. Qdrant answers over
+  the response cap halve the page down to one point; a single oversized point is stepped over
+  (`with_payload:false, with_vector:false`) and counted as too long. `connectors.HTTP` no longer
+  retries an oversized body and marks it with `ErrBodyTooLarge`.
+- **HTTP.** `connectors.HTTP` gained `PostJSON` (same retry, body cap and no-redirect rules)
+  because Qdrant's scroll and retrieve are `POST`; it is for read endpoints only.
+- **Deviation.** mem0 payload mode (text and scope keys inside a JSONB column) is a Go-level
+  preset option of `pgvector`, not a user setting; the mem0 preset refuses mapping settings.
+- **For other packages.** Sidecar intake: all three implement `ports.VectorSource` with
+  `MaxVectorBatch` and return only vectors whose text is usable. Stats are per-source structs
+  (`qdrant.Stats`, `pgvector.Stats`, `mem0.Stats` wrapping one of them); a common report shape is
+  still open. mem0 over Chroma needs from the chroma source a preset constructor like
+  `qdrant.NewPreset`: a provider override for ids and a fixed `memmap.PayloadMapping` applied to
+  the record metadata (mem0 stores its payload, text in `data`, as Chroma metadata; not verified
+  against mem0's chroma adapter in WP4), plus `ports.VectorSource`.
 
 ## 12. Open questions
 

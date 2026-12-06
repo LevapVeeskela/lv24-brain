@@ -77,6 +77,11 @@ type Capabilities struct {
 	// byte for byte the same (the host drops them by hash). Without it a
 	// second run must read nothing.
 	Rescans bool
+	// Overlap: the source reads a window behind its change marker again on
+	// every run, so a later run may emit some unchanged memories again, byte
+	// for byte the same (the host drops them by hash). It never emits a
+	// memory the store does not hold. Not combined with Rescans.
+	Overlap bool
 	// PageSize is a small ReadRequest.Limit that forces several batches
 	// (default 5).
 	PageSize int
@@ -168,7 +173,7 @@ func (k kit) secondRun(t *testing.T) {
 	first, checkpoints := Drain(t, h.Source, h.Connection, nil, k.caps.PageSize)
 	again, _ := Drain(t, h.Source, h.Connection, checkpoints, k.caps.PageSize)
 	reopened, _ := Drain(t, h.Reopen(t), h.Connection, checkpoints, k.caps.PageSize)
-	if k.caps.Rescans {
+	if k.caps.Rescans || k.caps.Overlap {
 		k.expectSameItems(t, first, again)
 		k.expectSameItems(t, first, reopened)
 		return
@@ -182,7 +187,8 @@ func (k kit) secondRun(t *testing.T) {
 }
 
 // expectSameItems checks that a rescan emitted the items of the first run
-// again with the same content hash, so the host stores nothing new.
+// again with the same content hash, so the host stores nothing new. A source
+// with an overlap window may emit only a part of them.
 func (k kit) expectSameItems(t *testing.T, first, again []domain.Item) {
 	t.Helper()
 	want := map[string]string{}
@@ -203,7 +209,7 @@ func (k kit) expectSameItems(t *testing.T, first, again []domain.Item) {
 		}
 		seen[id] = true
 	}
-	if len(seen) != len(want) {
+	if !k.caps.Overlap && len(seen) != len(want) {
 		t.Errorf("rescan emitted %d of the %d items of the first run", len(seen), len(want))
 	}
 }
@@ -262,6 +268,9 @@ func (k kit) incremental(t *testing.T) {
 		}
 		liveItems = append(liveItems, item)
 	}
+	if k.caps.Overlap {
+		liveItems = k.dropOverlap(t, h, liveItems, changed)
+	}
 	k.expectExactly(t, h, liveItems, live)
 	for _, m := range tombstoned {
 		count := tombstones[h.ExternalID(m)]
@@ -276,6 +285,37 @@ func (k kit) incremental(t *testing.T) {
 	for id := range tombstones {
 		t.Errorf("unexpected tombstone %q", id)
 	}
+}
+
+// dropOverlap removes the untouched memories an overlap window emitted again
+// from items, after checking that each is still mapped as the fixture says.
+func (k kit) dropOverlap(t *testing.T, h Handle, items []domain.Item, changed map[string]bool) []domain.Item {
+	t.Helper()
+	untouched := map[string]Memory{}
+	for _, m := range Fixture() {
+		if !changed[m.ID] {
+			untouched[h.ExternalID(m)] = m
+		}
+	}
+	var rest, again []domain.Item
+	var memories []Memory
+	seen := map[string]bool{}
+	for _, item := range items {
+		m, ok := untouched[item.Ref.ExternalID]
+		if !ok {
+			rest = append(rest, item)
+			continue
+		}
+		if seen[item.Ref.ExternalID] {
+			t.Errorf("overlap emitted %q twice", item.Ref.ExternalID)
+			continue
+		}
+		seen[item.Ref.ExternalID] = true
+		again = append(again, item)
+		memories = append(memories, m)
+	}
+	k.expectExactly(t, h, again, memories)
+	return rest
 }
 
 func (k kit) cancellation(t *testing.T) {

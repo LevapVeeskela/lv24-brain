@@ -129,7 +129,7 @@ func TestBuiltinRegistersProviders(t *testing.T) {
 	providers := registry.Providers()
 
 	// Assert
-	want := []string{"chroma", "claude-memory", "confluence", "engram", "folders", "github", "gitlab", "imap", "jira", "linear", "mcp", "memory-jsonl", "notion", "postgres-schema", "rss", "sentry", "slack", "sqlite-schema", "sqlite-vec", "web"}
+	want := []string{"chroma", "claude-memory", "confluence", "engram", "folders", "github", "gitlab", "imap", "jira", "linear", "mcp", "mem0", "memory-jsonl", "notion", "pgvector", "postgres-schema", "qdrant", "rss", "sentry", "slack", "sqlite-schema", "sqlite-vec", "web"}
 	if !slices.Equal(providers, want) {
 		t.Fatalf("Providers() = %v, want %v", providers, want)
 	}
@@ -169,6 +169,9 @@ func TestBuiltinBuildsNativeSources(t *testing.T) {
 		"sqlite-vec":      {ID: "vec", Provider: "sqlite-vec", Settings: map[string]string{"path": sqlitePath, "table": "memories", "textcolumn": "body"}},
 		"claude-memory":   {ID: "cm", Provider: "claude-memory", Settings: map[string]string{"paths": t.TempDir()}},
 		"engram":          {ID: "eng", Provider: "engram", Settings: map[string]string{"path": sqlitePath}},
+		"qdrant":          {ID: "qd", Provider: "qdrant", Settings: map[string]string{"collection": "memories"}},
+		"pgvector":        {ID: "pv", Provider: "pgvector", Settings: map[string]string{"host": "db.example.test", "database": "app", "user": "brain_ro", "table": "memories", "idcolumn": "id", "textcolumn": "body"}},
+		"mem0":            {ID: "m0", Provider: "mem0", Settings: map[string]string{"store": "qdrant"}},
 	}
 	for name, conn := range cases {
 		t.Run(name, func(t *testing.T) {

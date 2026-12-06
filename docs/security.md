@@ -152,6 +152,42 @@ matching `.gitignore` into the data directory.
   Markdown export contains only status, counts and the sanitized error.
   Connector events are telemetry about the run, not message content.
 
+### Memory sources over the network
+
+The `qdrant`, `pgvector` and `mem0` sources (0.32, unreleased; see
+[import-memory.md](import-memory.md)) read foreign memory stores and never
+write to them.
+
+- **Read-only by construction.** Qdrant is called only on read endpoints
+  (instance info, collection info, scroll, retrieve); `POST` is used only
+  where Qdrant defines reads as `POST`. PostgreSQL sessions start with
+  `default_transaction_read_only=on`, every statement runs in a read-only
+  transaction that is verified before use, with a 30-second statement
+  timeout. Use a role that can only `SELECT` the mapped table.
+- **No injection surface.** Table and column names are plain identifiers
+  checked against an allow-list pattern and quoted; payload keys and all
+  values are bound parameters. There is no free-form filter setting.
+- **Transport.** A Qdrant base URL must be `https`, or `http` only for a
+  loopback host; redirects are refused and response bodies are capped.
+  PostgreSQL defaults to `sslmode=verify-full`, the recommended mode for a
+  remote host; `require` encrypts but does not verify the server, so it does
+  not stop an active man in the middle. `pgvector` and `mem0` accept
+  `sslmode=disable` only for a loopback host and refuse it otherwise when
+  the connection is validated (`postgres-schema` keeps its earlier rules). A
+  base URL with credentials, a query or a path is refused.
+- **Oversized answers.** A Qdrant answer over the 32 MiB cap is never
+  buffered: the page is asked again smaller, and a point that is too large
+  alone is stepped over and counted, so a hostile or broken point cannot
+  block an import.
+- **Secrets.** `apikey` and `password` come only from the credential store
+  (`brain connection secret set`); a secret in settings is refused. The
+  password is set on the parsed connection config, never in a connection
+  string. Errors carry the HTTP status or SQLSTATE only, never response
+  bodies, row values, the key or the password.
+- **Untrusted content.** Memory text is redacted on ingest, the sources are
+  marked as carrying personal data, connections are local-only by default,
+  and promoted memories are quarantined like other imports.
+
 ## Proposals and promotion
 
 Phase 4.1 adds a review zone between raw ingestion and curated records. It is

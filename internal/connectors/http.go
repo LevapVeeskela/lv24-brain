@@ -1,8 +1,10 @@
 package connectors
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,7 +80,8 @@ type HTTPOptions struct {
 }
 
 // HTTP performs GET requests with retries for transient errors and rate
-// limits. It never sends a non-GET request.
+// limits. The only other method it sends is PostJSON, reserved for read
+// endpoints that take their query in a JSON body.
 type HTTP struct {
 	client       *http.Client
 	retry        RetryPolicy
@@ -122,6 +125,10 @@ func NewHTTP(opts HTTPOptions) *HTTP {
 	}
 }
 
+// ErrBodyTooLarge marks a response body over HTTPOptions.MaxBodyBytes. Such a
+// response is not retried; a caller may ask for less (a smaller page).
+var ErrBodyTooLarge = errors.New("response body too large")
+
 // HTTPStatusError is a non-2xx response. It never contains request headers.
 type HTTPStatusError struct {
 	StatusCode  int
@@ -154,6 +161,26 @@ func (h *HTTP) GetJSON(ctx context.Context, rawURL string, header http.Header, o
 // GetJSONWithHeaders behaves like GetJSON and also returns the response headers
 // of the successful attempt (nil on error).
 func (h *HTTP) GetJSONWithHeaders(ctx context.Context, rawURL string, header http.Header, out any) (http.Header, error) {
+	return h.doJSON(ctx, http.MethodGet, rawURL, header, nil, out)
+}
+
+// PostJSON sends a JSON body with POST and decodes a JSON response into out,
+// with the retry, body-cap and redirect rules of GetJSON. It exists for read
+// endpoints that take their query in a body (Qdrant's scroll and retrieve,
+// spec S3 §9): callers must never use it for a request that changes the
+// remote store, because a retried POST is sent again.
+func (h *HTTP) PostJSON(ctx context.Context, rawURL string, header http.Header, body, out any) error {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encode request: %w", err)
+	}
+	_, err = h.doJSON(ctx, http.MethodPost, rawURL, header, payload, out)
+	return err
+}
+
+// doJSON performs one logical request with retries. payload is sent as a
+// JSON body when non-nil.
+func (h *HTTP) doJSON(ctx context.Context, method, rawURL string, header http.Header, payload []byte, out any) (http.Header, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse request url: %w", err)
@@ -164,13 +191,20 @@ func (h *HTTP) GetJSONWithHeaders(ctx context.Context, rawURL string, header htt
 
 	var lastErr error
 	for attempt := 1; attempt <= h.retry.MaxAttempts; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		var reqBody io.Reader
+		if payload != nil {
+			reqBody = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, reqBody)
 		if err != nil {
 			return nil, fmt.Errorf("build request: %w", err)
 		}
 		req.Header = header.Clone()
 		if req.Header == nil {
 			req.Header = http.Header{}
+		}
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
 		}
 
 		resp, err := h.client.Do(req)
@@ -193,6 +227,10 @@ func (h *HTTP) GetJSONWithHeaders(ctx context.Context, rawURL string, header htt
 		if readErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if errors.Is(readErr, ErrBodyTooLarge) {
+				// The same request would return the same body again.
+				return nil, fmt.Errorf("read response: %w", readErr)
 			}
 			lastErr = readErr
 			if attempt == h.retry.MaxAttempts {
@@ -345,7 +383,7 @@ func readLimited(r io.Reader, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(body)) > max {
-		return nil, fmt.Errorf("response exceeds %d bytes", max)
+		return nil, fmt.Errorf("%w: response exceeds %d bytes", ErrBodyTooLarge, max)
 	}
 	return body, nil
 }

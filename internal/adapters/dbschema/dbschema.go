@@ -330,17 +330,6 @@ func boolSetting(settings map[string]string, key string) (bool, error) {
 	return value, nil
 }
 
-func requiredText(settings map[string]string, key, label string) (string, error) {
-	value := strings.TrimSpace(settings[key])
-	if value == "" {
-		return "", domain.NewValidationError("dbschema."+key, "is required")
-	}
-	if strings.ContainsRune(value, 0) {
-		return "", domain.NewValidationError("dbschema."+key, "must not contain NUL")
-	}
-	return value, nil
-}
-
 // migrationEntry is one migration-ledger row, rendered as ordered fields.
 type migrationEntry struct {
 	Fields []migrationField `json:"fields"`

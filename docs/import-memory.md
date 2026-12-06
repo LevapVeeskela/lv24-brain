@@ -123,6 +123,174 @@ detected until the file is rewritten or truncated, and a replacement with the
 same size and modification time is not detected at all. Rewrite or touch the
 file when you edit lines in the middle.
 
+## Network memory stores: common rules
+
+The `qdrant`, `pgvector` and `mem0` sources read a store over the network.
+They only read: no write, delete, index or collection call is ever sent, and
+PostgreSQL sessions are verified read-only. Each connection is local-only by
+default and marked as carrying personal data.
+
+- Secrets (`apikey`, `password`) never go in settings: a secret in settings is
+  refused. Store them with `brain connection secret set <id> <field>`. They are
+  never written to logs, errors or checkpoints.
+- `Kind` is `memory`; the title is the mapped title or the first non-empty
+  line of the text (at most 120 runes); labels are at most 32; a URL must be
+  `http` or `https`.
+- A point or row without usable text (missing, blank, invalid UTF-8, NUL, or
+  longer than 1 MiB) is skipped and counted, never stored. A store whose first
+  5 points or rows of a pass carry no text in the mapped place is refused with
+  an error naming the supported layout instead of being guessed at.
+- **Deletes are not detected.** A point or row removed from the store stops
+  being read, but its raw item stays until you remove it.
+- Ids are used as stored: an id with leading or trailing whitespace is
+  skipped and counted as a bad id, never trimmed.
+- Vectors are never stored in items. With `model` set, the source reports the
+  vector space and hands stored vectors to the embedding sidecar on request, as
+  for `memory-jsonl` (see [Vectors](#vectors)).
+- **Verification limit.** These sources were not run against a live Qdrant or
+  PostgreSQL in this release cycle; the default tests use local fakes. The
+  pgvector integration test runs when `BRAIN_TEST_DATABASE_URL` points at a
+  database with the `vector` extension.
+
+## Qdrant (`qdrant`)
+
+Reads the points of one Qdrant collection through the REST API (`GET /`,
+`GET /collections/<name>`, `POST /collections/<name>/points/scroll` and
+`POST /collections/<name>/points`; all are read endpoints). Supported: **Qdrant
+REST API 1.x** (the server's reported major version must be 1). Verified on
+2026-12-06 against the Qdrant API reference and documentation (scroll,
+retrieve, collection info, instance info) and the server's request types; tests
+run against a local fake server, not a live Qdrant.
+
+```sh
+brain connection add qdrant --id agent-memory --base-url http://localhost:6333 \
+  --setting collection=memories --setting textkey=text --project demo
+brain connection secret set agent-memory apikey   # only when the server needs one
+brain connection run agent-memory
+```
+
+| Setting | Meaning |
+|---|---|
+| `collection` | Required. Collection name (letters, digits, `_`, `.`, `-`). |
+| `textkey` | Payload key holding the text (default `text`). |
+| `titlekey`, `authorkey`, `urlkey` | Optional payload keys. |
+| `labelskey` | Optional payload key holding a string or a list of strings. |
+| `createdkey`, `updatedkey` | Optional payload keys holding RFC 3339 or Unix times. |
+| `idkey` | Optional payload key holding a stable id used instead of the point id. |
+| `vectorname` | Name of the dense vector when the collection uses named vectors. |
+| `model`, `normalised` | As for `memory-jsonl`; the metric and dimension come from the collection (`Cosine`, `Dot`, `Euclid`). |
+| `apikey` | Secret, optional; sent as the `api-key` header. |
+
+The base URL defaults to `http://localhost:6333`. It must be `https`, or
+`http` only for a loopback host; redirects are refused.
+
+- Id: `qdrant:<collection>:<point id>`; an unsigned integer point id is written
+  in decimal, a UUID in lower-case hyphenated form. With `idkey` the payload
+  value (a string, or an integer written in decimal) replaces the point id.
+  **The `idkey` value must be unique in the collection**: within one page only
+  the first point of an id is read and the others are counted as duplicates;
+  across pages the later point replaces the earlier item.
+- Incremental: Qdrant has no change feed, so every run scrolls the whole
+  collection again (in pages, at most 5000 points per call, resumable from a
+  checkpoint). Unchanged points are stored as unchanged.
+- Large answers: a scroll page over the 32 MiB response cap is asked again
+  with half as many points, down to one. A single point still over the cap is
+  stepped over (only its id and the next offset are read) and counted as too
+  long, so it never blocks the import. Vector lookups split the same way; such
+  a point gets no vector.
+- Vectors: sparse vectors, multivectors and unknown distances give no vector
+  space.
+
+## PostgreSQL pgvector (`pgvector`)
+
+Reads one mapped table or view in PostgreSQL with the pgvector extension.
+Supported layout: an id column (`smallint`, `integer`, `bigint`, `uuid`,
+`text` or `varchar`), a text column (`text` or `varchar`) and optionally a
+`vector(N)` column. The source reads the table's column types first and
+refuses any other type. Verified on 2026-12-06 against the pgvector
+documentation (the `vector(N)` type and its text form); the default tests run
+on an in-memory fake, and a real-database test runs only when
+`BRAIN_TEST_DATABASE_URL` is set.
+
+```sh
+brain connection add pgvector --id pg-memory --project demo \
+  --setting host=db.example.test --setting database=app --setting user=brain_ro \
+  --setting table=memories --setting idcolumn=id --setting textcolumn=body \
+  --setting updatedcolumn=updated_at --setting vectorcolumn=embedding
+brain connection secret set pg-memory password
+```
+
+| Setting | Meaning |
+|---|---|
+| `host`, `port`, `database`, `user` | Required except `port` (default 5432). Use a role that can only read this table. |
+| `password` | Secret, required. |
+| `sslmode` | `verify-full` (default and recommended for a remote host), `verify-ca`, `require` (encrypts but does not verify the server) or `disable` (only for a loopback host such as `localhost`; refused otherwise). |
+| `schema`, `table` | Table or view; schema default `public`. |
+| `idcolumn`, `textcolumn` | Required. |
+| `titlecolumn`, `authorcolumn`, `urlcolumn` | Optional `text`/`varchar` columns. |
+| `labelscolumn` | Optional `text[]`, `varchar[]` or a `jsonb` array of strings. |
+| `createdcolumn`, `updatedcolumn` | Optional `timestamptz` or `timestamp` (read as UTC). |
+| `vectorcolumn` | Optional `vector(N)` column. |
+| `metric`, `model`, `normalised` | `cosine` (default), `dot` or `l2`; as for `memory-jsonl`. |
+
+Names are plain identifiers (letters, digits, `_`, at most 63 bytes) and are
+folded to lower case like unquoted SQL names. Every query names its columns,
+quotes identifiers and passes values as parameters; there is no free `WHERE`.
+Each statement runs in a read-only transaction with a 30-second timeout.
+
+- Id: `pgvector:<schema>.<table>:<id>`. Rows whose id is longer than 1 KiB
+  in its text form are skipped by the query itself (they are not counted).
+- Incremental with `updatedcolumn`: a run reads rows in order of the updated
+  time, then the id. The next run starts **5 minutes before** the highest
+  updated time the previous run read, and always reads rows whose updated
+  time is NULL. So a row updated in the same instant as the last one read, or
+  committed a little late, is not lost; the rows in that window are read
+  again and stored as unchanged. The column must only grow and be set by the
+  writer on every change (for example `now()` in the update); a time moved
+  backwards by more than the window is not seen.
+- Without `updatedcolumn` every run reads the whole table again; unchanged
+  rows are stored as unchanged.
+- Vectors: `halfvec`, `sparsevec`, `bit` and a `vector` without a dimension
+  give no vector space.
+
+## mem0 (`mem0`)
+
+Reads the memories [mem0](https://github.com/mem0ai/mem0) writes to a Qdrant
+collection or a pgvector table, with mem0's payload mapping. Set `store` to
+`qdrant` or `pgvector`; the other settings are those of that store, without the
+mapping. Verified on 2026-12-06 against the mem0 repository (main branch; the
+package version was not pinned): mem0 keeps one row per memory with a UUID id,
+the vector, and a payload with `data` (the text), `created_at` and
+`updated_at` (ISO 8601) and the scope keys `user_id`, `agent_id`, `run_id`.
+`store: chroma` is not available yet in this source; mem0 data kept in Chroma
+cannot be read through `mem0` in this release.
+
+```sh
+brain connection add mem0 --id mem0-memory --base-url http://localhost:6333 \
+  --setting store=qdrant --setting collection=mem0 --project demo
+```
+
+| Setting | Meaning |
+|---|---|
+| `store` | Required: `qdrant` or `pgvector`. |
+| `collection` | mem0's `collection_name`: the Qdrant collection or the PostgreSQL table (default `mem0`). |
+| `idkey` | `qdrant` only, advanced (see Qdrant). |
+| `host`, `port`, `database`, `user`, `sslmode`, `schema` | `pgvector` only, as for pgvector. |
+| `metric` | `pgvector` only (default `cosine`, as mem0 indexes). |
+| `model`, `normalised` | The embedding model mem0 was configured with. |
+| `apikey` / `password` | Secrets of the chosen store. |
+
+- Text from `data`; times from `created_at`/`updated_at`; labels
+  `user:<user_id>`, `agent:<agent_id>`, `run:<run_id>`. Title, author and URL
+  are not mapped; other payload keys are ignored. `data` must be a JSON
+  string: a number, boolean, object or array there is counted as missing
+  text, never imported as text. A time or scope key of an unexpected JSON
+  type is ignored.
+- Id: `mem0:<collection>:<id>` over Qdrant and `mem0:<schema>.<table>:<id>`
+  over pgvector.
+- Incremental: every run reads the whole collection or table again (mem0's
+  update time lives inside the payload, so there is no keyset on it).
+
 ## From raw items to records
 
 ```sh
