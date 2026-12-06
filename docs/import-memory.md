@@ -147,9 +147,12 @@ promoted from other connectors keep `origin: connector` and `reviewed: true`.
 
 ## Vectors
 
-A line's `vector` is not stored with the item, and this release never reads
-it during a run and never creates a vector index. When `model` is set, the
-source reports the vector space (the model, the metric and the dimension shared
-by every usable vector in the files) and can return stored vectors on request
-for a later embedding sidecar. Vectors of mixed dimensions, non-finite values
-or values that overflow 32-bit floats are not usable.
+A line's `vector` is not stored with the item, and a connector run never reads
+it and never creates a vector index. When `model` is set, the source reports
+the vector space (the model, the metric and the dimension shared by every
+usable vector in the files) and returns stored vectors on request. Only the
+embedding sidecar asks, and only with `embeddings.enabled: true`: `brain index
+--vectors` takes the vector of a promoted memory when the spaces are equal and
+embeds the text locally otherwise (see [embeddings.md](embeddings.md)).
+Vectors of mixed dimensions, non-finite values or values that overflow 32-bit
+floats are not usable.

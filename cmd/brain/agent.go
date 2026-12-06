@@ -157,6 +157,8 @@ func runAgentForeground(cfg config.BrainConfig, parentPID int, projectsFlag stri
 		Control:              control,
 		Reflection:           reflection,
 		ReflectionNotStarted: reflectionNotStarted,
+		// The embedding loop runs only with embeddings.enabled; nil otherwise.
+		Embedding: embeddingRunnerFor(cfg, inspection.App),
 	})
 	if err != nil {
 		return reportError(stderr, "agent", err)

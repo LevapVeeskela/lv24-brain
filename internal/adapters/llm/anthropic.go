@@ -57,7 +57,7 @@ type anthropicErrorBody struct {
 // such as https://api.anthropic.com gets /v1/messages, a root that already
 // ends in /v1 gets /messages.
 func anthropicPath(base endpoint) string {
-	if strings.HasSuffix(strings.TrimRight(base.base.Path, "/"), "/v1") {
+	if strings.HasSuffix(strings.TrimRight(base.base.Base.Path, "/"), "/v1") {
 		return base.withPath("/messages")
 	}
 	return base.withPath("/v1/messages")

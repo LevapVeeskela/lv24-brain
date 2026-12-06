@@ -266,7 +266,15 @@ func validateProviderBaseURL(p ReflectionProviderConfig, required bool) error {
 		}
 		return nil
 	}
-	parsed, err := url.Parse(p.BaseURL)
+	return validateEndpointURL(field, p.BaseURL, p.AllowRemote,
+		"points outside this machine, so session excerpts would leave it; set allow_remote: true to permit this")
+}
+
+// validateEndpointURL checks a provider base URL: absolute http or https,
+// no credentials, query or fragment; a non-loopback host needs allowRemote
+// (refused with remoteMessage) and https. Messages never echo raw.
+func validateEndpointURL(field, raw string, allowRemote bool, remoteMessage string) error {
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return domain.NewValidationError(field, "is not a valid URL")
 	}
@@ -277,18 +285,17 @@ func validateProviderBaseURL(p ReflectionProviderConfig, required bool) error {
 	if parsed.User != nil {
 		return domain.NewValidationError(field, "must not contain credentials")
 	}
-	if parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(p.BaseURL, "?") {
+	if parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(raw, "?") {
 		return domain.NewValidationError(field, "must not contain a query")
 	}
-	if parsed.Fragment != "" || strings.Contains(p.BaseURL, "#") {
+	if parsed.Fragment != "" || strings.Contains(raw, "#") {
 		return domain.NewValidationError(field, "must not contain a fragment")
 	}
 	if isLoopbackHost(parsed.Hostname()) {
 		return nil
 	}
-	if !p.AllowRemote {
-		return domain.NewValidationError(field,
-			"points outside this machine, so session excerpts would leave it; set allow_remote: true to permit this")
+	if !allowRemote {
+		return domain.NewValidationError(field, remoteMessage)
 	}
 	if scheme != "https" {
 		return domain.NewValidationError(field, "a remote base_url must use https")

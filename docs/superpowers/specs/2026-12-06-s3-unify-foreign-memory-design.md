@@ -446,6 +446,87 @@ Recorded by the WP1 implementer; they describe the code as built.
 - **For WP8.** Use `App.FindByExternalID(ctx, system, id)` / `ports.ExternalIDIndex` for "already
   imported" and cross-store overlap reports.
 
+### 11.3 Notes from WP5
+
+- **Shared endpoint package.** `internal/adapters/providerhttp` holds the moved rules (URL shape,
+  loopback detection, remote permission, guarded own transport, no redirects or cookies, capped
+  body, status classification, safe token). It depends on the standard library only and returns
+  `*providerhttp.Error` with a `Kind` whose strings equal both port kinds; `llm` and `embedhttp`
+  map it. `llm` behaviour and tests are unchanged except `TestLoopbackOnlyControl`, which moved.
+  The body cap is now a per-request parameter (`llm` keeps 4 MiB).
+- **Config.** `embeddings{enabled, base_url, model, api_key, allow_remote, batch, kinds, dim}`
+  (`internal/config/embeddings.go`); secret `embeddings/api_key`
+  (`BRAIN_SECRET_EMBEDDINGS_API_KEY`). The base-URL check is shared with the reflection block
+  (`validateEndpointURL`).
+- **Adapter.** `internal/adapters/embedhttp`: body `{"model", "input": [...]}` only, checked
+  against the OpenAI embeddings reference and the Ollama OpenAI-compatibility page; neither
+  `encoding_format` nor `dimensions` is sent. Answer ordered by `index`; count, index, dimension,
+  non-finite and zero vectors are `bad_response`, a dimension other than `embeddings.dim` is
+  `misconfigured`. Response cap = texts x 8,192 x 26 bytes + 64 KiB. The probe text is a fixed
+  string, never record text. `Embed` sends exactly one request and learns the dimension from its
+  own first answer; `Space` probes only while the dimension is unknown, as a ctx-aware single
+  flight (a waiter whose ctx ends gets `unavailable`, the flight goes on for the others); a failed
+  probe is not cached.
+- **Sidecar port.** `ports.VectorIndex` (`internal/ports/vectorindex.go`): `Missing`, `Upsert`,
+  `Delete`, `Prune`, `Stats`, `Nearest(ctx, space, query, limit, VectorFilter{ProjectIDs, Kinds})`
+  (1..`MaxNearestLimit` = 1000, score desc then doc key), `Close`; plus
+  `ports.VectorSourceLookup`, `RecordFailure`/`Failures` and `ports.ErrVectorIndexUnreadable`.
+  Adapter `internal/adapters/vectorindex`: schema `meta(schema_version=2)`, `spaces(...,
+  UNIQUE(model, dim, metric, normalised))` (deviation: `normalised` joins the unique key so a
+  space differing only by it is its own row), `vectors(doc_key, content_hash, space_id,
+  project_id, kind, vec, scale, origin)`, `failures(doc_key, space_id, content_hash, count,
+  failed_at)`. Schema and version row are created in one immediate transaction; tables without a
+  version row are `ErrSchemaIncomplete` (busy), never damage. Only SQLite CORRUPT/NOTADB (result
+  code, not message) or a version that was read and differs counts as damage: reads (`Missing`,
+  `Stats`, `Failures`, `Nearest`) then return `ErrVectorIndexUnreadable` and touch nothing; writes
+  (`Upsert`, `RecordFailure`, `Delete`, `Prune`) delete and recreate the file. Cancellation,
+  deadline, busy/locked, I/O and permission errors are returned and delete nothing. A cached handle
+  is reused only while `os.SameFile` matches the path; `IndexVectors` closes the store after every
+  run. WAL, `synchronous=NORMAL`, busy timeout 5 s, `_txlock=immediate`, one connection.
+- **Use case.** `App.IndexVectors` (`internal/app/vectors*.go`) lists records with the index
+  constructors and `contentHash`; text = title + "\n" + body cut to 2,000 runes
+  (`MaxEmbedTextRunes`). Prune runs before any provider call. Foreign intake per connection in
+  batches of `MaxVectorBatch`; the source-space status is `equal`, `normalised`, `different`,
+  `unknown` or `error`. Records of a connection without a `VectorSource` count as `embedded`, not
+  `re_embedded`. A record with empty text counts as `failed`. Dry run uses `embeddings.dim` or a
+  single stored space of the model; otherwise it counts every record as pending.
+- **Privacy rules.** Takeaways: accepted only (`TakeawayFilter{Status: accepted}`). A record with
+  `Provenance.Quarantined()` never has its text sent; it may take a foreign vector, otherwise it
+  is `held` (counted before `--limit`, embedded after review). Superseded/invalidated records are
+  embedded like the lexical index keeps them; WP6 filters at query time.
+- **Back-off.** Only single-record `refused`/`bad_response` failures go to `failures`; the record
+  is skipped until `failed_at + min(1h x 2^(count-1), 24h)` or until its content hash changes;
+  `--limit` applies after skipping; `--retry-failed` (`IndexVectorsOptions.RetryFailed`) ignores
+  the table for one run; a success clears the row; prune removes rows of deleted records.
+  `remaining` is a pointer: nil (text `unknown`, absent in JSON) when the run stopped before the
+  space was known.
+- **Lock.** `agent/vectors.lock` through `daemon.TryLock`, separate from `index/repair.lock`, so a
+  long run never delays search-time repair; the lock function is passed in
+  `IndexVectorsOptions.Lock` by `cmd/brain`, so `internal/app` and `internal/bootstrap` stay free
+  of `daemon`. A dry run takes no lock and creates no directory.
+- **Agent.** `daemon.Options.Embedding` (`EmbeddingRunner`), default interval 15 min, first run
+  after 3 min, 500 records per pass, counters-only log; started only when embeddings are enabled.
+- **Doctor.** Check `embeddings`: off; or scheme + host, loopback/REMOTE (warn), model, credential
+  resolves (fail when missing), sidecar vectors per origin and the pending count when the space is
+  known without a probe.
+- **Guard.** `TestOnlyVectorIntakeCallsVectorSource` replaces `TestNoHostCodeCallsVectors`: the only
+  production caller of `.Vectors(` / `.VectorSpace(` is `internal/app/vectors_run.go`.
+- **Numbers.** `Nearest` at 10,000 x 384 (brute force over int8 rows read from SQLite): 14.4 ms
+  per query (benchmark), p50 12.3 ms, p95 16.2 ms on the development machine. Quantisation moves
+  the cosine by < 0.02 on random 384-dimension unit vectors and keeps the top hit.
+- **For WP6.** Obtain the embedder through `deps.Vectors.Embedder(ctx)` on every query: the
+  bootstrap seam (`sharedEmbedder`) builds it once per process and returns the same instance after
+  (a failed build is not cached), so a query neither rebuilds the client nor re-reads the secret
+  nor probes again. Call `Space(ctx)` and `Embed` under the 300 ms context; candidates from
+  `Store.Nearest`. The sidecar file is absent until the first run and `Nearest` on a missing file
+  returns no hits; treat `ErrVectorIndexUnreadable`, `ErrSchemaIncomplete`, busy and ctx errors as
+  "no vector hits" and fall back to lexical. `IndexVectors` closes the store after each run; a
+  concurrent `Nearest` reopens it on its next call.
+- **For WP8.** `VectorIndex.Stats` gives vectors per space and origin; the per-source spaces of
+  the last run are in `IndexVectorsResult.Sources`.
+- **For WP3/WP4.** A store source implements `ports.VectorSource`; the intake validates every
+  vector with `ForeignVector.Validate` against the reported space and normalises it.
+
 ### 11.4 Notes from WP7
 
 - **Contract.** `domain.KnowledgeGraph` is the one JSON shape for the CLI, `GET /v1/graph` and

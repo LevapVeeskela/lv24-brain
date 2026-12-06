@@ -4,6 +4,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/journal"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/sqliteindex"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/vectorindex"
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -56,6 +58,7 @@ type Runtime struct {
 	// calls the server API instead of writing a local Markdown run store.
 	RunStore ports.ConnectorRunStore
 	index    *sqliteindex.Index
+	vectors  *vectorindex.Store
 }
 
 // Build selects adapters for cfg with production defaults.
@@ -161,6 +164,7 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 		return nil, err
 	}
 	deps.Updater = updater
+	vectors := wireVectors(cfg, &deps, secretStore)
 
 	return &Runtime{
 		App:      app.New(cfg, deps),
@@ -168,6 +172,7 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 		Updater:  updater,
 		RunStore: runStore,
 		index:    index,
+		vectors:  vectors,
 	}, nil
 }
 
@@ -248,12 +253,20 @@ func staticTokenFromEnv() bool {
 // Close releases the SQLite index. It is safe to call on a nil Runtime or a
 // runtime without an index.
 func (r *Runtime) Close() error {
-	if r == nil || r.index == nil {
+	if r == nil {
 		return nil
+	}
+	var vectorsErr error
+	if r.vectors != nil {
+		vectorsErr = r.vectors.Close()
+		r.vectors = nil
+	}
+	if r.index == nil {
+		return vectorsErr
 	}
 	index := r.index
 	r.index = nil
-	return index.Close()
+	return errors.Join(index.Close(), vectorsErr)
 }
 
 func openFilesystem(dataDir string) (*fsstore.Store, *sqliteindex.Index, error) {

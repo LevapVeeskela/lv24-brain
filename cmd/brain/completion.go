@@ -124,7 +124,7 @@ var completionTable = []completionCmd{
 		boolFlag("yes"), boolFlag("dry-run"), boolFlag("allow-protected"), boolFlag("allow-duplicate"),
 		valueFlag("snooze"), boolFlag("unsnooze"), boolFlag("json"), valueFlag("config")),
 	cmdLeaf("sync", boolFlag("status"), boolFlag("push"), boolFlag("json"), boolFlag("autostash"), boolFlag("watch"), valueFlag("interval"), boolFlag("outbox"), valueFlag("config")),
-	cmdLeaf("index", boolFlag("rebuild"), valueFlag("config")),
+	cmdLeaf("index", boolFlag("rebuild"), boolFlag("vectors"), valueFlag("limit"), boolFlag("dry-run"), boolFlag("json"), boolFlag("retry-failed"), valueFlag("config")),
 	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", completionSearchKinds...),
 		boolFlag("dumps"), boolFlag("include-stubs"), valueFlag("since"), valueFlag("as-of"), boolFlag("include-superseded"), boolFlag("all-time"),
 		choiceFlag("match-mode", "all", "any"), valueFlag("min-score"), boolFlag("relaxed"), boolFlag("explain"),

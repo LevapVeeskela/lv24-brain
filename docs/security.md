@@ -335,6 +335,43 @@ daemon.
 - **No hidden retries.** One request per call; retry and budget decisions
   (`daily_budget_calls`, `max_input_tokens`) belong to the worker.
 
+### Embedding provider (S3 sidecar)
+
+The optional embedding sidecar (`embeddings.enabled: true`) sends record text to
+one OpenAI-compatible `/embeddings` endpoint. It shares the endpoint rules of
+the reflection provider (`internal/adapters/providerhttp`). See
+[embeddings.md](embeddings.md).
+
+- **What leaves the machine.** One HTTP request per batch: the model name and
+  the title and body (cut to 2,000 characters) of records of the configured
+  kinds. Ideas, memos, sessions, dumps and raw items are never sent. Of the
+  takeaways only accepted ones are sent; proposed, rejected and retired ones
+  (unreviewed text distilled from session excerpts) never are. The text of a
+  quarantined (unreviewed) record is never sent: it may take a foreign vector
+  from its own source store, and otherwise it is counted as `held` until
+  `brain record review`. Superseded and invalidated records are sent like
+  other records of their kind. A loopback
+  `base_url` keeps the text on this machine (loopback-only dialler, no proxy);
+  any other host is refused unless `embeddings.allow_remote: true`, and a
+  remote endpoint must use `https` and a key. `brain doctor` names the scheme,
+  host and model, and marks a remote endpoint `REMOTE`.
+- **The key.** `api_key` is empty or `$keychain`; a literal key is refused and
+  never echoed. The value is the secret `embeddings/api_key`
+  (`BRAIN_SECRET_EMBEDDINGS_API_KEY` or the OS store), sent only as
+  `Authorization: Bearer`.
+- **Redirects, cookies, errors.** As for the reflection provider: a 3xx fails
+  as `blocked`, no cookies, the adapter logs nothing, errors never hold the
+  key, a text, a vector or the response body; only a short provider code that
+  does not occur in the texts may be named. A response is read up to
+  texts x 8,192 x 26 bytes + 64 KiB.
+- **Foreign vectors.** With the sidecar off no vector is read from any source.
+  With it on, a vector is taken from a source store only when the source's
+  space equals the active space; it is validated (dimension, finite values)
+  and normalised before it is stored.
+- **At rest.** `index/vectors.db` is derived, ignored by the data repository
+  and removable at any time; vectors are a lossy encoding of record text and
+  get the same local file permissions as `index/brain.db`.
+
 ## Raw context excerpts (Phase 4.2)
 
 Raw connector text stays default-deny. It can enter `brain context` only in

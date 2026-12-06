@@ -416,6 +416,38 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   process leaves the lock, it is broken once its owner is dead and the lock is
   older than 60 seconds.
 
+### Embedding sidecar (0.32, unreleased)
+
+With `embeddings.enabled: true`, `brain index --vectors` fills
+`index/vectors.db` and `brain agent` keeps it current every 15 minutes. See
+[embeddings.md](embeddings.md).
+
+- **Sidecar damaged or missing.** Nothing else is affected: search, writes and
+  `brain index` never read it. Delete `index/vectors.db` (with `-wal` and
+  `-shm`) if in doubt and run `brain index --vectors`; on Windows stop
+  `brain agent` first, because an open file cannot be deleted there. A damaged
+  file or one of another sidecar schema is recreated by the next write run;
+  `brain doctor` and `--dry-run` only report it as unreadable.
+- **`held` or `backing_off` stay above zero.** `held` records are quarantined:
+  review them (`brain record review <id>`) and the next run embeds them.
+  `backing_off` records were refused by the provider; they are retried after
+  1 h, 2 h, ... up to 24 h, at once after an edit, or with
+  `brain index --vectors --retry-failed`.
+- **`remaining: unknown`.** The run stopped before the active space was known
+  (missing key, provider down during the dimension probe); fix the cause shown
+  by `stopped:` and rerun.
+- **Provider down.** The run stops with `stopped: unavailable` (exit 1) after
+  committing the batches already embedded; rerun later, it resumes. The agent
+  pass logs `stop=unavailable` and tries again on its next interval.
+  `stopped: unauthorized` means the secret `embeddings/api_key` is missing or
+  refused (`brain doctor`, check `embeddings`); `stopped: misconfigured` means
+  a wrong model, path or `embeddings.dim`.
+- **`another embedding run is in progress`.** The agent or another shell holds
+  `agent/vectors.lock`; wait for it or stop the agent. The lock is released when
+  its process exits.
+- **Changing the model.** The next run fills the new space; the old space stays
+  in the file until the file is deleted.
+
 ### Retrieval quality evaluation (0.16)
 
 ```sh

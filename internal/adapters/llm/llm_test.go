@@ -210,19 +210,6 @@ func TestAPIKeyEnvMatchesSecretStoreNaming(t *testing.T) {
 	}
 }
 
-func TestLoopbackOnlyControl(t *testing.T) {
-	for _, address := range []string{"127.0.0.1:80", "127.8.9.10:1", "[::1]:443"} {
-		if err := loopbackOnly("tcp", address, nil); err != nil {
-			t.Errorf("loopbackOnly(%q) = %v", address, err)
-		}
-	}
-	for _, address := range []string{"192.0.2.1:80", "[2001:db8::1]:443", "10.0.0.1:1", "garbage"} {
-		if err := loopbackOnly("tcp", address, nil); !errors.Is(err, errNonLoopbackDial) {
-			t.Errorf("loopbackOnly(%q) = %v, want errNonLoopbackDial", address, err)
-		}
-	}
-}
-
 func TestLoopbackTransportRefusesRemoteDial(t *testing.T) {
 	transport, ok := guardedTransport(nil, true).(*http.Transport)
 	if !ok {

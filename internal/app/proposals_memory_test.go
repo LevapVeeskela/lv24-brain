@@ -199,10 +199,13 @@ func TestMemoryImportAcceptanceEndToEnd(t *testing.T) {
 	}
 }
 
-// TestNoHostCodeCallsVectors is acceptance 4 at the source level: no
-// production code outside the source adapters calls VectorSource.Vectors.
-func TestNoHostCodeCallsVectors(t *testing.T) {
+// TestOnlyVectorIntakeCallsVectorSource asserts that the only production
+// code reading foreign vectors (VectorSource.Vectors and VectorSpace) is the
+// sidecar intake of IndexVectors, which runs only with embeddings enabled
+// (TestIndexVectorsDisabledCreatesNothing covers the switch).
+func TestOnlyVectorIntakeCallsVectorSource(t *testing.T) {
 	root := filepath.Join("..", "..")
+	allowed := "internal/app/vectors_run.go"
 	var callers []string
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
@@ -216,8 +219,9 @@ func TestNoHostCodeCallsVectors(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if strings.Contains(string(data), ".Vectors(") {
-				callers = append(callers, filepath.ToSlash(path))
+			text := string(data)
+			if strings.Contains(text, ".Vectors(") || strings.Contains(text, ".VectorSpace(") {
+				callers = append(callers, strings.TrimPrefix(filepath.ToSlash(path), "../../"))
 			}
 			return nil
 		})
@@ -225,8 +229,8 @@ func TestNoHostCodeCallsVectors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(callers) != 0 {
-		t.Fatalf("production code calls Vectors: %v", callers)
+	if len(callers) != 1 || callers[0] != allowed {
+		t.Fatalf("production callers of VectorSource = %v, want only %s", callers, allowed)
 	}
 }
 

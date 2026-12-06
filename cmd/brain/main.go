@@ -263,7 +263,7 @@ Commands:
   consolidate Proposal-only dedup job: merge exact duplicates, archive superseded (--plan|--apply, --rollback)
   promote    Promote or dismiss a proposal candidate
   sync       Pull, commit, and push brain data (exit 3 on conflict)
-  index      Rebuild or refresh the local search index
+  index      Rebuild or refresh the local search index (--vectors: embedding sidecar)
   search     Search notes, decisions, attempts and handoffs (--dumps adds connector dumps)
   get        Print one record's text under a token budget (--max-tokens)
   timeline   Show the records around one record, oldest first
@@ -2092,12 +2092,25 @@ func syncErrorCode(stderr io.Writer, err error) int {
 func runIndex(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("index", stderr)
 	rebuild := fs.Bool("rebuild", false, "delete and rebuild the local index from Markdown")
+	vectors := fs.Bool("vectors", false, "embed pending records into the sidecar index/vectors.db (needs embeddings.enabled)")
+	vectorLimit := fs.Int("limit", 0, "with --vectors: maximum records to process in this run (0 = all pending)")
+	vectorDryRun := fs.Bool("dry-run", false, "with --vectors: count pending records without sending or writing anything")
+	vectorJSON := fs.Bool("json", false, "with --vectors: print the summary as JSON")
+	vectorRetry := fs.Bool("retry-failed", false, "with --vectors: retry records whose text failed before, ignoring the back-off")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "brain index: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if !*vectors && (*vectorLimit != 0 || *vectorDryRun || *vectorJSON || *vectorRetry) {
+		fmt.Fprintln(stderr, "brain index: --limit, --dry-run, --json and --retry-failed need --vectors")
+		return 2
+	}
+	if *rebuild && (*vectorDryRun || *vectorJSON) {
+		fmt.Fprintln(stderr, "brain index: --dry-run and --json cannot be combined with --rebuild")
 		return 2
 	}
 	cfg, err := loadRequiredConfig(*cfgPath)
@@ -2114,6 +2127,9 @@ func runIndex(args []string, stdout, stderr io.Writer) int {
 		return reportError(stderr, "index", err)
 	}
 	defer func() { _ = runtime.Close() }()
+	if *vectors && !*rebuild {
+		return runIndexVectorsInterruptible(cfg, runtime.App, *vectorLimit, *vectorDryRun, *vectorRetry, *vectorJSON, stdout, stderr)
+	}
 	result, err := runtime.App.Reindex(context.Background(), app.IndexOptions{Rebuild: *rebuild})
 	if err != nil {
 		return reportError(stderr, "index", err)
@@ -2131,6 +2147,10 @@ func runIndex(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "documents: %d\n", result.Documents)
 	fmt.Fprintf(stdout, "pruned: %d\n", result.Pruned)
 	fmt.Fprintf(stdout, "rebuilt: %t\n", result.Rebuild)
+	if *vectors {
+		// --rebuild --vectors: the lexical index first, then the sidecar.
+		return runIndexVectorsInterruptible(cfg, runtime.App, *vectorLimit, false, *vectorRetry, false, stdout, stderr)
+	}
 	return 0
 }
 

@@ -63,6 +63,9 @@ type Dependencies struct {
 	// Takeaways persists takeaways in local and git mode. It is nil in
 	// server mode; use cases then report domain.ErrUnsupported.
 	Takeaways ports.TakeawayStore
+	// Vectors wires the embedding sidecar; empty while embeddings are
+	// disabled and in server mode.
+	Vectors VectorDependencies
 	// Outbox queues and replays server-mode hook writes; empty outside
 	// server mode.
 	Outbox OutboxDependencies

@@ -93,6 +93,12 @@ type Options struct {
 	// the configuration but could not be set up; Run logs it once. It is a
 	// code, never a message.
 	ReflectionNotStarted string
+	// Embedding, when set, embeds pending records on its own loop: first
+	// after EmbeddingDelay, then every EmbeddingInterval (zero selects the
+	// defaults). The composition root sets it only when embeddings are on.
+	Embedding         EmbeddingRunner
+	EmbeddingInterval time.Duration
+	EmbeddingDelay    time.Duration
 }
 
 // Runtime is the owner-only on-disk process rendezvous record. Token is never
@@ -195,6 +201,12 @@ func New(opts Options) (*Agent, error) {
 	}
 	if opts.ReflectionDelay <= 0 {
 		opts.ReflectionDelay = DefaultReflectionDelay
+	}
+	if opts.EmbeddingInterval <= 0 {
+		opts.EmbeddingInterval = DefaultEmbeddingInterval
+	}
+	if opts.EmbeddingDelay <= 0 {
+		opts.EmbeddingDelay = DefaultEmbeddingDelay
 	}
 	root, dir, err := prepareAgentDir(root)
 	if err != nil {
@@ -336,6 +348,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.opts.Reflection != nil {
 		tasks.Add(1)
 		go func() { defer tasks.Done(); a.reflectionLoop(root) }()
+	}
+	if a.opts.Embedding != nil {
+		tasks.Add(1)
+		go func() { defer tasks.Done(); a.embeddingLoop(root) }()
 	}
 	<-root.Done()
 	// Cancel queued jobs and signal active jobs before joining workers.

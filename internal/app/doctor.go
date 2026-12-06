@@ -57,6 +57,7 @@ func (a *App) Doctor(ctx context.Context, opts DoctorOptions) (DoctorReport, err
 	checks = append(checks, a.doctorIdeas(ctx, problems))
 	checks = append(checks, a.doctorSessions(ctx))
 	checks = append(checks, a.doctorTakeaways(ctx))
+	checks = append(checks, a.doctorEmbeddings(ctx))
 	checks = append(checks, a.doctorRecordLimits(ctx))
 	checks = append(checks, a.doctorJournal(ctx))
 	checks = append(checks, a.doctorIDs(ctx))

@@ -66,6 +66,12 @@ record is not proposed (`duplicates`), and a near duplicate is proposed with "ne
 window uses the memory's own dates, so an old store needs `--all`. See
 [import-memory.md](import-memory.md).
 
+`brain index --vectors [--limit N] [--dry-run] [--retry-failed] [--json]` embeds records without
+a current vector into the sidecar `index/vectors.db` (needs `embeddings.enabled: true`;
+`--rebuild --vectors` first rebuilds the lexical index; `--retry-failed` ignores the back-off of
+records the provider refused before). Progress goes to stderr; Ctrl-C stops between batches; exit
+1 when the provider stops the run, 2 on a usage error. See [embeddings.md](embeddings.md).
+
 ## Ideas
 
 `brain idea` is the agent-first TODO layer; the full contract is [ideas-contract.md](ideas-contract.md).

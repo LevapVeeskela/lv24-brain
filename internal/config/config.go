@@ -64,6 +64,9 @@ type BrainConfig struct {
 	// Graph selects the code-graph engine behind `brain code`. The zero value
 	// keeps it off.
 	Graph GraphConfig `yaml:"graph,omitempty"`
+	// Embeddings enables the embedding sidecar index/vectors.db. The zero
+	// value keeps it off.
+	Embeddings EmbeddingsConfig `yaml:"embeddings,omitempty"`
 	// RetiredPaths lists retired checkouts of this workspace. The engine ships
 	// no defaults: selection redirects to ReplacedBy and registration is
 	// refused, but nothing on disk is touched.
@@ -560,6 +563,9 @@ func (c BrainConfig) Validate() error {
 		return err
 	}
 	if err := c.Graph.Validate(); err != nil {
+		return err
+	}
+	if err := c.Embeddings.Validate(); err != nil {
 		return err
 	}
 	for _, entry := range c.RetiredPaths {

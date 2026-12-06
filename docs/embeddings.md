@@ -1,0 +1,155 @@
+# Embeddings sidecar
+
+Status: 0.32, unreleased. The sidecar stores one vector per record for the hybrid search that a
+later work package adds. Until then it is filled and kept current but not read by `brain search`.
+
+The engine stays fully usable without it. Lexical search, writes and every other command never
+depend on the sidecar or on the embedding endpoint.
+
+## What is sent where
+
+With `embeddings.enabled: true`, `brain index --vectors` and the background agent send record
+text to one OpenAI-compatible endpoint: `POST {base_url}/embeddings` with
+`{"model": "<model>", "input": ["...", ...]}`. Nothing else is sent: no `encoding_format`, no
+`dimensions`, no user id.
+
+- The text of one record is its title, a newline and its body (for a note, the tags are part of
+  the body, as in the search index), cut to 2,000 characters on a character boundary.
+- Only records of the configured `kinds` are sent (default: notes, decisions, attempts, handoffs
+  and takeaways). Ideas, memos, sessions, dumps and raw items are never sent.
+- Takeaways: only accepted ones. Proposed, rejected and retired takeaways (text the reflection
+  worker distilled from session excerpts) are never sent. An accepted global takeaway is sent.
+- Quarantined records (written unreviewed, for example promoted imports or MCP writes, the same
+  rule that keeps them out of `brain context`) are never sent. Such a record may still take a
+  foreign vector from its own source store (nothing leaves the machine). Without one it is
+  counted as `held` and embedded by the first run after `brain record review`.
+- Superseded or invalidated records are sent like any other record of their kind, as the lexical
+  index keeps them too; the search that reads the sidecar filters them at query time.
+- A loopback `base_url` (`localhost` or a loopback IP literal) keeps the text on this machine: the
+  dialler refuses any resolved address outside it and no proxy is used. Any other host is remote
+  and refused unless `allow_remote: true`; a remote endpoint must use `https` and a key.
+- `brain doctor` names the scheme, host and model text is sent to and marks a remote endpoint
+  `REMOTE`. It makes no network call.
+
+Ollama, LM Studio, llama.cpp and a corporate gateway with an OpenAI-compatible `/v1/embeddings`
+route all work. Nothing is bundled into the binary.
+
+## Configuration
+
+```yaml
+embeddings:
+  enabled: false                      # nothing is sent and no file is created while false
+  base_url: http://127.0.0.1:11434/v1 # API root; the engine posts to {base_url}/embeddings
+  model: multilingual-e5-small        # model name; it also names the vector space
+  api_key: $keychain                  # empty, or $keychain for the secret embeddings/api_key
+  allow_remote: false                 # a non-loopback base_url is refused unless true
+  batch: 32                           # texts per request, 1..256
+  kinds: [note, decision, attempt, handoff, takeaway]
+  dim: 384                            # optional; without it one probe request learns it
+```
+
+`enabled: true` requires `base_url` and `model`. A literal key in `api_key` is refused and never
+echoed. The key is the secret `embeddings/api_key`: the environment variable
+`BRAIN_SECRET_EMBEDDINGS_API_KEY` or the OS store (`brain secret set embeddings/api_key`, value
+from stdin). A loopback endpoint may run without a key.
+
+## `brain index --vectors`
+
+```sh
+brain index --vectors                 # embed every pending record
+brain index --vectors --limit 200     # at most 200 records in this run
+brain index --vectors --dry-run       # counts only: no request, no source read, no file
+brain index --vectors --json          # summary as {"schema":1,"data":{...}}
+brain index --vectors --retry-failed  # ignore the failure back-off for this run
+brain index --rebuild --vectors       # rebuild the lexical index first, then embed
+```
+
+A record is pending when the sidecar holds no vector for its document key with the same content
+hash in the active space. The content hash is the one of the lexical index projection, so an edit
+of title or body makes the record pending again. Each batch is committed before the next one: a
+run that stops (Ctrl-C, provider down) resumes where it ended. A progress line per batch goes to
+stderr; stdout holds only the summary.
+
+| Field | Meaning |
+|---|---|
+| `scanned` | records of the configured kinds |
+| `already` | records whose vector is current |
+| `embedded` | records embedded locally |
+| `foreign` | vectors taken from a source store (see below) |
+| `re_embedded` | records of a vector source embedded locally (other space, missing or invalid vector, source error) |
+| `failed` | records the provider refused one by one in this run |
+| `held` | quarantined records left without a vector: their text is not sent until review |
+| `backing_off` | records skipped because their text failed before (see below) |
+| `pruned` | vectors removed because their record is gone or no longer of a configured kind |
+| `remaining` | records still without a current vector, held and backing-off ones included; `unknown` (left out of `--json`) when the run stopped before the active space was known, for example a missing key |
+
+A provider that is unreachable or overloaded, a refused credential, a wrong model or path, or a
+dimension other than `embeddings.dim` stops the run; the summary is printed with `stopped: <kind>`
+and the exit code is 1. A batch the provider refuses (for example an over-long input) is retried
+one record at a time, so one bad record never blocks the rest. Disabled embeddings, server mode,
+a busy lock or a usage error print no summary (exit 1, usage errors exit 2).
+
+A record the provider refused or answered unreadably on its own is recorded in the sidecar and
+skipped for one hour after the first failure, doubling per further failure up to one day. An edit
+(a new content hash) or `--retry-failed` tries it at once; a success clears the record. `--limit`
+applies after skipped and held records, so failing records never block the rest. An unreachable
+provider, a refused credential or a wrong configuration is never recorded against a record.
+Ctrl-C stops a manual run between batches; committed batches stay.
+
+The background agent (`brain agent`) runs the same pass every 15 minutes, first 3 minutes after
+start, at most 500 records per pass, only while embeddings are enabled. It logs counters only. A
+manual run and the agent pass share the lock `agent/vectors.lock`; whichever comes second skips
+(the agent) or exits with "another embedding run is in progress" (the command). The lock is
+separate from the lexical index repair lock, so a long embedding run never delays search.
+
+## Foreign vectors
+
+A record promoted from an imported memory (its primary origin is `source.connection_id` +
+`source.external_id`) can take the vector the source store already holds, when that connection's
+source implements vector reads (today `memory-jsonl` with a `model` setting). The rule is strict
+equality of the space: model name byte for byte, dimension, metric and normalisation. One
+relaxation: a source that reports `cosine` with `normalised: false` and otherwise equals the active
+space is accepted, and its vectors are scaled to unit length on intake.
+
+Any other source space (another model, another dimension, unknown) means the record is embedded
+locally and counted under `re_embedded`. A source that fails is reported as a warning and its
+records are embedded locally; it never stops the run. The summary lists the space every source
+reported (`source <connection>: equal|normalised|different|unknown|error`). The foreign vector
+describes the imported text: once the record is edited, its content hash changes and it is
+embedded locally.
+
+With embeddings disabled no vector is ever read from a source.
+
+## Storage and quantisation
+
+`index/vectors.db` is a separate SQLite file next to `index/brain.db`, ignored by the data
+repository like the rest of `index/`. It holds the spaces seen and one row per document key and
+space: content hash, project, kind, origin (`embedded` or `foreign:<connection>`) and the vector.
+
+Vectors are int8-quantised: one byte per dimension and a per-row scale (largest absolute value /
+127). A 384-dimension vector takes 384 bytes; 10,000 records are about 4 MB. The cosine is
+computed on the bytes directly. Against the float vectors the cosine moves by less than 0.02 on
+random 384-dimension unit vectors, and the ranking of the best match is preserved.
+
+## Delete or rebuild the sidecar
+
+The sidecar is derived data. Delete `index/vectors.db` (and `-wal`, `-shm`) at any time; lexical
+search keeps working and the next `brain index --vectors` rebuilds it. A running agent notices a
+deleted file and starts a new one; it closes the file after every pass. On Windows an open file
+cannot be deleted: stop `brain agent` first.
+
+A damaged file (SQLite reports it corrupt or not a database) or one with another sidecar schema
+version is deleted and recreated by the next write run only. `brain doctor` and
+`brain index --vectors --dry-run` report it as unreadable and change nothing on disk. A cancelled
+run, a busy or locked file and disk errors never delete the sidecar.
+`brain index --rebuild` rebuilds only the lexical index; add `--vectors` to fill the sidecar too.
+Switching `model` keeps the old space in the file until it is deleted; the new space is filled on
+the next run.
+
+## Limits
+
+- Brute-force search over one space: fine up to about 200,000 vectors, then revisited.
+- 1 to 256 texts per request; 8,192 dimensions at most; one request per batch, no retry inside a
+  batch except the one-by-one retry of a refused batch.
+- A response is read up to (texts x 8,192 x 26 bytes + 64 KiB), so 6.9 MB for a batch of 32.
+- Server mode has no sidecar and no `brain index --vectors`.
