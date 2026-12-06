@@ -250,8 +250,8 @@ reflection:
 ## 7. Review and promotion
 
 - `brain review` lists proposed takeaways after its existing findings; `brain takeaway accept|
-  reject|retire <id> [--reason]`. MCP: the `brain_judge` actions `accept`/`reject` take a
-  takeaway id. Local API (additive): `GET /v1/takeaways`, `POST /v1/takeaways/{id}/status`,
+  reject|retire <id> [--reason]`. MCP: `brain_judge` refuses a takeaway id (decision below);
+  an agent reads takeaways with `brain_reflect(action=list)`. Local API (additive): `GET /v1/takeaways`, `POST /v1/takeaways/{id}/status`,
   `POST /v1/takeaways/{id}/feedback`.
 - `security.quarantine_agent` applies: with it on, agent takeaways are unreviewed and excluded
   from injection until accepted. With `auto_accept_seen: N` a takeaway reinforced by N
@@ -259,9 +259,12 @@ reflection:
   with `reviewed: false, trust: inferred`.
 - `brain takeaway promote <id> --global` copies a project takeaway to `global/takeaways/`.
 - Decision (2026-12-06, who reviews): the reviewer is a trusted parameter of the surface. The CLI
-  acts as a person (`reviewed: true`, trust `verified` on accept). MCP and every other agent
-  surface act as `auto`: they may only accept, the result is `reviewed: false, trust: inferred`,
-  and they can neither reject, retire nor promote. With `security.quarantine_agent` on, an
+  acts as a person (`reviewed: true`, trust `verified` on accept), and so does the local API
+  (its caller is the person at the Desktop). No agent surface reviews a takeaway: MCP
+  `brain_judge` refuses `accept` and `reject` on a takeaway id with `invalid_reviewer` and tells
+  the agent to ask the user (§11.6), and no MCP tool retires or promotes. The reviewer `auto`
+  (accept only, `reviewed: false, trust: inferred`) is used by the `auto_accept_seen` rule alone.
+  With `security.quarantine_agent` on, an
   unreviewed takeaway is never injected and `auto_accept_seen` does nothing for agent and worker
   takeaways, so only a person brings a lesson into prompts. Promotion needs a person, takes only
   scope `project`, and reuses an accepted or proposed global copy with the same fingerprint and
@@ -660,8 +663,9 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
     never synced.
 - **Reviewer contract (binding for WP4).** `TakeawayStatusOptions.Reviewer` is a trusted parameter
   set by the surface, never taken from the caller's input.
-  - **Values.** The CLI passes `human`. MCP and every other agent surface pass `auto`, and never
-    `human`.
+  - **Values.** The CLI and the local API pass `human`. No agent surface passes `human`; as built
+    in WP4, MCP passes no reviewer at all (`brain_judge` refuses takeaway ids, §11.6), so `auto`
+    is left to the `auto_accept_seen` rule.
   - **Refusals.** An empty or unknown reviewer is refused with `invalid_reviewer`.
   - **`auto` follows the domain rule.** It may only accept (otherwise `invalid_reviewer`, checked
     before anything is read), and an auto accept is `reviewed: false`, trust `inferred`.
@@ -799,8 +803,9 @@ are never read from input.
   should name `brain_reflect(action=feedback, id, helpful, session_id, harness)`.
 - **For the worker package (WP6).** Submit with `TakeawayOriginWorker` through the use case
   directly; the CLI and MCP surfaces always pass `agent` and cannot be reused for worker output.
-- **Open risks.** `TakeawayFeedback` receives `Events` on every surface, but the per-session
-  `already_voted` bound is not enforced by the use case yet. A fabricated native session id
+- **Open risks.** `TakeawayFeedback` receives `Events` on every surface (the MCP backend, the CLI
+  and the local API service attach the machine-local log); the per-session `already_voted` bound
+  is enforced by the use case since WP5 (§11.7). A fabricated native session id
   without a record is accepted (takeaways written, outcome skipped), so votes and submits from
   invented ids are bounded only by `max_per_session` per call. A session of another harness that is
   under 24 h old can be named by a caller that also names that harness.

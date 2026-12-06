@@ -318,8 +318,15 @@ func TestReflectFeedbackCountsVotes(t *testing.T) {
 
 	out := ideaCLIOK(t, "reflect", "feedback", first, "--helpful", "--config", f.cfg, "--project", "alpha",
 		"--session", alpha.ID, "--harness", "claude")
+	// One session votes on one takeaway once (spec S2 §11.7): the second
+	// vote comes from a later session, and a repeat is refused.
+	later := reflectSession(t, f, "claude", "native-feedback")
 	data := ideaJSONData(t, ideaCLIOK(t, "reflect", "feedback", first, "--unhelpful", "--config", f.cfg,
-		"--project", "alpha", "--session", alpha.ID, "--harness", "claude", "--json"))
+		"--project", "alpha", "--session", later.ID, "--harness", "claude", "--json"))
+	if code, _, stderr := runForTest(t, "reflect", "feedback", first, "--helpful", "--config", f.cfg, "--project", "alpha",
+		"--session", alpha.ID, "--harness", "claude"); code != 2 || !strings.Contains(stderr, "already_voted") {
+		t.Fatalf("repeat vote: exit %d (%s)", code, stderr)
+	}
 
 	if !strings.Contains(out, "helpful up 1, down 0") {
 		t.Fatalf("out = %s", out)
@@ -459,9 +466,10 @@ func TestReviewRendersTheTakeawayFindings(t *testing.T) {
 	alpha, _ := seedCLISessions(t, f)
 	first, second := submitTwo(t, f, alpha)
 	ideaCLIOK(t, "takeaway", "accept", second, "--config", f.cfg)
-	for range 3 {
+	for _, native := range []string{"native-down-1", "native-down-2", "native-down-3"} {
+		voter := reflectSession(t, f, "claude", native)
 		ideaCLIOK(t, "reflect", "feedback", second, "--unhelpful", "--config", f.cfg, "--project", "alpha",
-			"--session", alpha.ID, "--harness", "claude")
+			"--session", voter.ID, "--harness", "claude")
 	}
 	later := reflectSession(t, f, "claude", "native-contradiction")
 	path := writeReflectFile(t, `{"takeaways":[`+reflectDraftJSON("positive", reflectContradictTrig, reflectContradictRecom, "")+`]}`)
