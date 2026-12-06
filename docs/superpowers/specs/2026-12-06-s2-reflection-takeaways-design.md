@@ -480,6 +480,98 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
 - **Known limit**: in server mode, context retrieval sends exclude kinds that the server may not
   know (memo, session, idea, now takeaway); this predates S2 and is left for S4.
 
+### 11.4 Notes from WP3a (submit, dedup, feedback, contradictions)
+
+- **Use cases** (`internal/app/reflect_submit.go`, `takeawayfeedback.go`):
+  `App.SubmitReflection(ctx, ReflectSubmitOptions) (ReflectSubmitResult, error)` and
+  `App.TakeawayFeedback(ctx, TakeawayFeedbackOptions) (TakeawayFeedbackResult, error)`. Both go
+  through `App.takeawayStore()`; server mode is `domain.ErrUnsupported`. Each submit item is
+  `created <id>`, `reinforced <id>` or `refused <code>` (+ redacted message), in input order;
+  a created item may name `contradicts <id>`. Item codes: `over_limit`, `matches_rejected`,
+  `evidence_not_found`, plus every domain code verbatim (`missing_evidence`, `unknown_polarity`,
+  `invalid_trigger`, `invalid_evidence`, `closed`, …). Outcome flags: `OutcomeStored`, or
+  `OutcomeSkipped` = `no_outcome` | `session_not_found`.
+- **Call refusals** (`*ReflectCallError{Code}`, unwraps to a validation error, nothing written):
+  `reflection_off` (`reflection.mode: off`, every origin; feedback is not affected),
+  `too_many_items` (more than 4 × `max_per_session` items, checked before any work),
+  `session_mismatch` (the session record belongs to another harness), `session_closed` (origin
+  agent and the record ended more than 24 h ago, `reflectAgentSessionWindow`; an open session
+  always qualifies; origin worker has no window because it reflects on closed sessions),
+  `invalid_session` (a session id that redaction would change; the message never quotes it).
+  Other bad call fields (missing session, unknown origin or outcome, a multi-line note) are plain
+  validation errors.
+- **Origin is a trusted parameter — binding contract for WP4/WP6**: the surface or composition
+  root sets it and never copies it from agent-supplied input. MCP `brain_reflect` and CLI
+  `brain reflect submit` always pass `agent`; only the background worker passes `worker`; no S2
+  submit surface exposes `human`.
+- **Call rules**: `session_id` is required (the submit is session-bound); the project resolves
+  like `GetRecord` (explicit id or alias, else the working directory's or the only project) and
+  is needed even for a global-scope takeaway, because evidence and the session are resolved in
+  it. A bad outcome or outcome note fails the call before any write; the note and `model` are
+  redacted.
+- **Session binding**: a `ses-…` id is read directly; a harness id is looked up among the
+  project's sessions of that harness (slug), newest start first. A found record must match the
+  harness and, for an agent, the 24 h window; the binding covers attribution, the sightings and
+  the outcome write. With a record the takeaway stores the brain id; the brain id and the
+  harness id of one session are one session for the cap and for reinforce (no extra `seen`).
+  Without a record the submitted id is used, the outcome is skipped (`session_not_found`) and the
+  session never counts for auto-accept. Known limit: with no record any id is accepted, so a
+  fabricated session id is capped per id but cannot be verified; it never helps auto-accept.
+- **Cap**: items past `max_per_session` in one call are `over_limit`; a new takeaway is also
+  `over_limit` once the takeaways first produced by this session (any of its ids) plus those
+  created in the call reach the cap. A repeat (reinforce) never counts. A replay of the same
+  submit from the same session writes nothing: no takeaway changes and the session is not
+  rewritten when outcome and note are unchanged (no `updated_at` bump).
+- **Evidence**: attempt, decision, note, handoff must be a record of that kind in the submitting
+  project, and a session must have a record there (one listing per submit); a missing one is
+  `evidence_not_found`, also for an id that exists only in another project. A commit is
+  lowercased and checked for its form only (no git): fewer than 7 or more than 40 hex characters
+  is `invalid_evidence`.
+- **Dedup key**: same project id, same scope and same polarity (scope `harness`: same harness).
+  Candidates are the project's takeaways plus global ones; a global draft therefore matches only
+  global takeaways and a project draft only the project's. Retired takeaways are skipped; a
+  rejected repeat wins over a live one and refuses with `matches_rejected`. Among live repeats:
+  higher score, accepted before proposed, older, smaller id. Two matching items in one submit:
+  the second reinforces the first (same session, so `seen` is unchanged; evidence is united).
+  Known limit: two processes can each create the same new takeaway concurrently (the create is
+  not deduplicated across processes); later submits then reinforce the better (older) one.
+- **Matcher** (`internal/app/takeawaydedup.go`, pure): each text (`TakeawayFingerprintText`) is
+  split into a negation flag and its token set without negation words. Near match = fingerprint
+  distance ≤ 3 or Jaccard ≥ 0.6, both on the stripped text. A near match where exactly one side
+  is negated is "negated"; both or neither negated is a repeat ("Don't X" = "Do not X",
+  "Never X" = "Do not X"). Under 8 words in total, or with a Han/Kana/Thai/Lao/Khmer/Myanmar/
+  Tibetan rune: exact normalised equality only. The negation list is one switch
+  (`isTakeawayNegation`): not, no, never, nor, neither, none, cannot, without, `don` and the lone
+  `t` that the normaliser leaves from every n't contraction, не, нет, никогда, без, нельзя.
+  Measured on 24 labelled pairs (English, Russian, CJK): highest unrelated pair 0.17, lowest
+  repeat 0.79, lowest negated pair 0.88; one real paraphrase (0.52) is a recorded known miss
+  outside the band. Known limits: advice that differs only in a number ("-p 1" vs "-p 4") is a
+  repeat; a hyphenated "no-op" reads as a negation.
+- **Contradictions** (decision, replaces the literal §5 rule): two live takeaways (same project or
+  one global) contradict when they are a near match and exactly one side is negated, whatever the
+  polarities. A positive and a negative with the same recommendation agree (§4: a negative's
+  recommendation is what to do instead): created, no `contradicts`. A created item names the best
+  such takeaway; nothing is stored. `takeawayContradictionPairs([]domain.Takeaway)
+  [][2]domain.Takeaway` gives review the same pairs (older first by `created_at`, then id;
+  deterministic; O(n²)).
+- **Reinforce**: `MutateTakeaway` with the read `updated_at` as compare-and-swap, up to three
+  attempts re-reading after `RevisionConflictError`; a takeaway rejected or retired in between is
+  refused with `closed`.
+- **Auto-accept**: with `auto_accept_seen: N > 0` a reinforced proposed takeaway is accepted
+  (`reviewed: false`, `trust: inferred`) in the same mutation when `TakeawayAutoAcceptReady`
+  holds over the producer and `reinforced_by` sessions with their records' `started_at`, looked
+  up in the submitting project (also for a global takeaway); a missing, ambiguous or unreadable
+  session has no time and never aborts the submit. With `security.quarantine_agent`,
+  `auto_accept_seen` is a no-op for agent and worker takeaways (only a person lifts quarantine);
+  human takeaways still auto-accept. Creation is unchanged by quarantine: every new takeaway is
+  proposed and unreviewed, as the domain models it.
+- **Feedback**: votes on proposed and accepted takeaways; rejected and retired are refused with
+  `closed`. A `ses-…` voter with a record must match the harness (`session_mismatch`).
+  Compare-and-swap with three attempts. Votes are not deduplicated per session (the file has no
+  vote list; `session_id`/`harness` are not stored). Because helpfulness orders injection, this
+  is a lever WP4 must bound: a per-session rate limit in the surface or a marker in the
+  machine-local session event log.
+
 ## 12. Open questions
 
 - Q-S2-1. Kind name: `takeaway` (owner's word) or `lesson`. Recommended: `takeaway`.
