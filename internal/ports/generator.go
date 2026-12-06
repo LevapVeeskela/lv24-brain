@@ -68,16 +68,25 @@ const (
 	// GeneratorUnauthorized: the credential is missing or refused (401,
 	// 403). A configuration problem; no request of this run can succeed.
 	GeneratorUnauthorized GeneratorErrorKind = "unauthorized"
+	// GeneratorMisconfigured: the provider answered that the configuration
+	// cannot work (402 billing, 404 unknown model or path). Like
+	// GeneratorUnauthorized, no request of this run can succeed, and the
+	// failure says nothing about the session that was sent.
+	GeneratorMisconfigured GeneratorErrorKind = "misconfigured"
 	// GeneratorRefused: the provider rejected this request (another 4xx: too
-	// large, unknown model, content policy). Repeating it unchanged fails
-	// again.
+	// large, a parameter it does not accept, content policy; or a 2xx answer
+	// it marked as filtered). Repeating it unchanged fails again. The cause
+	// may be this request or the configuration: a caller should not hold one
+	// refusal against the data it sent until another request got through.
 	GeneratorRefused GeneratorErrorKind = "refused"
 	// GeneratorBadResponse: the provider answered 2xx with a body the
 	// adapter could not read as its response envelope.
 	GeneratorBadResponse GeneratorErrorKind = "bad_response"
-	// GeneratorBlocked: the adapter refused to send the request (a redirect
-	// to another host, a remote endpoint without permission, an empty
-	// prompt). Nothing left this machine.
+	// GeneratorBlocked: the adapter refused to go on. For a remote endpoint
+	// without permission or an empty prompt nothing left this machine. For a
+	// redirect (any 3xx) the configured host already received the request,
+	// credential included; only the hop to another address was refused, so
+	// the call still counts against a call budget.
 	GeneratorBlocked GeneratorErrorKind = "blocked"
 )
 
