@@ -124,6 +124,8 @@ type proposalFrontmatter struct {
 	SnoozeUntil string `yaml:"snooze_until,omitempty"`
 	// SnoozedUntil is the earlier spelling accepted on read only.
 	SnoozedUntil string `yaml:"snoozed_until,omitempty"`
+	// NearDuplicateOf is the near-duplicate marker of a memory proposal.
+	NearDuplicateOf string `yaml:"near_duplicate_of,omitempty"`
 }
 
 type proposalSectionFrontmatter struct {
@@ -207,7 +209,13 @@ func (s *Store) Put(ctx context.Context, proposal domain.Proposal) (domain.Propo
 				// Idempotent rerun: keep timestamps and status exactly as
 				// stored (including a stale marker).
 				stored = existing
-				return nil
+				if existing.NearDuplicateOf == proposal.NearDuplicateOf {
+					return nil
+				}
+				// The near-duplicate marker is outside the payload hash: a
+				// marker that appeared or went away is the only change.
+				stored.NearDuplicateOf = proposal.NearDuplicateOf
+				return writeProposalFile(path, stored)
 			}
 			proposal.CreatedAt, proposal.UpdatedAt = proposalTimes(existing.CreatedAt, now)
 			proposal.PromotedRecordID = ""
@@ -740,6 +748,7 @@ func encodeProposal(proposal domain.Proposal) ([]byte, error) {
 		Status:           proposal.Status,
 		CreatedAt:        proposal.CreatedAt,
 		PromotedRecordID: proposal.PromotedRecordID,
+		NearDuplicateOf:  proposal.NearDuplicateOf,
 	}
 	if !proposal.PromotedAt.IsZero() {
 		front.PromotedAt = formatItemTime(proposal.PromotedAt)
@@ -850,6 +859,7 @@ func readProposalFile(path string) (domain.Proposal, error) {
 		PromotedRecordID: front.PromotedRecordID,
 		PromotedAt:       parseOptionalTime(front.PromotedAt),
 		SnoozedUntil:     parseOptionalTime(snoozeUntil),
+		NearDuplicateOf:  front.NearDuplicateOf,
 	}
 	for _, section := range front.Sections {
 		proposal.Sections = append(proposal.Sections, domain.ProposalSection{

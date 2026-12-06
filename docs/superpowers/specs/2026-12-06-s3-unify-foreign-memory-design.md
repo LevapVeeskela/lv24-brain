@@ -128,7 +128,7 @@ Decisions (2026-12-06, before WP1; they replace the wording above where it diffe
 - **Item kind.** Memory sources emit the new item kind `memory`, not `document`. Digest gets one
   rule for it; `document` items stay undigested as before.
 - **Item id.** `Ref.ExternalID` is `<provider>:<collection>:<foreign id>` (for example
-  `memory-jsonl:notes:42`); the connection id stays in `Ref.ConnectionID`.
+  `memory-jsonl:notes-1a2b3c4d:42`, see §11.1); the connection id stays in `Ref.ConnectionID`.
 - **Near duplicate.** "simhash ≥ 0.6" means the definition the engine already uses for records:
   64-bit simhash, Hamming distance ≤ 3, at least 8 words (`internal/domain/dedup.go`). No new
   threshold is introduced.
@@ -300,6 +300,46 @@ over rows loaded per project (no new dependency, fine for tens of thousands of r
 
 WP1, WP2 and WP7 have disjoint zones and can start together. WP3 and WP4 run side by side after
 WP1. WP6 is alone in `internal/app/search.go`.
+
+### 11.1 Notes from WP1
+
+Recorded by the WP1 implementer; they describe the code as built.
+
+- `memory-jsonl` scans a directory without recursion and skips symbolic links; a symbolic link
+  or a relative path given in `paths` is refused. The collection is always
+  `<sanitised lower-case stem>-<8 hex of sha256(cleaned absolute path)>`
+  (`jsonl.CollectionName`), the same path the stream id hashes. It depends only on the file's
+  own path, so adding a sibling never re-keys a file; moving or renaming a file makes it a new
+  collection. A file swapped between the check and the open (`os.SameFile`) is skipped.
+- A file is "changed" when its size, modification time or read offset differs; then sha256 of
+  the 4 KiB before the offset and of the first 4 KiB decide between resume and restart. Not
+  detected: an edit inside the file that keeps both windows, and a same-size replacement with
+  the same modification time.
+- A last line without a line break is read only when it is a complete JSON object; a BOM at
+  offset 0 is dropped first. `Since` is ignored (files carry no reliable provider time). The
+  adapter does not cut bodies: the host cuts a body over the item limit and marks it. An
+  unknown layout fails closed (the error names the base name and "memory-jsonl v1"); the probe
+  state is stored in the file's checkpoint (`probing`, `probed`), so a batch that stops inside
+  the probe resumes it. The source sets `PersonalData`, so e-mail
+  addresses are hashed on ingest, and `Deletes`, because tombstone lines are authoritative.
+- `Stats` (per-line skip counters) and `ErrUnknownLayout` are exposed by the adapter; the host
+  does not report the counters yet. WP8 (`brain unify report`) can read them.
+- Exact dedup uses `domain.BodyFingerprint` over the would-be record's title and text, the same
+  normalisation as the write-time duplicate check, not the projection content hash. Candidates
+  are the project's current notes, decisions, attempts and handoffs, loaded once per digest on
+  the first memory item.
+- Duplicates and too-short items are counted apart from `skipped`; a near duplicate is also
+  counted as created/updated/unchanged. Like the snooze, the marker is outside the payload hash,
+  so a proposal written by 0.32 still validates under an older engine and the marker never makes
+  a candidate stale; the digest compares the marker on its own when it decides "unchanged".
+- `localapi-v1` `ProposalView` and the MCP surface were not extended; the marker is visible in
+  CLI text, CLI JSON (`near_duplicate_of`) and `brain review`.
+- `ports.VectorSource.VectorSpace` is now `VectorSpace(ctx) (domain.VectorSpace, error)`: the
+  zero space with a nil error means unknown; an error means the space could not be determined
+  now. The JSONL source caches each file's dimensions by size and modification time, reads each
+  file once per `Vectors` call (the space comes from the same pass) and applies the line rules
+  of `Read` (`parseLine`), so ids `Read` refuses never get a vector. No host code calls
+  `Vectors` (a test asserts this), and no `index/vectors.db` is created.
 
 ### 11.2 Notes from WP2
 

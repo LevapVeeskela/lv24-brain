@@ -191,6 +191,13 @@ type Proposal struct {
 	// until that instant. The zero value means not snoozed. Snoozing never
 	// changes the lifecycle status and is excluded from PayloadHash.
 	SnoozedUntil time.Time `json:"snoozedUntil,omitzero"`
+	// NearDuplicateOf names a curated record of the same project that says
+	// nearly the same thing (simhash definition of internal/domain/dedup.go),
+	// so review can merge instead of adding. Empty when none was found. Like
+	// SnoozedUntil it is excluded from PayloadHash: it comes from the curated
+	// records at digest time, not from the source item, and a proposal written
+	// with it still validates under an engine that predates the field.
+	NearDuplicateOf string `json:"nearDuplicateOf,omitempty"`
 }
 
 // ProposalID returns the deterministic ID for one source item. The hash covers
@@ -369,6 +376,14 @@ func (p Proposal) Validate() error {
 	if len(p.PromotedRecordID) > maxProposalRecordIDLength {
 		return NewValidationError("proposal.promotedRecordId", fmt.Sprintf("must be at most %d bytes", maxProposalRecordIDLength))
 	}
+	if p.NearDuplicateOf != "" {
+		if err := validateLabel("proposal.nearDuplicateOf", p.NearDuplicateOf, maxProposalRecordIDLength); err != nil {
+			return err
+		}
+		if p.NearDuplicateOf != strings.TrimSpace(p.NearDuplicateOf) || strings.ContainsAny(p.NearDuplicateOf, " \t") {
+			return NewValidationError("proposal.nearDuplicateOf", "must be one record id without spaces")
+		}
+	}
 	return nil
 }
 
@@ -380,7 +395,8 @@ func (p Proposal) IDEqualsSource() bool {
 
 // ComputePayloadHash returns "sha256:<hex>" over the stable proposal content:
 // schema version, project, id, kind, rule, confidence, connection, external
-// id, title, body, ordered sections and citation identity. Status, timestamps
+// id, title, body, ordered sections, citation identity and, when set, the
+// near-duplicate marker. Status, timestamps
 // and promotion fields are excluded, so promoting a proposal never changes its
 // hash. ObservedAt on citations is also excluded: re-observing an unchanged
 // item must not look like new content.

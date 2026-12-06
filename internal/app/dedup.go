@@ -346,6 +346,14 @@ type duplicateCandidate struct {
 	id    string
 	title string
 	hash  string
+	// text is the dedup text the hash was computed from; the memory digest
+	// sketches it for its near-duplicate check.
+	text string
+}
+
+// newDuplicateCandidate fingerprints one record's dedup text.
+func newDuplicateCandidate(id, title, text string) duplicateCandidate {
+	return duplicateCandidate{id: id, title: title, hash: domain.BodyFingerprint(text), text: text}
 }
 
 // noteDuplicateCandidates prepares the live notes of one project.
@@ -355,10 +363,7 @@ func noteDuplicateCandidates(notes []domain.Note) []duplicateCandidate {
 		if !note.Validity.IsCurrent() {
 			continue
 		}
-		out = append(out, duplicateCandidate{
-			id: note.ID, title: note.Title,
-			hash: domain.BodyFingerprint(recordDedupText(note.Title, note.Body)),
-		})
+		out = append(out, newDuplicateCandidate(note.ID, note.Title, recordDedupText(note.Title, note.Body)))
 	}
 	return out
 }
@@ -370,10 +375,7 @@ func decisionDuplicateCandidates(decisions []domain.Decision) []duplicateCandida
 		if decision.Status == domain.DecisionRejected || decision.Status == domain.DecisionSuperseded || !decision.Validity.IsCurrent() {
 			continue
 		}
-		out = append(out, duplicateCandidate{
-			id: decision.ID, title: decision.Title,
-			hash: domain.BodyFingerprint(decisionDedupText(decision)),
-		})
+		out = append(out, newDuplicateCandidate(decision.ID, decision.Title, decisionDedupText(decision)))
 	}
 	return out
 }
@@ -385,10 +387,7 @@ func attemptDuplicateCandidates(attempts []domain.Attempt) []duplicateCandidate 
 		if !attempt.Validity.IsCurrent() {
 			continue
 		}
-		out = append(out, duplicateCandidate{
-			id: attempt.ID, title: attempt.Title,
-			hash: domain.BodyFingerprint(attemptDedupText(attempt)),
-		})
+		out = append(out, newDuplicateCandidate(attempt.ID, attempt.Title, attemptDedupText(attempt)))
 	}
 	return out
 }
@@ -400,10 +399,7 @@ func handoffDuplicateCandidates(handoffs []domain.Handoff) []duplicateCandidate 
 		if !handoff.Validity.IsCurrent() {
 			continue
 		}
-		out = append(out, duplicateCandidate{
-			id: handoff.ID, title: SummarizeLine(handoff.Summary, 80),
-			hash: domain.BodyFingerprint(handoffDedupText(handoff)),
-		})
+		out = append(out, newDuplicateCandidate(handoff.ID, SummarizeLine(handoff.Summary, 80), handoffDedupText(handoff)))
 	}
 	return out
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/jira"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/linear"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/mcpsource"
+	memoryjsonl "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/jsonl"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/notion"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/sentry"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/slack"
@@ -112,6 +113,7 @@ func Builtin() *Registry {
 		{Descriptor: feeds.RSSDescriptor(), Factory: newNativeRSS},
 		{Descriptor: feeds.WebDescriptor(), Factory: newNativeWeb},
 		{Descriptor: mcpsource.Descriptor(), Factory: newNativeMCP},
+		{Descriptor: memoryjsonl.Descriptor(), Factory: newNativeMemoryJSONL},
 	} {
 		if err := registry.Register(entry.Descriptor, entry.Factory); err != nil {
 			panic("connectorbuild: invalid built-in provider: " + err.Error())
@@ -187,6 +189,10 @@ func newNativeWeb(conn domain.Connection, deps Deps) (ports.Source, error) {
 
 func newNativeMCP(conn domain.Connection, deps Deps) (ports.Source, error) {
 	return mcpsource.NewSource(conn, deps.Credentials, deps.Now)
+}
+
+func newNativeMemoryJSONL(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memoryjsonl.NewSource(conn, deps.Now)
 }
 
 func imapAddress(baseURL string) (string, error) {

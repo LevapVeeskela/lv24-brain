@@ -25,6 +25,7 @@ Chinese). This page indexes the repository docs by audience.
 | [pypi.md](pypi.md) | The thin PyPI launcher and its release runbook |
 | [migration.md](migration.md) | Importing a legacy Company Brain `.brain` directory |
 | [import-engram.md](import-engram.md) | Importing engram memories into brain records |
+| [import-memory.md](import-memory.md) | Importing foreign memory (memory-jsonl) through digest and review |
 | [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
 | [reflection.md](reflection.md) | Reflection and takeaways: reflect flow, review, promotion, feedback, trust rules, config |
 | [exchange.md](exchange.md) | LV24 Exchange Format (LvEF v1) for portable knowledge |

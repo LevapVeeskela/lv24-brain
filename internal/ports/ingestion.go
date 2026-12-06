@@ -205,9 +205,13 @@ type CredentialProvider interface {
 // space than the one it reports.
 type VectorSource interface {
 	// VectorSpace reports the one space of the vectors this connection
-	// reads. The zero value means the source cannot name it (no model in
-	// the configuration, or mixed dimensions in the store).
-	VectorSpace() domain.VectorSpace
+	// reads. A source may read its files or call its store to learn the
+	// dimension, so it honours ctx. The zero space with a nil error means the
+	// source cannot name it (no model in the configuration, no vectors, or
+	// mixed dimensions in the store); an error means the space could not be
+	// determined now and the caller should treat the source as unknown for
+	// this run.
+	VectorSpace(ctx context.Context) (domain.VectorSpace, error)
 	// Vectors returns the stored vectors of the given items, addressed by
 	// domain.ItemRef.ExternalID of this connection. An id without a vector
 	// is simply absent from the result; order is not significant. Every

@@ -109,14 +109,17 @@ const (
 	ItemDocument     ItemKind = "document"
 	ItemEvent        ItemKind = "event"
 	ItemSchema       ItemKind = "schema"
-	ItemOther        ItemKind = "other"
+	// ItemMemory is one memory read from another memory or vector store
+	// (spec S3 §4). Digest has a dedicated rule for it.
+	ItemMemory ItemKind = "memory"
+	ItemOther  ItemKind = "other"
 )
 
 // Valid reports whether k is a known item kind.
 func (k ItemKind) Valid() bool {
 	switch k {
 	case ItemIssue, ItemPullRequest, ItemMergeRequest, ItemCommit, ItemMessage,
-		ItemPage, ItemDocument, ItemEvent, ItemSchema, ItemOther:
+		ItemPage, ItemDocument, ItemEvent, ItemSchema, ItemMemory, ItemOther:
 		return true
 	default:
 		return false

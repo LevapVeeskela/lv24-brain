@@ -855,6 +855,14 @@ brain discover --root <workspace> --apply   # register the new ones
   500), `query` (default `*`) and `timeout` (default 30s, max 5m) are bounded.
   Results are marked recent-only, and stdio commands inherit the agent
   environment: run only trusted servers.
+- The `memory-jsonl` source (0.32, local/git only) reads JSON Lines files of
+  foreign memories (`paths` of files or directories, non-recursive; optional
+  `model`/`metric`/`normalised` describe stored vectors, which are never read
+  during a run). An unknown file layout is refused with an error naming
+  "memory-jsonl v1". `brain digest --source <id>` proposes notes and
+  decisions, skips exact duplicates of curated records and marks near
+  duplicates; promoted records are unreviewed imports. See
+  [import-memory.md](import-memory.md).
 - `brain graphs` runs `graphify` and `codegraph` only where their indexes
   already exist (`--init` creates missing ones), skips missing tools, and logs
   tool output to `<user cache dir>/lv24-brain/graphs.log`, outside the data

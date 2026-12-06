@@ -700,6 +700,11 @@ printf '%s\n' '<read-only-password>' | ./bin/brain connection secret set app-sch
   --setting maxpages=50 --config ~/brain/brain.yaml
 ./bin/brain connection run docs-site --config ~/brain/brain.yaml
 
+# Foreign memory dumped as JSON Lines (no credentials; see docs/import-memory.md)
+./bin/brain connection add memory-jsonl --id old-memory \
+  --setting paths='/absolute/path/memories.jsonl' --project demo --config ~/brain/brain.yaml
+./bin/brain connection run old-memory --config ~/brain/brain.yaml
+
 # MCP server (Phase 3; stdio command or streamable HTTP URL)
 ./bin/brain connection add mcp --id mcp-docs \
   --setting transport=http --setting url=https://mcp.example.test/mcp \

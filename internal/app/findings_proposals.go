@@ -55,6 +55,9 @@ type ProposalListItem struct {
 	// the future.
 	SnoozedUntil time.Time
 	Snoozed      bool
+	// NearDuplicateOf is the curated record a memory candidate nearly
+	// repeats; review can merge into it instead of promoting.
+	NearDuplicateOf string
 	// Body, BodyTruncated, BodyTokens and MaxTokens are set only when the
 	// listing asked for bodies.
 	Body          string
@@ -165,6 +168,8 @@ func (a *App) proposalSourceHealth(ctx context.Context, proposal domain.Proposal
 		health.Reason = "source item cannot be rebuilt safely"
 		return health, nil
 	}
+	// NearDuplicateOf is not part of PayloadHash (domain.Proposal), so the
+	// marker set at digest time never makes a candidate stale.
 	payload := proposal.PayloadHash
 	if payload == "" {
 		payload = proposal.WithPayloadHash().PayloadHash
@@ -241,6 +246,8 @@ func proposalListItem(proposal domain.Proposal, now time.Time) ProposalListItem 
 		UpdatedAt:    proposal.UpdatedAt,
 		SnoozedUntil: proposal.SnoozedUntil,
 		Snoozed:      proposal.IsSnoozed(now),
+
+		NearDuplicateOf: proposal.NearDuplicateOf,
 	}
 }
 

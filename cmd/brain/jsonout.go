@@ -355,6 +355,12 @@ type jsonProposalCounts struct {
 	Unchanged int  `json:"unchanged"`
 	Skipped   int  `json:"skipped"`
 	Truncated bool `json:"truncated"`
+
+	// Duplicates, NearDuplicates and TooShort count memory items (see
+	// app.ProposalDigestCounts).
+	Duplicates     int `json:"duplicates"`
+	NearDuplicates int `json:"near_duplicates"`
+	TooShort       int `json:"too_short"`
 }
 
 // jsonProposalEntry is one candidate record and what the digest did with it.
@@ -377,6 +383,9 @@ type jsonProposalEntry struct {
 	Citations   []jsonProposalCitation `json:"citations"`
 	CreatedAt   *string                `json:"created_at,omitempty"`
 	UpdatedAt   *string                `json:"updated_at,omitempty"`
+
+	// NearDuplicateOf is the curated record a memory candidate nearly repeats.
+	NearDuplicateOf string `json:"near_duplicate_of,omitempty"`
 }
 
 // jsonProposalSection is one ordered Markdown section.
@@ -413,6 +422,10 @@ func toJSONProposalDigest(digest app.ProposalDigest, window string, dryRun bool)
 			Unchanged: digest.Counts.Unchanged,
 			Skipped:   digest.Counts.Skipped,
 			Truncated: digest.Counts.Truncated,
+
+			Duplicates:     digest.Counts.Duplicates,
+			NearDuplicates: digest.Counts.NearDuplicates,
+			TooShort:       digest.Counts.TooShort,
 		},
 		Proposals: make([]jsonProposalEntry, 0, len(digest.Entries)),
 	}
@@ -435,6 +448,8 @@ func toJSONProposalDigest(digest app.ProposalDigest, window string, dryRun bool)
 			Citations:   make([]jsonProposalCitation, 0, len(proposal.Citations)),
 			CreatedAt:   jsonTime(proposal.CreatedAt),
 			UpdatedAt:   jsonTime(proposal.UpdatedAt),
+
+			NearDuplicateOf: proposal.NearDuplicateOf,
 		}
 		for _, section := range proposal.Sections {
 			item.Sections = append(item.Sections, jsonProposalSection{Heading: section.Heading, Body: section.Body})
@@ -541,6 +556,9 @@ type jsonReviewProposal struct {
 	ConnectionID string  `json:"connection_id"`
 	CreatedAt    *string `json:"created_at"`
 	UpdatedAt    *string `json:"updated_at"`
+
+	// NearDuplicateOf is the curated record a memory candidate nearly repeats.
+	NearDuplicateOf string `json:"near_duplicate_of,omitempty"`
 }
 
 func toJSONReviewProposals(proposals []app.ProposalListItem) []jsonReviewProposal {
@@ -556,6 +574,8 @@ func toJSONReviewProposals(proposals []app.ProposalListItem) []jsonReviewProposa
 			ConnectionID: proposal.ConnectionID,
 			CreatedAt:    jsonTime(proposal.CreatedAt),
 			UpdatedAt:    jsonTime(proposal.UpdatedAt),
+
+			NearDuplicateOf: proposal.NearDuplicateOf,
 		})
 	}
 	return out

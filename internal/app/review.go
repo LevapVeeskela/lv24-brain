@@ -212,6 +212,9 @@ func writeReviewProposals(out *strings.Builder, proposals []ProposalListItem, to
 		fmt.Fprintf(out, "- [%s] %s (confidence %.2f, %s, %s)\n",
 			proposal.Kind, SummarizeLine(proposal.Title, promptLineRunes),
 			proposal.Confidence, formatDate(proposal.CreatedAt), proposal.ID)
+		if proposal.NearDuplicateOf != "" {
+			fmt.Fprintf(out, "  near duplicate of %s: merge instead of promoting\n", proposal.NearDuplicateOf)
+		}
 	}
 	if total > len(proposals) {
 		fmt.Fprintf(out, "- … %d more (brain review lists at most %d)\n", total-len(proposals), proposalReviewLimit)

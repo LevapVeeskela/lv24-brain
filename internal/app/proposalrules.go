@@ -20,6 +20,10 @@ const (
 	ProposalRuleIncident      = "incident"
 	ProposalRuleMergedChange  = "merged-change"
 	ProposalRuleCommit        = "commit"
+	// ProposalRuleMemory turns an imported memory (item kind memory) into a
+	// note or decision candidate (spec S3 §4.3). It is the only rule that
+	// matches memory items, and memory items match no other rule.
+	ProposalRuleMemory = "memory"
 
 	// maxProposalExcerptRunes bounds copied source text in a proposal section.
 	maxProposalExcerptRunes = 2000
@@ -37,6 +41,7 @@ var proposalRuleOrder = []string{
 	ProposalRuleIncident,
 	ProposalRuleMergedChange,
 	ProposalRuleCommit,
+	ProposalRuleMemory,
 }
 
 // proposalRuleAliases maps accepted --rule spellings to canonical rule names.
@@ -55,6 +60,9 @@ var proposalRuleAliases = map[string]string{
 	"merged-pr":      ProposalRuleMergedChange,
 	"merged-mr":      ProposalRuleMergedChange,
 	"commit":         ProposalRuleCommit,
+	"memory":         ProposalRuleMemory,
+	"memories":       ProposalRuleMemory,
+	"import":         ProposalRuleMemory,
 }
 
 var (
@@ -90,6 +98,9 @@ func matchProposalRule(connection domain.Connection, item domain.Item) (proposal
 // matchProposalRuleWithFilter returns the highest-precedence enabled rule
 // matching item. A nil or empty filter enables every rule.
 func matchProposalRuleWithFilter(connection domain.Connection, item domain.Item, filter map[string]struct{}) (proposalMatch, bool) {
+	if item.Kind == domain.ItemMemory {
+		return matchMemoryRule(item, filter)
+	}
 	labels := normalizedProposalLabels(item.Labels)
 	switch {
 	case proposalRuleEnabled(filter, ProposalRuleClosedIssue) && item.Kind == domain.ItemIssue && itemIsClosed(item, labels):
@@ -292,6 +303,9 @@ func buildProposal(projectID string, connection domain.Connection, item domain.I
 }
 
 func proposalBody(connection domain.Connection, item domain.Item, match proposalMatch) string {
+	if match.rule == ProposalRuleMemory {
+		return memoryProposalBody(connection, item, match)
+	}
 	if match.kind == domain.ProposalNote {
 		// Note bodies are free-form: carry the bounded source text so a
 		// promoted note keeps its content, and fall back to provenance when
@@ -311,6 +325,9 @@ func proposalPreamble(connection domain.Connection, item domain.Item, kind domai
 func proposalSections(connection domain.Connection, item domain.Item, match proposalMatch) []domain.ProposalSection {
 	var sections []domain.ProposalSection
 	switch match.rule {
+	case ProposalRuleMemory:
+		// Memory sections carry their own, larger excerpt budget.
+		return memoryProposalSections(connection, item, match)
 	case ProposalRuleClosedIssue, ProposalRuleDecisionLabel:
 		sections = decisionProposalSections(connection, item, match)
 	case ProposalRuleIncident:

@@ -715,6 +715,15 @@ sources read catalogs only and never user rows; RSS/web revalidate with HTTP
 validators. The `web` source defaults to the sitemap's host and port, honors
 `robots.txt`, and never follows redirects.
 
+The memory source `memory-jsonl` (0.32) reads JSON Lines files of foreign
+memories into items of kind `memory` with the external id
+`memory-jsonl:<collection>:<id>`. It keeps a per-file checkpoint (offset, size,
+modification time and head/tail hashes), deletes only on explicit tombstone
+lines, and implements the optional `ports.VectorSource`, which no host code
+calls yet. The digest's `memory` rule deduplicates against curated records
+before proposing; promoted memory is `origin: import`, `reviewed: false`. See
+[import-memory.md](import-memory.md).
+
 The Phase 3 `mcp` source (v0.12.0) connects to Model Context
 Protocol servers over stdio or streamable HTTP and maps read-only
 search/list tools to items. It requires an explicit tool allow-list heuristic

@@ -229,3 +229,40 @@ func TestProposalJSONRoundTrip(t *testing.T) {
 		t.Fatalf("decoded Validate: %v", err)
 	}
 }
+
+func TestProposalNearDuplicateMarker(t *testing.T) {
+	plain := validProposal()
+	// The marker is additive and, like the snooze, outside the payload hash:
+	// a marked proposal keeps the hash an older engine computes for it.
+	if plain.PayloadHash != plain.ComputePayloadHash() || strings.Contains(mustJSON(t, plain), "nearDuplicateOf") {
+		t.Fatalf("unset marker changed the hash or the JSON")
+	}
+	marked := plain
+	marked.NearDuplicateOf = "note-20261109-adopt-retry-01JTEST"
+	if marked.ComputePayloadHash() != plain.PayloadHash {
+		t.Fatal("marker is part of the payload hash")
+	}
+	if err := marked.Validate(); err != nil {
+		t.Fatalf("marked Validate: %v", err)
+	}
+	if !strings.Contains(mustJSON(t, marked), `"nearDuplicateOf":"note-20261109-adopt-retry-01JTEST"`) {
+		t.Fatalf("JSON = %s", mustJSON(t, marked))
+	}
+	for _, bad := range []string{" note-1", "note 1", "note-1\n", strings.Repeat("x", maxProposalRecordIDLength+1)} {
+		invalid := plain
+		invalid.NearDuplicateOf = bad
+		invalid = invalid.WithPayloadHash()
+		if err := invalid.Validate(); !errors.Is(err, ErrValidation) {
+			t.Fatalf("marker %q accepted: %v", bad, err)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, value any) string {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}

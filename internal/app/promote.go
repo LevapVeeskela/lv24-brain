@@ -217,7 +217,7 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 	}
 
 	source := proposalSourceRef(proposal)
-	provenance := promotedProvenance()
+	provenance := proposalProvenance(proposal)
 	switch targetKind {
 	case domain.ProposalDecision:
 		result, err := a.Decision(ctx, DecisionInput{
@@ -419,6 +419,17 @@ func (a *App) plannedRecordID(kind domain.ProposalKind, title string, now time.T
 // claim, so its trust is stated rather than verified.
 func promotedProvenance() domain.Provenance {
 	return domain.Provenance{Origin: domain.OriginConnector, Reviewed: true, Trust: domain.TrustStated}
+}
+
+// proposalProvenance is promotedProvenance except for a memory proposal
+// (spec S3 §4.3): an import of another tool's memory is promoted with origin
+// import and stays unreviewed, so it is quarantined (kept out of trusted
+// context) until a person marks it reviewed.
+func proposalProvenance(proposal domain.Proposal) domain.Provenance {
+	if proposal.Rule == ProposalRuleMemory {
+		return domain.Provenance{Origin: domain.OriginImport, Reviewed: false, Trust: domain.TrustStated}
+	}
+	return promotedProvenance()
 }
 
 // proposalRecordKind recovers the kind from a curated record id prefix, which

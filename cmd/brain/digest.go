@@ -223,6 +223,11 @@ func renderProposalDigest(result app.ProposalDigest, window string) string {
 	fmt.Fprintf(&b, "updated: %d\n", result.Counts.Updated)
 	fmt.Fprintf(&b, "unchanged: %d\n", result.Counts.Unchanged)
 	fmt.Fprintf(&b, "skipped: %d\n", result.Counts.Skipped)
+	if counts := result.Counts; counts.Duplicates+counts.NearDuplicates+counts.TooShort > 0 {
+		fmt.Fprintf(&b, "duplicates: %d\n", counts.Duplicates)
+		fmt.Fprintf(&b, "near duplicates: %d\n", counts.NearDuplicates)
+		fmt.Fprintf(&b, "too short: %d\n", counts.TooShort)
+	}
 	if result.Counts.Truncated {
 		b.WriteString("truncated: true (raise --limit to scan more)\n")
 	} else {
@@ -236,6 +241,9 @@ func renderProposalDigest(result app.ProposalDigest, window string) string {
 			fmt.Fprintf(&b, "  %-9s %-8s %-15s %.2f  %s\n",
 				entry.Action, entry.Proposal.Kind, entry.Proposal.Rule,
 				entry.Proposal.Confidence, catchupLine(entry.Proposal.Title))
+			if entry.Proposal.NearDuplicateOf != "" {
+				fmt.Fprintf(&b, "            near duplicate of %s (merge instead of promoting)\n", entry.Proposal.NearDuplicateOf)
+			}
 		}
 	}
 	if result.Write {

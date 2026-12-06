@@ -56,14 +56,20 @@ type ProposalDigestOptions struct {
 }
 
 // ProposalDigestCounts summarizes one digest run. Created and Updated count
-// what was written, or what a preview would write.
+// what was written, or what a preview would write. Duplicates, NearDuplicates
+// and TooShort are counted for memory items only: a duplicate or too short
+// item is not proposed (and not counted as Skipped); a near duplicate is
+// proposed and also counted as Created, Updated or Unchanged.
 type ProposalDigestCounts struct {
-	Scanned   int  `json:"scanned"`
-	Created   int  `json:"created"`
-	Updated   int  `json:"updated"`
-	Unchanged int  `json:"unchanged"`
-	Skipped   int  `json:"skipped"`
-	Truncated bool `json:"truncated"`
+	Scanned        int  `json:"scanned"`
+	Created        int  `json:"created"`
+	Updated        int  `json:"updated"`
+	Unchanged      int  `json:"unchanged"`
+	Skipped        int  `json:"skipped"`
+	Truncated      bool `json:"truncated"`
+	Duplicates     int  `json:"duplicates"`
+	NearDuplicates int  `json:"nearDuplicates"`
+	TooShort       int  `json:"tooShort"`
 }
 
 // ProposalDigestEntry is one candidate that matched a rule. Action is created,
@@ -167,8 +173,9 @@ func (a *App) ProposalDigest(ctx context.Context, opts ProposalDigestOptions) (P
 		existingByID[proposal.ID] = proposal
 	}
 
+	dedup := &memoryDedup{app: a, projectID: projectID}
 	scanned, truncated, err := a.scanProposalItems(ctx, connection.ID, opts.Limit, func(item domain.Item) error {
-		return a.digestProposalItem(ctx, connection, item, projectID, result.Since, filter, existingByID, opts.Write, &result)
+		return a.digestProposalItem(ctx, connection, item, projectID, result.Since, filter, existingByID, dedup, opts.Write, &result)
 	})
 	result.Counts.Scanned = scanned
 	result.Counts.Truncated = truncated
@@ -187,6 +194,7 @@ func (a *App) digestProposalItem(
 	since *time.Time,
 	filter map[string]struct{},
 	existing map[string]domain.Proposal,
+	dedup *memoryDedup,
 	write bool,
 	result *ProposalDigest,
 ) error {
@@ -196,6 +204,10 @@ func (a *App) digestProposalItem(
 	}
 	if since != nil && itemOutsideWindow(item, *since) {
 		result.Counts.Skipped++
+		return nil
+	}
+	if item.Kind == domain.ItemMemory && proposalRuleEnabled(filter, ProposalRuleMemory) && memoryTooShort(item) {
+		result.Counts.TooShort++
 		return nil
 	}
 	match, ok := matchProposalRuleWithFilter(connection, item, filter)
@@ -214,9 +226,18 @@ func (a *App) digestProposalItem(
 		result.Counts.Skipped++
 		return nil
 	}
+	if match.rule == ProposalRuleMemory {
+		var propose bool
+		proposal, propose, err = dedup.apply(ctx, proposal, &result.Counts)
+		if err != nil || !propose {
+			return err
+		}
+	}
 	action := ProposalActionCreated
 	switch {
-	case exists && current.PayloadHash == proposal.PayloadHash:
+	case exists && current.PayloadHash == proposal.PayloadHash && current.NearDuplicateOf == proposal.NearDuplicateOf:
+		// The marker is outside PayloadHash, so a marker that appeared or
+		// went away is compared on its own.
 		action = ProposalActionUnchanged
 	case exists:
 		action = ProposalActionUpdated
