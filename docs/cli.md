@@ -25,6 +25,7 @@ brain status
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
 | Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
+| Reflection | `reflect` (`prepare`, `submit`, `feedback`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
@@ -116,6 +117,49 @@ brain memo rm <id>    /   brain memo restore <id>
 - `add` and `edit` read a `--body-file` or stdin up to just above 64 KiB and stop there; a
   memo body is at most 65536 bytes.
 
+## Reflection and takeaways
+
+`brain reflect` is the shell equivalent of the MCP tool `brain_reflect` for agents without MCP;
+`brain takeaway` is the review surface for a person. The full guide is
+[reflection.md](reflection.md).
+
+```sh
+brain reflect prepare --session <id> --harness claude [--project p] [--json]
+brain reflect submit --file takeaways.json [--session <id> --harness claude] [--outcome success]
+                     [--note "one line"] [--model m] [--project p] [--json]
+cat takeaways.json | brain reflect submit --file - --session <id> --harness claude
+brain reflect feedback <tk-id> --helpful|--unhelpful --session <id> --harness claude [--project p] [--json]
+
+brain takeaway list [--project p] [--global] [--polarity positive|negative]
+                    [--status proposed|accepted|rejected|retired] [--scope project|harness|global]
+                    [--limit 50] [--json]
+brain takeaway show <tk-id> [--project p] [--json]
+brain takeaway accept|reject|retire <tk-id> [--reason "one line"] [--project p] [--json]
+brain takeaway promote <tk-id> --global [--json]
+```
+
+- The submit file is one JSON object: `session_id`, `harness`, `outcome`, `note`, `model` and
+  `takeaways` (the drafts of the `prepare` schema). Flags override the file values. Unknown fields
+  are refused with exit 2 before anything is written, so `origin`, `reviewer`, `status`, `seen` or
+  `trust` cannot be set; `reflect submit` always writes `origin: agent`. The file (or stdin with
+  `--file -`) is capped at 1 MiB.
+- `reflect submit` prints one line per takeaway: `created <id>`, `reinforced <id>`,
+  `refused <code>: <message>` or `created <id> contradicts <other>`, then the outcome line.
+- `reflect feedback` requires `--session` and `--harness` (exit 2 otherwise): an agent votes as its
+  session.
+- `takeaway list` trims and lower-cases `--polarity`, `--status` and `--scope`.
+- `takeaway accept|reject|retire|promote` act as a person (reviewer `human`): an accept marks the
+  takeaway reviewed with trust verified. Transitions: proposed to accepted or rejected, accepted
+  to retired. `promote --global` copies an accepted project takeaway to `global/takeaways/`.
+- `takeaway list` without `--project` covers every project and the global takeaways; `--global`
+  alone lists only the global ones, and with `--project` adds them. `--limit` is `1..500`.
+- Exit codes: `0` on success, also when some items of a submit were refused or a later step
+  (index, outcome write) failed after every item was stored (a `warning:` line on stderr); `1` when
+  every submitted item was refused, or on a runtime failure; `2` for usage and validation errors,
+  including every stable refusal code (`reflection_off`, `session_mismatch`, `session_closed`,
+  `too_many_items`, `invalid_transition`, `invalid_id`, `not_accepted`, …), printed as
+  `brain <command>: <code>: <message>`.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -172,5 +216,6 @@ required `session_id`/`harness` arguments of the four MCP record writes
 
 - [Quickstart](quickstart.md) — the full first-run walkthrough with expected output.
 - [Architecture](ARCHITECTURE.md) — how commands map to use cases and adapters.
-- [MCP](mcp.md) — the 20-tool agent surface.
+- [MCP](mcp.md) — the 21-tool agent surface.
+- [Reflection](reflection.md) — takeaways: reflect, review, promote, feedback.
 - [Status](status.md) — what is shipped and what is still a gap.

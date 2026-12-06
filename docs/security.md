@@ -264,6 +264,36 @@ Known gaps in 0.15:
   route above; `--review-after`/`--clear-review-after` stay local/git because
   the HTTP client does not implement `ports.RecordScheduler`.
 
+### Takeaways and lessons (S2)
+
+Takeaways are lessons agents write about their own sessions
+([reflection.md](reflection.md)), so they are agent text aimed at future prompts.
+
+- **What reaches a prompt.** Only `accepted` takeaways, through the `## Lessons`
+  block at session start and the `lessons` layer of `brain context`, each
+  introduced by a data line that marks the text as data, not instructions.
+  Proposed, rejected and retired takeaways never do; review findings carry ids
+  and counters only.
+- **Who can accept.** A person, through `brain takeaway accept` or
+  `POST /v1/takeaways/{id}/status`, or the owner's explicit
+  `reflection.auto_accept_seen` rule (independent sessions on different days; it
+  accepts as unreviewed). Never MCP: `brain_judge` refuses accept and reject on a
+  takeaway id, so an agent cannot submit a takeaway and promote it into later
+  prompts in the same session. Promotion to the global scope is a person's step
+  (`brain takeaway promote`).
+- **`security.quarantine_agent`.** With it on, a takeaway that no person
+  accepted is never injected, and `auto_accept_seen` does not accept agent or
+  worker takeaways.
+- **The CLI and the local API act as a person.** `brain takeaway …` and the
+  local API status route use reviewer `human`. Any process running as the same
+  OS user with a shell, or holding the local API bearer token, can therefore act
+  as that person; keep the token private and do not give an agent a shell you
+  would not trust with review.
+- **Votes.** Agent votes (`brain_reflect(action=feedback)`, `brain reflect
+  feedback`) require the voting session and are meant to count once per session;
+  that bound is not enforced by the engine yet. A local API vote may omit the
+  session (a person's vote) and is not bounded by that rule.
+
 ## Raw context excerpts (Phase 4.2)
 
 Raw connector text stays default-deny. It can enter `brain context` only in

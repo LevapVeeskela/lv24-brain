@@ -59,6 +59,8 @@ with `path` relative to the data directory (forward slashes). Branch on
 `error.problem`: such a file needs a manual fix in git, and a refetch and retry
 cannot succeed. A stale memo `PATCH` additionally carries `error.memo`, the
 stored memo, so the client can resolve the conflict without another read.
+A takeaway route refusal carries the additive `error.reason`: the stable
+takeaway code behind a `400 validation` (see Takeaway routes).
 
 ## Route table
 
@@ -114,6 +116,9 @@ rename one.
 | `GET` | `/v1/sessions` |
 | `GET` | `/v1/sessions/{id}` |
 | `GET` | `/v1/sessions/{id}/events` |
+| `GET` | `/v1/takeaways` |
+| `POST` | `/v1/takeaways/{id}/status` |
+| `POST` | `/v1/takeaways/{id}/feedback` |
 | `GET` | `/v1/search` |
 | `GET` | `/v1/review` |
 | `POST` | `/v1/review/fix` |
@@ -610,6 +615,58 @@ text, tool target or output. A session recorded on another machine has an
 empty log here.
 
 Sessions are local/git mode only; server mode returns `400 unsupported`.
+
+## Takeaway routes (S2)
+
+Takeaways are the evidenced lessons agents draw from their sessions
+(`projects/<project>/takeaways/<id>.md`, `global/takeaways/<id>.md`; see
+[reflection.md](reflection.md)). The three routes are additive to
+`localapi-v1`, snake_case, behind the same bearer token, loopback and
+`--projects` allowlist rules as the memory routes, and local/git mode only
+(server mode returns `400 unsupported`). Takeaway ids are checked with the
+takeaway id grammar (`tk-…`) before the use case runs; a malformed id is
+`400 validation`.
+
+**Trust rule.** The local API treats its caller as a person, like the memo
+writes and the quarantine review: a status change is made with reviewer
+`human` (an accept sets `reviewed: true`, `trust: verified`). The reviewer and
+the origin are never read from a body; a body naming them is refused as
+invalid JSON (unknown fields are rejected). There is no route that submits
+takeaways or promotes one: agents submit through `brain_reflect` or
+`brain reflect submit`, and promotion is `brain takeaway promote`.
+
+`GET /v1/takeaways` query: `project`, `include_global` (with `project`, adds
+the global takeaways), `polarity` (`positive`, `negative`), `status`
+(`proposed`, `accepted`, `rejected`, `retired`), `scope` (`project`,
+`harness`, `global`; the three filters are trimmed and lower-cased) and `limit`
+(default 50, max 500). The response is
+`{takeaways, problems}`: rows newest first without the body, and `problems`
+lists unreadable takeaway files. Trigger and recommendation are agent-written:
+render them as data. Under an allowlist rows of other projects are dropped
+(global rows stay), an omitted `project` binds to a single allowed project,
+and a wider allowlist requires `project`.
+
+`POST /v1/takeaways/{id}/status` body: `{"status": "accepted"|"rejected"|"retired",
+"reason"?: "<one line>", "project"?: "<selector>"}`. Allowed transitions are
+proposed to accepted or rejected and accepted to retired. The response is
+`{takeaway, previous, reason?, warning?}`: when the change is stored but the
+journal line fails, the answer is still `200` with the additive `warning`.
+
+`POST /v1/takeaways/{id}/feedback` body: `{"helpful": true|false, "session_id"?,
+"harness"?, "project"}`. `project` is required unless the API serves exactly
+one project; `session_id` and `harness` name the voting session and are passed
+together or not at all. The caller is a person, so the session is optional here;
+a vote without it is not bounded by the per-session vote rule (agents vote
+through `brain_reflect` or `brain reflect feedback`, which require the pair).
+The response is `{id, project_id, helpful: {up, down}}`.
+
+A stable takeaway or reflection refusal is `400` with `code: "validation"`, the
+stable code in the additive `error.reason` field and at the start of the
+message, for example
+`{"error":{"code":"validation","reason":"invalid_transition","message":"invalid_transition: …"}}`.
+Codes include `invalid_transition`, `unknown_status`, `invalid_id`,
+`invalid_reason`, `session_mismatch` and `invalid_session`. An unknown id is
+`404 not_found`; an unreadable file is `409 conflict` with `error.problem`.
 
 ## Pagination and size caps
 

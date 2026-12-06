@@ -122,12 +122,12 @@ type ReflectionPackOptions struct {
 // ReflectionSessionSummary is the stored session record as the pack shows it.
 type ReflectionSessionSummary struct {
 	ID        string                 `json:"id"`
-	ProjectID string                 `json:"projectId"`
+	ProjectID string                 `json:"project_id"`
 	Harness   string                 `json:"harness"`
 	NativeID  string                 `json:"session"`
 	Status    domain.SessionStatus   `json:"status"`
-	StartedAt time.Time              `json:"startedAt"`
-	EndedAt   time.Time              `json:"endedAt,omitzero"`
+	StartedAt time.Time              `json:"started_at"`
+	EndedAt   time.Time              `json:"ended_at,omitzero"`
 	Capture   domain.CaptureLevel    `json:"capture"`
 	Counters  domain.SessionCounters `json:"counters"`
 	Git       domain.SessionGit      `json:"git"`
@@ -140,7 +140,7 @@ type ReflectionRecord struct {
 	Kind      string    `json:"kind"`
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
-	CreatedAt time.Time `json:"createdAt"`
+	CreatedAt time.Time `json:"created_at"`
 	// Match is ReflectionMatchSession or ReflectionMatchWindow.
 	Match string `json:"match"`
 }
@@ -165,29 +165,29 @@ type ReflectionCommit struct {
 
 // ReflectionLimits are the reflection settings a producer must respect.
 type ReflectionLimits struct {
-	MaxPerSession int `json:"maxPerSession"`
+	MaxPerSession int `json:"max_per_session"`
 }
 
 // ReflectionPack is the answer of brain_reflect(prepare). SessionFound false
 // means no session record matched: the session part is empty and the rubric,
 // schema and limits are still returned.
 type ReflectionPack struct {
-	SessionFound bool                      `json:"sessionFound"`
+	SessionFound bool                      `json:"session_found"`
 	Session      *ReflectionSessionSummary `json:"session,omitempty"`
 	Records      []ReflectionRecord        `json:"records"`
-	RecordsTotal int                       `json:"recordsTotal"`
+	RecordsTotal int                       `json:"records_total"`
 	// EventsRead reports that the event log of the session was read and held
 	// events; false leaves FailedCalls empty because no log was available
 	// here (a missing log and an empty one are the same to the port).
-	EventsRead       bool                   `json:"eventsRead"`
-	FailedCalls      []ReflectionFailedCall `json:"failedCalls"`
-	FailedCallsTotal int                    `json:"failedCallsTotal"`
+	EventsRead       bool                   `json:"events_read"`
+	FailedCalls      []ReflectionFailedCall `json:"failed_calls"`
+	FailedCallsTotal int                    `json:"failed_calls_total"`
 	Commits          []ReflectionCommit     `json:"commits"`
-	CommitsTotal     int                    `json:"commitsTotal"`
-	DecisionLines    []string               `json:"decisionLines"`
+	CommitsTotal     int                    `json:"commits_total"`
+	DecisionLines    []string               `json:"decision_lines"`
 	Rubric           string                 `json:"rubric"`
-	RubricVersion    int                    `json:"rubricVersion"`
-	Schema           json.RawMessage        `json:"takeawaySchema"`
+	RubricVersion    int                    `json:"rubric_version"`
+	Schema           json.RawMessage        `json:"takeaway_schema"`
 	Limits           ReflectionLimits       `json:"limits"`
 }
 
@@ -585,9 +585,9 @@ type ReflectionDueResult struct {
 	Due          bool                  `json:"due"`
 	Reason       ReflectionDueReason   `json:"reason"`
 	Mode         config.ReflectionMode `json:"mode"`
-	SessionID    string                `json:"sessionId,omitempty"`
-	ToolCalls    int                   `json:"toolCalls"`
-	MinToolCalls int                   `json:"minToolCalls"`
+	SessionID    string                `json:"session_id,omitempty"`
+	ToolCalls    int                   `json:"tool_calls"`
+	MinToolCalls int                   `json:"min_tool_calls"`
 }
 
 // ReflectionDue reports whether the session should reflect: reflection.mode

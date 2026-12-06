@@ -939,7 +939,7 @@ handshake revision for older clients. Tool annotations, output schemas, the
 typed refusal envelope, pagination limits and the raw JSON-RPC harness are
 documented in [mcp.md](mcp.md).
 
-The 20 tools are (10 annotated read-only; a read-only server lists 13 because the mixed `brain_code`/`brain_idea`/`brain_memo` keep their read actions; 7 non-destructive writes including those three mixed tools; 3 destructive):
+The 21 tools are (10 annotated read-only; a read-only server lists 14 because the mixed `brain_code`/`brain_idea`/`brain_memo`/`brain_reflect` keep their read actions; 8 non-destructive writes including those four mixed tools; 3 destructive):
 
 - `brain_open` - load a project's state, recent decisions, attempts and last handoff.
 - `brain_context` - context for one task: state, review findings, latest handoff, best-matching decisions/attempts/notes and failed attempts to avoid (`query`, optional `project`, `budget`, `kinds`, `since`).
@@ -952,6 +952,7 @@ The 20 tools are (10 annotated read-only; a read-only server lists 13 because th
 - `brain_decision` - record a decision with its context, alternatives and consequences.
 - `brain_attempt` - record an attempt with its result and reason.
 - `brain_handoff` - record a session handoff with a summary and next action.
+- `brain_reflect` - turn a session into takeaways: `prepare` (the reflection pack), `submit` (proposed takeaways and the outcome, always `origin: agent`), `feedback` and `list`; a person reviews takeaways with `brain takeaway`.
 - `brain_state` - read (`get`) or update the goal, next action, active work, blockers and open questions; only the given fields change.
 - `brain_catchup` - what changed since the latest handoff (or the last `since_hours`); also lists the journal and places one record in a timeline.
 - `brain_review` - find stale or contradictory knowledge; read-only, `brain review --fix` applies fixes in a shell.
@@ -1505,7 +1506,7 @@ so there is no local reindex. Server mode moves Postgres to schema 11 (migration
 ```sh
 brain update --yes                          # on every machine
 brain doctor
-brain mcp --list-tools --json                # 19 tools, 12 with --read-only
+brain mcp --list-tools --json                # 21 tools, 14 with --read-only
 brain idea review --json                     # weekly review, read-only
 brain memo add "first memo" --create-personal   # only if you want the personal project
 ```
@@ -1548,7 +1549,7 @@ brain project set <id> --path <checkout>    # register a missing checkout
 brain doctor
 brain index
 brain idea brief
-brain mcp --list-tools --json                # 19 tools, 12 with --read-only
+brain mcp --list-tools --json                # 21 tools, 14 with --read-only
 ```
 
 1. **Update all machines before relying on idea sync.** An old engine keeps
@@ -1644,7 +1645,7 @@ A short checklist; the reasons are in [release-0.16.md](release-0.16.md) and
    rebuilds itself when its stored version differs, but a manual rebuild is the
    cheapest way to prove it.
 4. **Restart every MCP host.** The tool list is read at startup.
-   `brain mcp --list-tools --json` must report 19 tools (12 under `--read-only`);
+   `brain mcp --list-tools --json` must report 21 tools (14 under `--read-only`);
    `--profile=lv24` is the only profile in 0.17. A retired 0.16 name answers
    `NOT_FOUND` with `try_instead`; move the client to the new tool and action,
    not just to a renamed name.

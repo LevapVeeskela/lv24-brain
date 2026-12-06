@@ -17,7 +17,7 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | Data schema | 1 (Markdown + YAML frontmatter) |
 | Local index schema | 13 (SQLite FTS5; 13 adds the takeaway projection: polarity, helpful counters; one automatic rebuild on first open) |
 | Postgres schema | 11 (server mode) |
-| MCP profile | `lv24`, 20 tools plus `memory://` resources |
+| MCP profile | `lv24`, 21 tools plus `memory://` resources |
 | Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.29.0` (`linux/amd64`, `linux/arm64`; published 2026-11-29) |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
 | License | Apache-2.0 |
@@ -62,7 +62,7 @@ the desktop with the engine.
 | Local search | SQLite FTS5 index (`index/brain.db`, schema 13), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
 | Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry and raw items; conflict artifacts are committed. |
 | Server | Single Go binary on `net/http`; health/readiness/version/OpenAPI; JWT access + rotating refresh; API tokens with scopes and project allow-lists; OIDC PKCE/state/nonce; roles `admin`/`member`/`viewer`; per-project ACL; audit log; SSE with `Last-Event-ID` and single-use tickets; Postgres schema 11 with forward-only migrations; in-memory fallback for development. |
-| MCP | `brain mcp` over stdio, profile `lv24`, 20 tools: open/context/search/record/catchup/review/projects/graph/session/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo (mixed; read-only keeps 13 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
+| MCP | `brain mcp` over stdio, profile `lv24`, 21 tools: open/context/search/record/catchup/review/projects/graph/session/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo/reflect (mixed; read-only keeps 14 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
 | Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`; legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
 | Background agent | `brain agent`: foreground engine with one process per data dir, persisted schedules, bounded workers, watchdog, rotating redacted logs, and the authenticated desktop local API (SSE run logs, connections, projects, memory routes, merge, digest, sync, update, shutdown). |
 | Session hooks (0.30, unreleased) | `brain agents sync --hooks` installs Claude Code SessionStart, SessionEnd, UserPromptSubmit, PostToolUse, PostToolUseFailure, PreCompact, Stop and SubagentStop; Codex SessionStart, Stop, SessionEnd, UserPromptSubmit, PostToolUse, PreCompact and SubagentStop; the OpenCode plugin sends start, end, prompt (V2 only), tool and compaction. `--hooks-events` selects a subset that later syncs keep (`--hooks-events default` drops it); `brain hooks status --agents` and `brain doctor` report installs that predate the new events. See [hooks.md](hooks.md). |

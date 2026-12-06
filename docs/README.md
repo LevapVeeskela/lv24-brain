@@ -26,8 +26,9 @@ Chinese). This page indexes the repository docs by audience.
 | [migration.md](migration.md) | Importing a legacy Company Brain `.brain` directory |
 | [import-engram.md](import-engram.md) | Importing engram memories into brain records |
 | [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
+| [reflection.md](reflection.md) | Reflection and takeaways: reflect flow, review, promotion, feedback, trust rules, config |
 | [exchange.md](exchange.md) | LV24 Exchange Format (LvEF v1) for portable knowledge |
-| [mcp.md](mcp.md) | MCP contract: 20 tools, resources, refusal codes, pagination |
+| [mcp.md](mcp.md) | MCP contract: 21 tools, resources, refusal codes, pagination |
 | [hooks.md](hooks.md) | Agent session hooks: per-harness events, capture levels, subsets, status, candidate harnesses |
 | [search.md](search.md) | Search, ranking, support tiers and progressive disclosure |
 | [context-budget.md](context-budget.md) | Layered context packing and token budgets |

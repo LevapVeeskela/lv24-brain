@@ -96,7 +96,7 @@ func newSurfaceFake() *surfaceFake {
 
 var nativeToolNames = []string{
 	"brain_open", "brain_context", "brain_search", "brain_record", "brain_idea", "brain_memo", "brain_session",
-	"brain_note", "brain_decision", "brain_attempt", "brain_handoff", "brain_state", "brain_catchup",
+	"brain_note", "brain_decision", "brain_attempt", "brain_handoff", "brain_reflect", "brain_state", "brain_catchup",
 	"brain_review", "brain_judge", "brain_projects", "brain_prompt", "brain_code",
 	"brain_graph", "brain_capabilities",
 }
@@ -383,12 +383,12 @@ func TestSurfaceHistoryWithoutBackendIsTyped(t *testing.T) {
 func TestSurfaceReadOnlyListsReadActionsAndRefusesWrites(t *testing.T) {
 	backend := newSurfaceFake()
 	names := policyTools(t, backend, Policy{ReadOnly: true})
-	if len(names) != 13 {
-		t.Fatalf("read-only tools = %d, want 13: %v", len(names), names)
+	if len(names) != 14 {
+		t.Fatalf("read-only tools = %d, want 14: %v", len(names), names)
 	}
 	for _, name := range []string{
 		"brain_open", "brain_context", "brain_search", "brain_record", "brain_idea", "brain_memo",
-		"brain_session", "brain_catchup", "brain_review", "brain_projects", "brain_code",
+		"brain_session", "brain_reflect", "brain_catchup", "brain_review", "brain_projects", "brain_code",
 		"brain_graph", "brain_capabilities",
 	} {
 		if !names[name] {
@@ -483,8 +483,8 @@ func TestSurfaceCapabilitiesPayload(t *testing.T) {
 		t.Fatalf("identity = %v", payload)
 	}
 	tools := payload["tools"].(map[string]any)
-	if tools["total"] != float64(20) || tools["read_only"] != float64(10) ||
-		tools["append_only"] != float64(7) || tools["destructive"] != float64(3) {
+	if tools["total"] != float64(21) || tools["read_only"] != float64(10) ||
+		tools["append_only"] != float64(8) || tools["destructive"] != float64(3) {
 		t.Fatalf("tools = %v", tools)
 	}
 	codes, _ := payload["refusal_codes"].([]any)
@@ -510,8 +510,8 @@ func TestSurfaceCapabilitiesPayload(t *testing.T) {
 
 	verbose := toolCall(t, backend, "brain_capabilities", `{"verbose":true}`)
 	details, _ := structured(t, verbose)["tools_detail"].([]any)
-	if len(details) != 20 {
-		t.Fatalf("tools_detail = %d, want 20", len(details))
+	if len(details) != 21 {
+		t.Fatalf("tools_detail = %d, want 21", len(details))
 	}
 
 	// No side effects: nothing was written or read from the knowledge store.
@@ -523,7 +523,7 @@ func TestSurfaceCapabilitiesPayload(t *testing.T) {
 
 func TestSurfaceCapabilitiesMatchTheCatalogue(t *testing.T) {
 	capabilities := CapabilityReport("test-version", DefaultProfile(), Policy{ReadOnly: true})
-	if capabilities.Tools.Total != 13 || capabilities.Tools.ReadOnly != 10 {
+	if capabilities.Tools.Total != 14 || capabilities.Tools.ReadOnly != 10 {
 		t.Fatalf("read-only capabilities = %+v", capabilities.Tools)
 	}
 	visible, omitted := CatalogForPolicy("test-version", DefaultProfile(), Policy{ReadOnly: true})

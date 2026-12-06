@@ -303,8 +303,8 @@ func TestMCPListToolsReportsTheEffectivePolicy(t *testing.T) {
 			}
 		}
 	}
-	if len(catalogue.Tools)+len(catalogue.OmittedTools) != 20 {
-		t.Fatalf("tools = %d listed + %d omitted, want 20", len(catalogue.Tools), len(catalogue.OmittedTools))
+	if len(catalogue.Tools)+len(catalogue.OmittedTools) != 21 {
+		t.Fatalf("tools = %d listed + %d omitted, want 21", len(catalogue.Tools), len(catalogue.OmittedTools))
 	}
 }
 
@@ -329,7 +329,7 @@ func TestMCPListToolsDefaultPolicyIsUnrestricted(t *testing.T) {
 	if catalogue.Policy.ReadOnly || catalogue.Policy.AllowWrite || !catalogue.Policy.AllProjects {
 		t.Fatalf("policy = %+v", catalogue.Policy)
 	}
-	if len(catalogue.Tools) != 20 || len(catalogue.OmittedTools) != 0 {
+	if len(catalogue.Tools) != 21 || len(catalogue.OmittedTools) != 0 {
 		t.Fatalf("tools = %d, omitted = %v", len(catalogue.Tools), catalogue.OmittedTools)
 	}
 }

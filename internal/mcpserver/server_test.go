@@ -227,7 +227,7 @@ func TestMCPServerToolsListSchemas(t *testing.T) {
 	tools := responses[0]["result"].(map[string]any)["tools"].([]any)
 	want := []string{
 		"brain_open", "brain_context", "brain_search", "brain_record", "brain_idea", "brain_memo", "brain_session",
-		"brain_note", "brain_decision", "brain_attempt", "brain_handoff", "brain_state", "brain_catchup",
+		"brain_note", "brain_decision", "brain_attempt", "brain_handoff", "brain_reflect", "brain_state", "brain_catchup",
 		"brain_review", "brain_judge", "brain_projects", "brain_prompt", "brain_code",
 		"brain_graph", "brain_capabilities",
 	}

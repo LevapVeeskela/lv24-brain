@@ -425,6 +425,10 @@ type Options struct {
 	// build without the session use cases reports the session routes as
 	// unavailable.
 	Sessions SessionService
+	// Takeaways is the takeaway review surface: list, status changes as a
+	// person, and feedback votes. It is optional: a build without the
+	// takeaway use cases reports the takeaway routes as unavailable.
+	Takeaways TakeawayService
 	// DataDir is the brain data directory. Problem-row paths are rendered
 	// relative to it when it is set; an absolute path is returned otherwise.
 	DataDir string

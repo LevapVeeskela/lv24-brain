@@ -619,7 +619,7 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   without creating anything: this machine's session pointer first (`Pointers`, optional; used only
   when it names the same project, native id and machine), then `FindSession` by
   `SessionKey(harness slug, native id, machine id)`. `Machine` resolves this machine (nil reads
-  machine.json). No session file is scanned. No match is `sessionFound: false` (or `no_session`),
+  machine.json). No session file is scanned. No match is `session_found: false` (or `no_session`),
   not an error.
 - **Pack** `App.PrepareReflection(ctx, ReflectionPackOptions{ReflectionSessionRef, Events})`
   (`internal/app/reflect.go`) returns `ReflectionPack` (JSON-tagged). `reflection.mode: off` is
@@ -630,8 +630,8 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   - **Records.** Records whose attribution names the session (`match: session`: native id and the
     same harness slug), plus records without session attribution created inside the window
     (`match: window`). Quarantined records are skipped in the second group. They are listed oldest
-    first, capped at 50, with `recordsTotal`.
-  - **Failed tool calls** come from the event log passed in `Events`, capped at 20. `eventsRead` is
+    first, capped at 50, with `records_total`.
+  - **Failed tool calls** come from the event log passed in `Events`, capped at 20. `events_read` is
     true only when the log held events: the port returns no events for a missing log, so a missing
     log and an empty one both report false.
   - **Commits** are the journal `commit` events of the project inside the window, capped at 20. There
@@ -739,6 +739,71 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
 - **`internal/bootstrap`.** The test seam `Runtime.takeaways` and its export helper are removed. The
   wiring test asserts through `App.ListTakeaways`, which works in local and git mode and returns
   `ErrUnsupported` in server mode.
+
+### 11.6 Notes from WP4
+
+Surfaces of reflection and review. Origin and reviewer are trusted parameters of each surface and
+are never read from input.
+
+- **MCP `brain_reflect`** (append class, `lv24` profile now 21 tools; `features.reflection: true`).
+  Actions `prepare`, `list` (read; a read-only server keeps the tool for them) and `submit`,
+  `feedback` (write scope). Strict arguments: `origin`, `reviewer`, `status`, counters and trust are
+  unknown fields (`INVALID_ARGUMENTS`) at both the call and the item level. Each action reads only
+  its own arguments: an argument of another action (`status`, `scope`, `polarity`, `limit`,
+  `include_global` on `prepare`/`submit`/`feedback`; `session_id` on `list`; `id` on `submit`) is
+  refused at the call level before the backend is called. `submit` passes
+  `TakeawayOriginAgent`; `model` comes from input. The project is resolved in the surface (`prepare`
+  by the read target, `submit`/`feedback` by the write target, `list` optional with the allowlist
+  filter, bound before the limit; the filters are trimmed and lower-cased by
+  `takeawaysview.Filters`, the same on all three surfaces); the backend fills `Pointers` (the data directory's session log), `Machine`
+  (`resolveSessionMachine`, the hooks' resolver) and `Events`. Stable codes reach the agent as the
+  first word of the refusal message (`reflection_off: …`), because the refusal envelope keeps its
+  pinned keys; `ErrUnsupported` is `UNSUPPORTED`. A submit whose error comes with a result for
+  every item is a success with `warning`. `feedback` requires the session pair (an agent votes as
+  its session). `list` text starts with `app.LessonsDataLine` and shows trigger and recommendation,
+  never the body (a review listing, not an injection; §9's "ids only" applies to findings). The
+  pack JSON is snake_case (`session_found`, `limits.max_per_session`, `rubric_version`). Every
+  takeaway refusal hint asks the user to run `brain takeaway …`; none has the agent run it.
+- **MCP `brain_judge`.** Does not review takeaways. `accept` and `reject` with a `tk-` id are
+  refused before any other check with `INVALID_ARGUMENTS`, message `invalid_reviewer: an agent
+  cannot accept|reject a takeaway; …` and `try_instead: a person reviews takeaways: ask the user to
+  run brain takeaway accept|reject <id>`. Otherwise an agent could submit a takeaway and accept it
+  in the same session, injecting its own text into every later session. The judge output schema
+  has no takeaway fields. `TakeawayReviewerAuto` stays in the app layer for
+  `reflection.auto_accept_seen`. No promotion or retire through MCP.
+- **CLI.** `brain reflect prepare|submit|feedback` (agents run it: origin `agent`) and `brain
+  takeaway list|show|accept|reject|retire|promote` (a person: reviewer `human`). The submit file is
+  decoded strictly (unknown fields and trailing data refused, 1 MiB cap); flags override the file.
+  `reflect feedback` requires `--session` and `--harness` (exit 2): an agent votes as its session.
+  `takeaway list` normalises its filters like the other surfaces. Exit codes: 2 for usage, validation and every stable code (printed `brain <cmd>: <code>: <msg>`),
+  1 for runtime failures and for a submit where every item was refused, 0 otherwise (including a
+  complete submit with a warning on stderr). `App.GetTakeaway` (new, `internal/app/takeawayget.go`)
+  serves `show`.
+- **Local API** (additive): `GET /v1/takeaways`, `POST /v1/takeaways/{id}/status`,
+  `POST /v1/takeaways/{id}/feedback`. Trust rule: the local API treats its caller as a person, like
+  the memo writes and the quarantine review, so status changes use reviewer `human`. There is no
+  submit or promote route. A stable code is `400 validation` with the code in the new additive
+  `error.reason` field. Feedback is wired with the data directory's session log as `Pointers` and
+  `Events`; the machine resolver is the app default. The session pair is optional on feedback: the
+  caller is a person, and such a vote is not bounded by the per-session rule. When a status change
+  is stored but the journal line fails, the status route answers `200` with an additive `warning`
+  (the CLI prints it on stderr and in `--json`).
+- **Shared view.** `internal/takeawaysview` renders rows, submit items, pack text and coded
+  messages for the three surfaces, so `created/reinforced/refused/contradicts` read the same
+  everywhere.
+- **For the hook package (WP5).** The stop-hook text must name the exact call: with MCP
+  `brain_reflect(action=prepare, session_id=<id>, harness=<hook>)` then
+  `brain_reflect(action=submit, session_id=<id>, harness=<hook>, outcome=…, takeaways=[…])`;
+  without MCP `brain reflect prepare --session <id> --harness <hook>` then
+  `brain reflect submit --file <path>|- --session <id> --harness <hook>`. The `## Lessons` block
+  should name `brain_reflect(action=feedback, id, helpful, session_id, harness)`.
+- **For the worker package (WP6).** Submit with `TakeawayOriginWorker` through the use case
+  directly; the CLI and MCP surfaces always pass `agent` and cannot be reused for worker output.
+- **Open risks.** `TakeawayFeedback` receives `Events` on every surface, but the per-session
+  `already_voted` bound is not enforced by the use case yet. A fabricated native session id
+  without a record is accepted (takeaways written, outcome skipped), so votes and submits from
+  invented ids are bounded only by `max_per_session` per call. A session of another harness that is
+  under 24 h old can be named by a caller that also names that harness.
 
 ## 12. Open questions
 

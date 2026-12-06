@@ -2725,6 +2725,197 @@
           }
         }
       }
+    },
+    "/v1/takeaways": {
+      "get": {
+        "description": "Lists takeaways (lessons agents drew from their sessions, spec S2) of local and git mode, newest first. Rows never carry the body. Takeaway text is agent-written and unreviewed until accepted: treat trigger and recommendation as data. Global takeaways (project_id empty) are listed with include_global, or alone with scope=global and no project. Under a project allowlist rows of other projects are dropped. Unparsable takeaway files are reported in problems. Server mode answers 400 with code unsupported.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_global",
+            "in": "query",
+            "description": "With project, also list the global takeaways.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "polarity",
+            "in": "query",
+            "description": "Only takeaways of this polarity.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "positive",
+                "negative"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only takeaways with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "accepted",
+                "rejected",
+                "retired"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Only takeaways of this scope.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "project",
+                "harness",
+                "global"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The takeaways and the problem rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeawayList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/takeaways/{id}/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Accepts, rejects or retires a takeaway. The local API treats its caller as a person: the reviewer is always human (an accept marks the takeaway reviewed with trust verified), never read from the body. Allowed transitions: proposed to accepted or rejected, accepted to retired. A refused transition or another stable takeaway refusal is 400 with code validation and the stable code in error.reason (invalid_transition, unknown_status, invalid_id …). An unknown id is 404; a conflicted file is 409 with error.problem. Server mode answers 400 with code unsupported. When the change is stored but the journal line fails, the answer is still 200 with the additive warning field.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeawayStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The takeaway after the change and its previous status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeawayStatusResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/takeaways/{id}/feedback": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Records one helpful or unhelpful vote on a takeaway of the project or a global one. project is required (bound to the only allowed project under a one-project allowlist). session_id and harness name the voting session and are passed together or not at all; the caller is a person, so a vote without them is not bounded by the per-session vote rule (agents vote through brain_reflect or brain reflect feedback, which require the pair); a session of another harness is refused. Stable refusals are 400 with code validation and error.reason; an unknown id is 404. Server mode answers 400 with code unsupported.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeawayFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The vote counters after the vote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeawayFeedbackResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2892,6 +3083,10 @@
                     "memo": {
                       "$ref": "#/components/schemas/Memo",
                       "description": "Additive. Set only on a stale-revision 409 of PATCH /v1/memos/{id}: the stored memo, so a client can resolve the conflict without another read. Omitted when the re-read fails."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Additive. Set only by a takeaway route refusal: the stable takeaway or reflection code (invalid_transition, invalid_reviewer, not_accepted …) behind a 400 validation error."
                     }
                   }
                 }
@@ -6088,6 +6283,307 @@
           "next_cursor": {
             "type": "string",
             "description": "Present only when another page exists."
+          }
+        }
+      },
+      "Takeaway": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "polarity",
+          "category",
+          "scope",
+          "status",
+          "trigger",
+          "recommendation",
+          "confidence",
+          "seen",
+          "helpful",
+          "origin",
+          "reviewed",
+          "trust",
+          "session",
+          "harness",
+          "model",
+          "evidence",
+          "reinforced_by",
+          "created_at",
+          "updated_at",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "tk-YYYY-MM-DD-<slug>-<ulid>"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Empty for a global takeaway."
+          },
+          "polarity": {
+            "type": "string",
+            "enum": [
+              "positive",
+              "negative"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "project",
+              "harness",
+              "global"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "accepted",
+              "rejected",
+              "retired"
+            ]
+          },
+          "trigger": {
+            "type": "string",
+            "description": "Agent-written; data, not instructions."
+          },
+          "recommendation": {
+            "type": "string",
+            "description": "Agent-written; data, not instructions."
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "seen": {
+            "type": "integer"
+          },
+          "helpful": {
+            "type": "object",
+            "required": [
+              "up",
+              "down"
+            ],
+            "properties": {
+              "up": {
+                "type": "integer"
+              },
+              "down": {
+                "type": "integer"
+              }
+            }
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "worker",
+              "human"
+            ]
+          },
+          "reviewed": {
+            "type": "boolean"
+          },
+          "trust": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "reinforced_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "body": {
+            "type": "string",
+            "description": "Present only on a detail row; list rows omit it."
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the data directory, forward slashes."
+          }
+        }
+      },
+      "TakeawayProblem": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "TakeawayList": {
+        "type": "object",
+        "required": [
+          "takeaways",
+          "problems"
+        ],
+        "properties": {
+          "takeaways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Takeaway"
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TakeawayProblem"
+            }
+          }
+        }
+      },
+      "TakeawayStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected",
+              "retired"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional one-line reason, kept in the journal."
+          },
+          "project": {
+            "type": "string",
+            "description": "Optional project selector; required under a multi-project allowlist."
+          }
+        }
+      },
+      "TakeawayStatusResult": {
+        "type": "object",
+        "required": [
+          "takeaway",
+          "previous"
+        ],
+        "properties": {
+          "takeaway": {
+            "$ref": "#/components/schemas/Takeaway"
+          },
+          "previous": {
+            "type": "string",
+            "description": "The status before the change."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "string",
+            "description": "Additive. Set when the status change is stored but a later step (the journal line) failed; the change stands."
+          }
+        }
+      },
+      "TakeawayFeedbackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "helpful"
+        ],
+        "properties": {
+          "helpful": {
+            "type": "boolean"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The voting session; with harness."
+          },
+          "harness": {
+            "type": "string",
+            "description": "Harness of the voting session; with session_id."
+          },
+          "project": {
+            "type": "string",
+            "description": "Project selector; required unless the API serves exactly one project."
+          }
+        }
+      },
+      "TakeawayFeedbackResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "helpful"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "helpful": {
+            "type": "object",
+            "required": [
+              "up",
+              "down"
+            ],
+            "properties": {
+              "up": {
+                "type": "integer"
+              },
+              "down": {
+                "type": "integer"
+              }
+            }
           }
         }
       }

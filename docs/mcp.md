@@ -6,7 +6,7 @@ handshake clients both work: **`2026-07-28`** (stateless, per-request metadata)
 and **`2025-06-18`** (handshake). This page is the contract for hosts, for
 `skills` and for anyone pinning our tool definitions.
 
-The default profile is `lv24`: **20 tools** plus the read-only `memory://`
+The default profile is `lv24`: **21 tools** plus the read-only `memory://`
 resources and the `code://` symbol resource. Migration profiles (`engram`), the
 code-graph vocabularies (`codegraph`, `graphify`) and the resources are
 described in §10–§14. Stdout carries protocol messages only; diagnostics go to
@@ -65,7 +65,7 @@ a client that does not know the key ignores it.
 3600000 for discovery). `server/discover` is `cacheScope: "public"`: every
 profile advertises the same revisions and capabilities. `tools/list` is
 `public` for a writable server and `private` under `--read-only`, because a
-read-only profile lists 13 tools where a writable one lists 20 (§9).
+read-only profile lists 14 tools where a writable one lists 21 (§9).
 Tool results are never cached: each reflects current state. `resources/list`
 carries `ttlMs` 30000 and `resources/read` carries a per-resource TTL, always
 with `cacheScope: "private"` because the allowlist is part of the answer (§14).
@@ -159,7 +159,7 @@ without calling it. A migration profile adds its own gaps to the payload: every
 grade-C alias names the approximation and every grade-D alias names the CLI
 path that can do the work (§12).
 
-## 6. The 20 tools
+## 6. The 21 tools
 
 Each tool has one intent; a write action never hides inside a tool annotated
 read-only. `action` defaults to the historical read behaviour. `brain_code` is
@@ -178,18 +178,19 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`); requires `session_id` and `harness` |
 | `brain_attempt` | append | – | record an attempt and its reason; requires `session_id` and `harness` |
 | `brain_handoff` | append | – (`sections` template) | close a session; git context is captured; requires `session_id` and `harness` |
+| `brain_reflect` | mixed (append) | `prepare`, `submit`, `feedback`, `list` | turn a session into takeaways: `prepare` returns the reflection pack, `submit` stores up to `reflection.max_per_session` takeaways (always `origin: agent`, `status: proposed`) and the session outcome, `feedback` votes a takeaway helpful or not, `list` reads takeaways (`prepare`/`list` are the read actions, §6.7) |
 | `brain_state` | destructive | `get` (default), `set` | read or replace project state (`expected_revision`) |
 | `brain_catchup` | read | `changes` (default), `journal`, `timeline` | what changed, the journal, one record in context |
 | `brain_review` | read | `findings` (default), `due`, `doctor` | stale knowledge, the review queue, engine checks |
-| `brain_judge` | destructive | `judge` (default), `list`, `judge_many`, `compare`, `review`, `accept`, `reject`, `supersede`, `pin`, `unpin`, `consolidate` | change the status of existing knowledge; `consolidate` plans or applies the proposal-only dedup job (§6.3) |
+| `brain_judge` | destructive | `judge` (default), `list`, `judge_many`, `compare`, `review`, `accept`, `reject`, `supersede`, `pin`, `unpin`, `consolidate` | change the status of existing knowledge; `consolidate` plans or applies the proposal-only dedup job (§6.3); `accept` and `reject` on a takeaway id (`tk-…`) are refused: a person reviews takeaways (§6.7) |
 | `brain_projects` | read | `list` (default), `current`, `register`, `merge` | project registry; `current` reports the resolution source |
 | `brain_prompt` | destructive | `save`, `search`, `discard` | opt-in local-only prompt zone |
 | `brain_code` | mixed | `status` (default), `search`, `node`, `explore`, `impact`, `index`, `sync` | query or index one checkout's code graph |
 | `brain_graph` | read | `stats` (default), `neighbors`, `path`, `communities`, `god_nodes`, `cycles`, `diff`, `pr_impact`, `surprises` | graph counts, neighbours, communities, degree ranking, path, import cycles, index deltas, local-diff impact and surprising cross-community edges |
 | `brain_session` | read | `list` (default), `get`, `current` | work sessions the agent hooks recorded: metadata and counters only, never event text (§6.6) |
-| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas`, `features.memos` and `features.sessions` are true on the native profile, which serves `brain_idea`, `brain_memo` and `brain_session` |
+| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas`, `features.memos`, `features.sessions` and `features.reflection` are true on the native profile, which serves `brain_idea`, `brain_memo`, `brain_session` and `brain_reflect` |
 
-The write postures are exact: **10 read, 7 non-destructive writes, 3
+The write postures are exact: **10 read, 8 non-destructive writes, 3
 destructive** (`brain_state`, `brain_judge`, `brain_prompt`). `brain_projects`
 is read-only: `register` is gated by the write scope and `merge` is refused; on
 a read-only server every write action of a mixed tool is refused before the
@@ -430,6 +431,57 @@ every capture level; use `brain session show --events` on the machine instead.
 An allowlisted server binds an unscoped `list` to its single project, refuses a
 project outside the list, and refuses a `get` whose session lives outside it.
 
+### 6.7 `brain_reflect`
+
+`brain_reflect` is the agent side of reflection (see [reflection.md](reflection.md)):
+the agent turns its own session into **takeaways**, short evidenced lessons that
+a person reviews before they reach session start. Local and git mode only; server
+mode refuses every action with `UNSUPPORTED`. `reflection.mode: off` refuses
+`prepare` and `submit` with the stable code `reflection_off`.
+
+| Action | Arguments | Result |
+|---|---|---|
+| `prepare` | `session_id`, `harness` (both required), `project` (default: the working directory) | `{project_id, pack}`: the session summary, the records it wrote, failed tool calls, commits, `Decision:` lines, the rubric, the takeaway JSON schema and the limits; the text form lists ids and counts only |
+| `submit` | `session_id`, `harness` (required), `project` (write scope), `outcome` (`success`, `partial`, `failed`, `abandoned`), `outcome_note`, `model`, `takeaways` (0..`reflection.max_per_session`) | `{project_id, session_id, items, created, reinforced, refused, outcome_stored, outcome_skipped?, outcome?, outcome_note?, warning?}` |
+| `feedback` | `id` (`tk-…`), `helpful` (true/false), `session_id`, `harness` (required: an agent votes as its session), `project` (write scope) | `{id, project_id, helpful: {up, down}}` |
+| `list` | `project`, `include_global` (needs `project`), `polarity`, `status`, `scope`, `limit` (default 20, max 100) | `{takeaways, problems}`; rows carry no body, and the text form starts with a data marker: takeaway text is agent-written |
+
+A takeaway draft has `polarity`, `category`, `trigger`, `recommendation`,
+`evidence` (at least one `{kind, id}`: `attempt`, `decision`, `note`, `handoff`,
+`session` or `commit`), and optional `scope`, `confidence` and `body`. Every
+other field is refused as an unknown field (`INVALID_ARGUMENTS`) before the
+store is touched: `origin`, `reviewer`, `status`, `seen`, `helpful` and `trust`
+cannot be set from input. The tool always submits `origin: agent`; `model` is
+taken as given.
+
+Each item answers verbatim: `created <id>`, `reinforced <id>` (a repeat of an
+existing takeaway; no new file), `refused <code>: <message>` (for example
+`missing_evidence`, `unknown_polarity`, `evidence_not_found`, `over_limit`), and
+`created <id> contradicts <other>` when the new takeaway says the opposite of an
+existing one. A call-level refusal is `INVALID_ARGUMENTS` whose message starts
+with the stable code: `reflection_off`, `too_many_items`, `session_mismatch`
+(the session record belongs to another harness), `session_closed` (an agent
+reflects only on a recent session), `invalid_session`. When every item was
+processed but a later step failed (an index update or the outcome write), the
+call succeeds with the items and a `warning`.
+
+Each action reads only its own arguments: an argument of another action (for
+example `status` or `scope` on `submit`, `limit` on `prepare`, `session_id` on
+`list`) is refused with `INVALID_ARGUMENTS` before the backend is called. The
+`list` filters are trimmed and lower-cased, and an allowlisted server binds an
+unscoped `list` to its single project before the limit applies.
+
+There is no review through MCP. `brain_judge(action=accept|reject)` with a
+takeaway id is refused before any other check with `INVALID_ARGUMENTS`, message
+`invalid_reviewer: an agent cannot accept|reject a takeaway; …` and
+`try_instead: a person reviews takeaways: ask the user to run brain takeaway
+accept|reject <id>`. Otherwise an agent could submit a takeaway and accept it in
+the same session, putting its own text into every later session; a proposed
+takeaway becomes a lesson only through a person or the owner's explicit
+`reflection.auto_accept_seen` rule. Retire and promotion are person steps too.
+Every takeaway hint asks the user to run `brain takeaway …`; none has the agent
+run it.
+
 ## 7. Pagination
 
 The list-like actions take `limit` (page size) and `cursor`, and return `page`,
@@ -478,6 +530,7 @@ actions. The four hints are always present (MCP defaults would otherwise apply):
 | Append | `brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff` | false | false | false | false |
 | Mixed | `brain_code` | false | false | true | false |
 | Mixed | `brain_idea`, `brain_memo` | false | false | false | false |
+| Mixed (append) | `brain_reflect` | false | false | false | false |
 | Destructive | `brain_state`, `brain_judge` | false | true | true | false |
 | Destructive | `brain_prompt` | false | true | false | false |
 
@@ -538,8 +591,8 @@ Rules:
   every registered project.
 - `--read-only` removes `brain_note`, `brain_decision`, `brain_attempt`,
   `brain_handoff`, `brain_state`, `brain_judge` and `brain_prompt` from
-  `tools/list`; the ten read tools and the mixed `brain_code`/`brain_idea`/`brain_memo`
-  remain, for 13 listed tools. A call
+  `tools/list`; the ten read tools and the mixed `brain_code`/`brain_idea`/`brain_memo`/`brain_reflect`
+  remain, for 14 listed tools (`brain_reflect` serves `prepare` and `list` only). A call
   to an omitted tool is refused before the store is touched, and the read action
   of a writable-only tool (for example `brain_judge(action=list)`) is not served
   either: use `brain_record(action=relations)`. `brain_code` keeps
@@ -579,7 +632,7 @@ two names for the same intent. `--profile-version` pins the revision
 or version is a startup error with exit code 2, never a silent downgrade.
 
 ```sh
-brain mcp --profile=lv24                     # default: 19 native tools
+brain mcp --profile=lv24                     # default: 21 native tools
 brain mcp --profile=engram [--strict]        # 27 engram names + brain_capabilities
 brain mcp --profile=codegraph                # 8 codegraph names mapped to brain_code
 brain mcp --profile=graphify                 # 10 graphify names mapped to brain_code/brain_graph
@@ -587,7 +640,7 @@ brain mcp --profile=graphify                 # 10 graphify names mapped to brain
 
 | Profile | Listed names | Read | Append | Destructive | Aliases | Grades |
 |---|---:|---:|---:|---:|---|---|
-| `lv24` (default) | 19 | 9 | 7 | 3 | – | – |
+| `lv24` (default) | 21 | 10 | 8 | 3 | – | – |
 | `engram` | 28 | 12 | 7 | 9 | 27 | A 3, B 15, C 7, D 2 |
 | `codegraph` | 9 | 9 | 0 | 0 | 8 | B 5, C 3 |
 | `graphify` | 11 | 11 | 0 | 0 | 10 | B 2, C 5, D 3 |
@@ -798,7 +851,7 @@ brain mcp --list-tools --json                          # profile, policy, tools,
 brain mcp --list-tools --profile=engram                # the engram vocabulary with grades
 brain mcp --list-tools --json --profile=engram --strict
 brain mcp --list-tools --json --profile=codegraph      # the 8 mapped codegraph names
-brain mcp --list-tools --json --read-only              # the 13 tools a read-only server exposes
+brain mcp --list-tools --json --read-only              # the 14 tools a read-only server exposes
 ```
 
 The JSON document keeps the 0.16 keys (`server`, `protocol_versions`, `policy`,

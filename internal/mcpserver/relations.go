@@ -122,6 +122,7 @@ func (s *Server) judgeTool() tool {
 		Description: "Change the status of existing knowledge. action=judge (default) records a verdict on the pair (from,to) and is the only way a pending relation becomes accepted or rejected; " +
 			"action=list reads the relation rows; action=judge_many records up to 32 verdicts; action=compare records one verdict from two records; " +
 			"action=review clears quarantine; action=accept, reject and supersede change a decision's lifecycle; " +
+			"takeaways (tk-…) are reviewed by a person only: accept and reject on a takeaway id are refused, ask the user to run brain takeaway accept|reject <id>; " +
 			"action=consolidate plans (phase=plan, read-only) or applies (phase=apply) the dedup job: merge exact duplicate clusters, archive superseded records with no live links, report near clusters. " +
 			"Plan never writes; apply trashes duplicates and superseded records (never deletes) and every op names its rollback.",
 		InputSchema: objectSchema(nil, map[string]any{
@@ -173,6 +174,10 @@ func (s *Server) judge(ctx context.Context, raw json.RawMessage) (toolResult, er
 	action := strings.TrimSpace(args.Action)
 	if action == "" {
 		action = "judge"
+	}
+	if (action == "accept" || action == "reject") && domain.IsTakeawayID(strings.TrimSpace(args.ID)) {
+		// A person reviews takeaways; the refusal comes before any other check.
+		return toolResult{}, judgeTakeawayRefusal(action, strings.TrimSpace(args.ID))
 	}
 	if strings.TrimSpace(args.ExpectedRevision) != "" {
 		return toolResult{}, refusalUnsupported(

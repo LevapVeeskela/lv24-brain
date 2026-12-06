@@ -187,6 +187,10 @@ func runCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDigest(rest, stdout, stderr)
 	case "session":
 		return runSession(rest, stdin, stdout, stderr)
+	case "reflect":
+		return runReflect(rest, stdin, stdout, stderr)
+	case "takeaway":
+		return runTakeaway(rest, stdout, stderr)
 	case "mcp":
 		return runMCP(rest, stdin, stdout, stderr)
 	case "connector":
@@ -280,6 +284,8 @@ Commands:
   relation   List, show and judge typed relations between records
   links      [[id]] links and backlinks of a record; --broken lists dangling links
   session    start|end handlers for agent session hooks
+  reflect    Reflect on a session: prepare the pack, submit takeaways, give feedback
+  takeaway   Review takeaways: list, show, accept, reject, retire, promote
   mcp        Serve the brain as an MCP server over stdio (for coding agents)
   connector  Run a read-only connector (see connector --help for providers)
   connection Manage local/git connections, credentials and provider descriptors

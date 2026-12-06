@@ -207,7 +207,7 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 		}
 	}
 	capabilities := CapabilityReport("test-version", DefaultProfile(), Policy{})
-	if capabilities.Tools.Total != 20 || capabilities.Features["ideas"] != true {
+	if capabilities.Tools.Total != 21 || capabilities.Features["ideas"] != true {
 		t.Fatalf("capabilities = %+v", capabilities.Tools)
 	}
 	if capabilities.Limits["idea_page"] != ideaMaxListLimit {
