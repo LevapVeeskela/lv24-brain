@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -187,6 +188,25 @@ func TestSessionValidate(t *testing.T) {
 		{name: "long model", mutate: func(s *Session) { s.Model = strings.Repeat("m", 257) }, field: "session.model"},
 		{name: "long outcome", mutate: func(s *Session) { s.Outcome = strings.Repeat("o", 65) }, field: "session.outcome"},
 		{name: "blank outcome", mutate: func(s *Session) { s.Outcome = " " }, field: "session.outcome"},
+		{name: "outcome outside the set", mutate: func(s *Session) { s.Outcome = "unknown" }, field: "session.outcome"},
+		{name: "outcome wrong case", mutate: func(s *Session) { s.Outcome = "Success" }, field: "session.outcome"},
+		{name: "every outcome", mutate: func(s *Session) { s.Outcome = string(SessionOutcomeAbandoned) }},
+		{name: "outcome with note", mutate: func(s *Session) {
+			s.Outcome, s.OutcomeNote = string(SessionOutcomePartial), "Tests pass; the docs page is still missing."
+		}},
+		{name: "note at limit", mutate: func(s *Session) {
+			s.Outcome, s.OutcomeNote = string(SessionOutcomeSuccess), strings.Repeat("n", MaxSessionOutcomeNoteBytes)
+		}},
+		{name: "note without outcome", mutate: func(s *Session) { s.OutcomeNote = "Done." }, field: "session.outcomeNote"},
+		{name: "long note", mutate: func(s *Session) {
+			s.Outcome, s.OutcomeNote = string(SessionOutcomeFailed), strings.Repeat("n", MaxSessionOutcomeNoteBytes+1)
+		}, field: "session.outcomeNote"},
+		{name: "multi-line note", mutate: func(s *Session) {
+			s.Outcome, s.OutcomeNote = string(SessionOutcomeFailed), "first\nsecond"
+		}, field: "session.outcomeNote"},
+		{name: "blank note", mutate: func(s *Session) {
+			s.Outcome, s.OutcomeNote = string(SessionOutcomeFailed), "  "
+		}, field: "session.outcomeNote"},
 		{name: "long summary", mutate: func(s *Session) { s.Summary = strings.Repeat("a", MaxSessionSummaryBytes+1) }, field: "session.summary"},
 		{name: "invalid utf8 summary", mutate: func(s *Session) { s.Summary = "\xff" }, field: "session.summary"},
 		{name: "nul summary", mutate: func(s *Session) { s.Summary = "a\x00" }, field: "session.summary"},
@@ -297,5 +317,58 @@ func TestIsSessionAbandoned(t *testing.T) {
 				t.Fatalf("abandoned = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSessionOutcomeValid(t *testing.T) {
+	cases := []struct {
+		outcome SessionOutcome
+		want    bool
+	}{
+		{SessionOutcomeSuccess, true},
+		{SessionOutcomePartial, true},
+		{SessionOutcomeFailed, true},
+		{SessionOutcomeAbandoned, true},
+		{"", false},
+		{"unknown", false},
+		{"SUCCESS", false},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.outcome), func(t *testing.T) {
+			// Act
+			got := tc.outcome.Valid()
+
+			// Assert
+			if got != tc.want {
+				t.Fatalf("Valid(%q) = %v, want %v", tc.outcome, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionJSONWithoutOutcomeFields(t *testing.T) {
+	// Arrange: a session written before S2 has neither outcome field.
+	old := testSession()
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+
+	// Act
+	var read Session
+	unmarshalErr := json.Unmarshal(raw, &read)
+
+	// Assert
+	if unmarshalErr != nil {
+		t.Fatalf("Unmarshal: %v", unmarshalErr)
+	}
+	if strings.Contains(string(raw), "outcome") {
+		t.Fatalf("empty outcome fields must be omitted: %s", raw)
+	}
+	if read.Outcome != "" || read.OutcomeNote != "" {
+		t.Fatalf("outcome = %q, note = %q, want both empty (unknown)", read.Outcome, read.OutcomeNote)
+	}
+	if err := read.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
 	}
 }

@@ -29,11 +29,13 @@ const (
 	// MaxSessionSummaryBytes bounds the session summary (the file body).
 	MaxSessionSummaryBytes = 65536
 
-	sessionIDPrefix        = "ses-"
-	maxSessionTextBytes    = 256
-	maxSessionOutcomeBytes = 64
-	minGitHeadLength       = 4
-	maxGitHeadLength       = 64
+	// MaxSessionOutcomeNoteBytes bounds the one-sentence outcome note.
+	MaxSessionOutcomeNoteBytes = 512
+
+	sessionIDPrefix     = "ses-"
+	maxSessionTextBytes = 256
+	minGitHeadLength    = 4
+	maxGitHeadLength    = 64
 )
 
 // SessionStatus is the lifecycle state of a session record.
@@ -126,6 +128,28 @@ func (l CaptureLevel) RecordsSession() bool {
 	return l.Valid() && l != CaptureOff
 }
 
+// SessionOutcome is how a session ended for its goal, as stated by
+// reflection (S2). The empty value means unknown: no reflection ran.
+type SessionOutcome string
+
+const (
+	SessionOutcomeSuccess   SessionOutcome = "success"
+	SessionOutcomePartial   SessionOutcome = "partial"
+	SessionOutcomeFailed    SessionOutcome = "failed"
+	SessionOutcomeAbandoned SessionOutcome = "abandoned"
+)
+
+// Valid reports whether o is success, partial, failed or abandoned. The empty
+// value is not valid here; Session.Validate accepts it as unknown.
+func (o SessionOutcome) Valid() bool {
+	switch o {
+	case SessionOutcomeSuccess, SessionOutcomePartial, SessionOutcomeFailed, SessionOutcomeAbandoned:
+		return true
+	default:
+		return false
+	}
+}
+
 // SessionGit is the git range of a session.
 type SessionGit struct {
 	Branch    string `json:"branch,omitempty"`
@@ -170,9 +194,16 @@ type Session struct {
 	Counters  SessionCounters  `json:"counters"`
 	Model     string           `json:"model,omitempty"`
 	Capture   CaptureLevel     `json:"capture"`
-	// Outcome is set by reflection (S2). Empty means unknown.
-	Outcome   string    `json:"outcome,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	// Outcome is set by reflection (S2): a SessionOutcome value. Empty means
+	// unknown. It stays a string so files and adapters written before S2 read
+	// unchanged; Validate enforces the closed set.
+	Outcome string `json:"outcome,omitempty"`
+	// OutcomeNote is the one sentence that explains Outcome. It is optional,
+	// single-line (no rune of IsHiddenOrBreakingRune), at most
+	// MaxSessionOutcomeNoteBytes, and only allowed with an outcome. Callers
+	// redact it before it is stored.
+	OutcomeNote string    `json:"outcomeNote,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 	// Summary is the file body: the handoff summary, or empty.
 	Summary string `json:"summary,omitempty"`
 }
@@ -369,10 +400,32 @@ func (s Session) validateDescriptive() error {
 	if err := validateSessionText("session.model", s.Model, maxSessionTextBytes, false); err != nil {
 		return err
 	}
-	if err := validateSessionText("session.outcome", s.Outcome, maxSessionOutcomeBytes, false); err != nil {
+	if err := s.validateOutcome(); err != nil {
 		return err
 	}
 	return validateSessionSummary(s.Summary)
+}
+
+// validateOutcome accepts an empty outcome (unknown) or one of the four
+// values, and a note only next to an outcome.
+func (s Session) validateOutcome() error {
+	if s.Outcome != "" && !SessionOutcome(s.Outcome).Valid() {
+		return NewValidationError("session.outcome", fmt.Sprintf(
+			"must be success, partial, failed or abandoned, got %q", s.Outcome))
+	}
+	if s.OutcomeNote != "" && s.Outcome == "" {
+		return NewValidationError("session.outcomeNote", "needs an outcome")
+	}
+	if err := validateSessionText("session.outcomeNote", s.OutcomeNote, MaxSessionOutcomeNoteBytes, false); err != nil {
+		return err
+	}
+	// The note is injected into prompts as one line: no line or paragraph
+	// separators and no invisible format characters either.
+	if strings.IndexFunc(s.OutcomeNote, IsHiddenOrBreakingRune) >= 0 {
+		return NewValidationError("session.outcomeNote",
+			"must not contain control, format or line/paragraph separator characters")
+	}
+	return nil
 }
 
 func (g SessionGit) validate() error {

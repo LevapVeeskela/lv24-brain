@@ -343,7 +343,7 @@ func TestSessionFrontMatterRoundTrip(t *testing.T) {
 		s.Git.HeadEnd, s.Git.Commits = "def5678", 3
 		s.Counters = domain.SessionCounters{Prompts: 14, ToolCalls: 212, ToolErrors: 9, FilesTouched: 17,
 			Compactions: 1, Subagents: 4, RecordsWritten: 6}
-		s.Outcome = "unknown"
+		s.Outcome = "partial"
 		return nil
 	})
 	if err != nil {
@@ -360,7 +360,7 @@ func TestSessionFrontMatterRoundTrip(t *testing.T) {
 	want.EndedAt, want.EndReason = clock.at, domain.SessionEndClear
 	want.Git = domain.SessionGit{Branch: "feat/x", HeadStart: "abc1234", HeadEnd: "def5678", Commits: 3}
 	want.Counters = closed.Counters
-	want.Outcome = "unknown"
+	want.Outcome = "partial"
 	want.UpdatedAt = clock.at
 	want.Summary = "First line\n\nSecond line"
 	if !reflect.DeepEqual(reread, want) || !reflect.DeepEqual(closed, want) {
@@ -374,7 +374,7 @@ func TestSessionFrontMatterRoundTrip(t *testing.T) {
 		"machine: demo-host", "machine_id: " + sessionMachineA, "user: demo", "status: closed", "started_at:", "ended_at:",
 		"end_reason: clear", "git:", "    branch: feat/x", "    head_start: abc1234", "    head_end: def5678", "    commits: 3",
 		"counters:", "    prompts: 14", "    tool_calls: 212", "    tool_errors: 9", "    files_touched: 17", "    compactions: 1",
-		"    subagents: 4", "    records_written: 6", "model: demo-model", "capture: metadata", "outcome: unknown", "updated_at:"}
+		"    subagents: 4", "    records_written: 6", "model: demo-model", "capture: metadata", "outcome: partial", "updated_at:"}
 	position := 0
 	for _, key := range keys {
 		next := strings.Index(string(raw[position:]), key)

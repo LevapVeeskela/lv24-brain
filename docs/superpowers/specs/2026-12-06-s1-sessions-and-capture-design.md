@@ -108,7 +108,8 @@ git: {branch: feat/x, head_start: abc1234, head_end: def5678, commits: 3}
 counters: {prompts: 14, tool_calls: 212, tool_errors: 9, files_touched: 17, compactions: 1, subagents: 4, records_written: 6}
 model: claude-…           # only when the harness reports it
 capture: metadata | prompts | excerpt | full
-outcome: unknown          # set by S2
+outcome: success | partial | failed | abandoned   # set by S2; absent = unknown
+outcome_note: "…"         # one sentence, only with an outcome (S2)
 updated_at: …
 ---
 <summary — the handoff summary, or empty>
@@ -321,7 +322,9 @@ WP1 is implemented: `internal/domain/session.go`, `internal/domain/machine.go`,
   `updated_at`, is more than 24 h old; exactly 24 h is not abandoned.
 - `Session.Validate` requires the id to match the one derived from harness, native id, machine id
   and start date, so none of these four may change after the first write.
-- `outcome` is free text of at most 64 bytes until S2 defines its values.
+- `outcome` is empty (unknown) or one of `success | partial | failed | abandoned`
+  (`domain.SessionOutcome`, S2 §5); `outcome_note` is one redacted sentence of at most 512 bytes
+  on one line, allowed only next to an outcome.
 - Event-log retention is `cfg.EffectiveCapture().RetentionDays`; `retention_days: 0` means the
   default of 30.
 

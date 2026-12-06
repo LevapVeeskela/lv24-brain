@@ -112,8 +112,11 @@ labels for S6.
 
 Merge: single-writer per file is not guaranteed (two machines can reinforce the same takeaway),
 so a merge driver `lv24-takeaways` unions `reinforced_by` and `evidence`, takes the maximum of
-`seen` and of each `helpful` counter, keeps the later `updated_at` for scalar fields and writes a
-conflict artifact when `status` diverges.
+each `helpful` counter, keeps the later `updated_at` for scalar fields (recomputing the
+fingerprint for the merged text) and writes a conflict artifact when `status` diverges. `seen` is
+the larger value and never less than one plus the sessions in `reinforced_by` (the union of both
+sides, counted before the 256-entry cap). A single reinforce does not count a session it cannot
+list once `reinforced_by` is full, so `seen` stays bounded.
 
 ## 5. Agent-side reflection (default path)
 
@@ -143,6 +146,31 @@ within simhash distance 3 is reinforced (`seen` + 1, session appended to `reinfo
 united) and a reinforced `proposed` takeaway with `seen` ≥ 3 is surfaced first in review. A near
 match with the opposite polarity is stored and linked with a `contradicts` relation, and becomes a
 review finding.
+
+Decision (2026-12-06): a candidate of the same project and polarity is reinforced when the
+fingerprint distance is at most 3 **or** the token-set Jaccard similarity of the normalised
+trigger + recommendation is at least 0.6. Measured: one replaced word gives a simhash distance of
+14, so the fingerprint alone misses paraphrases. WP3 implements the second check in the app layer
+with the existing shingle/Jaccard code (`internal/app/duplicates.go`) and tunes the 0.6 with a
+labelled set of pairs in its tests.
+
+Guidance for WP3 (2026-12-06, no domain code): the fingerprint and the Jaccard score are a
+prefilter, not the decision. Before reinforcing, WP3 compares the normalised token sets of the two
+texts:
+
+- a symmetric difference that contains a negation token (`not`, `no`, `never`, `don't`, `without`,
+  `не`, `нет`, `никогда`, `без`, `нельзя`; the list is kept in one place in the app layer) means
+  "not a repeat": the candidate is a contradiction candidate, not a reinforcement;
+- texts under 8 words in total (`domain.SimhashMinWords`) reinforce only on exact normalised
+  equality;
+- text without word separators (CJK) is not deduplicated by fingerprint;
+- a `retired` takeaway is not a dedup candidate (a new one is created); a match against a
+  `rejected` takeaway refuses that submit item with the stable code `matches_rejected` and creates
+  nothing.
+
+Prefer brain session ids (`ses-…`) in `reinforced_by` and in session evidence when a session
+record exists: the auto-accept rule needs each session's start time, and the takeaway stores no
+time per sighting. Past the `reinforced_by` cap sessions are neither listed nor counted.
 
 How the agent is brought to call it:
 
@@ -243,7 +271,9 @@ reflection:
 6. The worker with a stub provider produces takeaways for a fixture session; with a provider that
    returns invalid JSON twice it marks the session failed and writes nothing.
 7. Two clones reinforce the same takeaway and sync: the merged file has both sessions and
-   `seen` equal to the larger value, with no conflict.
+   `seen` equal to the larger value and never less than one plus the sessions in
+   `reinforced_by` (two clones that each add a different session end with the true count), with
+   no conflict.
 8. No write use case imports the generator port (enforced by an import test).
 
 ## 11. Work packages
@@ -256,6 +286,97 @@ reflection:
 | WP4 | Surfaces: MCP `brain_reflect`, CLI `brain reflect` and `brain takeaway`, local API routes, `brain review` listing | `internal/mcpserver`, `cmd/brain/reflect.go`, `internal/adapters/localapi` | WP3 |
 | WP5 | Stop-hook trigger, session-start block, context layer, `AGENTS.md` block text | `cmd/brain/session.go`, `internal/app/context.go`, `templates/` | WP3, S1 WP4 |
 | WP6 | `ports.TextGenerator`, two adapters, worker in `brain agent` | `internal/ports/generator.go`, `internal/adapters/llm/`, `internal/daemon` | WP3 |
+
+### 11.1 Notes from WP1a for WP2 and WP3
+
+Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeaway_lifecycle.go`):
+
+- Types: `Takeaway`, `TakeawayDraft`, `TakeawayEvidence{Kind, ID}`, `TakeawayHelpful{Up, Down}`,
+  `TakeawayReviewer` (human, auto); closed sets `TakeawayPolarity`, `TakeawayCategory`,
+  `TakeawayScope`, `TakeawayStatus`, `TakeawayOrigin` (agent, worker, human),
+  `TakeawayEvidenceKind` (attempt, decision, note, handoff, session, commit). Ideas, memos and
+  other takeaways are not evidence.
+- `TakeawayKind = "takeaway"`, `TakeawaySchemaVersion = 1`. The struct has no `kind` field; the
+  store writes it, as for sessions. `ports.RecordKinds()` (`internal/ports/kinds.go`) and
+  `domain.RecordReferenceKinds()` are not touched: WP2 adds the kind where it registers the store.
+- Ids: `NewTakeawayID(createdAt, title) (string, error)` → `tk-YYYY-MM-DD-<slug>-<ULID>` (UTC date,
+  slug ≤ 60 bytes, `item` for a title without Latin or mapped Cyrillic letters); `IsTakeawayID`
+  also caps the length at `MaxTakeawayIDLength` (101); `TakeawayFileName(id)`. `NewTakeaway(draft,
+  now)` takes the slug from the **recommendation** (unchanged). The draft must already be
+  redacted: the slug becomes an immutable file name committed to git, so WP3 redacts before it
+  builds the id.
+- Text: trigger and recommendation 8–300 runes, trimmed, one line, at least 4 letters or digits
+  after `NormalizeDedupText`, and no rune of `IsHiddenOrBreakingRune` (Unicode Cc, Cf, Zl, Zp:
+  controls, U+0085, U+2028/2029, bidi controls, zero-width characters, U+FEFF, soft hyphen). The
+  body is at most 2,000 runes and may contain only `\n` and `\t` of those categories;
+  `NormalizeTakeaway` folds CRLF to LF. `Session.OutcomeNote` follows the one-line rule too.
+- Lists: evidence 1–32 (`MaxTakeawayEvidence`), unique, ids trimmed before validation in both
+  `NormalizeTakeaway` and `ReinforceTakeaway`; `reinforced_by` ≤ 256 (`MaxTakeawayReinforcedBy`),
+  unique, never the first producer `session`.
+- Other limits: confidence 0..1; counters ≥ 0; model ≤ 256 bytes; session/harness use the
+  provenance attribution rules; project id trimmed, ≤ 100 bytes.
+- Scope: `project` needs a project id; `harness` needs a project id and a harness slug (the
+  session harness rule) naming the harness it applies to (inject only into sessions of that
+  harness); `global` must have no project id.
+- Attribution: origin `agent` needs `session` and `harness`; `worker` needs `session` and
+  `model`; `human` needs neither.
+- `Validate()` checks the evidence id shape per kind (session → `IsSessionID`, commit → 4–64
+  lowercase hex, others → `<kind>-` prefix and `IsRecordReference`). Whether an id resolves, and
+  `redact`, are WP3's job. `Validate()` checks only that `fingerprint` is well formed
+  (`simhash:` + 16 lowercase hex) and does not compare `seen` with the session count, so an old
+  file never becomes a problem file. Review state: `proposed` ⇒ `reviewed: false`; `accepted` ⇒
+  `trust` set.
+- Read path: the store calls `NormalizeTakeaway` on every loaded file. It raises `seen` to
+  `TakeawaySeenFloor(t)` (first producer when set + sessions in `reinforced_by`; a sessionless
+  human takeaway has no producing session, so its floor is `len(reinforced_by)`), converts both
+  times to UTC and recomputes the fingerprint when the normalised text is not empty.
+  `TakeawayFingerprint` returns `""` for text that normalises to nothing (never the sketch of an
+  empty text). `TakeawayFingerprintStale(t)` reports a stored value that differs from the current
+  one, for a store or doctor that wants to rewrite it.
+- Errors: `*TakeawayError{Code, Field, Message}` unwraps to `*ValidationError` (so to
+  `ErrValidation`); `TakeawayErrorCodeOf(err)` returns the stable code: `invalid_id`,
+  `invalid_schema_version`, `invalid_scope`, `unknown_polarity`, `unknown_category`,
+  `unknown_status`, `unknown_origin`, `invalid_trust`, `invalid_trigger`,
+  `invalid_recommendation`, `invalid_body`, `invalid_confidence`, `invalid_fingerprint`,
+  `invalid_counter`, `invalid_attribution`, `missing_evidence`, `invalid_evidence`,
+  `invalid_reinforced_by`, `invalid_time`, `invalid_transition`, `invalid_reviewer`,
+  `invalid_review_state`, `closed`. `matches_rejected` (§5) is a WP3 submit code, not a domain one.
+- Lifecycle: `TakeawayStatus.CanTransitionTo`, `ApplyTakeawayTransition(t, next, reviewer, now)`.
+  Only `proposed → accepted | rejected` and `accepted → retired`; no reopen (as for proposals and
+  sessions); the same status is not a transition. A human move sets `reviewed: true` and, on
+  accept, `trust: verified`; an auto move may only accept and sets `reviewed: false`,
+  `trust: inferred` (§7).
+- Fingerprint: the existing `domain.Simhash64` and `NormalizeDedupText` (already in `domain`;
+  nothing moved). `TakeawayFingerprint(trigger, recommendation)` → `simhash:<16 hex>`,
+  `ParseTakeawayFingerprint`, `TakeawayFingerprintDistance`, `TakeawayReinforceDistance = 3`.
+  Case, punctuation, whitespace and word order do not change it; one added word moved it by 2;
+  one replaced word by 14. A real paraphrase therefore does **not** reinforce at distance 3 on its
+  own; see the §5 decision (distance ≤ 3 or Jaccard ≥ 0.6) and the WP3 guidance there. The
+  Jaccard code (`wordShingles`, `jaccard`) lives in `internal/app/duplicates.go`, not in `domain`,
+  so WP1a adds no domain helper: WP3 implements the second check in the app layer.
+- `ReinforceTakeaway(t, session, evidence, now) (Takeaway, counted bool, error)`: refuses a
+  `rejected` or `retired` takeaway with `closed`; `seen` + 1 only for a session that is neither
+  `session` nor in `reinforced_by` while the list is below its cap (a full list neither lists nor
+  counts a new session); never below `TakeawaySeenFloor`; new evidence is added only below the
+  evidence cap (existing entries are kept); `updated_at` moves only on a real content change.
+- `MergeTakeaways(ours, theirs) (TakeawayMerge{Merged, Divergence}, error)`: union of evidence and
+  `reinforced_by` (canonical sorted order, capped), `seen` = max(ours, theirs, first producer +
+  united sessions counted before the cap), max of each `helpful` counter, other fields from the
+  later `updated_at` (ties broken by a fixed key) with the fingerprint recomputed for that text,
+  earliest `created_at`, both times in UTC. `Merged` is commutative and `merge(a, a) = a`; it is
+  associative while every list stays below its cap, and not once a union passes 256 sessions or
+  32 evidence entries (truncation). `Divergence` reports differing statuses and is never
+  resolved. It compares the two sides only; the merge driver should compare with the base before
+  treating a one-sided status change as a conflict.
+- `TakeawayAutoAcceptReady(sightings []TakeawaySighting, required int) bool`: distinct sessions
+  ≥ `required` and the UTC calendar dates of the first and last session differ by at least
+  `TakeawayAutoAcceptMinDaySpan` (2) days — calendar dates, not elapsed hours; `required` ≤ 0
+  means never. The caller supplies the times (for example session start).
+- Session outcome: `domain.SessionOutcome` (success, partial, failed, abandoned) and
+  `Session.OutcomeNote` (≤ 512 bytes, one line, only with an outcome). `Session.Outcome` stays
+  a `string` so adapters compile unchanged; `Validate` enforces the set. WP2/WP3 must add
+  `outcomeNote` to the session front matter (`internal/adapters/fsstore/sessions.go`), the
+  exchange export/import and `internal/sessionsview`; until then the note is not persisted.
 
 ## 12. Open questions
 
