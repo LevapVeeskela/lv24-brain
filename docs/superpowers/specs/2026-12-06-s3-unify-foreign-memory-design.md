@@ -710,6 +710,7 @@ Recorded by the WP1 implementer; they describe the code as built.
   `Updates`, `Unmapped{author,url}`; engram `Tombstones`, `Updates`, `Unmapped{author,url}` (+
   `Rescans`). Unknown layouts are tested with `memtest.UnknownLayout`.
 - **For WP8.** Every source exposes `Stats()` (rows/records/files read, items, skip counters).
+
 ### 11.6 Notes from WP4
 
 - **Sources.** `qdrant` (Qdrant REST API 1.x: `GET /`, collection info, scroll, retrieve),
