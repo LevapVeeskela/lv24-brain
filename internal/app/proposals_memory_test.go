@@ -215,6 +215,12 @@ func TestOnlyVectorIntakeCallsVectorSource(t *testing.T) {
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
+			// The memory sources implement VectorSource and may wrap one
+			// another (a preset), and memtest is their conformance kit; the
+			// guard is about host code.
+			if strings.Contains(filepath.ToSlash(path), "/internal/adapters/memsource/") {
+				return nil
+			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
