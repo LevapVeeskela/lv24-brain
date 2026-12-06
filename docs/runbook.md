@@ -383,10 +383,11 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   Review, snooze, validity, supersede and merge bookkeeping rewrite the file
   without moving the content time, so a metadata pass no longer re-reports the
   corpus. Records written before the field existed fall back to `updated_at`.
-- The local index schema is 11. Schema 10 added `content_hash`, `stub` and a
+- The local index schema is 12. Schema 10 added `content_hash`, `stub` and a
   `meta` table holding `index_generation`, `indexed_from` and
   `schema_version`; 0.28 added the idea columns `due_at`, `due_date` and
-  `priority`. A schema mismatch recreates the index and sets the reindex flag,
+  `priority`; 0.30 adds the session columns `machine`, `started_at` and
+  `ended_at`. A schema mismatch recreates the index and sets the reindex flag,
   and the next command reindexes once from Markdown; an explicit `brain index`
   does the same work up front. `brain open`/`brain status` report `index: complete at <sha>`
   or `index: stale at <sha> (HEAD <sha>)`. The index is stale when it was never

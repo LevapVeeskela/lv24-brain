@@ -19,8 +19,8 @@ func TestSchemaAddsProjectionColumnsAndMeta(t *testing.T) {
 	if err := index.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 11 {
-		t.Fatalf("user_version = %d, want 11", version)
+	if version != 12 {
+		t.Fatalf("user_version = %d, want 12", version)
 	}
 	columns := tableColumns(t, index, "documents")
 	for _, want := range []string{"content_hash", "stub"} {
@@ -35,8 +35,8 @@ func TestSchemaAddsProjectionColumnsAndMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaSchemaVersion] != "11" {
-		t.Fatalf("meta schema_version = %q, want 11", meta[metaSchemaVersion])
+	if meta[metaSchemaVersion] != "12" {
+		t.Fatalf("meta schema_version = %q, want 12", meta[metaSchemaVersion])
 	}
 }
 
@@ -62,7 +62,7 @@ func TestMetaRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaGeneration] != "generation-2" || meta[metaIndexedFrom] != "abc1234+dirty" || meta[metaSchemaVersion] != "11" {
+	if meta[metaGeneration] != "generation-2" || meta[metaIndexedFrom] != "abc1234+dirty" || meta[metaSchemaVersion] != "12" {
 		t.Fatalf("meta = %v", meta)
 	}
 	if err := index.SetMeta(ctx, map[string]string{"": "bad"}); err == nil {
@@ -165,7 +165,7 @@ func TestSchemaUpgradeFromV9RebuildsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaSchemaVersion] != "11" {
+	if meta[metaSchemaVersion] != "12" {
 		t.Fatalf("meta after rebuild = %v", meta)
 	}
 }

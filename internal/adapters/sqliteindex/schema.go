@@ -29,7 +29,10 @@ var schemaStatements = []string{
 		stub INTEGER NOT NULL DEFAULT 0,
 		priority TEXT NOT NULL DEFAULT 'normal',
 		due_at INTEGER,
-		due_date TEXT
+		due_date TEXT,
+		machine TEXT NOT NULL DEFAULT '',
+		started_at INTEGER,
+		ended_at INTEGER
 	)`,
 	`CREATE INDEX IF NOT EXISTS documents_project_idx ON documents(project_id)`,
 	`CREATE INDEX IF NOT EXISTS documents_content_hash_idx ON documents(project_id, content_hash)`,
@@ -38,6 +41,7 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS documents_subtype_idx ON documents(project_id, subtype)`,
 	`CREATE INDEX IF NOT EXISTS documents_scope_idx ON documents(project_id, scope)`,
 	`CREATE INDEX IF NOT EXISTS documents_topic_idx ON documents(project_id, kind, topic_key)`,
+	`CREATE INDEX IF NOT EXISTS documents_started_idx ON documents(project_id, kind, started_at)`,
 	// meta stores index metadata written together with a completed reindex:
 	// index_generation (content digest), indexed_from (git HEAD plus dirty
 	// flag) and schema_version. It is derived data and is dropped with the
@@ -87,7 +91,7 @@ var schemaStatements = []string{
 	// document_fingerprints holds, per document, the digest of the exact row
 	// and relation values this engine wrote (documentFingerprint). A reindex
 	// compares it with the digest of the document it is about to write and
-	// skips an unchanged one. It is additive within schema version 11: an older
+	// skips an unchanged one. It was added within schema version 11: an older
 	// binary ignores the table, and the guard triggers below delete the
 	// fingerprint of every documents row any binary inserts, updates or
 	// deletes, so a write that did not refresh the fingerprint can only make
@@ -120,8 +124,8 @@ var fingerprintGuardTriggers = []string{
 const upsertFingerprintSQL = `INSERT INTO document_fingerprints (id, fingerprint) VALUES (?, ?)
 ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`
 
-const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date, machine, started_at, ended_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	project_id = excluded.project_id,
 	kind = excluded.kind,
@@ -146,7 +150,10 @@ ON CONFLICT(id) DO UPDATE SET
 	stub = excluded.stub,
 	priority = excluded.priority,
 	due_at = excluded.due_at,
-	due_date = excluded.due_date`
+	due_date = excluded.due_date,
+	machine = excluded.machine,
+	started_at = excluded.started_at,
+	ended_at = excluded.ended_at`
 
 const upsertMetaSQL = `INSERT INTO meta (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -188,7 +195,12 @@ ON CONFLICT(source_id, target_id, relation) DO UPDATE SET
 // Version 11 adds the idea scheduling projection (priority, due_at as Unix
 // milliseconds, due_date as a local YYYY-MM-DD string). Ideas do not write
 // content_updated_at, so the reindex projects updated_at there.
-const schemaVersion = 11
+// Version 12 adds the session projection (machine, started_at and ended_at as
+// Unix nanoseconds, NULL when absent) and its start index; the session status
+// reuses the status column. The rebuild drops document_fingerprints with the
+// other tables and recreates its guard triggers, and the fingerprint covers
+// the new columns because they are part of documentArgs.
+const schemaVersion = 12
 
 // dropStatements remove everything schemaStatements creates. Triggers go
 // first because they reference the tables.

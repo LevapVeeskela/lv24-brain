@@ -92,6 +92,9 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 			deps.Items = store.ItemZone()
 			deps.Proposals = store
 			deps.ContextGrants = contextGrants
+			// Session records live in the data directory in local and git
+			// mode; server mode leaves deps.Sessions nil (ErrUnsupported).
+			deps.Sessions = store
 			runStore = store
 			index = openedIndex
 			deps.Index = index

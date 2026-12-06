@@ -9,8 +9,9 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
-// TestSchemaV11AddsIdeaColumns pins the v11 shape: the idea scheduling and
-// priority columns on documents, in addition to the v10 projection columns.
+// TestSchemaV11AddsIdeaColumns pins the idea columns added in v11 (the current
+// version is 12): the idea scheduling and priority columns on documents, in
+// addition to the v10 projection columns.
 func TestSchemaV11AddsIdeaColumns(t *testing.T) {
 	index := newTestIndex(t)
 	ctx := context.Background()
@@ -19,8 +20,8 @@ func TestSchemaV11AddsIdeaColumns(t *testing.T) {
 	if err := index.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 11 {
-		t.Fatalf("user_version = %d, want 11", version)
+	if version != 12 {
+		t.Fatalf("user_version = %d, want 12", version)
 	}
 	columns := tableColumns(t, index, "documents")
 	for name, want := range map[string]string{"priority": "TEXT", "due_at": "INTEGER", "due_date": "TEXT"} {
@@ -32,8 +33,8 @@ func TestSchemaV11AddsIdeaColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaSchemaVersion] != "11" {
-		t.Fatalf("meta schema_version = %q, want 11", meta[metaSchemaVersion])
+	if meta[metaSchemaVersion] != "12" {
+		t.Fatalf("meta schema_version = %q, want 12", meta[metaSchemaVersion])
 	}
 }
 
@@ -76,7 +77,7 @@ func TestSchemaUpgradeFromV10RebuildsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[metaSchemaVersion] != "11" {
+	if meta[metaSchemaVersion] != "12" {
 		t.Fatalf("meta after rebuild = %v", meta)
 	}
 }

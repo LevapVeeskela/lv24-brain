@@ -63,6 +63,10 @@ func TestUpsertChangedProjectionBatchWritesOnlyChangedDocuments(t *testing.T) {
 			docs[4].Relations = []ports.RelationLink{{Target: "note-000", Relation: "relates_to", Status: "accepted", Confidence: 0.5}}
 		}},
 		{"validity", func() { docs[0].ValidTo = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) }},
+		{"status", func() { docs[0].Status = "closed" }},
+		{"session machine", func() { docs[1].Machine = "demo-host" }},
+		{"session start", func() { docs[2].StartedAt = time.Date(2026, 12, 6, 8, 0, 0, 0, time.UTC) }},
+		{"session end", func() { docs[3].EndedAt = time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

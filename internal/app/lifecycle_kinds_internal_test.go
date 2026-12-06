@@ -15,8 +15,9 @@ func TestKindListsHaveNoDrift(t *testing.T) {
 		}
 	}
 	for _, kind := range ports.RecordKinds() {
-		// A memo has its own verbs and no record lifecycle.
-		wantOK := kind != ports.RecordState && kind != ports.RecordMemo
+		// A memo has its own verbs and no record lifecycle; a session is
+		// machine-written activity metadata with its own status.
+		wantOK := kind != ports.RecordState && kind != ports.RecordMemo && kind != ports.RecordSession
 		if err := validateRecordKind(kind); (err == nil) != wantOK {
 			t.Errorf("validateRecordKind(%q) err = %v, want ok = %v", kind, err, wantOK)
 		}

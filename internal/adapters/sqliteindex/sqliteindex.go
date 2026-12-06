@@ -739,6 +739,11 @@ func documentArgs(doc ports.Document, projection projectionColumns) []any {
 		normalizedPriority(doc.Priority),
 		nullableMilliseconds(doc.DueAt),
 		nullableString(doc.DueDate),
+		// machine, started_at and ended_at are the session projection; other
+		// kinds keep the empty label and NULL instants.
+		strings.TrimSpace(doc.Machine),
+		nullableNanos(doc.StartedAt),
+		nullableNanos(doc.EndedAt),
 	}
 }
 
@@ -1051,6 +1056,23 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 	if topicKey := strings.TrimSpace(query.TopicKey); topicKey != "" {
 		builder.WriteString(" AND d.topic_key = ?")
 		args = append(args, topicKey)
+	}
+	if status := strings.TrimSpace(query.Status); status != "" {
+		builder.WriteString(" AND d.status = ?")
+		args = append(args, status)
+	}
+	if machine := strings.TrimSpace(query.Machine); machine != "" {
+		builder.WriteString(" AND d.machine = ?")
+		args = append(args, machine)
+	}
+	if !query.StartedFrom.IsZero() {
+		// A NULL started_at (every kind but session) fails the comparison.
+		builder.WriteString(" AND d.started_at >= ?")
+		args = append(args, query.StartedFrom.UnixNano())
+	}
+	if !query.StartedBefore.IsZero() {
+		builder.WriteString(" AND d.started_at < ?")
+		args = append(args, query.StartedBefore.UnixNano())
 	}
 	if !query.Since.IsZero() {
 		// A record's text change time, not its revision: review, snooze and

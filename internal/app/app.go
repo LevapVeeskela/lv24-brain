@@ -56,7 +56,11 @@ type Dependencies struct {
 	Items         ports.ItemStore
 	Proposals     ports.ProposalStore
 	ContextGrants ports.ContextGrantStore
-	Now           func() time.Time
+	// Sessions persists session records in local and git mode. It is nil in
+	// server mode (sessions on the server belong to a later spec); use cases
+	// reach it through sessionStore, which then reports domain.ErrUnsupported.
+	Sessions ports.SessionStore
+	Now      func() time.Time
 }
 
 // App executes brain use cases.

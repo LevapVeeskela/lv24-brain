@@ -38,7 +38,10 @@ type IndexResult struct {
 	// Memos counts live memos. They are indexed for an explicit memo kind
 	// search only; default search and context exclude the kind.
 	Memos int
-	Dumps int
+	// Sessions counts session records. Like memos they are indexed for an
+	// explicit session kind search only.
+	Sessions int
+	Dumps    int
 	// Items counts live raw-zone items (connectors/<id>/items).
 	Items     int
 	Documents int
@@ -207,6 +210,12 @@ func (a *App) reindexLocked(ctx context.Context, opts IndexOptions) (IndexResult
 	memos, err := a.indexMemos(ctx, upsert)
 	result.Memos = memos
 	result.Documents += memos
+	if err != nil {
+		return result, err
+	}
+	sessions, err := a.indexSessions(ctx, upsert)
+	result.Sessions = sessions
+	result.Documents += sessions
 	if err != nil {
 		return result, err
 	}

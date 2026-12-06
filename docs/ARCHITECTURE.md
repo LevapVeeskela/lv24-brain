@@ -126,6 +126,7 @@ projects/<id>/ideas/idea-YYYY-MM-DD-<slug>-<ULID>.md
 projects/<id>/trash/ideas/<file>        reversible idea delete
 projects/<id>/memos/memo-YYYY-MM-DD-<slug>-<ULID>.md   personal scratch memo (0.29)
 projects/<id>/trash/memos/<file>        reversible memo delete (no purge)
+projects/<id>/sessions/ses-YYYY-MM-DD-<harness>-<key>.md   one hooked work session per file, written by its machine (0.30)
 proposals/<project>/<proposal-id>.md    machine-local candidates (git-ignored)
 connectors/runs/<UTC>-<source>-<run-id>.md
 index/brain.db                         derived SQLite FTS5 index
@@ -181,7 +182,7 @@ The data revision (`CurrentRevision`) covers `brain.yaml`, `registry.json`, `glo
 
 `index/brain.db` is local and git-ignored. It uses modernc SQLite with FTS5, stores the same
 validity and provenance projection as records, and matches English and Russian word forms as
-prefixes (`decisions` → `decision`, `решений` → `решение`). Local index schema is **11**. Raw
+prefixes (`decisions` → `decision`, `решений` → `решение`). Local index schema is **12**. Raw
 items, dumps and proposals are excluded from default search; `--kind item` (or `--dumps`) opts in.
 
 ### 6.3 Postgres (server mode)

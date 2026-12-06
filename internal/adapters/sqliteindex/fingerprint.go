@@ -15,8 +15,10 @@ import (
 
 // fingerprintFormat versions the fingerprint encoding. Changing documentArgs,
 // relationArgs or the encoding below must bump it, so fingerprints written by
-// an older build no longer match and every document is rewritten once.
-const fingerprintFormat = "fp1"
+// an older build no longer match and every document is rewritten once. fp2
+// adds the session columns of schema version 12 (machine, started_at,
+// ended_at).
+const fingerprintFormat = "fp2"
 
 // documentFingerprint digests exactly the values a write binds: the document
 // row (documentArgs) and every relation row (relationArgs). Two documents with

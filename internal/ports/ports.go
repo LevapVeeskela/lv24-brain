@@ -176,6 +176,13 @@ type Document struct {
 	// derived copy for listings and backlinks; frontmatter stays the source of
 	// truth.
 	Relations []RelationLink
+	// Machine, StartedAt and EndedAt are the session projection: the machine
+	// label of the session record and its time range. Other kinds leave them
+	// empty; a zero time is stored as NULL. Status carries the session status
+	// (open, closed, abandoned).
+	Machine   string
+	StartedAt time.Time
+	EndedAt   time.Time
 }
 
 // Match modes of a query. The zero value keeps the historical behaviour: the
@@ -249,6 +256,17 @@ type Query struct {
 	Subtype  string
 	Scope    string
 	TopicKey string
+	// Status keeps only documents with exactly this indexed status (a
+	// decision, idea or session status). Machine keeps only documents with
+	// this machine label (sessions). StartedFrom (inclusive) and
+	// StartedBefore (exclusive) bound the start instant; a document without
+	// one (every kind but session) never passes a non-zero bound. Empty and
+	// zero values keep every document. The local index applies them; a
+	// server-side search ignores them (server mode has no sessions).
+	Status        string
+	Machine       string
+	StartedFrom   time.Time
+	StartedBefore time.Time
 }
 
 // AllowsSince reports whether a document whose content changed at updatedAt
