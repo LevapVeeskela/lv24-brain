@@ -992,7 +992,13 @@ brain agent stop --config <data-dir>/brain.yaml
 
 - Private state lives in `<data-dir>/agent/` (0600, self-ignored):
   `runtime.json`, `schedule.json`, `stop.json`, `settings.json`, `agent.log`
-  (rotated) and the process lock. Nothing in that directory is published.
+  (rotated), the process lock, and the reflection worker's `reflection.json`
+  (daily call budget) and `reflection.lock`. Nothing in that directory is published.
+- With `reflection.mode: worker` or `both` and a provider block, the agent runs a
+  reflection pass every 15 minutes (first after 2 minutes; one at a time) and logs
+  one `reflection run ...` line with ids and counters (a worker that cannot be
+  set up logs `reflection worker not started: <code>` once). Run one by hand with
+  `brain reflect worker [--dry-run]`; see [reflection.md](reflection.md#background-worker).
 - `runtime.json` holds `{port, token, pid, version, started_at}`. The token is
   a per-process 256-bit bearer secret; never log it, paste it into tickets or
   commit it. The file is removed on a clean shutdown.

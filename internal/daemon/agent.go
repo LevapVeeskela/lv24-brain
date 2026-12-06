@@ -82,6 +82,17 @@ type Options struct {
 	LogMaxBytes  int64
 	LogRetention int
 	PIDAlive     func(int) bool
+	// Reflection, when set, runs the background reflection worker on its
+	// own loop: first after ReflectionDelay, then every ReflectionInterval
+	// (zero selects the defaults). It is not routed through the connection
+	// job queue.
+	Reflection         ReflectionRunner
+	ReflectionInterval time.Duration
+	ReflectionDelay    time.Duration
+	// ReflectionNotStarted is the code of a reflection worker that is on in
+	// the configuration but could not be set up; Run logs it once. It is a
+	// code, never a message.
+	ReflectionNotStarted string
 }
 
 // Runtime is the owner-only on-disk process rendezvous record. Token is never
@@ -179,36 +190,15 @@ func New(opts Options) (*Agent, error) {
 	if opts.PIDAlive == nil {
 		opts.PIDAlive = pidAlive
 	}
-	dir := filepath.Join(root, "agent")
-	if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("daemon: agent state directory must not be a symlink")
+	if opts.ReflectionInterval <= 0 {
+		opts.ReflectionInterval = DefaultReflectionInterval
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("daemon: create agent directory: %w", err)
+	if opts.ReflectionDelay <= 0 {
+		opts.ReflectionDelay = DefaultReflectionDelay
 	}
-	ignorePath := filepath.Join(dir, ".gitignore")
-	if info, statErr := os.Lstat(ignorePath); statErr == nil {
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("daemon: agent ignore file must be a regular file")
-		}
-		// Re-write a tampered ignore file: anything in agent/ is private
-		// runtime state, including the bearer token.
-		if err := os.WriteFile(ignorePath, []byte(agentIgnoreContent), 0o600); err != nil {
-			return nil, fmt.Errorf("daemon: rewrite agent ignore file: %w", err)
-		}
-	} else if errors.Is(statErr, os.ErrNotExist) {
-		if err := os.WriteFile(ignorePath, []byte(agentIgnoreContent), 0o600); err != nil {
-			return nil, fmt.Errorf("daemon: write agent ignore file: %w", err)
-		}
-	} else {
-		return nil, fmt.Errorf("daemon: inspect agent ignore file: %w", statErr)
-	}
-	if canonical, err := filepath.EvalSymlinks(root); err == nil {
-		root = canonical
-		dir = filepath.Join(root, "agent")
-	}
-	if err := securePath(dir, 0o700, true); err != nil {
-		return nil, fmt.Errorf("daemon: secure agent directory: %w", err)
+	root, dir, err := prepareAgentDir(root)
+	if err != nil {
+		return nil, err
 	}
 	logs, err := newRotatingLog(filepath.Join(dir, "agent.log"), opts.LogMaxBytes, opts.LogRetention)
 	if err != nil {
@@ -221,6 +211,44 @@ func New(opts Options) (*Agent, error) {
 		jobs: make(map[string]*job), active: make(map[string]string), done: make(chan struct{}),
 	}
 	return a, nil
+}
+
+// prepareAgentDir creates the private agent/ state directory under the
+// absolute data directory root, with its ignore file, and secures it. It
+// returns the canonical root and the directory.
+func prepareAgentDir(root string) (string, string, error) {
+	dir := filepath.Join(root, "agent")
+	if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", "", errors.New("daemon: agent state directory must not be a symlink")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", fmt.Errorf("daemon: create agent directory: %w", err)
+	}
+	ignorePath := filepath.Join(dir, ".gitignore")
+	if info, statErr := os.Lstat(ignorePath); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return "", "", errors.New("daemon: agent ignore file must be a regular file")
+		}
+		// Re-write a tampered ignore file: anything in agent/ is private
+		// runtime state, including the bearer token.
+		if err := os.WriteFile(ignorePath, []byte(agentIgnoreContent), 0o600); err != nil {
+			return "", "", fmt.Errorf("daemon: rewrite agent ignore file: %w", err)
+		}
+	} else if errors.Is(statErr, os.ErrNotExist) {
+		if err := os.WriteFile(ignorePath, []byte(agentIgnoreContent), 0o600); err != nil {
+			return "", "", fmt.Errorf("daemon: write agent ignore file: %w", err)
+		}
+	} else {
+		return "", "", fmt.Errorf("daemon: inspect agent ignore file: %w", statErr)
+	}
+	if canonical, err := filepath.EvalSymlinks(root); err == nil {
+		root = canonical
+		dir = filepath.Join(root, "agent")
+	}
+	if err := securePath(dir, 0o700, true); err != nil {
+		return "", "", fmt.Errorf("daemon: secure agent directory: %w", err)
+	}
+	return root, dir, nil
 }
 
 // Close releases the agent log file. Run closes it automatically; call Close
@@ -286,6 +314,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		return fmt.Errorf("daemon: write runtime: %w", err)
 	}
 	a.logger.Printf("agent started pid=%d version=%s", runtime.PID, runtime.Version)
+	a.logReflectionNotStarted()
 
 	a.mu.Lock()
 	a.queue = make(chan *job, a.opts.QueueSize)
@@ -304,6 +333,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	tasks.Add(1)
 	go func() { defer tasks.Done(); a.watchStop(root) }()
+	if a.opts.Reflection != nil {
+		tasks.Add(1)
+		go func() { defer tasks.Done(); a.reflectionLoop(root) }()
+	}
 	<-root.Done()
 	// Cancel queued jobs and signal active jobs before joining workers.
 	a.cancelAllJobs()

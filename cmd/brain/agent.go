@@ -28,7 +28,9 @@ Without a subcommand, agent runs in the foreground. A parent PID makes the
 agent stop when its supervisor exits. The local control API listens on an
 ephemeral loopback port published in the agent runtime record; its bearer token
 is written only to the owner-readable runtime file. --projects bounds every
-memory route of that API to the listed projects.
+memory route of that API to the listed projects. With reflection.mode worker
+or both the agent also runs the background reflection worker every 15 minutes
+(brain reflect worker runs one pass in the foreground).
 `)
 }
 
@@ -145,11 +147,16 @@ func runAgentForeground(cfg config.BrainConfig, parentPID int, projectsFlag stri
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// The opt-in reflection worker (reflection.mode worker or both); nil
+	// when it is off. A setup failure is also written to the agent log.
+	reflection, reflectionNotStarted := reflectionRunnerFor(cfg, inspection.App, inspection.Secrets, stderr)
 	engine, err := daemon.New(daemon.Options{
 		DataDir: cfg.DataDir, Version: version.Version, ParentPID: parentPID,
-		Connections: ingestion.Ingestion.Connections,
-		Runner:      ingestionRunner{host: ingestion.Ingestion},
-		Control:     control,
+		Connections:          ingestion.Ingestion.Connections,
+		Runner:               ingestionRunner{host: ingestion.Ingestion},
+		Control:              control,
+		Reflection:           reflection,
+		ReflectionNotStarted: reflectionNotStarted,
 	})
 	if err != nil {
 		return reportError(stderr, "agent", err)

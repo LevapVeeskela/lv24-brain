@@ -943,3 +943,90 @@ func TestSubmitReflectionContradictionReachesReview(t *testing.T) {
 		})
 	}
 }
+
+// A worker submit on a session whose record already holds an outcome (the
+// agent reflected first) is refused as a whole before anything is written.
+func TestSubmitReflectionWorkerRefusesASessionWithAnOutcome(t *testing.T) {
+	// Arrange
+	f := newReflectFixture(t, nil)
+	sessionID := f.sessionOf(t, "claude", "n1", reflectClock.Add(-2*time.Hour), reflectClock.Add(-time.Hour))
+	if _, err := f.store.MutateSession(context.Background(), "demo", sessionID, time.Time{}, func(s *domain.Session) error {
+		s.Outcome, s.OutcomeNote = string(domain.SessionOutcomeSuccess), "The agent reflected"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Act
+	result, err := f.submitErr(ReflectSubmitOptions{ReflectionSessionRef: ReflectionSessionRef{SessionID: sessionID},
+		Origin: domain.TakeawayOriginWorker, Model: "local-model", Outcome: domain.SessionOutcomeFailed,
+		Takeaways: []TakeawaySubmission{f.item(domain.TakeawayNegative, pgTrigger, pgAdvice)}})
+	// Assert
+	if got := reflectCallCode(err); got != ReflectCodeAlreadyReflected || len(result.Items) != 0 {
+		t.Fatalf("code = %q (err %v), result %+v", got, err, result)
+	}
+	if list := f.takeaways(t); len(list) != 0 {
+		t.Errorf("takeaways written: %d", len(list))
+	}
+	session, err := f.store.GetSession(context.Background(), "demo", sessionID)
+	if err != nil || session.Outcome != "success" || session.OutcomeNote != "The agent reflected" {
+		t.Errorf("session = %+v, %v", session, err)
+	}
+}
+
+// The agent path keeps its rule: a later agent outcome replaces an earlier one.
+func TestSubmitReflectionAgentStillReplacesAnOutcome(t *testing.T) {
+	// Arrange
+	f := newReflectFixture(t, nil)
+	sessionID := f.session(t, "n1", reflectClock)
+	f.submit(t, "n1")
+	// Act
+	result, err := f.submitErr(ReflectSubmitOptions{ReflectionSessionRef: ReflectionSessionRef{SessionID: sessionID},
+		Outcome: domain.SessionOutcomePartial, Takeaways: []TakeawaySubmission{f.item(domain.TakeawayNegative, pgTrigger, pgAdvice)}})
+	// Assert
+	if err != nil || !result.OutcomeStored || len(result.Items) != 1 || result.Items[0].Status == ReflectItemRefused {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	session, err := f.store.GetSession(context.Background(), "demo", sessionID)
+	if err != nil || session.Outcome != "partial" {
+		t.Errorf("session = %+v, %v", session, err)
+	}
+}
+
+// outcomeRaceSessions stores an outcome on the record just before the
+// submit's outcome mutation, as the agent path would in a race.
+type outcomeRaceSessions struct {
+	ports.SessionStore
+}
+
+func (s outcomeRaceSessions) MutateSession(ctx context.Context, projectID, id string, expected time.Time,
+	mutate func(*domain.Session) error) (domain.Session, error) {
+	if _, err := s.SessionStore.MutateSession(ctx, projectID, id, time.Time{}, func(session *domain.Session) error {
+		session.Outcome, session.OutcomeNote = string(domain.SessionOutcomeSuccess), "The agent won the race"
+		return nil
+	}); err != nil {
+		return domain.Session{}, err
+	}
+	return s.SessionStore.MutateSession(ctx, projectID, id, expected, mutate)
+}
+
+// The outcome mutation of a worker submit never overwrites an outcome stored
+// meanwhile; the takeaways already written stay and the result says why.
+func TestSubmitReflectionWorkerNeverOverwritesAnOutcome(t *testing.T) {
+	// Arrange
+	f := newReflectFixture(t, nil)
+	sessionID := f.sessionOf(t, "claude", "n1", reflectClock.Add(-2*time.Hour), reflectClock.Add(-time.Hour))
+	f.app = New(f.app.cfg, Dependencies{Store: f.store, Sessions: outcomeRaceSessions{f.store}, Takeaways: f.store,
+		Now: func() time.Time { return f.now }})
+	// Act
+	result, err := f.submitErr(ReflectSubmitOptions{ReflectionSessionRef: ReflectionSessionRef{SessionID: sessionID},
+		Origin: domain.TakeawayOriginWorker, Model: "local-model", Outcome: domain.SessionOutcomeFailed,
+		Takeaways: []TakeawaySubmission{f.item(domain.TakeawayNegative, pgTrigger, pgAdvice)}})
+	// Assert
+	if err != nil || result.OutcomeStored || result.OutcomeSkipped != ReflectOutcomeHasOutcome || len(result.Items) != 1 {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	session, err := f.store.GetSession(context.Background(), "demo", sessionID)
+	if err != nil || session.Outcome != "success" || session.OutcomeNote != "The agent won the race" {
+		t.Errorf("session = %+v, %v", session, err)
+	}
+}

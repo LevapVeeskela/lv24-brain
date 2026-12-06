@@ -33,10 +33,14 @@ const (
 	// SessionEventTakeawayFeedback marks one feedback vote of the session on
 	// one takeaway; Hash is SessionTextHash of the takeaway id.
 	SessionEventTakeawayFeedback SessionEventKind = "takeaway_feedback"
+	// SessionEventReflectionFailed marks that the background reflection
+	// worker gave up on the session (two unusable answers, or a request that
+	// cannot fit the input budget); the worker never picks it again.
+	SessionEventReflectionFailed SessionEventKind = "reflection_failed"
 )
 
 // Valid reports whether k is one of the seven hook event kinds or one of the
-// two marker kinds.
+// three marker kinds.
 func (k SessionEventKind) Valid() bool {
 	return k.IsHookEvent() || k.IsMarker()
 }
@@ -55,7 +59,7 @@ func (k SessionEventKind) IsHookEvent() bool {
 
 // IsMarker reports whether k is a marker kind written by brain itself.
 func (k SessionEventKind) IsMarker() bool {
-	return k == SessionEventReflectionAsked || k == SessionEventTakeawayFeedback
+	return k == SessionEventReflectionAsked || k == SessionEventTakeawayFeedback || k == SessionEventReflectionFailed
 }
 
 // HasSessionMarker reports whether events hold a marker of kind; for a
@@ -132,7 +136,7 @@ func (e SessionEvent) Failed() bool {
 func (e SessionEvent) Validate() error {
 	if !e.Kind.Valid() {
 		return NewValidationError("sessionEvent.e", fmt.Sprintf(
-			"must be start, prompt, tool, compact, subagent_stop, stop, end, reflection_asked or takeaway_feedback, got %q", e.Kind))
+			"must be start, prompt, tool, compact, subagent_stop, stop, end, reflection_asked, takeaway_feedback or reflection_failed, got %q", e.Kind))
 	}
 	if e.Kind == SessionEventTakeawayFeedback && !strings.HasPrefix(e.Hash, sessionEventHashPrefix) {
 		return NewValidationError("sessionEvent.hash", "is required on a takeaway_feedback event")

@@ -50,6 +50,10 @@ const (
 	// ReflectCodeInvalidSession: the session id looks like a secret
 	// (redaction would change it).
 	ReflectCodeInvalidSession ReflectRefusalCode = "invalid_session"
+	// ReflectCodeAlreadyReflected: a worker submit for a session whose record
+	// already holds an outcome (the agent reflected first). Nothing is
+	// written; origin agent never gets this code.
+	ReflectCodeAlreadyReflected ReflectRefusalCode = "already_reflected"
 )
 
 // ReflectCallError refuses a whole reflection call (submit or feedback) with a
@@ -94,7 +98,14 @@ const (
 	// ReflectOutcomeSessionNotFound: no session record exists for the
 	// submitted session id; the takeaways are still written.
 	ReflectOutcomeSessionNotFound ReflectOutcomeSkip = "session_not_found"
+	// ReflectOutcomeHasOutcome: a worker submit found an outcome stored on
+	// the record by the time it wrote its own; the stored one is kept.
+	ReflectOutcomeHasOutcome ReflectOutcomeSkip = "has_outcome"
 )
+
+// errReflectOutcomePresent stops the outcome mutation of a worker submit when
+// the record already holds an outcome.
+var errReflectOutcomePresent = errors.New("reflect: the session already has an outcome")
 
 const (
 	// takeawayCASAttempts bounds the compare-and-swap retries of one
@@ -370,6 +381,10 @@ func checkReflectSessionBinding(session domain.Session, harness string, origin d
 	if origin == domain.TakeawayOriginAgent && !sessionOpenForAgent(session, now) {
 		return reflectCallError(ReflectCodeSessionClosed, "reflect.session", fmt.Sprintf(
 			"ended more than %s ago; an agent reflects only on a recent session", reflectAgentSessionWindow))
+	}
+	if origin == domain.TakeawayOriginWorker && session.Outcome != "" {
+		return reflectCallError(ReflectCodeAlreadyReflected, "reflect.session",
+			"already has an outcome; the worker does not reflect on it again")
 	}
 	return nil
 }
@@ -764,11 +779,20 @@ func (a *App) storeReflectOutcome(ctx context.Context, sub *reflectSubmission, r
 	if sub.session.Outcome == string(sub.opts.Outcome) && sub.session.OutcomeNote == sub.note {
 		return nil // a replay: unchanged, so no write and no updated_at bump
 	}
+	worker := sub.opts.Origin == domain.TakeawayOriginWorker
 	stored, err := sub.sessions.MutateSession(ctx, sub.session.ProjectID, sub.session.ID, time.Time{},
 		func(s *domain.Session) error {
+			if worker && s.Outcome != "" {
+				return errReflectOutcomePresent // never overwrite the agent's outcome
+			}
 			s.Outcome, s.OutcomeNote = string(sub.opts.Outcome), sub.note
 			return nil
 		})
+	if errors.Is(err, errReflectOutcomePresent) {
+		result.OutcomeStored, result.Outcome, result.OutcomeNote = false, "", ""
+		result.OutcomeSkipped = ReflectOutcomeHasOutcome
+		return nil
+	}
 	if stored.ID == "" {
 		result.OutcomeStored, result.Outcome, result.OutcomeNote = false, "", ""
 		return fmt.Errorf("reflect: store outcome on session %s: %w", sub.session.ID, err)

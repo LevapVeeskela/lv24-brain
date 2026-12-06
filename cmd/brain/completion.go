@@ -250,6 +250,7 @@ var completionTable = []completionCmd{
 			boolFlag("json"), valueFlag("config")),
 		cmdLeaf("feedback", boolFlag("helpful"), boolFlag("unhelpful"), valueFlag("session"), valueFlag("harness"),
 			valueFlag("project"), boolFlag("json"), valueFlag("config")),
+		cmdLeaf("worker", valueFlag("limit"), boolFlag("dry-run"), boolFlag("retry-failed"), boolFlag("json"), valueFlag("config")),
 	),
 	cmdGroup("takeaway",
 		cmdLeaf("list", valueFlag("project"), boolFlag("global"), choiceFlag("polarity", "positive", "negative"),

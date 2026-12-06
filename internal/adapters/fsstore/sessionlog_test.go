@@ -200,6 +200,7 @@ func TestSessionLogMarkersDoNotCount(t *testing.T) {
 	mustAppend(t, log, testSessionID, domain.SessionEvent{
 		At: sessionLogNow, Kind: domain.SessionEventTakeawayFeedback, Hash: domain.SessionTextHash("tk-1"),
 	})
+	mustAppend(t, log, testSessionID, domain.SessionEvent{At: sessionLogNow, Kind: domain.SessionEventReflectionFailed})
 
 	events, err := log.ReadSessionEvents(ctx, testSessionID, 0)
 	if err != nil {
@@ -210,7 +211,8 @@ func TestSessionLogMarkersDoNotCount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(events) != 3 || events[1].Kind != domain.SessionEventReflectionAsked || events[2].Hash != domain.SessionTextHash("tk-1") {
+	if len(events) != 4 || events[1].Kind != domain.SessionEventReflectionAsked || events[2].Hash != domain.SessionTextHash("tk-1") ||
+		events[3].Kind != domain.SessionEventReflectionFailed {
 		t.Fatalf("read %+v", events)
 	}
 	if want := (domain.SessionCounters{ToolCalls: 1}); counters != want {
@@ -228,16 +230,18 @@ func TestSessionLogMarkersPassTheEventAndByteLimits(t *testing.T) {
 
 	mustAppend(t, log, testSessionID, toolEvent(true))
 	mustAppend(t, log, testSessionID, domain.SessionEvent{At: sessionLogNow, Kind: domain.SessionEventReflectionAsked})
+	mustAppend(t, log, testSessionID, domain.SessionEvent{At: sessionLogNow, Kind: domain.SessionEventReflectionFailed})
 	events, err := log.ReadSessionEvents(ctx, testSessionID, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !domain.HasSessionMarker(events, domain.SessionEventReflectionAsked, "") {
+	if !domain.HasSessionMarker(events, domain.SessionEventReflectionAsked, "") ||
+		!domain.HasSessionMarker(events, domain.SessionEventReflectionFailed, "") {
 		t.Fatal("a marker past the hook event limits was dropped")
 	}
-	if len(events) != domain.MaxSessionEvents+1 {
-		t.Errorf("stored %d events, want %d hook events and the marker", len(events), domain.MaxSessionEvents)
+	if len(events) != domain.MaxSessionEvents+2 {
+		t.Errorf("stored %d events, want %d hook events and the two markers", len(events), domain.MaxSessionEvents)
 	}
 }
 

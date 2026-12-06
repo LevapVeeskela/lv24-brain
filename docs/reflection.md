@@ -40,10 +40,13 @@ once accepted, shown to later sessions in a `## Lessons` block. The design is
    A whole call can be refused with a stable code: `reflection_off`,
    `too_many_items`, `session_mismatch` (the session belongs to another
    harness), `session_closed` (an agent reflects only on a session that is open
-   or ended in the last 24 hours), `invalid_session`.
+   or ended in the last 24 hours), `invalid_session`, and for the background
+   worker only `already_reflected` (the session already holds an outcome;
+   nothing is written).
 3. **Outcome.** When the session record is found, the outcome
    (`success`, `partial`, `failed`, `abandoned`) and a one-line note are stored
-   on it.
+   on it. A later agent outcome replaces an earlier one; a worker submit never
+   replaces a stored outcome (the result says `has_outcome`).
 
 A submit file for `brain reflect submit`:
 
@@ -96,12 +99,99 @@ Both agent paths require the voting session. A person may also vote through
 the local API without a session; such a vote is not bounded by the per-session
 rule. The votes rank lessons and feed the `takeaway-unhelpful` finding.
 
+## Background worker
+
+In `worker` or `both` mode, with a `provider` block, the engine can reflect on
+finished sessions itself. `brain agent` runs a pass every 15 minutes (the first
+2 minutes after start); `brain reflect worker` runs one pass by hand. A pass is
+local to this machine and never runs in server mode. If the agent cannot set
+the worker up, it logs `reflection worker not started: <code>` in
+`agent/agent.log` and runs without it.
+
+**Candidates.** A session qualifies when it is closed, has no outcome yet, was
+recorded with `capture: excerpt` or `full`, ran on this machine, ended at least
+10 minutes and at most 14 days ago, has at least `min_tool_calls` tool calls,
+is not settled or put off in the worker's state, has an event log with at
+least one hook event and carries no `reflection_failed` marker. The 14-day
+window also means that switching the worker on never sends the whole session
+history to a provider; older sessions are never picked, not even with
+`--retry-failed`. The record checks run first, then the state, and only then
+the event log is read; the scan stops once it has the pass's sessions (oldest
+first, at most 5, `--limit`). A session whose log is missing, empty or has no
+hook event is settled without a call; an unreadable log counts as an error of
+that session and never stops the scan.
+
+**Request.** The worker sends the same pack as `brain reflect prepare` plus an
+excerpt of the session's hook events. Every string of the pack and the excerpt
+passes ingest redaction first, and long event fields are capped. The system
+text is fixed by the engine and asks for one JSON object; the session data
+travels as one JSON document in the prompt and is marked as data, never as
+instructions. When the document is larger than `max_input_tokens`, the worker
+keeps the first prompt and the longest run of most recent events that fits, and
+replaces every dropped run with `{"kind":"omitted","count":N}`. When even the
+pack alone does not fit: with `max_input_tokens` below 4000 the pass stops with
+`provider_misconfigured` and asks to raise
+`reflection.provider.max_input_tokens` (nothing is marked); at 4000 or more the
+session is settled as a failure without a call.
+
+**Answer.** One JSON object `{"outcome","outcome_note","takeaways"}`, the
+takeaways in the `prepare` draft shape, at most 256 KiB. One Markdown code
+fence around it is tolerated; unknown fields, a byte-order mark, trailing text
+or a second object, and an invalid outcome make the answer unusable. The worker
+submits it like `brain reflect submit`, with `origin: worker` and `model` set
+to the model the provider reported (or the configured
+`reflection.provider.model` when that name is empty, too long or has control
+characters). A worker submit never overwrites an outcome: when the session
+already holds one, the submit is refused with `already_reflected` before
+anything is written, and the worker counts the session as skipped.
+
+**Failures.**
+
+| Case | What the worker does |
+|---|---|
+| Unusable answer (bad JSON, too large, truncated, filtered with a 2xx status, the whole submit refused by validation) | retries once; a second unusable answer settles the session and marks it `reflection_failed` |
+| Some items refused by validation | the answer is used: the session is `reflected` and the refused items are counted |
+| Provider refused the request with a 4xx status | no retry; once another session gets an answer past the provider in the same pass, the refused session is settled and marked; otherwise it is put off for 1h, 2h, 4h, ... up to 24h per refusal and settled after 5 |
+| A second 4xx refusal in the same pass | stops the pass with `provider_refusing` and touches neither session; no pass calls the provider for 1h, 2h, 4h, ... up to 24h (reported with the time); the first answered call resets this backoff |
+| Provider unavailable | stops the pass with an error, no marker; the session is tried again later |
+| Unauthorized, blocked redirect or misconfigured provider | stops the pass with an error, no marker |
+| An error tied to one session (its pack, its log, its submit, its marker) | result `error` with a code; the pass goes on; the session is settled after 3 passes with an error |
+| Submit stored takeaways and then failed, or stored no outcome | the session is settled at once (and marked when the marker fits): another call would only repeat the takeaways |
+| Session got an outcome meanwhile | skipped without a submit |
+
+A session receives at most 2 answered calls in total (the count survives
+between passes); a settled session costs no call until `--retry-failed`. When
+the marker cannot be appended (for example a full event log), the settled flag
+in the state is enough.
+
+**`--retry-failed`** (the foreground command only) ignores the marker, the
+settled flag, the per-session wait and the run-level backoff, for after a
+person fixed the configuration. It clears only what keeps a picked session from
+a call (its unusable-answer count, wait and settled flag); the 14-day window,
+the daily budget and the other counts still apply.
+
+**Budget and state.** Every provider call, a blocked redirect included, is
+counted against `daily_budget_calls` before it is made. The worker keeps
+`agent/reflection.json` in the data directory (machine-local, ignored by git):
+the day and call count (reset on a later UTC day, kept when the clock moves
+back), the run-level backoff (`refusing`: count and until) and one record per
+session (`failures`, `refusals`, `errors`, `next_try`, `settled`, `at`). A
+record is dropped 30 days after its last change, past the 14-day window. A
+broken state file (bad JSON, unknown version, malformed day, a negative count)
+stops the pass rather than resetting the budget.
+
+**Lock.** One pass at a time per data directory: the pass holds an OS lock on
+`agent/reflection.lock`, released even when the pass panics. A second pass,
+from the CLI or the agent, reports `already_running`. The agent logs one line
+per pass with ids and counters only.
+
 ## Trust rules
 
 | Surface | Origin of a submit | Reviewer of a status change | What it may do |
 |---|---|---|---|
 | MCP `brain_reflect` / `brain_judge` | always `agent` | – | prepare, submit, feedback, list; `brain_judge` refuses `accept` and `reject` on a takeaway (`invalid_reviewer`, the hint asks the user) |
 | CLI `brain reflect` | always `agent` (agents run it) | – | prepare, submit, feedback |
+| Worker (`brain agent`, `brain reflect worker`) | always `worker` | – | submit for a candidate session; never changes a status |
 | CLI `brain takeaway` | – | `human` | list, show, accept, reject, retire, promote |
 | Local API | – | `human` (the caller is a person) | list, status, feedback (the session is optional) |
 | `reflection.auto_accept_seen` | – | `auto` (accepted, still `reviewed: false`) | the owner's opt-in rule; off by default |

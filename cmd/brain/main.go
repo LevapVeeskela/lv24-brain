@@ -284,7 +284,7 @@ Commands:
   relation   List, show and judge typed relations between records
   links      [[id]] links and backlinks of a record; --broken lists dangling links
   session    start|end handlers for agent session hooks
-  reflect    Reflect on a session: prepare the pack, submit takeaways, give feedback
+  reflect    Reflect on a session: prepare the pack, submit takeaways, give feedback, run the worker
   takeaway   Review takeaways: list, show, accept, reject, retire, promote
   mcp        Serve the brain as an MCP server over stdio (for coding agents)
   connector  Run a read-only connector (see connector --help for providers)

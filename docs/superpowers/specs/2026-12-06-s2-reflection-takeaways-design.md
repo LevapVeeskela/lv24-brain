@@ -906,6 +906,93 @@ are never read from input.
     replaces or removes it. No sweep removes it otherwise.
   - The latency figure is in-process; a real hook run adds process start and config loading.
 
+### 11.8 Notes from WP6b (worker)
+
+- **Packages and boundaries.** `internal/reflectworker` holds the pass (scan → request → provider →
+  answer → submit), the state file and the failure rules. Only that package,
+  `cmd/brain/reflectworker.go` and its test import it or `internal/adapters/llm` (WP6a's AST guard
+  enforces it); `internal/daemon` has its own `ReflectionRunner` interface and `cmd/brain/agent.go`
+  gets the runner from `reflectionRunnerFor`. The generator is built by the package variable
+  `reflectGeneratorFactory` (the wiring seam; `llm.ResolveAPIKey` + `llm.New`), lazily on the first
+  call of a pass.
+- **Candidate scan** (`internal/app/reflect_candidates.go`, `App.ReflectionCandidates`, read-only)
+  returns `ReflectionCandidateScan{Candidates, NothingToReflect, Marked, Unreadable, LogsRead}`.
+  Order of the gates: the record checks (registered project, this machine — the resolver never
+  mints an id —, not open, no outcome, capture excerpt/full, ended ≥ 10 min and ≤ 14 days ago
+  (`ReflectionWorkerMaxAge`; `UpdatedAt` stands in for an abandoned session without `ended_at`),
+  ≥ `min_tool_calls`), then the worker's `Skip` set (settled or `next_try` in the future), and only
+  then the event log, oldest first, until `Limit` candidates are found. A missing/empty log or one
+  without a hook event goes to `NothingToReflect`, a marked one to `Marked` (both are settled by the
+  worker), a failed read to `Unreadable` (an error of that session; the scan goes on).
+  `IncludeFailed` (`--retry-failed`) ignores the marker; the 14-day window always applies.
+- **Marker.** `domain.SessionEventReflectionFailed` (`reflection_failed`) is a marker kind like the
+  two of WP5: it keeps only kind and time, counts nothing and is stored past the hook-event limits
+  (fsstore token `x`). The state is the primary record; the marker is appended best-effort.
+- **Request.** `System` is engine text only (rubric version and rubric, rules, `max_per_session`,
+  the data-not-instructions line, "Answer with one JSON object only"); `Prompt` is one JSON
+  document `{pack, excerpt{total, events}}`; `JSON: true`; `MaxOutputTokens` 4096. Every string of
+  the pack and of the excerpt passes `redact.ApplyIngest` (a superset of `redact.Apply`); event
+  fields are capped (prompt 2000 runes, tool 100, target 300, output 500, trigger 64).
+- **Trimming rule** (deterministic): keep the first prompt and the longest tail of the most recent
+  other events that fits `max_input_tokens` (binary search on the tail length); each dropped run
+  becomes `{"kind":"omitted","count":N}` in place. If that does not fit, drop the first prompt too.
+  If the pack alone does not fit: below `minWorkableInputTokens` (4000) the pass stops with
+  `provider_misconfigured` and a message to raise `reflection.provider.max_input_tokens` (no marker,
+  no state change); at or above it the session is settled as a failure with no call.
+- **Answer.** At most `MaxAnswerBytes` (256 KiB), then `{"outcome","outcome_note","takeaways"}`
+  decoded strictly (`DisallowUnknownFields`, no trailing data, valid outcome); one Markdown fence
+  (``` or ```json) is removed first; a byte-order mark is refused. The model recorded is the
+  reported name, else the configured `reflection.provider.model`, else `unknown-model`, the first
+  that is non-empty, ≤ 256 bytes and free of control characters.
+- **Submit (app, origin worker only).** `SubmitReflection` refuses the whole call with the new
+  call-level code `already_reflected` before anything is written when the record already holds an
+  outcome, and its outcome mutation never overwrites a stored outcome (`OutcomeSkipped:
+  has_outcome`). Origin agent is unchanged. The worker also re-reads the session before the submit;
+  an outcome there, or `already_reflected`, makes the session `skipped` with no count.
+- **State file** `agent/reflection.json` (version 1): `day`, `calls`, `refusing {count, until}` and
+  `sessions{id: {failures, refusals, errors, next_try, settled, at}}`; written atomically (temp +
+  rename) and saved before every call. Load validates it (version, day format, no negative count;
+  otherwise the pass stops), resets `calls` only on a later UTC day (an earlier day keeps the stored
+  day and count), clamps `at` in the future to now and waits to at most 24 h from now, and drops a
+  record 30 days after its last change (past the 14-day window).
+- **Failure rules.** Unusable answer (bad JSON, too large, truncated, refused with a 2xx status,
+  `bad_response`, a submit refused as a whole by validation) → one retry, then settled + marker;
+  `failures` persists, so a session gets at most 2 answered calls in total. Items refused one by
+  one do not make the answer unusable. Refused with a 4xx (or no) status → no retry; confirmed and
+  settled by a later 2xx in the pass; otherwise at the end of the pass `refusals++` and
+  `next_try = now + min(1h·2^(n-1), 24h)`, settled at 5. A second 4xx while one is unconfirmed stops
+  the pass with `provider_refusing`, touches neither session and sets `refusing.until` on the same
+  schedule (count in the state, reset by the first 2xx of any session); while it runs a pass makes
+  no call and returns `ErrRefusingBackoff` with `retry_at`. `unavailable`, `unauthorized`,
+  `blocked`, `misconfigured`, the budget, the state file, the lock and listing sessions stop the
+  pass. Every other error is tied to one session (pack, events, request, session re-read, submit,
+  marker): result `error` with a code, `errors++`, settled at 3, the pass goes on.
+- **Submit failure after writes.** When `SubmitReflection` returns an error after it stored
+  takeaways (for example the outcome write), or stores no outcome (no record), the session is
+  settled at once (`submit_after_write` / `outcome_stored: false`) and marked when the marker fits:
+  another call would only repeat the takeaways, so the cap for this case is one call.
+- **`--retry-failed`** ignores the marker, `settled`, `next_try` and `refusing.until`. For each
+  session it picks it clears only `failures`, `next_try` and `settled`; `refusals`, `errors` and the
+  run-level count stay.
+- **Lock.** `daemon.TryLock` (LockFileEx / flock) on `agent/reflection.lock`, released by a `defer`
+  in `Worker.Run`, so a panicking pass (recovered by the daemon) leaves it free. A second pass gets
+  `already_running` (CLI exit 1). Dry run takes no lock and creates nothing, not even `agent/`.
+- **Daemon loop.** `internal/daemon/reflection.go`: first pass after 2 min, then every 15 min after
+  the previous pass ends (no overlap), on the agent's clock (fake-clock tests), panic recovered, one
+  log line per pass with counters (errors and settled included), stop reason, session ids and a
+  sanitised error. A worker that is on but cannot be set up prints a warning on stderr and logs
+  `reflection worker not started: <code>` (`state_dir`, `options`) in `agent.log`; the agent runs
+  without it.
+- **CLI.** `brain reflect worker [--limit N] [--dry-run] [--retry-failed] [--json] [--config]`;
+  exit 2 for usage, config, disabled mode or server mode; 1 for a provider-wide or store-wide stop
+  or the lock; 0 otherwise (budget exhausted included).
+- **Risks.**
+  - Token counting uses `textbudget.Tokens`, an estimate; a provider with a different tokenizer may
+    still reject a request near the limit (it then counts as a 4xx refusal and backs off).
+  - The machine identity comes from the local session-machine resolver; a machine without a minted
+    id has no candidates until a hook mints one.
+  - The daemon builds the runner once at start; a changed reflection block needs an agent restart.
+
 ## 12. Open questions
 
 - Q-S2-1. Kind name: `takeaway` (owner's word) or `lesson`. Recommended: `takeaway`.

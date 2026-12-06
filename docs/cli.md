@@ -25,7 +25,7 @@ brain status
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
 | Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
-| Reflection | `reflect` (`prepare`, `submit`, `feedback`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
+| Reflection | `reflect` (`prepare`, `submit`, `feedback`, `worker`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
@@ -129,6 +129,7 @@ brain reflect submit --file takeaways.json [--session <id> --harness claude] [--
                      [--note "one line"] [--model m] [--project p] [--json]
 cat takeaways.json | brain reflect submit --file - --session <id> --harness claude
 brain reflect feedback <tk-id> --helpful|--unhelpful --session <id> --harness claude [--project p] [--json]
+brain reflect worker [--limit N] [--dry-run] [--retry-failed] [--json] [--config PATH]
 
 brain takeaway list [--project p] [--global] [--polarity positive|negative]
                     [--status proposed|accepted|rejected|retired] [--scope project|harness|global]
@@ -147,6 +148,20 @@ brain takeaway promote <tk-id> --global [--json]
   `refused <code>: <message>` or `created <id> contradicts <other>`, then the outcome line.
 - `reflect feedback` requires `--session` and `--harness` (exit 2 otherwise): an agent votes as its
   session.
+- `reflect worker` runs one pass of the background reflection worker (see
+  [reflection.md](reflection.md#background-worker)): `--limit` caps the sessions (default 5,
+  at least 1), `--dry-run` lists the candidates, today's budget and a running refusal backoff
+  without a call or a write, `--retry-failed` also picks sessions marked `reflection_failed` or
+  settled or put off in the worker's state and ignores the run-level refusal backoff (sessions
+  that ended more than 14 days ago are never picked). The report counts reflected, failed,
+  skipped, error, refused (put off) and settled-without-a-call sessions; per-session errors carry
+  a code only and never stop the pass. Exit `2` when reflection is not
+  in `worker` or `both` mode, has no provider, or runs in server mode; `1` when the pass stopped on
+  a provider error (`provider_unavailable`, `provider_unauthorized`, `provider_blocked`,
+  `provider_misconfigured` — also for a `max_input_tokens` below 4000 that is too small for a
+  session — `provider_refusing`, also while its backoff runs, with `next call after: <time>`), a
+  store-wide error (the state file, the lock, listing sessions) or another running pass; `0`
+  otherwise, also when the daily budget ran out (`stopped: budget_exhausted`).
 - `takeaway list` trims and lower-cases `--polarity`, `--status` and `--scope`.
 - `takeaway accept|reject|retire|promote` act as a person (reviewer `human`): an accept marks the
   takeaway reviewed with trust verified. Transitions: proposed to accepted or rejected, accepted
@@ -157,7 +172,8 @@ brain takeaway promote <tk-id> --global [--json]
   (index, outcome write) failed after every item was stored (a `warning:` line on stderr); `1` when
   every submitted item was refused, or on a runtime failure; `2` for usage and validation errors,
   including every stable refusal code (`reflection_off`, `session_mismatch`, `session_closed`,
-  `too_many_items`, `invalid_transition`, `invalid_id`, `not_accepted`, …), printed as
+  `too_many_items`, `invalid_transition`, `invalid_id`, `not_accepted`, …; `already_reflected` is
+  given only to the background worker, which `reflect submit` never is), printed as
   `brain <command>: <code>: <message>`.
 
 ## Exit codes

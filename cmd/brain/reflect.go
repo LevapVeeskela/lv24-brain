@@ -99,6 +99,8 @@ func runReflect(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runReflectSubmit(rest, stdin, stdout, stderr)
 	case "feedback":
 		return runReflectFeedback(rest, stdout, stderr)
+	case "worker":
+		return runReflectWorker(rest, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "brain reflect: unknown action %q\n\n", action)
 		printReflectUsage(stderr)
@@ -116,6 +118,8 @@ Actions:
   prepare   Print the reflection pack of a session (--session, --harness)
   submit    Store takeaways and the session outcome from a JSON file (--file path|-)
   feedback  Report that a takeaway helped (--helpful) or misled (--unhelpful) (--session, --harness)
+  worker    Run one pass of the background reflection worker now (reflection.mode worker or both;
+            --limit N, --dry-run, --retry-failed, --json)
 
 Takeaways are stored as proposed with origin agent; a person reviews them with
 brain takeaway accept|reject. See docs/reflection.md for the file format.

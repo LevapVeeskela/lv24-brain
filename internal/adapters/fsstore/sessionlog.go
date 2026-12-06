@@ -46,10 +46,11 @@ const (
 	// per appended event.
 	tokenReflectionAsked  byte = 'r'
 	tokenTakeawayFeedback byte = 'v'
+	tokenReflectionFailed byte = 'x'
 )
 
 // ErrSessionMarkerDoesNotFit is returned when a marker event (an ask, a
-// feedback vote) cannot be stored because the log reached the read limit. A
+// feedback vote, a failed worker reflection) cannot be stored because the log reached the read limit. A
 // hook event past its limits only loses detail; a lost marker would let the
 // same thing happen again, so the caller must see the failure. Nothing is
 // written in that case, not even the counter token.
@@ -186,6 +187,8 @@ func sessionEventToken(event domain.SessionEvent) byte {
 		return tokenReflectionAsked
 	case domain.SessionEventTakeawayFeedback:
 		return tokenTakeawayFeedback
+	case domain.SessionEventReflectionFailed:
+		return tokenReflectionFailed
 	default:
 		return tokenEnd
 	}

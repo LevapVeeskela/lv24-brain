@@ -30,6 +30,7 @@ func TestSessionEventValidate(t *testing.T) {
 		{"reflection asked", SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionAsked}, false},
 		{"takeaway feedback", SessionEvent{At: sessionEventTime, Kind: SessionEventTakeawayFeedback, Hash: SessionTextHash("tk-1")}, false},
 		{"takeaway feedback without hash", SessionEvent{At: sessionEventTime, Kind: SessionEventTakeawayFeedback}, true},
+		{"reflection failed", SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionFailed}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,7 +148,7 @@ func TestSessionEventKindClasses(t *testing.T) {
 		SessionEventStart, SessionEventPrompt, SessionEventTool, SessionEventCompact,
 		SessionEventSubagentStop, SessionEventStop, SessionEventEnd,
 	}
-	markers := []SessionEventKind{SessionEventReflectionAsked, SessionEventTakeawayFeedback}
+	markers := []SessionEventKind{SessionEventReflectionAsked, SessionEventTakeawayFeedback, SessionEventReflectionFailed}
 
 	for _, kind := range hooks {
 		if !kind.Valid() || !kind.IsHookEvent() || kind.IsMarker() {
@@ -278,5 +279,19 @@ func TestIsFileEditTool(t *testing.T) {
 		if got := IsFileEditTool(tool); got != want {
 			t.Errorf("IsFileEditTool(%q) = %v", tool, got)
 		}
+	}
+}
+
+func TestReduceSessionEventReflectionFailedKeepsOnlyKindAndTime(t *testing.T) {
+	failed := SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionFailed, Text: "stray", Tool: "stray", Hash: "sha256:x"}
+
+	got, ok := ReduceSessionEvent(failed, CaptureFull, nil)
+
+	want := SessionEvent{At: sessionEventTime, Kind: SessionEventReflectionFailed}
+	if !ok || got != want {
+		t.Fatalf("reduced = %+v ok %v, want %+v", got, ok, want)
+	}
+	if !HasSessionMarker([]SessionEvent{got}, SessionEventReflectionFailed, "") {
+		t.Error("the failed marker is not found")
 	}
 }
