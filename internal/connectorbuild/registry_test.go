@@ -129,7 +129,7 @@ func TestBuiltinRegistersProviders(t *testing.T) {
 	providers := registry.Providers()
 
 	// Assert
-	want := []string{"confluence", "folders", "github", "gitlab", "imap", "jira", "linear", "mcp", "memory-jsonl", "notion", "postgres-schema", "rss", "sentry", "slack", "sqlite-schema", "web"}
+	want := []string{"chroma", "claude-memory", "confluence", "engram", "folders", "github", "gitlab", "imap", "jira", "linear", "mcp", "memory-jsonl", "notion", "postgres-schema", "rss", "sentry", "slack", "sqlite-schema", "sqlite-vec", "web"}
 	if !slices.Equal(providers, want) {
 		t.Fatalf("Providers() = %v, want %v", providers, want)
 	}
@@ -165,6 +165,10 @@ func TestBuiltinBuildsNativeSources(t *testing.T) {
 		"web":             {ID: "web", Provider: "web", Settings: map[string]string{"sitemaps": "https://example.test/sitemap.xml"}},
 		"mcp":             {ID: "mcp", Provider: "mcp", Settings: map[string]string{"transport": "http", "url": "https://example.test/mcp"}},
 		"memory-jsonl":    {ID: "mem", Provider: "memory-jsonl", Settings: map[string]string{"paths": t.TempDir()}},
+		"chroma":          {ID: "chr", Provider: "chroma", Settings: map[string]string{"path": t.TempDir()}},
+		"sqlite-vec":      {ID: "vec", Provider: "sqlite-vec", Settings: map[string]string{"path": sqlitePath, "table": "memories", "textcolumn": "body"}},
+		"claude-memory":   {ID: "cm", Provider: "claude-memory", Settings: map[string]string{"paths": t.TempDir()}},
+		"engram":          {ID: "eng", Provider: "engram", Settings: map[string]string{"path": sqlitePath}},
 	}
 	for name, conn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -191,6 +195,12 @@ func TestBuiltinBuildValidatesSettingsAndDeps(t *testing.T) {
 	secretInSettings := domain.Connection{ID: "gh", Provider: "github", Settings: map[string]string{"repos": "a/b", "token": "ghp_x"}}
 	plainIMAP := domain.Connection{ID: "m", Provider: "imap", Account: "w", BaseURL: "imap://host", Settings: map[string]string{"username": "me"}}
 	noSink := domain.Connection{ID: "gh", Provider: "github", Settings: map[string]string{"repos": "a/b"}}
+	memoryDB := filepath.Join(t.TempDir(), "memory.db")
+	if err := os.WriteFile(memoryDB, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	injectedTable := domain.Connection{ID: "vec", Provider: "sqlite-vec", Settings: map[string]string{"path": memoryDB, "table": "m; DROP TABLE m", "textcolumn": "body"}}
+	relativeEngram := domain.Connection{ID: "eng", Provider: "engram", Settings: map[string]string{"path": "engram.db"}}
 
 	// Act / Assert
 	for name, tc := range map[string]struct {
@@ -201,6 +211,8 @@ func TestBuiltinBuildValidatesSettingsAndDeps(t *testing.T) {
 		"secret in settings": {secretInSettings, deps},
 		"plain imap":         {plainIMAP, deps},
 		"no sink":            {noSink, Deps{Secrets: fakeSecrets{}}},
+		"sqlite-vec inject":  {injectedTable, deps},
+		"engram relative":    {relativeEngram, deps},
 	} {
 		if _, err := registry.Build(tc.conn, tc.deps); !errors.Is(err, domain.ErrValidation) {
 			t.Errorf("%s: Build() = %v, want validation error", name, err)

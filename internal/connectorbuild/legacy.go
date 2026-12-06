@@ -19,7 +19,11 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/jira"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/linear"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/mcpsource"
+	memorychroma "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/chroma"
+	memoryclaude "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/claudememory"
+	memoryengram "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/engram"
 	memoryjsonl "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/jsonl"
+	memorysqlitevec "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/sqlitevec"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/notion"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/sentry"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/slack"
@@ -114,6 +118,10 @@ func Builtin() *Registry {
 		{Descriptor: feeds.WebDescriptor(), Factory: newNativeWeb},
 		{Descriptor: mcpsource.Descriptor(), Factory: newNativeMCP},
 		{Descriptor: memoryjsonl.Descriptor(), Factory: newNativeMemoryJSONL},
+		{Descriptor: memorychroma.Descriptor(), Factory: newNativeMemoryChroma},
+		{Descriptor: memorysqlitevec.Descriptor(), Factory: newNativeMemorySQLiteVec},
+		{Descriptor: memoryclaude.Descriptor(), Factory: newNativeMemoryClaude},
+		{Descriptor: memoryengram.Descriptor(), Factory: newNativeMemoryEngram},
 	} {
 		if err := registry.Register(entry.Descriptor, entry.Factory); err != nil {
 			panic("connectorbuild: invalid built-in provider: " + err.Error())
@@ -193,6 +201,22 @@ func newNativeMCP(conn domain.Connection, deps Deps) (ports.Source, error) {
 
 func newNativeMemoryJSONL(conn domain.Connection, deps Deps) (ports.Source, error) {
 	return memoryjsonl.NewSource(conn, deps.Now)
+}
+
+func newNativeMemoryChroma(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memorychroma.NewSource(conn, deps.Now)
+}
+
+func newNativeMemorySQLiteVec(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memorysqlitevec.NewSource(conn, deps.Now)
+}
+
+func newNativeMemoryClaude(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memoryclaude.NewSource(conn, deps.Now)
+}
+
+func newNativeMemoryEngram(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memoryengram.NewSource(conn, deps.Now)
 }
 
 func imapAddress(baseURL string) (string, error) {

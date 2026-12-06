@@ -633,6 +633,84 @@ Recorded by the WP1 implementer; they describe the code as built.
 - **For WP8/UI.** Consume the JSON contract only; add fields additively and update the schema, the
   OpenAPI component and `testdata/localapi-v1.operations` together.
 
+### 11.5 Notes from WP3
+
+- **Packages.** `internal/adapters/memsource/{chroma,sqlitevec,claudememory,engram}`; providers
+  `chroma`, `sqlite-vec`, `claude-memory`, `engram`; each exports `Name`, `Descriptor()`,
+  `NewSource(conn, now)`, `ErrUnknownLayout` and `Stats`. Shared rules live in the internal helper
+  `memsource/internal/memutil` (title, labels, times, ids, paths, vector settings, checkpoints,
+  read-only SQLite open); `jsonl` and `memtest` are untouched.
+- **Read-only SQLite.** `memutil.OpenSQLite` refuses a file with `-wal`, `-shm` or non-empty
+  `-journal` side files (the program is running or crashed; advice: close it or copy the store); an
+  empty `-journal` (TRUNCATE mode) is not hot and is accepted; PERSIST-mode stores and programs that
+  keep `-wal` after close need a copy. Errors carry base names only (os path errors are unwrapped). A rollback-mode file
+  opens `mode=ro` + `query_only`; a cleanly closed WAL file (header bytes 18/19 = 2) would make SQLite
+  create `-wal`/`-shm` even read-only, so it opens with `immutable=1` and `Stable()` discards the
+  batch when side files appear or size/mtime change. Tested: the store directory is byte-identical
+  after reads in both modes; chroma and engram also pass `memtest.Run` on WAL-mode fixtures; a side
+  file appearing mid-read discards the batch (sqlite-vec test).
+- **Bounded cursors (review fix).** Ids and change keys over 1 KiB (`memutil.MaxKeyBytes`, the
+  external id limit) never enter a cursor: sqlite-vec filters such ids out of the keyset in SQL and
+  counts them once per run, maps an oversized `updatedcolumn` value to NULL and skips the row;
+  engram maps an oversized change key to `''` (`migrate.EngramMaxChangeKeyBytes`) and skips the row;
+  chroma's cursor holds only integers and loads no embedding id over 1 KiB. All counted as `BadID`.
+- **Boundary second (review fix).** Keyed sqlite-vec and engram cursors written at the end of a pass
+  carry `End` and `Seen` (<= 256 fingerprints = sha256(external id, item hash), 8 bytes each). The
+  next run starts at key >= K, so a lower-id row changed within K is read, and rows already emitted
+  at K are not emitted again (memtest's "second run reads nothing" still holds). Inside a pass the
+  (K, id) keyset stays. Remaining gap (engram): rows imported by Engram's own sync with an
+  `updated_at` older than the cursor are not seen until they change; the CLI has no per-connection
+  checkpoint reset (documented in import-memory.md).
+- **chroma.** Verified 2026-12-06 against the Chroma repository (main): `rust/sqlite/migrations`
+  (metadb 00001-00006, sysdb 00001-00011), `rust/segment/src/sqlite_metadata.rs` (integer `seq_id`
+  written on add/update/upsert, physical deletes), `chromadb/segment/impl/metadata/sqlite.py`
+  (`chroma:document`). Supported: `migrations` metadb 5-6, sysdb <= 11, integer `seq_id`; release
+  numbers were not mapped. Updates by (seq_id, row id) per collection; no tombstones; no
+  `VectorSource` (vectors live in HNSW files). Deviation: no `model`/`metric`/`normalised` settings,
+  because no vector is read. Hook for presets: `chroma.Mapping{DocumentKey, TitleKeys, AuthorKeys,
+  LabelRules []LabelRule{Key, Prefix, Split}, URLKeys, CreatedKeys, UpdatedKeys}`,
+  `chroma.DefaultMapping()`, `chroma.NewSourceWithMapping(conn, now, mapping)`. The `seq_id` type
+  is checked per page (a non-integer value fails the batch) and over the whole table only by
+  `Check`. Not read: `embeddings_queue` (records Chroma has not applied yet) and array metadata
+  (`embedding_metadata_array`, metadb 6).
+- **sqlite-vec.** Encodings verified against the sqlite-vec documentation (2026-12-06): float32
+  little-endian BLOB (`vec_f32`, client serialisers) and JSON text. `vec0` virtual tables are
+  refused (no extension loading); their shadow tables were not read. Identifiers match
+  `^[A-Za-z_][A-Za-z0-9_]*$` (<= 64 bytes), are quoted, and the id column must be the single primary
+  key or uniquely indexed; without `idcolumn` the table needs an INTEGER PRIMARY KEY (other rowids
+  change on VACUUM). `Vectors` binds a canonical integer id both as text and as int64 (untyped id
+  columns). Added `urlcolumn` (not in the brief) so the fixture's URL maps. Labels:
+  JSON array or comma list. Updates by (updated, id) keyset with typed cursor values; without
+  `updatedcolumn` full passes (`Rescans`). `VectorSource` implemented; the dimension scan is cached by
+  file size and mtime; `Vectors` looks ids up with `IN (...)`.
+- **claude-memory.** Id = the file stem (unique per directory) with `%XX` escapes decoded; two
+  files decoding to one id are both skipped (`BadID`). Frontmatter `name` is a label (not unique,
+  editable) and only a title fallback. Deviations: title = `description`, else `name`, else the first
+  body line; times only from frontmatter (`created_at`,
+  `updated_at`), never mtime (a touch must not change the hash, and the kit requires zero times when
+  absent); no fixed label (the kit compares labels exactly). Checkpoint per directory: sorted 8-byte
+  fingerprints of (name, size, mtime) of the last pass plus the pass in progress (<= 1,000 files per
+  directory, refused beyond: <= ~22 KiB of the 64 KiB checkpoint). No tombstones (fingerprints cannot
+  name a vanished file).
+- **engram.** `internal/migrate/engram_read.go` adds `EngramObservation`, `EngramPage`,
+  `ErrNotEngram`, `EngramHasChangeMarker`, `ReadEngramObservations(ctx, db, page)` and
+  `ReadEngramExport(path, maxBytes, maxContentBytes)`; `loadEngram` and `brain migrate --from engram`
+  are unchanged (migrate tests green). The adapter opens the database itself through
+  `memutil.OpenSQLite`. Collection is the fixed `observations`; rows without a sync id use
+  `local-<rowid>` (the migrate rule). Change key = max(created_at, updated_at, deleted_at) as text,
+  so a delete that only sets `deleted_at` is still read; same-second changes behind the cursor are
+  caught by the boundary rule above. Superseded rows stay live with the label `superseded`.
+  Earlier `brain migrate` imports: plain notes meet the exact-duplicate check; decisions and
+  policies (rebuilt into structured fields) can be proposed again and are met by the near-duplicate
+  marker or review (a legacy-id check is planned elsewhere; the digest is unchanged).
+- **Kit.** All four pass `memtest.Run`; engram and sqlite-vec run it twice (with and without a
+  change marker), engram a third time on a JSON export and a fourth on a WAL store; chroma also on
+  a WAL store. Capabilities: chroma `Updates`,
+  `HostileIDs`; sqlite-vec `Updates`, `Vectors`, `HostileIDs` (+ `Rescans` variant); claude-memory
+  `Updates`, `Unmapped{author,url}`; engram `Tombstones`, `Updates`, `Unmapped{author,url}` (+
+  `Rescans`). Unknown layouts are tested with `memtest.UnknownLayout`.
+- **For WP8.** Every source exposes `Stats()` (rows/records/files read, items, skip counters).
+
 ## 12. Open questions
 
 - Q-S3-1. Which stores does the owner actually have data in today? The list in §4.2 is ordered

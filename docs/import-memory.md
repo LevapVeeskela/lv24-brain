@@ -11,6 +11,36 @@ land.
 Imported memory is untrusted text. It stays in the raw zone until you promote
 it, and a promoted import is a quarantined record until you review it.
 
+| Source | Reads | Changes | Deletes | Vectors |
+|---|---|---|---|---|
+| `memory-jsonl` | JSON Lines files | appended lines | tombstone lines | yes, with `model` |
+| [`chroma`](#chroma) | a Chroma persistence directory (`chroma.sqlite3`) | by `seq_id` | no | no (re-embedded) |
+| [`sqlite-vec`](#sqlite-vec) | a mapped table of a SQLite file | by `updatedcolumn`, else full pass | no | yes, with `model` |
+| [`claude-memory`](#claude-memory) | agent memory directories (`MEMORY.md` + one file per memory) | by file size and time | no | no |
+| [`engram`](#engram) | an Engram SQLite database or JSON export | by `updated_at`, else full pass | `deleted_at` | no |
+
+Every store source opens its store read-only and never writes next to it. A
+SQLite store that has a `-wal`, `-shm` or non-empty `-journal` file beside it
+is in use (or was not closed cleanly) and is refused: close the program that
+owns it, or copy the database together with its side files to another folder
+and point the connection at the copy. An empty `-journal` (what
+`journal_mode=TRUNCATE` leaves after every commit) is accepted. A store kept
+in `journal_mode=PERSIST` (its journal stays non-empty) or one whose program
+keeps the `-wal` file after closing must always be copied first. A store that
+gets side files while a batch is being read fails that batch; nothing from it
+is emitted and the next run retries.
+
+Ids and change values (record ids, `updatedcolumn` values, Engram times)
+longer than 1 KiB are never written into a checkpoint: such rows are skipped and counted
+as bad ids, so one hostile row cannot block a connection.
+
+Re-reading a store from the start: the CLI has no command that clears the
+checkpoint of one connection. Removing the connection keeps its checkpoints;
+`brain connection remove` prints how to purge them (delete the connection's
+folder under the data directory and rebuild the index), which also drops its
+retained items. Adding the store again under a new connection id also reads
+it in full.
+
 ## The memory-jsonl format (layout v1)
 
 One JSON object per line, UTF-8, `\n` or `\r\n` line ends, an optional BOM at
@@ -156,3 +186,216 @@ embedding sidecar asks, and only with `embeddings.enabled: true`: `brain index
 embeds the text locally otherwise (see [embeddings.md](embeddings.md)).
 Vectors of mixed dimensions, non-finite values or values that overflow 32-bit
 floats are not usable.
+
+## chroma
+
+Reads the records of a local Chroma persistence directory from its
+`chroma.sqlite3`. Only that file is opened (read-only); the per-segment index
+folders are never touched.
+
+Supported layout, checked on 2026-12-06 against the Chroma repository (main
+branch: `rust/sqlite/migrations/metadb` and `sysdb`,
+`rust/segment/src/sqlite_metadata.rs`,
+`chromadb/segment/impl/metadata/sqlite.py`). The layout is recognised by the
+store's own `migrations` table, not by a release number (the mapping to
+Chroma release numbers was not verified):
+
+- `metadb` migrations at version 5 or 6 (version 5 turns `max_seq_id` into an
+  integer; 6 adds array metadata) and `sysdb` migrations up to version 11;
+- tables `collections(id, name)`, `segments(id, collection)`,
+  `embeddings(id, segment_id, embedding_id, seq_id)` and
+  `embedding_metadata(id, key, string_value, int_value, float_value)`;
+- every `embeddings.seq_id` an integer (checked on each page read: a page with
+  another type fails the whole batch, nothing from it is emitted).
+
+Older stores (an earlier `metadb`, or `seq_id` stored as a blob) and newer
+ones (migrations this version has not been checked against) are refused with
+an error that names the supported migrations. Upgrade Chroma, or export the
+collection to JSON Lines and use `memory-jsonl`.
+
+```sh
+brain connection add chroma --id chroma-notes \
+  --setting path='/absolute/path/chroma-data' --setting collection=notes --project demo
+```
+
+| Setting | Meaning |
+|---|---|
+| `path` | Required. The absolute persistence directory (the folder holding `chroma.sqlite3`). |
+| `collection` | Optional. One collection by name; default every collection. |
+
+- Item id: `chroma:<collection name>:<record id>`. A collection name used twice
+  in one store (two databases) is refused, because the ids would collide. A
+  record id over 1 KiB is skipped and counted.
+- Not read: records still waiting in Chroma's own write queue
+  (`embeddings_queue`, not yet applied to the metadata tables; they appear
+  once Chroma applies them) and array-valued metadata (the
+  `embedding_metadata_array` table of `metadb` 6).
+- Body: the record's document (metadata key `chroma:document`), unchanged.
+  Records without a document, with a blank one or one over 1 MiB are skipped
+  and counted.
+- Metadata: `title`; `author` or `user`; `labels` and `tags` (comma separated
+  strings); `url`; `created_at` and `updated_at` (RFC 3339 text or Unix
+  seconds or milliseconds). Every other key is ignored. Chroma's own row time
+  is not used.
+- Changes: Chroma writes the record's log offset into `seq_id` on add, update
+  and upsert, so a run reads only records with a newer `seq_id` (per
+  collection checkpoint).
+- Deletes: Chroma deletes records physically, so deletes are not reported.
+- Vectors: Chroma keeps vectors in its HNSW index files, not in SQLite. They
+  are not read; the embedding sidecar embeds Chroma items itself.
+- Limits: 500 items and 10,000 records per batch, 1,000 collections.
+
+## sqlite-vec
+
+Reads memories from an ordinary table of a SQLite file, with an explicit
+column mapping. This covers tables that keep vectors the way sqlite-vec stores
+them.
+
+```sh
+brain connection add sqlite-vec --id app-memories \
+  --setting path='/absolute/path/app.db' --setting table=memories \
+  --setting idcolumn=id --setting textcolumn=content \
+  --setting updatedcolumn=updated_at --setting vectorcolumn=embedding \
+  --setting model=all-minilm --project demo
+```
+
+| Setting | Meaning |
+|---|---|
+| `path` | Required. Absolute path to the SQLite file. |
+| `table` | Required. An ordinary table. |
+| `textcolumn` | Required. The memory text. |
+| `idcolumn` | A unique column (the primary key or a column with a single-column unique index). It may be left out only when the table has an `INTEGER PRIMARY KEY` (the rowid alias); any other rowid can be renumbered by `VACUUM`, so such a table is refused without `idcolumn`. |
+| `titlecolumn`, `authorcolumn`, `urlcolumn` | Optional. `urlcolumn` must hold `http`/`https` links. |
+| `labelscolumn` | Optional. A JSON array of strings, or a comma separated list. |
+| `createdcolumn`, `updatedcolumn` | Optional. RFC 3339 or SQLite `YYYY-MM-DD HH:MM:SS` text, or Unix seconds or milliseconds. |
+| `vectorcolumn` | Optional. The vector column. |
+| `model`, `metric`, `normalised` | Optional. Describe the stored vectors, as for `memory-jsonl`. `model` needs `vectorcolumn`. |
+
+Table and column names must match `[A-Za-z_][A-Za-z0-9_]*`; they are always
+quoted, and nothing else from the settings is ever written into SQL. A free
+text filter is not accepted. The table, the columns and the uniqueness of the
+id column are checked before any row is read.
+
+- A `vec0` virtual table is refused: reading it needs the sqlite-vec
+  extension, which the engine does not load. Map an ordinary table that holds
+  the vectors (as `vec_f32` blobs), or export the memories to JSON Lines. Other
+  virtual tables, views and `WITHOUT ROWID` tables without `idcolumn` are
+  refused too.
+- Item id: `sqlite-vec:<table>:<id>`; integer ids in decimal. Rows whose text
+  is not text, is blank, holds NUL or is over 1 MiB are skipped and counted;
+  blob ids, NULL ids, and ids or updated values over 1 KiB are skipped and
+  counted as bad ids.
+- Changes: with `updatedcolumn` a run reads the rows ordered by (updated, id)
+  after the checkpoint, so a row whose value grows is read again; rows with no
+  updated value are read in the first pass only. The column must grow on every
+  change. A run that starts where the last one finished re-reads the rows
+  holding the last updated value, so a row with a smaller id that changed
+  within that same value (the same second, for times in seconds) is not
+  missed; the rows already emitted with that value are recognised by a small
+  set of fingerprints kept in the checkpoint and are not emitted again (past
+  256 such rows they are emitted again and stored as unchanged). Without it
+  every run is a full pass and unchanged rows are stored as unchanged.
+- Deletes: not reported.
+- Vectors: a little-endian float32 blob (4 bytes per dimension, what
+  sqlite-vec's `vec_f32()` and its client serialisers write) or a JSON array
+  text, both checked against the sqlite-vec documentation on 2026-12-06. int8
+  and bit vectors are not read. The space is the configured model with the one
+  dimension found in the column; no model or mixed dimensions mean no vector
+  space. Stored vectors are looked up by id.
+- Limits: 500 items and 10,000 rows per batch.
+
+## claude-memory
+
+Reads the file-based memory directories that agent harnesses keep: an index
+`MEMORY.md` and one Markdown file per memory with YAML frontmatter.
+
+```markdown
+---
+name: user-role
+description: The user maintains the sync engine
+metadata:
+  type: user
+---
+
+Prefers short reviews. See [[project-sync]].
+```
+
+```sh
+brain connection add claude-memory --id agent-memory \
+  --setting paths='/absolute/path/memory' --project demo
+```
+
+| Setting | Meaning |
+|---|---|
+| `paths` | Required. Comma or newline separated absolute memory directories. A symbolic link given here is refused. |
+
+- A directory is accepted when it holds `MEMORY.md` or at least one Markdown
+  file that starts with frontmatter; anything else is refused as an unknown
+  layout. It is read without recursion; symbolic links are skipped and
+  `MEMORY.md` itself is never a memory.
+- Each other `*.md` file is one memory. The id is the file name without `.md`
+  (unique in its directory). The frontmatter `name` is a label: it need not be
+  unique and may be edited, so it never becomes the id. `%XX` escapes in the
+  file name are decoded (an id may hold characters a file name cannot); two
+  files that decode to one id are both skipped and counted. Renaming a file
+  gives its memory a new id. The title is `description`, else `name`, else the
+  first body line. Labels: `type` or `metadata.type`,
+  then `tags` and `labels`. Times: `created_at` and `updated_at` from the
+  frontmatter only (the file time is not used, so touching a file does not
+  change its item). A file without frontmatter is still a memory: its whole
+  text is the body. `[[name]]` links are kept as written.
+- Item id: `claude-memory:<collection>:<id>`, where the collection is the
+  directory name, sanitised, plus 8 hex digits of a hash of its absolute path
+  (the `memory-jsonl` rule).
+- Skipped and counted: files over 256 KiB, NUL bytes or invalid UTF-8, broken
+  frontmatter, an empty body.
+- Changes: the checkpoint keeps an 8-byte fingerprint of name, size and
+  modification time per file; unchanged files are not read again. A same-size
+  edit that keeps the modification time is not detected.
+- Deletes: not reported (the fingerprints cannot name a removed file).
+- Limits: at most 1,000 memory files per directory (a larger directory is
+  refused), 500 items per batch. No vectors.
+
+## engram
+
+Reads an Engram store as a repeatable source, so later pulls bring only what
+changed. `brain migrate --from engram` keeps working unchanged.
+
+```sh
+brain connection add engram --id engram --setting path='/absolute/path/engram.db' --project demo
+```
+
+| Setting | Meaning |
+|---|---|
+| `path` | Required. An Engram SQLite database or an Engram JSON export. |
+
+- Layout: a database with an `observations` table holding at least `id` and
+  `content` (other Engram columns are read when present), or a JSON export
+  (an observations array, or an object with `observations` at the top level or
+  under `tables`). Anything else is refused. Engram keeps its database open
+  in WAL mode while it runs: close Engram or copy the database first.
+- Item id: `engram:observations:<sync id>`, or `engram:observations:local-<row
+  id>` for a row without a sync id; a sync id or change time over 1 KiB is
+  skipped and counted. Records imported earlier by `brain migrate --from
+  engram` carry `engram:<sync id>`. Plain notes migrated that way are met by
+  the digest's exact-duplicate check. Decisions and policies are rebuilt by
+  `brain migrate` into structured fields, so their text differs: the source
+  can propose them again, and they are then met by the near-duplicate marker
+  or by review.
+- Mapping: title, else the first content line; the content unchanged as the
+  body; labels `type`, `scope`, `topic_key`, `project` and `superseded` when
+  another observation supersedes it (superseded rows stay live; review decides);
+  `created_at` and `updated_at`. No author or URL.
+- Deletes: a row with `deleted_at` is reported as a delete.
+- Changes: with `updated_at` a run reads rows whose latest change (the largest
+  of `created_at`, `updated_at`, `deleted_at`) is after the checkpoint. Engram
+  writes whole seconds, so a run that starts where the last one finished
+  re-reads the rows of the last second: a row with a smaller id changed within
+  that second is read, and the rows already emitted (recognised by
+  fingerprints in the checkpoint) are not emitted again. A row that arrives
+  through Engram's own sync import with an `updated_at` older than the
+  checkpoint is not seen until it changes again (see re-reading a store
+  above). Without `updated_at` every run is a full pass. A JSON export is
+  always read whole.
+- Limits: 500 items and 10,000 rows per batch, content over 1 MiB skipped,
+  exports over 256 MiB refused. No vectors.

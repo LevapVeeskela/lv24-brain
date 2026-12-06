@@ -88,6 +88,15 @@ matching `.gitignore` into the data directory.
 ## Connector privacy
 
 - GitHub, GitLab, and IMAP connectors are read-only.
+- Memory store sources (`chroma`, `sqlite-vec`, `engram`) open foreign SQLite
+  files read-only and refuse a file with `-wal`, `-shm` or non-empty
+  `-journal` side files, so SQLite never creates, replays or deletes files
+  next to a store another program owns; a cleanly closed WAL database is read
+  with `immutable=1` and the batch is discarded if the file changes meanwhile.
+  Ids and change values over 1 KiB never enter a checkpoint.
+  `sqlite-vec` puts only validated, quoted identifiers into SQL. Errors name
+  base names, never full paths or row content (see
+  [import-memory.md](import-memory.md)).
 - IMAP selects mailboxes read-only, uses `BODY.PEEK`, and keeps envelope
   metadata plus a bounded plain-text snippet. The adapter has no send, delete,
   move, append, copy, or flag operation.
