@@ -398,11 +398,14 @@ func exportKinds(opts ExportOptions) []string {
 	if opts.IncludeMemos {
 		kinds = append(kinds, ports.RecordMemo)
 	}
+	if opts.IncludeSessions {
+		kinds = append(kinds, ports.RecordSession)
+	}
 	return kinds
 }
 
-// optInEntries renders the ideas and memos of one project when their flag is
-// set. A store without the optional capability contributes nothing, like a
+// optInEntries renders the ideas, memos and sessions of one project when their
+// flag is set. A store without the optional capability contributes nothing, like a
 // failed list of the default kinds.
 func optInEntries(ctx context.Context, src Source, projectID string, opts ExportOptions) []RecordEntry {
 	var out []RecordEntry
@@ -425,7 +428,43 @@ func optInEntries(ctx context.Context, src Source, projectID string, opts Export
 			keep(memoToEntry(memo))
 		}
 	}
+	if sessionStore, ok := src.(ports.SessionStore); ok && opts.IncludeSessions {
+		sessions, _, _ := sessionStore.ListSessions(ctx, ports.SessionFilter{ProjectID: projectID})
+		for _, session := range sessions {
+			keep(sessionToEntry(session))
+		}
+	}
 	return out
+}
+
+// sessionToEntry renders one session record. The summary travels in Summary;
+// nothing of the event log is read.
+func sessionToEntry(session domain.Session) RecordEntry {
+	return RecordEntry{
+		V:         EntryVersion,
+		ProjectID: session.ProjectID,
+		Kind:      ports.RecordSession,
+		ID:        session.ID,
+		Summary:   normalizeLF(session.Summary),
+		UpdatedAt: session.UpdatedAt.UTC(),
+		Session: &SessionFields{
+			SchemaVersion: session.SchemaVersion,
+			Harness:       session.Harness,
+			NativeID:      session.NativeID,
+			Machine:       session.Machine,
+			MachineID:     session.MachineID,
+			User:          session.User,
+			Status:        session.Status,
+			StartedAt:     session.StartedAt.UTC(),
+			EndedAt:       session.EndedAt.UTC(),
+			EndReason:     session.EndReason,
+			Git:           session.Git,
+			Counters:      session.Counters,
+			Model:         session.Model,
+			Capture:       session.Capture,
+			Outcome:       session.Outcome,
+		},
+	}
 }
 
 func ideaToEntry(idea domain.Idea) RecordEntry {

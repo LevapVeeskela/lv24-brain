@@ -258,7 +258,7 @@ var completionTable = []completionCmd{
 	),
 	cmdLeaf("migrate", valueFlag("from"), valueFlag("db"), valueFlag("data-dir"), boolFlag("dry-run"), boolFlag("include-prompts"), valueFlag("project-map"), boolFlag("json"), valueFlag("rollback"), boolFlag("skip-conflicts"), boolFlag("repair-timestamps"), valueFlag("config")),
 	cmdLeaf("export", valueFlag("out"), valueFlag("project"), valueFlag("since"), boolFlag("json"),
-		boolFlag("include-memos"), boolFlag("include-ideas"), valueFlag("config")),
+		boolFlag("include-memos"), boolFlag("include-ideas"), boolFlag("include-sessions"), valueFlag("config")),
 	cmdLeaf("import", valueFlag("from"), boolFlag("dry-run"), boolFlag("json"), boolFlag("create-projects"), valueFlag("rollback"), valueFlag("config")),
 	cmdGroup("agent",
 		cmdLeaf("run", valueFlag("parent-pid"), valueFlag("projects"), valueFlag("config")),

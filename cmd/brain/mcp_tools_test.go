@@ -51,8 +51,8 @@ func TestMCPListToolsJSONNeedsNoConfig(t *testing.T) {
 	if len(catalogue.ProtocolVersions) == 0 || catalogue.ProtocolVersions[0] != "2026-07-28" {
 		t.Fatalf("protocol_versions = %v", catalogue.ProtocolVersions)
 	}
-	if len(catalogue.Tools) != 19 {
-		t.Fatalf("tools = %d, want 19", len(catalogue.Tools))
+	if len(catalogue.Tools) != 20 {
+		t.Fatalf("tools = %d, want 20", len(catalogue.Tools))
 	}
 	for _, tool := range catalogue.Tools {
 		if tool.Name == "" || tool.Title == "" || tool.Description == "" {

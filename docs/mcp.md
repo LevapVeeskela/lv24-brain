@@ -6,7 +6,7 @@ handshake clients both work: **`2026-07-28`** (stateless, per-request metadata)
 and **`2025-06-18`** (handshake). This page is the contract for hosts, for
 `skills` and for anyone pinning our tool definitions.
 
-The default profile is `lv24`: **19 tools** plus the read-only `memory://`
+The default profile is `lv24`: **20 tools** plus the read-only `memory://`
 resources and the `code://` symbol resource. Migration profiles (`engram`), the
 code-graph vocabularies (`codegraph`, `graphify`) and the resources are
 described in §10–§14. Stdout carries protocol messages only; diagnostics go to
@@ -65,7 +65,7 @@ a client that does not know the key ignores it.
 3600000 for discovery). `server/discover` is `cacheScope: "public"`: every
 profile advertises the same revisions and capabilities. `tools/list` is
 `public` for a writable server and `private` under `--read-only`, because a
-read-only profile lists 12 tools where a writable one lists 19 (§9).
+read-only profile lists 13 tools where a writable one lists 20 (§9).
 Tool results are never cached: each reflects current state. `resources/list`
 carries `ttlMs` 30000 and `resources/read` carries a per-resource TTL, always
 with `cacheScope: "private"` because the allowlist is part of the answer (§14).
@@ -159,7 +159,7 @@ without calling it. A migration profile adds its own gaps to the payload: every
 grade-C alias names the approximation and every grade-D alias names the CLI
 path that can do the work (§12).
 
-## 6. The 19 tools
+## 6. The 20 tools
 
 Each tool has one intent; a write action never hides inside a tool annotated
 read-only. `action` defaults to the historical read behaviour. `brain_code` is
@@ -186,9 +186,10 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_prompt` | destructive | `save`, `search`, `discard` | opt-in local-only prompt zone |
 | `brain_code` | mixed | `status` (default), `search`, `node`, `explore`, `impact`, `index`, `sync` | query or index one checkout's code graph |
 | `brain_graph` | read | `stats` (default), `neighbors`, `path`, `communities`, `god_nodes`, `cycles`, `diff`, `pr_impact`, `surprises` | graph counts, neighbours, communities, degree ranking, path, import cycles, index deltas, local-diff impact and surprising cross-community edges |
-| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas` and `features.memos` are true on the native profile, which serves `brain_idea` and `brain_memo` |
+| `brain_session` | read | `list` (default), `get`, `current` | work sessions the agent hooks recorded: metadata and counters only, never event text (§6.6) |
+| `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas`, `features.memos` and `features.sessions` are true on the native profile, which serves `brain_idea`, `brain_memo` and `brain_session` |
 
-The write postures are exact: **9 read, 6 non-destructive writes, 3
+The write postures are exact: **10 read, 7 non-destructive writes, 3
 destructive** (`brain_state`, `brain_judge`, `brain_prompt`). `brain_projects`
 is read-only: `register` is gated by the write scope and `merge` is refused; on
 a read-only server every write action of a mixed tool is refused before the
@@ -412,6 +413,23 @@ a repeated accept returns the same idea. An idea proposal can only be promoted
 as an idea (`as` naming another kind is refused), and `source.type: proposal`
 is reserved for that accept path: a direct `add` with it is refused.
 
+### 6.6 `brain_session`
+
+`brain_session` reads the session records that `brain session start|end` and the
+agent hooks write (local and git mode; server mode refuses with `UNSUPPORTED`).
+It is read-only and listed by a read-only server. It never returns the
+machine-local event log: prompt text, tool targets and output stay out of MCP at
+every capture level; use `brain session show --events` on the machine instead.
+
+| Action | Arguments | Result |
+|---|---|---|
+| `list` (default) | `project`, `harness`, `machine` (id or name), `status` (`open`, `closed`, `abandoned`), `since` (duration, date or RFC 3339), `limit` (default 20, max 100), `cursor` | `{sessions, problems, total, next_cursor}`; rows carry metadata and counters, no summary |
+| `get` | `id` (a session id; anything else is `INVALID_ARGUMENTS`) | `{session}` with the summary |
+| `current` | `project` (default: the server's default project) | `{found, session?}`: the newest open, non-abandoned session of this machine |
+
+An allowlisted server binds an unscoped `list` to its single project, refuses a
+project outside the list, and refuses a `get` whose session lives outside it.
+
 ## 7. Pagination
 
 The list-like actions take `limit` (page size) and `cursor`, and return `page`,
@@ -456,7 +474,7 @@ actions. The four hints are always present (MCP defaults would otherwise apply):
 
 | Group | Tools | readOnly | destructive | idempotent | openWorld |
 |---|---|---|---|---|---|
-| Read | `brain_open`, `brain_context`, `brain_search`, `brain_record`, `brain_catchup`, `brain_review`, `brain_projects`, `brain_graph`, `brain_capabilities` | true | false | true | false |
+| Read | `brain_open`, `brain_context`, `brain_search`, `brain_record`, `brain_catchup`, `brain_review`, `brain_projects`, `brain_graph`, `brain_session`, `brain_capabilities` | true | false | true | false |
 | Append | `brain_note`, `brain_decision`, `brain_attempt`, `brain_handoff` | false | false | false | false |
 | Mixed | `brain_code` | false | false | true | false |
 | Mixed | `brain_idea`, `brain_memo` | false | false | false | false |
@@ -520,8 +538,8 @@ Rules:
   every registered project.
 - `--read-only` removes `brain_note`, `brain_decision`, `brain_attempt`,
   `brain_handoff`, `brain_state`, `brain_judge` and `brain_prompt` from
-  `tools/list`; the nine read tools and the mixed `brain_code`/`brain_idea`/`brain_memo`
-  remain, for 12 listed tools. A call
+  `tools/list`; the ten read tools and the mixed `brain_code`/`brain_idea`/`brain_memo`
+  remain, for 13 listed tools. A call
   to an omitted tool is refused before the store is touched, and the read action
   of a writable-only tool (for example `brain_judge(action=list)`) is not served
   either: use `brain_record(action=relations)`. `brain_code` keeps
@@ -780,7 +798,7 @@ brain mcp --list-tools --json                          # profile, policy, tools,
 brain mcp --list-tools --profile=engram                # the engram vocabulary with grades
 brain mcp --list-tools --json --profile=engram --strict
 brain mcp --list-tools --json --profile=codegraph      # the 8 mapped codegraph names
-brain mcp --list-tools --json --read-only              # the 12 tools a read-only server exposes
+brain mcp --list-tools --json --read-only              # the 13 tools a read-only server exposes
 ```
 
 The JSON document keeps the 0.16 keys (`server`, `protocol_versions`, `policy`,

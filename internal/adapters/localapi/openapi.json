@@ -2538,6 +2538,193 @@
           }
         }
       }
+    },
+    "/v1/sessions": {
+      "get": {
+        "description": "Lists the hooked work-session records of local and git mode, newest start first. Rows carry the record and its counters, never a summary or event text. total counts matches before paging; next_cursor is present only when another page exists and is bound to the query. Unparsable or conflicted session files are reported in problems. Server mode answers 400 with code unsupported.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "harness",
+            "in": "query",
+            "description": "Only sessions of this harness, for example claude.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "machine",
+            "in": "query",
+            "description": "Only sessions of this machine id (a ULID) or stored machine name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only sessions with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "abandoned"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only sessions started since: a duration (24h, 7d), a date or an RFC3339 time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of sessions, the problem rows and the pre-paging match count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "get": {
+        "description": "One session record with its summary and counters; never event text. The id must have the session id shape (ses-YYYY-MM-DD-<harness>-<key>), else 400. An unknown id, or a session of a project outside the API's allowlist, is 404; a conflicted or unparsable file is 409 with error.problem. Server mode answers 400 with code unsupported.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session with its summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionWrite"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/events": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "get": {
+        "description": "Pages the machine-local event log of one session in append order. The events hold only what the capture level of the session stored, redacted: at capture level metadata there is no prompt text, tool target or tool output. A session without a log has no items. Errors are those of GET /v1/sessions/{id}.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of stored events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5599,6 +5786,304 @@
           },
           "pinned": {
             "type": "boolean"
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "harness",
+          "session",
+          "machine",
+          "machine_id",
+          "user",
+          "status",
+          "started_at",
+          "ended_at",
+          "end_reason",
+          "git",
+          "counters",
+          "model",
+          "capture",
+          "outcome",
+          "schema_version",
+          "updated_at",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string",
+            "description": "Native session id of the harness."
+          },
+          "machine": {
+            "type": "string",
+            "description": "Machine name, or the machine id when capture.machine_name is id."
+          },
+          "machine_id": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "abandoned"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "ended_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null while the session is open."
+          },
+          "end_reason": {
+            "type": "string"
+          },
+          "git": {
+            "type": "object",
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "head_start": {
+                "type": "string"
+              },
+              "head_end": {
+                "type": "string"
+              },
+              "commits": {
+                "type": "integer"
+              }
+            }
+          },
+          "counters": {
+            "type": "object",
+            "properties": {
+              "prompts": {
+                "type": "integer"
+              },
+              "tool_calls": {
+                "type": "integer"
+              },
+              "tool_errors": {
+                "type": "integer"
+              },
+              "files_touched": {
+                "type": "integer"
+              },
+              "compactions": {
+                "type": "integer"
+              },
+              "subagents": {
+                "type": "integer"
+              },
+              "records_written": {
+                "type": "integer"
+              }
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "capture": {
+            "type": "string",
+            "enum": [
+              "off",
+              "metadata",
+              "prompts",
+              "excerpt",
+              "full"
+            ]
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "summary": {
+            "type": "string",
+            "description": "The handoff summary; present on GET /v1/sessions/{id} only."
+          },
+          "path": {
+            "type": "string",
+            "description": "Stable logical path, projects/<id>/sessions/<id>.md."
+          }
+        }
+      },
+      "SessionPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "problems"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Matches before paging."
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Present only when another page exists."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionProblem"
+            }
+          }
+        }
+      },
+      "SessionProblem": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "session"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionWrite": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          }
+        }
+      },
+      "SessionEvent": {
+        "type": "object",
+        "required": [
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "nullable": true
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "prompt",
+              "tool",
+              "compact",
+              "subagent_stop",
+              "stop",
+              "end"
+            ]
+          },
+          "n": {
+            "type": "integer"
+          },
+          "chars": {
+            "type": "integer",
+            "description": "Size of the original prompt or tool target."
+          },
+          "hash": {
+            "type": "string",
+            "description": "sha256 of the original prompt or tool target."
+          },
+          "text": {
+            "type": "string",
+            "description": "Prompt text; only at capture level prompts and above."
+          },
+          "tool": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "Tool target; only at capture level excerpt and above."
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string",
+            "description": "Start of failing tool output; only at capture level excerpt and above."
+          },
+          "trigger": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionEventPage": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "capture",
+          "items",
+          "total"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "capture": {
+            "type": "string",
+            "description": "Capture level recorded on the session."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionEvent"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Stored events of the session."
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Present only when another page exists."
           }
         }
       }

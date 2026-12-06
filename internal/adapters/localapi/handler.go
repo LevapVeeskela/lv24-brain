@@ -176,6 +176,10 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.memos(w, r)
 	case strings.HasPrefix(path, "/v1/memos/"):
 		h.memoRoute(w, r, strings.TrimPrefix(path, "/v1/memos/"))
+	case path == "/v1/sessions":
+		h.sessions(w, r)
+	case strings.HasPrefix(path, "/v1/sessions/"):
+		h.sessionRoute(w, r, strings.TrimPrefix(path, "/v1/sessions/"))
 	case path == "/v1/records":
 		h.records(w, r)
 	case strings.HasPrefix(path, "/v1/records/"):

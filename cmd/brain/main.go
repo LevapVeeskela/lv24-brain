@@ -2104,6 +2104,7 @@ func runIndex(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "decisions: %d\n", result.Decisions)
 	fmt.Fprintf(stdout, "attempts: %d\n", result.Attempts)
 	fmt.Fprintf(stdout, "handoffs: %d\n", result.Handoffs)
+	fmt.Fprintf(stdout, "sessions: %d\n", result.Sessions)
 	fmt.Fprintf(stdout, "dumps: %d\n", result.Dumps)
 	fmt.Fprintf(stdout, "items: %d\n", result.Items)
 	fmt.Fprintf(stdout, "documents: %d\n", result.Documents)

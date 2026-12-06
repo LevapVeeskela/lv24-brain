@@ -1075,6 +1075,44 @@ func (b mcpBackend) RestoreMemo(ctx context.Context, projectID, id string) (doma
 	return b.app.RestoreMemo(ctx, projectID, id)
 }
 
+// ListSessions implements mcpserver.SessionBackend. Rows never carry event
+// text; the event log is not served over MCP.
+func (b mcpBackend) ListSessions(ctx context.Context, in mcpserver.SessionListQuery) (mcpserver.SessionList, error) {
+	result, err := b.app.ListSessions(ctx, app.SessionListOptions{
+		ProjectID: in.ProjectID,
+		Harness:   in.Harness,
+		Machine:   in.Machine,
+		Status:    domain.SessionStatus(in.Status),
+		Since:     in.Since,
+		Limit:     in.Limit,
+		Cursor:    in.Cursor,
+	})
+	if err != nil {
+		return mcpserver.SessionList{}, err
+	}
+	return mcpserver.SessionList{
+		Sessions:   result.Sessions,
+		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+		Total:      result.Total,
+		NextCursor: result.NextCursor,
+	}, nil
+}
+
+// GetSession implements mcpserver.SessionBackend.
+func (b mcpBackend) GetSession(ctx context.Context, id string) (domain.Session, error) {
+	return b.app.GetSession(ctx, "", id)
+}
+
+// CurrentSession implements mcpserver.SessionBackend: the latest open session
+// of the project on this machine. A machine without machine.json has none.
+func (b mcpBackend) CurrentSession(ctx context.Context, projectID string) (domain.Session, bool, error) {
+	machineID, err := localMachineID()
+	if err != nil {
+		return domain.Session{}, false, err
+	}
+	return b.app.CurrentSession(ctx, projectID, machineID)
+}
+
 // parseOptionalIdeaInstant parses a list due bound. The mcpserver validates
 // list text at the tool boundary too; the adapter repeats it so a direct
 // caller gets a typed validation error.

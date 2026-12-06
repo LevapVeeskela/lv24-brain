@@ -54,6 +54,7 @@ func (a *App) Doctor(ctx context.Context, opts DoctorOptions) (DoctorReport, err
 	problems := a.collectProblemRecords(ctx)
 	checks = append(checks, a.doctorRecordsCheck(problems))
 	checks = append(checks, a.doctorIdeas(ctx, problems))
+	checks = append(checks, a.doctorSessions(ctx))
 	checks = append(checks, a.doctorRecordLimits(ctx))
 	checks = append(checks, a.doctorJournal(ctx))
 	checks = append(checks, a.doctorIDs(ctx))
@@ -558,6 +559,49 @@ func (a *App) doctorIdeas(ctx context.Context, snapshot problemSnapshot) DoctorC
 		Name:   name,
 		Status: doctorWarn,
 		Code:   "idea-problems",
+		Message: fmt.Sprintf("%s, %s: %s; resolve them in git (nothing is deleted or rewritten)",
+			summary, suffix, strings.Join(listed, "; ")),
+	}
+}
+
+// doctorSessions reports the session records: the count, how many are open,
+// and the session files the store skips as problems. It reads only record
+// metadata, never the event log.
+func (a *App) doctorSessions(ctx context.Context) DoctorCheck {
+	const name = "sessions"
+	if a.deps.Sessions == nil {
+		message := "not checked for this store"
+		if a.cfg.Mode == config.ModeServer {
+			message = "sessions are not supported in server mode"
+		}
+		return DoctorCheck{Name: name, Status: doctorOK, Message: message}
+	}
+	sessions, problems, err := a.deps.Sessions.ListSessions(ctx, ports.SessionFilter{})
+	if err != nil {
+		return DoctorCheck{Name: name, Status: doctorFail, Message: err.Error()}
+	}
+	open := 0
+	for _, session := range sessions {
+		if session.Status == domain.SessionOpen {
+			open++
+		}
+	}
+	summary := "kind session: no sessions"
+	if len(sessions) > 0 {
+		summary = fmt.Sprintf("kind session: %s (%d open)", countLabel(len(sessions), "session", "sessions"), open)
+	}
+	if len(problems) == 0 {
+		return DoctorCheck{Name: name, Status: doctorOK, Message: summary}
+	}
+	listed := make([]string, 0, maxListedProblems)
+	for _, problem := range problems[:min(len(problems), maxListedProblems)] {
+		listed = append(listed, a.displayPath(problem.Path)+" ("+problem.Reason+")")
+	}
+	suffix := countLabel(len(problems), "problem file is", "problem files are") + " skipped and not indexed"
+	return DoctorCheck{
+		Name:   name,
+		Status: doctorWarn,
+		Code:   "session-problems",
 		Message: fmt.Sprintf("%s, %s: %s; resolve them in git (nothing is deleted or rewritten)",
 			summary, suffix, strings.Join(listed, "; ")),
 	}

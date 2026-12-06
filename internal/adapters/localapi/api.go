@@ -421,6 +421,10 @@ type Options struct {
 	// a build without the memo use cases reports the memo routes as
 	// unavailable.
 	Memos MemoService
+	// Sessions is the read-only work-session surface. It is optional: a
+	// build without the session use cases reports the session routes as
+	// unavailable.
+	Sessions SessionService
 	// DataDir is the brain data directory. Problem-row paths are rendered
 	// relative to it when it is set; an absolute path is returned otherwise.
 	DataDir string

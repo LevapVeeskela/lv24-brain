@@ -170,6 +170,7 @@ func newContractFixture(t *testing.T) *testFixture {
 	t.Helper()
 	fixture := newFixture(t)
 	fixture.handler.opts.Memory = newFakeMemory()
+	fixture.handler.opts.Sessions = newFakeSessions()
 	if err := fixture.connections.Create(context.Background(), domain.Connection{ID: "demo-1", Provider: "demo"}); err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}
@@ -219,6 +220,10 @@ func contractPath(path string) string {
 		return "/v1/memos/memo-2026-11-28-contract-01abc"
 	case "/v1/memos/{id}/restore":
 		return "/v1/memos/memo-2026-11-28-contract-01abc/restore"
+	case "/v1/sessions/{id}":
+		return "/v1/sessions/" + fakeSessionID
+	case "/v1/sessions/{id}/events":
+		return "/v1/sessions/" + fakeSessionID + "/events"
 	case "/v1/quarantine":
 		return "/v1/quarantine?project=brain"
 	case "/v1/quarantine/{id}/review":

@@ -169,6 +169,7 @@ func (c *Control) Start(ctx context.Context, runtime daemon.Runtime) (int, error
 		Memory:       memory,
 		Ideas:        ideaService,
 		Memos:        memoService,
+		Sessions:     newSessionService(c.opts.App, c.opts.DataDir),
 		DataDir:      c.opts.DataDir,
 		Sync:         syncService,
 		Merge:        mergeService,

@@ -111,6 +111,9 @@ rename one.
 | `PATCH` | `/v1/memos/{id}` |
 | `DELETE` | `/v1/memos/{id}` |
 | `POST` | `/v1/memos/{id}/restore` |
+| `GET` | `/v1/sessions` |
+| `GET` | `/v1/sessions/{id}` |
+| `GET` | `/v1/sessions/{id}/events` |
 | `GET` | `/v1/search` |
 | `GET` | `/v1/review` |
 | `POST` | `/v1/review/fix` |
@@ -578,6 +581,34 @@ it and returns `{memo}`; a restore that would collide with a live file is `409`.
 
 Memos are local/git mode only. A store without the memo capability (server
 mode) returns `400 unsupported` for every memo route.
+
+## Session routes (0.30)
+
+Session records are the work sessions the agent hooks write
+(`projects/<project>/sessions/<id>.md`). The three routes are read-only,
+additive to `localapi-v1`, snake_case, and behind the same bearer token,
+loopback and `--projects` allowlist rules as the memory routes. Unlike memos
+they are bounded by the allowlist: a session of a project outside it is `404`.
+Session ids are checked with the session id grammar before any path is built;
+a malformed id is `400 validation`. Event text is never logged.
+
+`GET /v1/sessions` query: `project`, `harness`, `machine` (machine id or
+name), `status` (`open`, `closed`, `abandoned`), `since` (duration, date or
+RFC 3339), `limit` (default 50, max 200) and `cursor`. The response is
+`{items, total, next_cursor?, problems}`: `items` are session rows (metadata,
+git, counters; no summary), newest first, and `problems` lists unreadable
+session files. Under a multi-project allowlist `project` is required.
+
+`GET /v1/sessions/{id}` returns `{session}`: the row plus `summary`.
+
+`GET /v1/sessions/{id}/events` returns `{session_id, capture, items, total,
+next_cursor?}`: this machine's event log of the session in append order
+(`limit` default 200, max 1000). Each item holds only what the session's
+capture level stored, redacted at write time: at `metadata` there is no prompt
+text, tool target or output. A session recorded on another machine has an
+empty log here.
+
+Sessions are local/git mode only; server mode returns `400 unsupported`.
 
 ## Pagination and size caps
 
