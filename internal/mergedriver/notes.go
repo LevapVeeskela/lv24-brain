@@ -152,8 +152,11 @@ func noteMarkerMetadata(line string) (string, time.Time) {
 
 // mergeNoteEntries unions both sides by heading plus body hash and orders the
 // result by creation time. An entry the base had and one side removed is
-// dropped only while the other side kept it unchanged.
-func mergeNoteEntries(base, ours, theirs []noteEntry) []noteEntry {
+// dropped only while the other side kept it unchanged. When both sides hold the
+// same entry, ours is kept with the union of both sides' external origins
+// (unionNoteOrigins); a union over the origin limit keeps ours and is
+// returned as a conflict.
+func mergeNoteEntries(base, ours, theirs []noteEntry, opts Options) ([]noteEntry, []Conflict) {
 	baseByHash := make(map[string]struct{}, len(base))
 	for _, entry := range base {
 		baseByHash[entry.hash] = struct{}{}
@@ -167,16 +170,24 @@ func mergeNoteEntries(base, ours, theirs []noteEntry) []noteEntry {
 		oursHashes[entry.hash] = struct{}{}
 	}
 
-	seen := make(map[string]struct{}, len(ours)+len(theirs))
+	seen := make(map[string]int, len(ours)+len(theirs))
 	merged := make([]noteEntry, 0, len(ours)+len(theirs))
+	var conflicts []Conflict
 	add := func(entry noteEntry) {
 		if entry.hash == "" {
 			entry.hash = entryHash(entry.heading, entry.content)
 		}
-		if _, ok := seen[entry.hash]; ok {
+		if position, ok := seen[entry.hash]; ok {
+			// The same note on both sides: ours is kept, but the external
+			// origins theirs recorded in its marker are not dropped.
+			kept, conflict := unionNoteOrigins(merged[position], entry, opts)
+			merged[position] = kept
+			if conflict != nil {
+				conflicts = append(conflicts, *conflict)
+			}
 			return
 		}
-		seen[entry.hash] = struct{}{}
+		seen[entry.hash] = len(merged)
 		merged = append(merged, entry)
 	}
 	for _, entry := range ours {
@@ -215,5 +226,5 @@ func mergeNoteEntries(base, ours, theirs []noteEntry) []noteEntry {
 		}
 		return left.hash < right.hash
 	})
-	return merged
+	return merged, conflicts
 }

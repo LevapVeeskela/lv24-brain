@@ -48,7 +48,14 @@ brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push
 brain sync --outbox [--json]                # server mode: replay queued hook writes
 brain record list --as-of 2026-11-01         # historical view
+brain record show <id> [--json]             # one record; prints its external origins when it has any
 ```
+
+`brain record show` prints an `origins:` block (one `system  id  first_seen` line per origin, the
+primary origin marked `(primary)`, `-` for an unknown first sighting) and `--json` adds an `origins`
+array of `{system, id, first_seen, primary}`; both are omitted for a record without external ids.
+`brain record merge` shows the survivor's resulting origins the same way (`origins` in `--json`).
+See [schema-compat.md](schema-compat.md#identity-map).
 
 ## Ideas
 

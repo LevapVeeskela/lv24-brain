@@ -320,6 +320,7 @@ func noteDocument(note domain.Note) ports.Document {
 		TopicKey:     note.TopicKey,
 		Occurrences:  note.Taxonomy.NormalizedOccurrences(),
 		Relations:    relationLinks(note.Relations),
+		ExternalIDs:  externalOrigins(note.Source),
 	}
 }
 
@@ -352,6 +353,7 @@ func decisionDocument(decision domain.Decision) ports.Document {
 		TopicKey:         decision.TopicKey,
 		Occurrences:      decision.Taxonomy.NormalizedOccurrences(),
 		Relations:        relationLinks(decision.Relations),
+		ExternalIDs:      externalOrigins(decision.Source),
 	}
 }
 
@@ -378,6 +380,7 @@ func attemptDocument(attempt domain.Attempt) ports.Document {
 		TopicKey:         attempt.TopicKey,
 		Occurrences:      attempt.Taxonomy.NormalizedOccurrences(),
 		Relations:        relationLinks(attempt.Relations),
+		ExternalIDs:      externalOrigins(attempt.Source),
 	}
 }
 
@@ -404,6 +407,7 @@ func handoffDocument(handoff domain.Handoff) ports.Document {
 		TopicKey:         handoff.TopicKey,
 		Occurrences:      handoff.Taxonomy.NormalizedOccurrences(),
 		Relations:        relationLinks(handoff.Relations),
+		ExternalIDs:      externalOrigins(handoff.Source),
 	}
 }
 

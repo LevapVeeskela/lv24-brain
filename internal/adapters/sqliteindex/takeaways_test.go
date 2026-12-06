@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -232,8 +233,8 @@ func TestSchema12IndexIsRebuiltTo13(t *testing.T) {
 		t.Fatal("a v12 index did not ask for a reindex")
 	}
 	var version, documents, fingerprints, triggers int
-	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 13 {
-		t.Fatalf("user_version = %d, %v; want 13", version, err)
+	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("user_version = %d, %v; want %d", version, err, schemaVersion)
 	}
 	if err := reopened.db.QueryRow("SELECT count(*) FROM documents").Scan(&documents); err != nil || documents != 0 {
 		t.Fatalf("documents after rebuild = %d, %v", documents, err)
@@ -252,8 +253,8 @@ func TestSchema12IndexIsRebuiltTo13(t *testing.T) {
 		}
 	}
 	meta, err := reopened.Meta(ctx)
-	if err != nil || meta[metaSchemaVersion] != "13" {
-		t.Fatalf("meta schema_version = %q, %v; want 13", meta[metaSchemaVersion], err)
+	if err != nil || meta[metaSchemaVersion] != strconv.Itoa(schemaVersion) {
+		t.Fatalf("meta schema_version = %q, %v; want %d", meta[metaSchemaVersion], err, schemaVersion)
 	}
 	if written, err := reopened.UpsertChangedProjectionBatch(ctx, docs, hashes, stubs); err != nil || written != 2 {
 		t.Fatalf("refill wrote %d, %v; want 2", written, err)

@@ -191,6 +191,37 @@ type Document struct {
 	Polarity    string
 	HelpfulUp   int
 	HelpfulDown int
+	// ExternalIDs are the external origins of the record
+	// (domain.SourceRef.Origins: the primary origin first). The index stores a
+	// derived copy for identity lookups; frontmatter stays the source of truth.
+	ExternalIDs []domain.ExternalOrigin
+}
+
+// MaxExternalIDMatches bounds one external id lookup.
+const MaxExternalIDMatches = 100
+
+// ExternalIDMatch is one indexed record known under an external origin.
+type ExternalIDMatch struct {
+	// Key is the project-scoped document key ("<project>/<record>").
+	Key        string
+	ProjectID  string
+	Kind       string
+	RecordID   string
+	System     string
+	ExternalID string
+	// FirstSeen is zero when the origin's first sighting is unknown.
+	FirstSeen time.Time
+}
+
+// ExternalIDIndex is implemented by search indexes that project the external
+// origins of every document (the identity map). It is optional like
+// RelationIndex: an index without it has no identity map, and callers report
+// an empty lookup.
+type ExternalIDIndex interface {
+	// FindByExternalID returns the records known under externalID, ordered
+	// by project and document key, at most MaxExternalIDMatches. An empty
+	// system matches every system.
+	FindByExternalID(ctx context.Context, system, externalID string) ([]ExternalIDMatch, error)
 }
 
 // Search orders. The zero value keeps the composite score order.

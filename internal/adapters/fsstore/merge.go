@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ type mergeDoc struct {
 	relations domain.RelationList
 	validity  domain.Validity
 	merge     domain.MergeInfo
+	source    *domain.SourceRef
 }
 
 // mergeNoteEntry is one marker entry of a daily notes file.
@@ -81,6 +83,9 @@ type mergeRecordOp struct {
 	tombstone string
 	// validTo ends an absorbed record when it is still current.
 	validTo time.Time
+	// source is the survivor's source with the merged origins; nil leaves the
+	// stored source unchanged.
+	source *domain.SourceRef
 }
 
 // mergeFileWork is one file the merge rewrites.
@@ -231,7 +236,14 @@ func (s *Store) planMerge(ctx context.Context, request ports.MergeRequest) (*mer
 		mergedFrom = appendUnique(mergedFrom, already.ID)
 	}
 	work.plan.MergedFrom = mergedFrom
-	if err := universe.buildMergeWork(work, survivorID, duplicates, mergedFrom, replacements); err != nil {
+	source, err := universe.mergedSource(work, survivorID, duplicates)
+	if err != nil {
+		return nil, err
+	}
+	if len(work.plan.Conflicts) > 0 {
+		return work, nil
+	}
+	if err := universe.buildMergeWork(work, survivorID, duplicates, mergedFrom, replacements, source); err != nil {
 		return nil, err
 	}
 	work.plan.Fingerprint = mergeFingerprint(work)
@@ -240,7 +252,7 @@ func (s *Store) planMerge(ctx context.Context, request ports.MergeRequest) (*mer
 }
 
 // buildMergeWork turns the plan into the per-file byte changes.
-func (u *mergeUniverse) buildMergeWork(work *mergeWork, survivorID string, duplicates []ports.MergeRecord, mergedFrom []string, replacements map[string]string) error {
+func (u *mergeUniverse) buildMergeWork(work *mergeWork, survivorID string, duplicates []ports.MergeRecord, mergedFrom []string, replacements map[string]string, source *domain.SourceRef) error {
 	now := u.store.nowUTC()
 	ops := map[string]mergeRecordOp{}
 	absorbed := make(map[string]struct{}, len(duplicates))
@@ -248,7 +260,7 @@ func (u *mergeUniverse) buildMergeWork(work *mergeWork, survivorID string, dupli
 		absorbed[duplicate.ID] = struct{}{}
 		ops[duplicate.ID] = mergeRecordOp{tombstone: survivorID, validTo: now}
 	}
-	ops[survivorID] = mergeRecordOp{mergedFrom: mergedFrom}
+	ops[survivorID] = mergeRecordOp{mergedFrom: mergedFrom, source: source}
 
 	files := map[string]*mergeFileWork{}
 	addFile := func(rel, abs, change string, before, after []byte) {
@@ -392,6 +404,9 @@ func rewriteMergeDoc(doc *mergeDoc, op mergeRecordOp, replacements map[string]st
 		if err := applyMergeOp(&frontmatter.validityFrontmatter, &frontmatter.mergeFrontmatter, op, frontmatter.CreatedAt); err != nil {
 			return nil, nil, err
 		}
+		if op.source != nil {
+			frontmatter.Source = sourceRefToFrontmatter(op.source)
+		}
 		rendered, err := markdown.Render(frontmatter, newBody)
 		if err != nil {
 			return nil, nil, fmt.Errorf("fsstore: render decision %s: %w", doc.path, err)
@@ -410,6 +425,9 @@ func rewriteMergeDoc(doc *mergeDoc, op mergeRecordOp, replacements map[string]st
 		if err := applyMergeOp(&frontmatter.validityFrontmatter, &frontmatter.mergeFrontmatter, op, frontmatter.CreatedAt); err != nil {
 			return nil, nil, err
 		}
+		if op.source != nil {
+			frontmatter.Source = sourceRefToFrontmatter(op.source)
+		}
 		rendered, err := markdown.Render(frontmatter, newBody)
 		if err != nil {
 			return nil, nil, fmt.Errorf("fsstore: render attempt %s: %w", doc.path, err)
@@ -427,6 +445,9 @@ func rewriteMergeDoc(doc *mergeDoc, op mergeRecordOp, replacements map[string]st
 		frontmatter.relationsFrontmatter = relationsToFrontmatter(relations)
 		if err := applyMergeOp(&frontmatter.validityFrontmatter, &frontmatter.mergeFrontmatter, op, frontmatter.CreatedAt); err != nil {
 			return nil, nil, err
+		}
+		if op.source != nil {
+			frontmatter.Source = sourceRefToFrontmatter(op.source)
 		}
 		rendered, err := markdown.Render(frontmatter, newBody)
 		if err != nil {
@@ -519,6 +540,10 @@ func (u *mergeUniverse) rewriteNoteFile(file *mergeNoteFile, ops map[string]merg
 		op := ops[entry.id]
 		if err := applyMergeOp(&metadata.validityFrontmatter, &metadata.mergeFrontmatter, op, note.CreatedAt); err != nil {
 			return nil, nil, nil, err
+		}
+		if op.source != nil {
+			metadata.Source = op.source
+			note.Source = op.source
 		}
 		note.Validity = mergeValidity(note.Validity, note.CreatedAt, op)
 		note.MergeInfo = mergeInfoOf(metadata.mergeFrontmatter).Normalized()
@@ -754,6 +779,10 @@ func readMergeDoc(kind, path, rel string, raw []byte) (*mergeDoc, error) {
 		if err != nil {
 			return nil, err
 		}
+		doc.source, err = sourceRefFromFrontmatter(frontmatter.Source)
+		if err != nil {
+			return nil, err
+		}
 		doc.relations, err = relationsFromFrontmatter(frontmatter.relationsFrontmatter, "decision.relations", doc.id)
 		if err != nil {
 			return nil, err
@@ -775,6 +804,10 @@ func readMergeDoc(kind, path, rel string, raw []byte) (*mergeDoc, error) {
 		if err != nil {
 			return nil, err
 		}
+		doc.source, err = sourceRefFromFrontmatter(frontmatter.Source)
+		if err != nil {
+			return nil, err
+		}
 		doc.relations, err = relationsFromFrontmatter(frontmatter.relationsFrontmatter, "attempt.relations", doc.id)
 		if err != nil {
 			return nil, err
@@ -793,6 +826,10 @@ func readMergeDoc(kind, path, rel string, raw []byte) (*mergeDoc, error) {
 			return nil, err
 		}
 		doc.merge, err = mergeFromFrontmatter(frontmatter.mergeFrontmatter, "handoff.merge", doc.id)
+		if err != nil {
+			return nil, err
+		}
+		doc.source, err = sourceRefFromFrontmatter(frontmatter.Source)
 		if err != nil {
 			return nil, err
 		}
@@ -860,6 +897,47 @@ func (u *mergeUniverse) liveRecord(id string) (kind, title string, merge domain.
 		return ports.RecordNote, entry.title, entry.note.MergeInfo, true
 	}
 	return "", "", domain.MergeInfo{}, false
+}
+
+// liveSource returns the source of one live record, nil when it has none.
+func (u *mergeUniverse) liveSource(id string) *domain.SourceRef {
+	if doc, found := u.liveDocs[id]; found {
+		return doc.source
+	}
+	if entry, found := u.liveNotes[id]; found {
+		return entry.note.Source
+	}
+	return nil
+}
+
+// mergedSource unions the external origins of the duplicates into the
+// survivor's source and records the resulting origins on the plan. It returns
+// nil when the survivor's source does not change. A union over the origin
+// limit becomes a plan conflict, so the merge is refused before any write.
+func (u *mergeUniverse) mergedSource(work *mergeWork, survivorID string, duplicates []ports.MergeRecord) (*domain.SourceRef, error) {
+	survivor := u.liveSource(survivorID)
+	others := make([]*domain.SourceRef, 0, len(duplicates))
+	for _, duplicate := range duplicates {
+		others = append(others, u.liveSource(duplicate.ID))
+	}
+	merged, changed, err := domain.MergeOrigins(survivor, others...)
+	var validation *domain.ValidationError
+	switch {
+	case errors.As(err, &validation):
+		work.plan.Conflicts = append(work.plan.Conflicts,
+			fmt.Sprintf("merging into %s would exceed the limit of %d external origins", survivorID, domain.MaxExternalOrigins))
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if merged != nil {
+		work.plan.Origins = merged.Origins()
+		work.plan.OriginsPrimary = merged.ExternalID != ""
+	}
+	if !changed {
+		return nil, nil
+	}
+	return merged, nil
 }
 
 // currentConflict reports why a live record cannot take part in a merge.

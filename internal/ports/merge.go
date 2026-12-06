@@ -1,6 +1,10 @@
 package ports
 
-import "context"
+import (
+	"context"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
+)
 
 // Merge record states of a plan.
 const (
@@ -62,6 +66,13 @@ type MergePlan struct {
 	Links         []MergeLinkRewrite
 	MergedFrom    []string
 	Conflicts     []string
+	// Origins are the external origins the survivor carries after the merge:
+	// its own, then every origin of the duplicates (domain.MergeOrigins). It
+	// is empty when no merged record has an external id.
+	Origins []domain.ExternalOrigin
+	// OriginsPrimary reports that the first entry of Origins is the
+	// survivor's primary origin (source.external_id) rather than a listed one.
+	OriginsPrimary bool
 	// Fingerprint covers the survivor, the duplicates and every pre-merge file
 	// hash, so the apply refuses a plan whose inputs changed after the plan
 	// was shown.

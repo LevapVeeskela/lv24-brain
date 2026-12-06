@@ -28,11 +28,15 @@ type SourceRef struct {
 	ObservedAt time.Time `json:"observedAt,omitzero"`
 	ProposalID string    `json:"proposalId,omitempty"`
 	Confidence float64   `json:"confidence,omitempty"`
+	// ExternalIDs lists further origins of the record beyond the primary one
+	// (ConnectionID + ExternalID), for a record known in several external
+	// stores. Records written before the list existed have none.
+	ExternalIDs []ExternalOrigin `json:"externalIds,omitempty"`
 }
 
 // Validate checks the source fields that are present. A source must identify
-// at least one item, proposal or URL; a connection id alone does not name
-// provenance.
+// at least one item, proposal, external id (primary or listed) or URL; a
+// connection id alone does not name provenance.
 func (s SourceRef) Validate() error {
 	if s.ProjectID != "" {
 		if s.ProjectID != strings.TrimSpace(s.ProjectID) {
@@ -82,7 +86,10 @@ func (s SourceRef) Validate() error {
 	if math.IsNaN(s.Confidence) || math.IsInf(s.Confidence, 0) || s.Confidence < 0 || s.Confidence > 1 {
 		return NewValidationError("source.confidence", "must be between 0 and 1")
 	}
-	if s.ProposalID == "" && s.ExternalID == "" && s.ItemKey == "" && s.URL == "" {
+	if err := s.validateExternalOrigins(); err != nil {
+		return err
+	}
+	if s.ProposalID == "" && s.ExternalID == "" && s.ItemKey == "" && s.URL == "" && len(s.ExternalIDs) == 0 {
 		return NewValidationError("source", "needs a proposal, item key, external id or URL")
 	}
 	return nil

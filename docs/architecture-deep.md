@@ -156,6 +156,11 @@ current projection with a refresh notice, sync waits up to two minutes. A
 reindex rewrites only documents whose stored row changed (per-document
 fingerprints guarded by triggers) and optimizes FTS5 only on `--rebuild` or
 after 2,000+ changed documents, so a no-op repair is a read-only pass.
+Besides the documents and their FTS5 mirror, the index holds derived
+projections written with each document row: `relations` (typed relations) and,
+since schema version 14, `external_ids` (the identity map: every external
+origin of a record, looked up by external id with or without its system through an `(external_id, system)` index; see
+[schema-compat.md](schema-compat.md#identity-map)).
 `brain doctor` warns while the marker is set. A reindex removes entries whose
 source files are gone. `context-allow.json` is a plain committed data file,
 like `connectors/connections.json`, and holds no secrets. The data revision

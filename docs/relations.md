@@ -202,6 +202,11 @@ and writes nothing. The plan is refused when:
 Plans are idempotent: a duplicate already merged into this survivor is reported
 as `already_merged` and the rest of the plan still applies.
 
+The survivor also absorbs the external origins of every duplicate
+(`source.external_ids`, the identity map): the plan lists the resulting
+`origins`, and a union over 32 origins is a plan conflict, so nothing is
+written. See [schema-compat.md](schema-compat.md#identity-map).
+
 **Phase 2 — apply.** Before the first record changes, the merge publishes a
 manifest under `<data-dir>/merges/`. The manifest records the project, the
 survivor, the duplicates, the fingerprint and, for every touched file, the before

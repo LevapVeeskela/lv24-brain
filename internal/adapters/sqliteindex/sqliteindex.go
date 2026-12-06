@@ -415,6 +415,9 @@ func (i *Index) upsert(ctx context.Context, doc ports.Document, projection proje
 	if err := validateRelations(doc); err != nil {
 		return err
 	}
+	if err := validateExternalIDs(doc); err != nil {
+		return err
+	}
 	return retryOnBusy(ctx, busyTimeout, func() error {
 		return i.upsertOnce(ctx, doc, projection)
 	})
@@ -459,6 +462,9 @@ func (i *Index) upsertBatch(ctx context.Context, docs []ports.Document, projecti
 			return err
 		}
 		if err := validateRelations(doc); err != nil {
+			return err
+		}
+		if err := validateExternalIDs(doc); err != nil {
 			return err
 		}
 	}
@@ -589,6 +595,8 @@ type docWriter interface {
 	upsertDocument(ctx context.Context, doc ports.Document, projection projectionColumns) error
 	clearRelations(ctx context.Context, id string) error
 	addRelation(ctx context.Context, doc ports.Document, relation ports.RelationLink) error
+	clearExternalIDs(ctx context.Context, id string) error
+	addExternalID(ctx context.Context, doc ports.Document, origin domain.ExternalOrigin) error
 	setFingerprint(ctx context.Context, id, fingerprint string) error
 }
 
@@ -610,6 +618,14 @@ func writeDocumentWithFingerprint(ctx context.Context, writer docWriter, doc por
 	}
 	for _, relation := range doc.Relations {
 		if err := writer.addRelation(ctx, doc, relation); err != nil {
+			return err
+		}
+	}
+	if err := writer.clearExternalIDs(ctx, doc.ID); err != nil {
+		return err
+	}
+	for _, origin := range doc.ExternalIDs {
+		if err := writer.addExternalID(ctx, doc, origin); err != nil {
 			return err
 		}
 	}
@@ -640,6 +656,20 @@ func (w txWriter) addRelation(ctx context.Context, doc ports.Document, relation 
 	return nil
 }
 
+func (w txWriter) clearExternalIDs(ctx context.Context, id string) error {
+	if _, err := w.tx.ExecContext(ctx, deleteExternalIDsSQL, id); err != nil {
+		return fmt.Errorf("sqliteindex: clear external ids of %q: %w", id, err)
+	}
+	return nil
+}
+
+func (w txWriter) addExternalID(ctx context.Context, doc ports.Document, origin domain.ExternalOrigin) error {
+	if _, err := w.tx.ExecContext(ctx, insertExternalIDSQL, externalIDArgs(doc, origin)...); err != nil {
+		return fmt.Errorf("sqliteindex: index external id %s of %q: %w", origin.System, doc.ID, err)
+	}
+	return nil
+}
+
 func (w txWriter) setFingerprint(ctx context.Context, id, fingerprint string) error {
 	if _, err := w.tx.ExecContext(ctx, upsertFingerprintSQL, id, fingerprint); err != nil {
 		return fmt.Errorf("sqliteindex: record fingerprint of %q: %w", id, err)
@@ -650,10 +680,12 @@ func (w txWriter) setFingerprint(ctx context.Context, id, fingerprint string) er
 // stmtWriter runs the prepared statements of one batch transaction. The
 // statements belong to the transaction, so Commit or Rollback releases them.
 type stmtWriter struct {
-	upsert      *sql.Stmt
-	clear       *sql.Stmt
-	relation    *sql.Stmt
-	fingerprint *sql.Stmt
+	upsert        *sql.Stmt
+	clear         *sql.Stmt
+	relation      *sql.Stmt
+	clearExternal *sql.Stmt
+	external      *sql.Stmt
+	fingerprint   *sql.Stmt
 }
 
 func newStmtWriter(ctx context.Context, tx *sql.Tx) (stmtWriter, error) {
@@ -665,6 +697,8 @@ func newStmtWriter(ctx context.Context, tx *sql.Tx) (stmtWriter, error) {
 		{upsertSQL, &writer.upsert},
 		{deleteRelationsSQL, &writer.clear},
 		{upsertRelationSQL, &writer.relation},
+		{deleteExternalIDsSQL, &writer.clearExternal},
+		{insertExternalIDSQL, &writer.external},
 		{upsertFingerprintSQL, &writer.fingerprint},
 	} {
 		stmt, err := tx.PrepareContext(ctx, spec.sql)
@@ -693,6 +727,20 @@ func (w stmtWriter) clearRelations(ctx context.Context, id string) error {
 func (w stmtWriter) addRelation(ctx context.Context, doc ports.Document, relation ports.RelationLink) error {
 	if _, err := w.relation.ExecContext(ctx, relationArgs(doc, relation)...); err != nil {
 		return fmt.Errorf("sqliteindex: index relation %q of %q: %w", relation.Target, doc.ID, err)
+	}
+	return nil
+}
+
+func (w stmtWriter) clearExternalIDs(ctx context.Context, id string) error {
+	if _, err := w.clearExternal.ExecContext(ctx, id); err != nil {
+		return fmt.Errorf("sqliteindex: clear external ids of %q: %w", id, err)
+	}
+	return nil
+}
+
+func (w stmtWriter) addExternalID(ctx context.Context, doc ports.Document, origin domain.ExternalOrigin) error {
+	if _, err := w.external.ExecContext(ctx, externalIDArgs(doc, origin)...); err != nil {
+		return fmt.Errorf("sqliteindex: index external id %s of %q: %w", origin.System, doc.ID, err)
 	}
 	return nil
 }
@@ -871,7 +919,8 @@ func (i *Index) IDs(ctx context.Context) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// Delete removes a document and its relation rows from the index. Unknown ids
+// Delete removes a document, its relation rows and its external origin rows
+// from the index. Unknown ids
 // are ignored. Like Upsert, the unit is retried while another process holds the
 // write lock.
 func (i *Index) Delete(ctx context.Context, id string) error {
@@ -891,6 +940,9 @@ func (i *Index) deleteOnce(ctx context.Context, id string) error {
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, deleteRelationsSQL, id); err != nil {
 		return fmt.Errorf("sqliteindex: delete relations of %q: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, deleteExternalIDsSQL, id); err != nil {
+		return fmt.Errorf("sqliteindex: delete external ids of %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, deleteSQL, id); err != nil {
 		return fmt.Errorf("sqliteindex: delete %q: %w", id, err)

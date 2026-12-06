@@ -20,7 +20,8 @@ classification.
 | `scope` | `project` \| `personal` \| `global` | `project` | Where the record applies. The default is omitted from the file, so an old record is project-scoped. |
 | `topic_key` | string, ≤120 characters, lowercase | empty | Stable identifier of an evolving topic. Empty means the record is append-only. Normalized: trimmed, lowercased, runs of spaces and `_` become `-`; letters, digits and `- . / :` are allowed. |
 | `occurrences` | integer ≥1 | `1` | How many topic writes the record represents. Written only when greater than one and only changed by a topic upsert. |
-| `source.external_id` | string | empty | External identity of an imported record (for example `engram:<sync_id>`). `source` already existed on notes, decisions and attempts; handoffs now carry it too. |
+| `source.external_id` | string | empty | External identity of an imported record (for example `engram:<sync_id>`). `source` already existed on notes, decisions and attempts; handoffs now carry it too. It is the record's **primary origin**. |
+| `source.external_ids` | list of `{system, id, first_seen}` | omitted | Further origins of a record known in several external stores (0.32, the identity map). Omitted when empty, so a record without one is written byte for byte as before. See [Identity map](#identity-map). |
 
 Note frontmatter is stored in the JSON marker line of the daily notes file;
 decisions, attempts and handoffs store the same keys in YAML frontmatter. The
@@ -30,6 +31,72 @@ notes have always used.
 
 A record written before these fields existed has no keys, reads with the
 documented defaults, and is never rewritten just because it was read.
+
+## Identity map
+
+One record can come from several external stores (the same memory in an
+Engram database and in a vector store). `source.external_id` (with
+`source.connection_id`) stays the primary origin, written and read exactly as
+before; `source.external_ids` lists the further origins:
+
+```yaml
+source:
+  connection_id: chroma-main
+  external_id: c-1
+  external_ids:
+    - system: engram
+      id: engram:2f6c
+      first_seen: "2026-11-01T08:00:00Z"
+```
+
+In the note marker the same list is `source.externalIds` with
+`{system, id, firstSeen}`.
+
+- **system** uses the connection id alphabet (lowercase `a-z`, `0-9`, `-`, at
+  most 64 characters). The system of the primary origin is derived: the
+  connection id when set; otherwise the prefix before the first `:` when the id
+  is `<slug>:<rest>` and not a URL (`engram:<sync_id>` is `engram`); otherwise
+  `unknown`.
+- **id** is one line of valid UTF-8, at most 1024 bytes.
+- **first_seen** is RFC 3339 UTC in whole seconds and may be absent. The
+  primary origin's first sighting is `source.observed_at`.
+- At most **32** listed origins; no entry may repeat another or the primary
+  origin. A malformed list makes the file a validation problem that names its
+  path, like any other bad frontmatter.
+- `brain record merge` unions the origins of every merged record into the
+  survivor (survivor first, no duplicates, earliest `first_seen` kept) and
+  refuses a merge that would exceed 32 before writing anything. The plan and
+  its `--json` mark the primary origin like `brain record show`.
+- A survivor without a source gets one built from the first merged origin: it
+  becomes the primary origin when its id derives its system (`engram:<id>`),
+  or its system is written as `connection_id`. The exception is an origin of
+  system `unknown` whose id looks like `<slug>:<rest>` (an id the primary
+  rule would read as another system): it stays in `external_ids` and the
+  source has no primary origin (a **list-only source**). This arises only from
+  merging into a record without a source; importers and promote always write
+  a primary origin. An engine older than 0.32 rejects such a file as a
+  validation problem (its `source` has no `url` and no `external_id`).
+- The `lv24-notes` merge driver keeps the union of both sides' origins when
+  both sides hold the same note. Only the origin keys of the marker's
+  `source` change; unknown keys in the marker and in `source` keep their
+  bytes. When the union would exceed 32, the driver keeps "ours" and writes a
+  conflict record to `merge-conflicts/` naming the note id and every origin
+  that was not added, so nothing is dropped silently.
+- Times in a note marker are read in any RFC 3339 form and normalised to UTC
+  whole seconds, like frontmatter.
+- The local index projects every origin into the `external_ids` table
+  (schema version 14); `brain record show` prints them.
+- **Server mode** does not store `source` at all (no Postgres column), so
+  neither the primary origin nor the list travels to a server; there is no
+  migration in 0.32. LvEF bundles (`brain export`/`brain import`) carry the
+  list, and an older engine ignores the unknown field and keeps the primary
+  origin.
+- **Older engines drop the list on rewrite.** An engine older than 0.32 reads a
+  file with `external_ids` but does not know the key, so it drops
+  `external_ids` whenever it rewrites that record or note marker: pin,
+  validity, relations, `brain record merge`, a topic upsert. The primary
+  origin survives. Upgrade every machine that shares a data repository to
+  0.32 before any importer writes origin lists.
 
 ## Topic upsert
 

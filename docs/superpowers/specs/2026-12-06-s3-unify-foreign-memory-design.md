@@ -301,6 +301,55 @@ over rows loaded per project (no new dependency, fine for tens of thousands of r
 WP1, WP2 and WP7 have disjoint zones and can start together. WP3 and WP4 run side by side after
 WP1. WP6 is alone in `internal/app/search.go`.
 
+### 11.2 Notes from WP2
+
+- **Names.** `domain.ExternalOrigin{System, ID, FirstSeen}` (JSON `system`, `id`, `firstSeen`);
+  `SourceRef.ExternalIDs` (JSON `externalIds`, YAML `source.external_ids` with `system`, `id`,
+  `first_seen`); `SourceRef.Origins()`, `SourceRef.PrimaryOrigin()`, `domain.OriginSystemOf`,
+  `domain.MergeOrigins(survivor, others...) (merged, changed, err)`.
+- **System rule.** The connection id alphabet (`validateSlug`, 64 characters), so every connection
+  id is a valid system. Derived system of the primary origin: connection id, else `<slug>:` prefix
+  when the rest does not start with `//`, else `unknown`. The primary origin's first sighting is
+  `source.observed_at`; a merge never changes it.
+- **Cap.** `domain.MaxExternalOrigins = 32` listed origins (primary not counted). A merge over the
+  cap is a plan conflict and writes nothing. The `lv24-notes` driver keeps "ours" over the cap and
+  returns a `Result.Conflicts` entry (kind `notes`, field `source.externalIds`, note id and the
+  origins not added), which `brain merge-driver` writes to `merge-conflicts/` like `MergeState`.
+- **Sourceless survivor.** The first merged origin becomes the primary when its id derives its
+  system, or by writing the system as `connection_id`; an `unknown` origin whose id looks like
+  `<slug>:x` stays in the list (a list-only source is valid; an engine older than 0.32 rejects it,
+  see `docs/schema-compat.md`).
+- **Older engines.** They drop `external_ids` whenever they rewrite a record or marker (pin,
+  validity, relations, merge). Every machine must run 0.32 before importers write lists.
+- **Index.** Schema 14, table `external_ids(record_key, system, external_id, first_seen)` with
+  `(external_id, system)` index (serves lookups with and without a system), written and cleared with the document row in both writers and
+  in `Delete`; fingerprint format `fp4`. Lookup: optional port `ports.ExternalIDIndex`
+  (`FindByExternalID`, bounded by `ports.MaxExternalIDMatches = 100`, empty system = any) and use
+  case `App.FindByExternalID`, which validates a non-empty system and the id before the port
+  check; an index without the port returns an empty result (relations precedent). No CLI lookup surface: WP8 (`brain unify report`) uses the port.
+- **Show.** `brain record show` prints `origins:` and adds `origins` to `--json` only when the
+  record has external ids; `brain record merge` prints the survivor's resulting origins and marks the primary the same way
+  (`(primary)` in text, `primary: true` in `--json`; `ports.MergePlan.OriginsPrimary`). MCP
+  `brain_record` does not expose `source` today and is unchanged; the local API merge plan is
+  unchanged (`localapi-v1` untouched).
+- **Server mode.** `httpclient` never sends `source` and Postgres has no column for it, so server
+  mode drops the primary origin and the list alike (existing limit, no migration). LvEF bundles
+  carry the list as plain JSON; LvEF import does not use `DisallowUnknownFields`, so an older
+  engine ignores the list and keeps the primary origin.
+- **Merge driver.** `lv24-notes` kept "ours" marker when both sides held the same note, which
+  could drop origins recorded on the other side; it now unions `source` origins of both markers.
+  It decodes `source` as raw JSON and replaces only `externalIds` (plus the primary keys when it
+  creates the source), so unknown keys from a newer engine survive. The note read path
+  normalises marker `firstSeen` with `domain.NormalizeOriginTime`.
+  Decision/attempt/handoff files have no driver (git text merge, conflicts stay visible).
+- **For WP1.** Promote keeps writing the classic single `external_id` (+ `connection_id`); that
+  is the primary origin and is projected automatically. Do not write `external_ids` on promote.
+- **For WP3/WP4.** Importers that see one memory under several store ids should either promote
+  the first and let `brain record merge` union the rest, or set `ExternalIDs` on the promoted
+  source; the system of a list entry must pass `domain.ValidateOriginSystem`.
+- **For WP8.** Use `App.FindByExternalID(ctx, system, id)` / `ports.ExternalIDIndex` for "already
+  imported" and cross-store overlap reports.
+
 ## 12. Open questions
 
 - Q-S3-1. Which stores does the owner actually have data in today? The list in §4.2 is ordered

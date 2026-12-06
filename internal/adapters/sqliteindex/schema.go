@@ -72,6 +72,18 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS relations_project_idx ON relations(project_id)`,
 	`CREATE INDEX IF NOT EXISTS relations_target_idx ON relations(project_id, target_id)`,
 	`CREATE INDEX IF NOT EXISTS relations_status_idx ON relations(project_id, status)`,
+	// external_ids is the identity map: the derived projection of every
+	// external origin of a record (source.external_id plus the
+	// source.external_ids list). record_key is the project-scoped document key,
+	// like relations.source_id; first_seen is RFC 3339 UTC or '' when unknown.
+	`CREATE TABLE IF NOT EXISTS external_ids (
+		record_key TEXT NOT NULL,
+		system TEXT NOT NULL,
+		external_id TEXT NOT NULL,
+		first_seen TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (record_key, system, external_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS external_ids_lookup_idx ON external_ids(external_id, system)`,
 	`CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
 		title,
 		body,
@@ -168,6 +180,12 @@ const deleteSQL = `DELETE FROM documents WHERE id = ?`
 
 const deleteRelationsSQL = `DELETE FROM relations WHERE source_id = ?`
 
+const deleteExternalIDsSQL = `DELETE FROM external_ids WHERE record_key = ?`
+
+const insertExternalIDSQL = `INSERT INTO external_ids (record_key, system, external_id, first_seen)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(record_key, system, external_id) DO NOTHING`
+
 const upsertRelationSQL = `INSERT INTO relations (source_id, project_id, target_id, relation, status, confidence, reason, judged_at, verdict_by)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(source_id, target_id, relation) DO UPDATE SET
@@ -211,7 +229,12 @@ ON CONFLICT(source_id, target_id, relation) DO UPDATE SET
 // occurrences (seen), confidence, origin and trust. Like version 12 it is a
 // drop-and-rebuild: the fingerprint table and its guard triggers are
 // recreated, and fingerprint format fp3 covers the new columns.
-const schemaVersion = 13
+// Version 14 adds the identity map: the external_ids table (record_key,
+// system, external_id, first_seen) with an (external_id, system) lookup index
+// that serves lookups with and without a system. Its rows are written and
+// cleared with the document row. It is a drop-and-rebuild like version 13,
+// and fingerprint format fp4 covers the origin rows.
+const schemaVersion = 14
 
 // dropStatements remove everything schemaStatements creates. Triggers go
 // first because they reference the tables.
@@ -224,6 +247,7 @@ var dropStatements = []string{
 	`DROP TRIGGER IF EXISTS documents_after_delete`,
 	`DROP TRIGGER IF EXISTS documents_after_update`,
 	`DROP TABLE IF EXISTS relations`,
+	`DROP TABLE IF EXISTS external_ids`,
 	`DROP TABLE IF EXISTS documents_fts`,
 	`DROP TABLE IF EXISTS documents`,
 	`DROP TABLE IF EXISTS meta`,

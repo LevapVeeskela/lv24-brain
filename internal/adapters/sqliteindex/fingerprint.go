@@ -18,11 +18,13 @@ import (
 // an older build no longer match and every document is rewritten once. fp2
 // adds the session columns of schema version 12 (machine, started_at,
 // ended_at); fp3 adds the takeaway columns of schema version 13 (polarity,
-// helpful_up, helpful_down).
-const fingerprintFormat = "fp3"
+// helpful_up, helpful_down); fp4 adds the external origin rows of schema
+// version 14.
+const fingerprintFormat = "fp4"
 
 // documentFingerprint digests exactly the values a write binds: the document
-// row (documentArgs) and every relation row (relationArgs). Two documents with
+// row (documentArgs), every relation row (relationArgs) and every external
+// origin row (externalIDArgs). Two documents with
 // the same fingerprint produce the same stored rows, so a reindex may skip the
 // second write.
 func documentFingerprint(doc ports.Document, projection projectionColumns) string {
@@ -39,6 +41,10 @@ func documentFingerprint(doc ports.Document, projection projectionColumns) strin
 	_, _ = hasher.Write([]byte("relations:" + strconv.Itoa(len(doc.Relations))))
 	for _, relation := range doc.Relations {
 		write(relationArgs(doc, relation))
+	}
+	_, _ = hasher.Write([]byte("external_ids:" + strconv.Itoa(len(doc.ExternalIDs))))
+	for _, origin := range doc.ExternalIDs {
+		write(externalIDArgs(doc, origin))
 	}
 	return hex.EncodeToString(hasher.Sum(nil))
 }
@@ -89,6 +95,9 @@ func (i *Index) UpsertChangedProjectionBatch(ctx context.Context, docs []ports.D
 			return 0, err
 		}
 		if err := validateRelations(doc); err != nil {
+			return 0, err
+		}
+		if err := validateExternalIDs(doc); err != nil {
 			return 0, err
 		}
 		projections[idx] = projectionColumns{contentHash: contentHashes[idx], stub: stubs[idx]}
