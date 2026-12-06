@@ -129,9 +129,14 @@ hook event:
 {"t":"…","e":"stop"}
 ```
 
-`text` and `target` are present only at the capture level that allows them (§5). Every string
-passes `redact` before it is written. Limits: 2,000 events and 2 MiB per session; past the limit
-only counters grow. Files older than `capture.retention_days` (default 30) are removed at session
+`text` and `target` are present only at the capture level that allows them (§5), and so is `out`,
+the first 500 runes of the output of a failing tool. `chars` and `hash` describe the prompt on a
+prompt event and the target on a tool event; the hash is an unsalted SHA-256 of the original
+text, which is acceptable only because the log never leaves the machine. Every string passes
+`redact` before it is written. Limits: 2,000 events and 2 MiB per session; past the limit only
+counters grow. The counters live in a side file `index/sessions/<session-id>.count` with one byte
+per event, appended before the event line, so they stay correct past the limits and under
+concurrent hooks without a lock. Files older than `capture.retention_days` (default 30) are removed at session
 start. The log is the input for S2 (reflection digest) and S6 (trajectory datasets).
 
 ## 5. Capture levels
@@ -302,6 +307,43 @@ WP1 is implemented: `internal/domain/session.go`, `internal/domain/machine.go`,
 - `outcome` is free text of at most 64 bytes until S2 defines its values.
 - Event-log retention is `cfg.EffectiveCapture().RetentionDays`; `retention_days: 0` means the
   default of 30.
+
+### 10.2 Notes from WP2 and WP3 for WP4–WP7 (2026-12-06)
+
+Session store and index (WP2):
+
+- Use cases reach the store only through `a.sessionStore()` (`internal/app/sessionindex.go`). It
+  returns `domain.ErrUnsupported` in server mode and upserts the index after every write. An
+  index failure sets `index/dirty` and is returned as "written but not indexed": a hook treats
+  it as success.
+- Find a session with `FindSession(project, harness, domain.SessionKey(...))`. A second
+  `CreateSession` for the same key returns the stored session with `created=false`.
+- `MutateSession` refuses a change of harness, native id, machine id or start date and an invalid
+  status move, and moves `updated_at` forward by at least one second. Stored times are UTC whole
+  seconds.
+- A summary line that starts with a git conflict marker turns the file into a problem file, as
+  for memos: WP4 must not write such a line.
+- The index is at schema 12. The session status uses the existing `status` column; `machine`,
+  `started_at` and `ended_at` are new. `ports.Query` has `Status`, `Machine`, `StartedFrom` and
+  `StartedBefore`; the client does not send them to a server. `ports.Hit` is unchanged.
+- `session` is in `ports.RecordKinds` and excluded from default search, context packs, the
+  lifecycle kinds and the default export. Import treats it as an unknown kind until WP6.
+- Left for WP6: `brain doctor` does not report session problem files; `brain index` does not print
+  the session count; no bootstrap test asserts that `deps.Sessions` is set.
+
+Event log (WP3):
+
+- Fast path: `app.NewSessionEvents(fsstore.NewSessionLog(dataDir), nil, cfg.EffectiveCapture(),
+  nil).Record(ctx, sessionID, event)`. It opens no store, no index and no `App`. In-process cost
+  of one tool append on a log of 1,500 events: 0.78 ms.
+- WP4 builds the session id, maps harness events to the seven kinds, caps the hook's stdin before
+  decoding, fills `RecordsWritten` on the result of `Counters`, and calls `Prune` at session
+  start. The spawned-binary 50 ms measurement of §6.3 is WP4's.
+- Text is cut to its cap plus 8 KiB, redacted with `RedactIngest`, and when the input was cut the
+  last 8 KiB of the redacted text are dropped before the final cap. A secret longer than 8 KiB
+  that straddles the cut can still leak its head; hook stdin must therefore be capped by WP4.
+- `FilesTouched` is counted only at `excerpt` and `full`, where targets are stored.
+- The tool allow-list is matched without regard to case.
 
 ## 11. Open questions
 

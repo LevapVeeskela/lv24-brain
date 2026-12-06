@@ -170,7 +170,7 @@ of order; never edit an applied migration):
 | Phase | Status | Details |
 |---|---|---|
 | P0 fixes | 🔄 86% | 6 of 7 findings closed (F1–F4, F6, F7); F5 moves to S6 WP1 by plan. Open before the phase closes: review follow-ups of F1 (status wording, MCP notice, two documented limits), commit, release, install, docs site deploy |
-| P1 S1 sessions and capture | 🔄 14% | 1 of 7 work packages: WP1 done and reviewed 2026-12-06, not committed (domain `Session` and `Machine`, `capture` config block, `internal/machineid`; 9 files). Next: WP2 and WP3 side by side |
+| P1 S1 sessions and capture | 🔄 43% | 3 of 7 work packages. WP1 committed (`47d10bd`). WP2 (session store, `ports.SessionStore`, index schema 12) and WP3 (event log with limits, retention and redaction) done and reviewed 2026-12-06, not committed. Full `go test ./...`: 57 of 58 packages ok; `cmd/brain` failed once on `TestGraphsChangedOnlyUsesGitHead` (a `git commit` child process died under load) and passed 3 of 3 on re-run. Next: WP4 (the `brain session event` command and the start/end refactor), then WP5, WP6, WP7 |
 | P2 S2 reflection | ⬜ 0% | 0 of 6 work packages |
 | P3 S3 unify | ⬜ 0% | 0 of 8 work packages |
 | P4 S4 corporate server | ⬜ 0% | 0 of 9 work packages |
