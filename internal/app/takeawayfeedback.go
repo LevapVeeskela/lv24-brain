@@ -24,6 +24,12 @@ type TakeawayFeedbackOptions struct {
 	ReflectionSessionRef
 	ID      string
 	Helpful bool
+	// Events is the machine-local session event log. When it is set and the
+	// voting session has a record, one session votes on one takeaway at most
+	// once: a second vote is refused with the stable code already_voted and
+	// changes nothing. Nil keeps the unbounded behaviour (tests, and callers
+	// without a log). Surfaces always pass the log.
+	Events ports.SessionEventLog
 }
 
 // TakeawayFeedbackResult is the takeaway after the vote.
