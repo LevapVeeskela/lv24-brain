@@ -71,6 +71,7 @@ var findingKinds = []FindingKind{
 	FindingProposalStale, FindingProposalOrphan, FindingProposalContradicted,
 	FindingReviewOverdue, FindingPendingRelations,
 	FindingMergeConflict, FindingRegistryConflict,
+	FindingTakeawayProposed, FindingTakeawayUnhelpful, FindingTakeawayContradiction, FindingTakeawayUnreadable,
 }
 
 // findingSpec is the review metadata of one finding kind: how much it matters,
@@ -213,6 +214,30 @@ var findingSpecs = map[FindingKind]findingSpec{
 		Why:      "an alias or checkout path was claimed by two projects during a registry merge, so one claim was dropped and selection may resolve to the other project.",
 		Next:     "open the artifact under registry-conflicts/ and move the alias or path to the right project with `brain project set <id> --alias/--add-path`.",
 		Confirm:  "which project owns the aliased name or the checkout path.",
+	},
+	FindingTakeawayProposed: {
+		Severity: SeverityInfo,
+		Why:      "a proposed takeaway is not injected into later sessions until a person accepts it, and an unreviewed lesson may be wrong.",
+		Next:     "read it with `brain takeaway list --status proposed`; a person reviews it with `brain takeaway accept|reject <id>`.",
+		Confirm:  "the lesson is specific, true for this project and backed by its evidence.",
+	},
+	FindingTakeawayUnhelpful: {
+		Severity: SeverityWarn,
+		Why:      "later sessions reported the takeaway as misleading and never as helpful, so it may steer agents wrong.",
+		Next:     "retire it with `brain takeaway retire <id> --reason ...` (or reject it while it is proposed).",
+		Confirm:  "the lesson no longer holds, rather than being misapplied.",
+	},
+	FindingTakeawayContradiction: {
+		Severity: SeverityWarn,
+		Why:      "two takeaways give opposite advice for the same situation, so an agent may follow either.",
+		Next:     "read both, keep the one that is true now and reject or retire the other with `brain takeaway reject|retire <id>`.",
+		Confirm:  "both takeaways describe the same trigger and only one recommendation holds.",
+	},
+	FindingTakeawayUnreadable: {
+		Severity: SeverityWarn,
+		Why:      "takeaways that cannot be read are left out of review and of session lessons, so a wrong or retired lesson may go unnoticed.",
+		Next:     "run `brain doctor`, then repair or remove the listed takeaway files (a merge artifact or a hand edit is the usual cause).",
+		Confirm:  "the listed files are takeaways and the repaired ones load again in `brain takeaway list`.",
 	},
 }
 
@@ -449,6 +474,8 @@ func (a *App) Findings(ctx context.Context, projectID string) ([]Finding, error)
 	// Last, so the shorter lists (context, session start) show the state
 	// findings first.
 	findings = append(findings, nearDuplicateFindings(in)...)
+	// Takeaways come after every other finding (spec S2 §7).
+	findings = append(findings, a.takeawayFindings(ctx, in.state.ProjectID)...)
 	return finalizeFindings(findings), nil
 }
 

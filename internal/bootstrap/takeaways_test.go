@@ -2,17 +2,19 @@ package bootstrap_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
 	"github.com/levapveeskela/lv24-brain/internal/config"
-	"github.com/levapveeskela/lv24-brain/internal/ports"
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 // The takeaway store (deps.Takeaways) is wired in local and git mode, where
-// it lists the empty data directory, and left nil in server mode.
+// the takeaway list use case reads the empty data directory, and left nil in
+// server mode, where the use case reports domain.ErrUnsupported.
 func TestTakeawayStoreIsWiredInLocalAndGitModeOnly(t *testing.T) {
 	ctx := context.Background()
 	for _, mode := range []string{config.ModeLocal, config.ModeGit} {
@@ -39,14 +41,10 @@ func TestTakeawayStoreIsWiredInLocalAndGitModeOnly(t *testing.T) {
 			}
 			defer func() { _ = runtime.Close() }()
 
-			store := runtime.TakeawayStore()
+			listed, err := runtime.App.ListTakeaways(ctx, app.TakeawayListOptions{IncludeGlobal: true})
 
-			if store == nil {
-				t.Fatalf("%s mode has no takeaway store", mode)
-			}
-			takeaways, problems, err := store.ListTakeaways(ctx, ports.TakeawayFilter{})
-			if err != nil || len(takeaways) != 0 || len(problems) != 0 {
-				t.Fatalf("%s mode ListTakeaways = %v, %v, %v; want an empty list", mode, takeaways, problems, err)
+			if err != nil || len(listed.Takeaways) != 0 || len(listed.Problems) != 0 {
+				t.Fatalf("%s mode ListTakeaways = %+v, %v; want an empty list", mode, listed, err)
 			}
 		})
 	}
@@ -61,8 +59,10 @@ func TestTakeawayStoreIsWiredInLocalAndGitModeOnly(t *testing.T) {
 		}
 		defer func() { _ = runtime.Close() }()
 
-		if store := runtime.TakeawayStore(); store != nil {
-			t.Fatalf("server mode takeaway store = %T, want nil", store)
+		_, err = runtime.App.ListTakeaways(context.Background(), app.TakeawayListOptions{})
+
+		if !errors.Is(err, domain.ErrUnsupported) {
+			t.Fatalf("server mode ListTakeaways = %v, want ErrUnsupported", err)
 		}
 	})
 }

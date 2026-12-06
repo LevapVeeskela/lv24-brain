@@ -806,3 +806,35 @@ func TestMergeTakeawaysSeenFloorAndFingerprint(t *testing.T) {
 		t.Fatalf("merged does not validate: %v", err)
 	}
 }
+
+// TestTakeawayEnumeratorsMatchValid keeps the enumerators and Valid in step:
+// every listed value is valid, values are unique, unknown values are not
+// valid, and each call returns a fresh slice the caller may change.
+func TestTakeawayEnumeratorsMatchValid(t *testing.T) {
+	checkEnumerator(t, "polarity", TakeawayPolarities, func(v TakeawayPolarity) bool { return v.Valid() }, 2)
+	checkEnumerator(t, "category", TakeawayCategories, func(v TakeawayCategory) bool { return v.Valid() }, 6)
+	checkEnumerator(t, "scope", TakeawayScopes, func(v TakeawayScope) bool { return v.Valid() }, 3)
+	checkEnumerator(t, "evidence kind", TakeawayEvidenceKinds, func(v TakeawayEvidenceKind) bool { return v.Valid() }, 6)
+}
+
+func checkEnumerator[T ~string](t *testing.T, name string, list func() []T, valid func(T) bool, want int) {
+	t.Helper()
+	values := list()
+	if len(values) != want {
+		t.Fatalf("%s: %d values, want %d", name, len(values), want)
+	}
+	seen := map[T]bool{}
+	for _, value := range values {
+		if !valid(value) || seen[value] {
+			t.Fatalf("%s: %q is invalid or listed twice", name, value)
+		}
+		seen[value] = true
+	}
+	if valid("") || valid("unknown") {
+		t.Fatalf("%s: an unknown value is valid", name)
+	}
+	values[0] = "changed"
+	if list()[0] == "changed" {
+		t.Fatalf("%s: the enumerator returned shared storage", name)
+	}
+}

@@ -58,9 +58,15 @@ const (
 	TakeawayNegative TakeawayPolarity = "negative"
 )
 
+// takeawayPolarities is the closed polarity set; TakeawayPolarities copies it.
+var takeawayPolarities = [...]TakeawayPolarity{TakeawayPositive, TakeawayNegative}
+
+// TakeawayPolarities returns every polarity in a fresh slice.
+func TakeawayPolarities() []TakeawayPolarity { return slices.Clone(takeawayPolarities[:]) }
+
 // Valid reports whether p is positive or negative.
 func (p TakeawayPolarity) Valid() bool {
-	return p == TakeawayPositive || p == TakeawayNegative
+	return slices.Contains(takeawayPolarities[:], p)
 }
 
 // TakeawayCategory names what a takeaway is about.
@@ -75,15 +81,17 @@ const (
 	TakeawayVerification TakeawayCategory = "verification"
 )
 
+// takeawayCategories is the closed category set; TakeawayCategories copies it.
+var takeawayCategories = [...]TakeawayCategory{
+	TakeawayApproach, TakeawayTooling, TakeawayCodebase, TakeawayProcess, TakeawayEnvironment, TakeawayVerification,
+}
+
+// TakeawayCategories returns every category in a fresh slice.
+func TakeawayCategories() []TakeawayCategory { return slices.Clone(takeawayCategories[:]) }
+
 // Valid reports whether c is one of the six categories.
 func (c TakeawayCategory) Valid() bool {
-	switch c {
-	case TakeawayApproach, TakeawayTooling, TakeawayCodebase, TakeawayProcess,
-		TakeawayEnvironment, TakeawayVerification:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(takeawayCategories[:], c)
 }
 
 // TakeawayScope says where a takeaway applies.
@@ -100,9 +108,15 @@ const (
 	TakeawayScopeGlobal  TakeawayScope = "global"
 )
 
+// takeawayScopes is the closed scope set; TakeawayScopes copies it.
+var takeawayScopes = [...]TakeawayScope{TakeawayScopeProject, TakeawayScopeHarness, TakeawayScopeGlobal}
+
+// TakeawayScopes returns every scope in a fresh slice.
+func TakeawayScopes() []TakeawayScope { return slices.Clone(takeawayScopes[:]) }
+
 // Valid reports whether s is project, harness or global.
 func (s TakeawayScope) Valid() bool {
-	return s == TakeawayScopeProject || s == TakeawayScopeHarness || s == TakeawayScopeGlobal
+	return slices.Contains(takeawayScopes[:], s)
 }
 
 // TakeawayStatus is the review state of a takeaway. Only accepted takeaways
@@ -171,15 +185,19 @@ const (
 	TakeawayEvidenceCommit   TakeawayEvidenceKind = "commit"
 )
 
+// takeawayEvidenceKinds is the closed evidence kind set;
+// TakeawayEvidenceKinds copies it.
+var takeawayEvidenceKinds = [...]TakeawayEvidenceKind{
+	TakeawayEvidenceAttempt, TakeawayEvidenceDecision, TakeawayEvidenceNote,
+	TakeawayEvidenceHandoff, TakeawayEvidenceSession, TakeawayEvidenceCommit,
+}
+
+// TakeawayEvidenceKinds returns every evidence kind in a fresh slice.
+func TakeawayEvidenceKinds() []TakeawayEvidenceKind { return slices.Clone(takeawayEvidenceKinds[:]) }
+
 // Valid reports whether k is one of the six evidence kinds.
 func (k TakeawayEvidenceKind) Valid() bool {
-	switch k {
-	case TakeawayEvidenceAttempt, TakeawayEvidenceDecision, TakeawayEvidenceNote,
-		TakeawayEvidenceHandoff, TakeawayEvidenceSession, TakeawayEvidenceCommit:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(takeawayEvidenceKinds[:], k)
 }
 
 // TakeawayEvidence cites one record (attempt, decision, note, handoff by
