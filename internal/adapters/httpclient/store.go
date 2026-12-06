@@ -244,7 +244,7 @@ func (c *Client) AppendNote(ctx context.Context, note domain.Note) (domain.SyncR
 		Permalink:  note.Permalink,
 		Provenance: provenanceForRequest(note.Provenance),
 	}
-	if err := c.do(ctx, http.MethodPost, projectPath(note.ProjectID, "notes"), nil, body, &record); err != nil {
+	if err := c.create(ctx, ports.OutboxNote, projectPath(note.ProjectID, "notes"), body, &record); err != nil {
 		return domain.SyncRevision{}, err
 	}
 	return revisionFromNumber(record.Revision, record.CreatedAt), nil
@@ -256,7 +256,15 @@ func (c *Client) AppendDecision(ctx context.Context, decision domain.Decision) (
 		return domain.SyncRevision{}, err
 	}
 	var record decisionRecord
-	body := decisionRequest{
+	if err := c.create(ctx, ports.OutboxDecision, projectPath(decision.ProjectID, "decisions"), decisionBody(decision), &record); err != nil {
+		return domain.SyncRevision{}, err
+	}
+	return revisionFromNumber(record.Revision, record.CreatedAt), nil
+}
+
+// decisionBody is the create request of a decision.
+func decisionBody(decision domain.Decision) decisionRequest {
+	return decisionRequest{
 		Title:        decision.Title,
 		Status:       decision.Status,
 		Context:      decision.Context,
@@ -266,10 +274,6 @@ func (c *Client) AppendDecision(ctx context.Context, decision domain.Decision) (
 		Permalink:    decision.Permalink,
 		Provenance:   provenanceForRequest(decision.Provenance),
 	}
-	if err := c.do(ctx, http.MethodPost, projectPath(decision.ProjectID, "decisions"), nil, body, &record); err != nil {
-		return domain.SyncRevision{}, err
-	}
-	return revisionFromNumber(record.Revision, record.CreatedAt), nil
 }
 
 // AppendAttempt creates an attempt and returns the new server revision.
@@ -286,7 +290,7 @@ func (c *Client) AppendAttempt(ctx context.Context, attempt domain.Attempt) (dom
 		Permalink:  attempt.Permalink,
 		Provenance: provenanceForRequest(attempt.Provenance),
 	}
-	if err := c.do(ctx, http.MethodPost, projectPath(attempt.ProjectID, "attempts"), nil, body, &record); err != nil {
+	if err := c.create(ctx, ports.OutboxAttempt, projectPath(attempt.ProjectID, "attempts"), body, &record); err != nil {
 		return domain.SyncRevision{}, err
 	}
 	return revisionFromNumber(record.Revision, record.CreatedAt), nil
@@ -298,17 +302,21 @@ func (c *Client) AppendHandoff(ctx context.Context, handoff domain.Handoff) (dom
 		return domain.SyncRevision{}, err
 	}
 	var record handoffRecord
-	body := handoffRequest{
+	if err := c.create(ctx, ports.OutboxHandoff, projectPath(handoff.ProjectID, "handoffs"), handoffBody(handoff), &record); err != nil {
+		return domain.SyncRevision{}, err
+	}
+	return revisionFromNumber(record.Revision, record.CreatedAt), nil
+}
+
+// handoffBody is the create request of a handoff.
+func handoffBody(handoff domain.Handoff) handoffRequest {
+	return handoffRequest{
 		Summary:    handoff.Summary,
 		GitContext: handoff.GitContext,
 		NextAction: handoff.NextAction,
 		Permalink:  handoff.Permalink,
 		Provenance: provenanceForRequest(handoff.Provenance),
 	}
-	if err := c.do(ctx, http.MethodPost, projectPath(handoff.ProjectID, "handoffs"), nil, body, &record); err != nil {
-		return domain.SyncRevision{}, err
-	}
-	return revisionFromNumber(record.Revision, record.CreatedAt), nil
 }
 
 // ListNotes returns every note of a project, newest first as the server orders them.

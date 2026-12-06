@@ -45,6 +45,7 @@ brain idea review [--stale-days 14]         # weekly review: overdue, stale, und
 brain memo add "call the bank" --pin       # personal scratch note
 brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push
+brain sync --outbox [--json]                # server mode: replay queued hook writes
 brain record list --as-of 2026-11-01         # historical view
 ```
 

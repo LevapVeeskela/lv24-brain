@@ -439,6 +439,45 @@ Event log (WP3):
   that cover start, end, prompt, tool and compaction; the Windsurf documentation URL now redirects
   to a page that does not describe Cascade hooks, so Windsurf is unverified. No installer yet.
 
+### 10.5 Notes from WP7 (2026-12-06)
+
+- Server: the record id of a keyed create is `<kind>_` plus the first 12 bytes, in hex, of
+  SHA-256 over `lv24-brain/idempotency/v1`, actor, project, kind and key (NUL separated); the
+  same shape as a generated id. Project access is checked first; a repeat is then found by id
+  before the write (no redaction audit) and again on a primary-key conflict, so a race between
+  two first requests still makes one record. No migration; Postgres schema stays 11.
+- Known server limits, kept on purpose: the body of a repeat is not compared (the client always
+  resends the same bytes); no tombstones, so a record deleted while its entry is queued is
+  created again by the replay; the loser of a race can leave a gap in revision numbers.
+- Client: the key (`ob-` plus a ULID) is generated before the first attempt and passed to that
+  one create request only, never through a context, so a token refresh or any other request
+  never carries it. Only hook runs queue (`QueueFailedWrites`); a manual CLI write fails as
+  before. Classes: `unreachable`, `timeout`, `auth` (login required), `http_<status>`,
+  `not_allowed`. Session events are not queued yet: the kind `events` is reserved, has no
+  allowed route and is dropped first when the outbox is full.
+- Replay sends only `POST /v1/projects/<project>/<collection>` with the collection matching the
+  kind; anything else goes to `rejected/` unsent. Entries of another server are never sent but
+  count toward the limits and can be dropped.
+- Session end: a record is queued when its create fails (by the client) or when a read before
+  the create fails with a retryable error (offline path); never both. With the server down the
+  project resolves from `outbox/projects.json`, written by `session start`. The offline path has
+  no 30-minute rule, no digest fallback, no next action and no duplicate check. A checkout
+  never resolved while the server was up queues nothing. The hook prints one stderr line in
+  total, plus one when the limits dropped entries; a session start that stops on `auth` prints
+  one stderr line.
+- Lost answer: net/http resends the keyed create once on a reused connection (it treats a POST
+  with `Idempotency-Key` as replayable); the key makes that safe, and the outbox covers the
+  rest. No other request carries the key, so nothing else is resent.
+- In server mode hooks.log is `<config-dir>/index/hooks.log`; `brain doctor` reports the outbox
+  (pending, oldest age, head class) but does not read hooks.log.
+- Ordering across processes in the same millisecond, or after a clock step back, is not
+  guaranteed.
+- The Codex Stop path cannot write in server mode at all today: `codexSessionEnd` needs a local
+  checkpoint directory. The outbox only covers what reaches `sessionEnd`.
+- For S4: add the events upload route to `ports.ValidateOutboxRequest` and an idempotency scope
+  on the server, then reuse the entry format, replay and claim. The Desktop and the docs site
+  should show `brain sync --outbox`, the doctor `outbox` check and the outbox counts.
+
 ## 11. Open questions
 
 - Q-S1-1. Should `metadata` install the per-tool hook by default, or only start/end/compact/stop?

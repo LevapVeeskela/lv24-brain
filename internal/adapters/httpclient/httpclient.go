@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 const (
@@ -116,6 +117,11 @@ type Client struct {
 	httpClient          *http.Client
 	connectorHTTPClient *http.Client
 	maxBody             int64
+	// outbox stores queued requests (spec S1 §6.6). queueFailedCreates
+	// makes a record create that fails with a retryable error land there
+	// instead of failing (server-mode hooks).
+	outbox             ports.Outbox
+	queueFailedCreates bool
 }
 
 // New validates cfg and returns a client.
@@ -222,6 +228,17 @@ func (c *Client) execute(ctx context.Context, method, path string, query url.Val
 }
 
 func (c *Client) executeWithClient(ctx context.Context, method, path string, query url.Values, body, out any, tokenOverride string, anonymous, allowRefresh bool, httpClient *http.Client) error {
+	return c.executeKeyed(ctx, method, path, query, body, out, tokenOverride, anonymous, allowRefresh, httpClient, "")
+}
+
+// doKeyed is do for one record create that carries an Idempotency-Key. The
+// key is an argument of this request only, so the token refresh a 401 may
+// trigger, or any other request sharing ctx, never carries it.
+func (c *Client) doKeyed(ctx context.Context, method, path string, body, out any, key string) error {
+	return c.executeKeyed(ctx, method, path, nil, body, out, "", false, true, c.httpClient, key)
+}
+
+func (c *Client) executeKeyed(ctx context.Context, method, path string, query url.Values, body, out any, tokenOverride string, anonymous, allowRefresh bool, httpClient *http.Client, idempotencyKey string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -243,6 +260,9 @@ func (c *Client) executeWithClient(ctx context.Context, method, path string, que
 		return fmt.Errorf("httpclient: build request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
+	if idempotencyKey != "" {
+		request.Header.Set(idempotencyKeyHeader, idempotencyKey)
+	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -280,7 +300,7 @@ func (c *Client) executeWithClient(ctx context.Context, method, path string, que
 			fresh, refreshErr := c.refreshAccessToken(ctx, token)
 			switch {
 			case refreshErr == nil && fresh != "":
-				return c.executeWithClient(ctx, method, path, query, body, out, fresh, false, false, httpClient)
+				return c.executeKeyed(ctx, method, path, query, body, out, fresh, false, false, httpClient, idempotencyKey)
 			case refreshErr != nil && !errors.Is(refreshErr, ErrUnauthorized) && !errors.Is(refreshErr, errNoRefreshToken):
 				// Surface transient refresh failures (5xx, transport) instead
 				// of pretending the original 401 was the whole story. A
@@ -344,18 +364,26 @@ func (c *Client) bearerToken(ctx context.Context) (string, error) {
 	return c.token, nil
 }
 
+// transportFailure marks an error that happened before an HTTP status was
+// received (connection refused, reset, timeout, a cut response body). Its
+// text is the wrapped error's, unchanged.
+type transportFailure struct{ err error }
+
+func (e *transportFailure) Error() string { return e.err.Error() }
+func (e *transportFailure) Unwrap() error { return e.err }
+
 func (c *Client) transportError(ctx context.Context, method, path string, err error, requestToken string) error {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return fmt.Errorf("httpclient: %s %s: %w", method, path, ErrTimeout)
+		return &transportFailure{fmt.Errorf("httpclient: %s %s: %w", method, path, ErrTimeout)}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("httpclient: %s %s: %w", method, path, ctxErr)
+		return &transportFailure{fmt.Errorf("httpclient: %s %s: %w", method, path, ctxErr)}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("httpclient: %s %s: %w", method, path, ErrTimeout)
+		return &transportFailure{fmt.Errorf("httpclient: %s %s: %w", method, path, ErrTimeout)}
 	}
-	return fmt.Errorf("httpclient: %s %s: %s", method, path, c.redact(err.Error(), requestToken))
+	return &transportFailure{fmt.Errorf("httpclient: %s %s: %s", method, path, c.redact(err.Error(), requestToken))}
 }
 
 func (c *Client) responseError(method, path string, status int, payload []byte, requestToken string) error {

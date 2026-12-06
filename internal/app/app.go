@@ -60,7 +60,10 @@ type Dependencies struct {
 	// server mode (sessions on the server belong to a later spec); use cases
 	// reach it through sessionStore, which then reports domain.ErrUnsupported.
 	Sessions ports.SessionStore
-	Now      func() time.Time
+	// Outbox queues and replays server-mode hook writes; empty outside
+	// server mode.
+	Outbox OutboxDependencies
+	Now    func() time.Time
 }
 
 // App executes brain use cases.

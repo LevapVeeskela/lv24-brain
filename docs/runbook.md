@@ -1402,6 +1402,61 @@ Account linking rules, stated plainly:
 - Every other collision is refused with `403` and audited as
   `auth.oidc.refused`. Linking is audited as `auth.oidc.linked`.
 
+### Client outbox: queued, stuck and rejected writes
+
+When the server cannot be reached, a server-mode `session end` hook queues its
+handoff and decisions in `<config-dir>/outbox/` and exits 0. It prints one stderr
+line in total, for example `brain session: server unreachable (unreachable); 2
+writes queued in the outbox ...`, and one more line when the limits dropped
+entries. A record is queued when its create fails, and also when a read the
+create needs first (project, state, recent records) fails the same way. The next
+`session start` hook replays the queue first (3 s in total, 1.5 s per request);
+`brain sync --outbox` replays it on demand (4 min, 30 s per request) and prints
+`sent`, `left` and `rejected` counts (`--json` for scripts). Every outbox event is
+one line in `<config-dir>/index/hooks.log` (`outbox.queued`, `outbox.replay`,
+`outbox.rejected`, `outbox.dropped`, `outbox.corrupt`). In server mode
+`brain doctor` has an `outbox` check: pending count, age of the oldest entry and
+the last failure class of the head, with a warning when the head needs a login
+or the oldest entry is older than 24 hours.
+
+- **Entries stay queued.** Replay stops at the first failure so the order holds.
+  Check `stopped by <class> (<reason>)`: `unreachable` or `timeout` means the
+  server is still not answering; `auth` (login required) means the token expired
+  or was revoked, so run `brain login` and then `brain sync --outbox`; a session
+  start that stops on `auth` prints one stderr line with the number of waiting
+  writes; `http_5xx` is a server problem (section 8). Replaying again is always
+  safe: each entry carries an `Idempotency-Key`, and the server answers a repeat
+  with the stored record instead of a second one.
+- **Another replay is running.** A replay holds `outbox/.replay.lock`; a lock
+  older than 5 minutes is taken over by the next replay. If a process died while
+  taking over a lock, `outbox/.replay.lock.reclaim` is cleared after a minute.
+- **Rejected entries.** The server refused the write (`400`, `403`, `404`,
+  `409`, `413`, `422`), or the file is not an allowed record create
+  (`not_allowed`, for example a hand-edited method or path). The entry moved to
+  `outbox/rejected/`; read the file, fix the cause (project access, a deleted
+  project, a body over the limits) and re-create the record by hand. The
+  directory keeps the 50 newest rejections.
+- **Entries of another server.** Entries are bound to a hash of `server_url`.
+  After a server URL change the old entries are never sent and are counted as
+  `other_server`; switch back to replay them, or delete the files. They still
+  count toward the limits and can be dropped by them.
+- **Full queue.** The outbox keeps 500 entries or 20 MiB (4 MiB per entry). When
+  full, the oldest `events` entries go first, then the oldest of any kind,
+  whatever their server; the hook prints the count and hooks.log records it.
+- **Corrupt files.** A file that is not a valid entry, a symlink, a directory or
+  a file over 4 MiB is skipped, reported as `skipped <file>` and counted as
+  `corrupt`; it is never sent. Delete it after a look. Temp files older than an
+  hour are removed by the next replay.
+- **Starting over.** Deleting `<config-dir>/outbox/` discards the queued writes
+  and the checkout hints; the next session start with the server reachable
+  rebuilds the hints.
+- **Hook capture off.** `BRAIN_HOOK_OFF=1` disables queueing and the start
+  replay; `brain sync --outbox` still works.
+- **Known limits.** A record deleted on the server while its entry is still
+  queued is created again by the replay (there are no tombstones). Entries
+  written by two processes in the same millisecond, or after the clock stepped
+  back, have no guaranteed order.
+
 ## 5. Upgrades
 
 ### Client binary

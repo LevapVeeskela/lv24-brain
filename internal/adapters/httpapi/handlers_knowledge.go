@@ -93,12 +93,17 @@ func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
+	key, ok := requestIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var body noteRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
+	projectID := r.PathValue("id")
+	if _, ok := a.requireProject(w, r, projectID, levelWrite); !ok {
 		return
 	}
 	provenance, err := requestProvenance(body.Provenance)
@@ -106,9 +111,15 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.redactWrite(r, "note", r.PathValue("id"), redactTexts(&body.Title, &body.Body)+redactList(body.Tags))
+	id := idempotentRecordID(r.Context(), "note", projectID, key)
+	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetNote, noteProject); ok {
+		writeReplay(w, stored)
+		return
+	}
+	a.redactWrite(r, "note", projectID, redactTexts(&body.Title, &body.Body)+redactList(body.Tags))
 	record, revision, err := a.store.CreateNote(r.Context(), domain.Note{
-		ProjectID:  r.PathValue("id"),
+		ID:         id,
+		ProjectID:  projectID,
 		Title:      body.Title,
 		Body:       body.Body,
 		Tags:       body.Tags,
@@ -116,6 +127,10 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		Provenance: provenance,
 	})
 	if err != nil {
+		if stored, ok := conflictReplay(r.Context(), err, id, projectID, a.store.GetNote, noteProject); ok {
+			writeReplay(w, stored)
+			return
+		}
 		a.writeError(w, r, err)
 		return
 	}
@@ -224,12 +239,17 @@ func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
+	key, ok := requestIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var body decisionRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
+	projectID := r.PathValue("id")
+	if _, ok := a.requireProject(w, r, projectID, levelWrite); !ok {
 		return
 	}
 	provenance, err := requestProvenance(body.Provenance)
@@ -237,11 +257,17 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	id := idempotentRecordID(r.Context(), "decision", projectID, key)
+	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetDecision, decisionProject); ok {
+		writeReplay(w, stored)
+		return
+	}
 	redactions := redactTexts(&body.Title, &body.Context)
 	redactions += redactList(body.Alternatives) + redactList(body.Consequences) + redactList(body.Evidence)
-	a.redactWrite(r, "decision", r.PathValue("id"), redactions)
+	a.redactWrite(r, "decision", projectID, redactions)
 	record, revision, err := a.store.CreateDecision(r.Context(), domain.Decision{
-		ProjectID:    r.PathValue("id"),
+		ID:           id,
+		ProjectID:    projectID,
 		Title:        body.Title,
 		Status:       body.Status,
 		Context:      body.Context,
@@ -252,6 +278,10 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 		Provenance:   provenance,
 	})
 	if err != nil {
+		if stored, ok := conflictReplay(r.Context(), err, id, projectID, a.store.GetDecision, decisionProject); ok {
+			writeReplay(w, stored)
+			return
+		}
 		a.writeError(w, r, err)
 		return
 	}
@@ -361,12 +391,17 @@ func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
+	key, ok := requestIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var body attemptRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
+	projectID := r.PathValue("id")
+	if _, ok := a.requireProject(w, r, projectID, levelWrite); !ok {
 		return
 	}
 	provenance, err := requestProvenance(body.Provenance)
@@ -374,10 +409,16 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.redactWrite(r, "attempt", r.PathValue("id"),
+	id := idempotentRecordID(r.Context(), "attempt", projectID, key)
+	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetAttempt, attemptProject); ok {
+		writeReplay(w, stored)
+		return
+	}
+	a.redactWrite(r, "attempt", projectID,
 		redactTexts(&body.Title, &body.Hypothesis, &body.Result, &body.Reason))
 	record, revision, err := a.store.CreateAttempt(r.Context(), domain.Attempt{
-		ProjectID:  r.PathValue("id"),
+		ID:         id,
+		ProjectID:  projectID,
 		Title:      body.Title,
 		Hypothesis: body.Hypothesis,
 		Result:     body.Result,
@@ -386,6 +427,10 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		Provenance: provenance,
 	})
 	if err != nil {
+		if stored, ok := conflictReplay(r.Context(), err, id, projectID, a.store.GetAttempt, attemptProject); ok {
+			writeReplay(w, stored)
+			return
+		}
 		a.writeError(w, r, err)
 		return
 	}
@@ -490,12 +535,17 @@ func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
+	key, ok := requestIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
 	var body handoffRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelWrite); !ok {
+	projectID := r.PathValue("id")
+	if _, ok := a.requireProject(w, r, projectID, levelWrite); !ok {
 		return
 	}
 	provenance, err := requestProvenance(body.Provenance)
@@ -503,10 +553,16 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.redactWrite(r, "handoff", r.PathValue("id"),
+	id := idempotentRecordID(r.Context(), "handoff", projectID, key)
+	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetHandoff, handoffProject); ok {
+		writeReplay(w, stored)
+		return
+	}
+	a.redactWrite(r, "handoff", projectID,
 		redactTexts(&body.Summary, &body.GitContext, &body.NextAction))
 	record, revision, err := a.store.CreateHandoff(r.Context(), domain.Handoff{
-		ProjectID:  r.PathValue("id"),
+		ID:         id,
+		ProjectID:  projectID,
 		Summary:    body.Summary,
 		GitContext: body.GitContext,
 		NextAction: body.NextAction,
@@ -514,6 +570,10 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 		Provenance: provenance,
 	})
 	if err != nil {
+		if stored, ok := conflictReplay(r.Context(), err, id, projectID, a.store.GetHandoff, handoffProject); ok {
+			writeReplay(w, stored)
+			return
+		}
 		a.writeError(w, r, err)
 		return
 	}

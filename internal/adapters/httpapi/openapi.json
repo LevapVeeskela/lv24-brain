@@ -9,6 +9,15 @@
   "servers": [{ "url": "/" }],
   "security": [{ "bearerAuth": [] }],
   "components": {
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Optional key of 1-128 characters from A-Z, a-z, 0-9, '.', '_', ':' and '-'. The server derives the record id from the caller, the project, the record kind and the key; a repeated key writes nothing and answers 200 with the stored record and Idempotent-Replay: true. A malformed key is 400 invalid_idempotency_key.",
+        "schema": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" }
+      }
+    },
     "securitySchemes": {
       "bearerAuth": {
         "type": "http",
@@ -494,7 +503,7 @@
     "/v1/projects/{id}/notes": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List notes", "responses": { "200": { "description": "Notes" } } },
-      "post": { "summary": "Create a note", "responses": { "201": { "description": "Created" }, "403": { "description": "Forbidden" } } }
+      "post": { "summary": "Create a note", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "403": { "description": "Forbidden" } } }
     },
     "/v1/notes/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -505,7 +514,7 @@
     "/v1/projects/{id}/decisions": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List decisions", "responses": { "200": { "description": "Decisions" } } },
-      "post": { "summary": "Create a decision", "responses": { "201": { "description": "Created" } } }
+      "post": { "summary": "Create a decision", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/decisions/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -516,7 +525,7 @@
     "/v1/projects/{id}/attempts": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List attempts", "responses": { "200": { "description": "Attempts" } } },
-      "post": { "summary": "Create an attempt", "responses": { "201": { "description": "Created" } } }
+      "post": { "summary": "Create an attempt", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/attempts/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -527,7 +536,7 @@
     "/v1/projects/{id}/handoffs": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List handoffs", "responses": { "200": { "description": "Handoffs" } } },
-      "post": { "summary": "Create an immutable handoff", "responses": { "201": { "description": "Created" } } }
+      "post": { "summary": "Create an immutable handoff", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/handoffs/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],

@@ -70,6 +70,8 @@ type sessionOptions struct {
 	warn io.Writer
 	// sessionLine is the extra session-start context line (spec S1 §7).
 	sessionLine string
+	// outbox collects what session end queued, for one stderr line.
+	outbox *outboxTally
 }
 
 // runSession implements `brain session start|end`, the handlers behind agent
@@ -132,6 +134,7 @@ func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch {
 	case action == "start":
+		replayOutboxAtStart(ctx, opts)
 		if opts.hook == "codex" {
 			flushStaleCodexCheckpoints(ctx, opts)
 		}
@@ -161,7 +164,7 @@ func logSessionHookRun(opts sessionOptions, action string, started time.Time, co
 	if err != nil {
 		return
 	}
-	dataDir := strings.TrimSpace(cfg.DataDir)
+	dataDir := sessionHookLogDir(cfg)
 	if dataDir == "" {
 		return
 	}
@@ -210,7 +213,7 @@ func openSessionTarget(ctx context.Context, opts sessionOptions) (*bootstrap.Run
 	if err != nil {
 		return nil, app.Resolved{}, err
 	}
-	runtime, err := bootstrap.Build(cfg)
+	runtime, err := bootstrap.BuildWithOptions(cfg, sessionBuildOptions(opts))
 	if err != nil {
 		return nil, app.Resolved{}, err
 	}
@@ -236,6 +239,9 @@ func openSessionTarget(ctx context.Context, opts sessionOptions) (*bootstrap.Run
 		}
 		return nil, app.Resolved{}, err
 	}
+	// Server mode remembers the resolution so a later hook can still queue
+	// its writes for this project while the server is unreachable.
+	_ = runtime.App.RememberProjectPath(target)
 	return runtime, target, nil
 }
 
@@ -392,6 +398,8 @@ func sessionIdeasBlock(ctx context.Context, a *app.App, projectID string) string
 }
 
 func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) error {
+	opts.outbox = &outboxTally{}
+	defer reportOutboxTally(opts)
 	runtime, target, err := openSessionTarget(ctx, opts)
 	if _, ok := app.AsWorkspace(err); ok {
 		// No single project to hand off from a workspace root.
@@ -402,17 +410,23 @@ func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) erro
 		return nil
 	}
 	if err != nil {
+		if handled, offlineErr := sessionEndOffline(ctx, opts, err); handled {
+			return offlineErr
+		}
 		return err
 	}
 	defer func() { _ = runtime.Close() }()
 	a := runtime.App
 	// Decisions are captured even when the handoff below is skipped.
-	captureDecisions(ctx, a, target.Project.ID, finalMessage(opts), opts.input.SessionID, opts.hook)
-	summary, err := writeEndHandoff(ctx, a, target, opts, stdout)
+	_, pending := captureDecisions(ctx, a, target.Project.ID, opts)
+	summary, pendingHandoff, err := writeEndHandoff(ctx, a, target, opts, stdout)
+	// A record whose reads failed before its create is queued offline; one
+	// whose create failed was queued by the client. Never both.
+	queueErr := queuePending(a, opts, pending, pendingHandoff)
 	// The session record closes after the handoff, so its summary and its
 	// records_written counter include what session end just wrote.
 	closeSessionRecord(ctx, a, target, opts, summary)
-	return err
+	return errors.Join(err, queueErr)
 }
 
 // sessionEndHandoffScan is how many recent handoffs session end looks at to
@@ -432,36 +446,51 @@ func latestNonCheckpointHandoff(handoffs []domain.Handoff) (domain.Handoff, bool
 
 // writeEndHandoff writes the [auto] handoff unless one was written in the
 // last 30 minutes, and returns the summary of the session's handoff (the
-// new one, or the recent one that made it unnecessary).
-func writeEndHandoff(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions, stdout io.Writer) (string, error) {
+// new one, or the recent one that made it unnecessary). In a server-mode
+// hook, a retryable failure before the create returns the handoff to queue
+// offline instead.
+func writeEndHandoff(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions, stdout io.Writer) (string, *app.HandoffInput, error) {
 	_, _, handoffs, err := a.RecentRecords(ctx, target.Project.ID, sessionEndHandoffScan)
 	if err != nil {
-		return "", err
+		return offlineEndHandoff(ctx, a, target, opts, err)
 	}
 	if recent, ok := latestNonCheckpointHandoff(handoffs); ok && time.Since(recent.CreatedAt) < sessionHandoffGap {
-		return recent.Summary, nil
+		return recent.Summary, nil, nil
 	}
 	summary, err := sessionSummary(ctx, a, target, opts)
-	if err != nil || summary == "" {
-		return "", err
+	if err != nil {
+		return offlineEndHandoff(ctx, a, target, opts, err)
+	}
+	if summary == "" {
+		return "", nil, nil
 	}
 	summary = autoHandoffPrefix + truncateRunes(summary, sessionSummaryRunes)
-	return summary, writeAutoHandoff(ctx, a, target, opts, summary, stdout)
+	pending, err := writeAutoHandoff(ctx, a, target, opts, summary, stdout)
+	return summary, pending, err
 }
 
-// writeAutoHandoff stores the automatic session-end handoff.
-func writeAutoHandoff(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions, summary string, stdout io.Writer) error {
-	_, state, err := a.GetState(ctx, target.Project.ID)
-	if err != nil {
-		return err
-	}
-	result, err := a.Handoff(ctx, app.HandoffInput{
+// writeAutoHandoff stores the automatic session-end handoff. It returns the
+// handoff to queue offline when a read before the create failed with a
+// retryable error in a server-mode hook.
+func writeAutoHandoff(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions, summary string, stdout io.Writer) (*app.HandoffInput, error) {
+	input := app.HandoffInput{
 		ProjectID:  target.Project.ID,
 		Summary:    summary,
 		GitContext: gitinfo.Read(ctx, gitDir(target)).Context(),
-		NextAction: state.NextAction,
 		Provenance: a.AutoCaptureProvenance(opts.input.SessionID, opts.hook),
-	})
+	}
+	_, state, err := a.GetState(ctx, target.Project.ID)
+	if err != nil {
+		if queueable(a, opts, err) {
+			return &input, nil
+		}
+		return nil, err
+	}
+	input.NextAction = state.NextAction
+	result, err := a.Handoff(ctx, input)
+	if reportQueued(opts, err) {
+		return nil, nil
+	}
 	if err != nil {
 		var duplicate *domain.DuplicateError
 		if errors.As(err, &duplicate) {
@@ -470,14 +499,17 @@ func writeAutoHandoff(ctx context.Context, a *app.App, target app.Resolved, opts
 			if opts.hook == "" {
 				fmt.Fprintf(stdout, "handoff already recorded as %s\n", duplicate.ID)
 			}
-			return nil
+			return nil, nil
 		}
-		return err
+		if result.Handoff.ID == "" && queueable(a, opts, err) {
+			return &input, nil
+		}
+		return nil, err
 	}
 	if opts.hook == "" {
 		fmt.Fprintf(stdout, "handoff %s\n", result.Handoff.ID)
 	}
-	return nil
+	return nil, nil
 }
 
 // sessionSummary picks the handoff text: the agent's last message when a
@@ -515,25 +547,48 @@ const maxCapturedDecisions = 5
 
 // captureDecisions records "Decision:" lines of the final message as
 // proposed decisions for the owner to accept (brain record status). Repeats
-// within the retry window are deduplicated by the app.
-func captureDecisions(ctx context.Context, a *app.App, projectID, message, sessionID, harness string) int {
+// within the retry window are deduplicated by the app. A decision queued in
+// the server-mode outbox counts as captured.
+// It returns how many were written or queued, and the decisions to queue
+// offline because a read before their create failed with a retryable error
+// in a server-mode hook.
+func captureDecisions(ctx context.Context, a *app.App, projectID string, opts sessionOptions) (int, []app.DecisionInput) {
 	captured := 0
+	var pending []app.DecisionInput
+	for _, input := range decisionInputs(a, projectID, finalMessage(opts), opts.input.SessionID, opts.hook) {
+		if captured == maxCapturedDecisions {
+			break
+		}
+		result, err := a.Decision(ctx, input)
+		switch {
+		case err == nil || reportQueued(opts, err):
+			captured++
+		case result.Decision.ID == "" && queueable(a, opts, err):
+			pending = append(pending, input)
+			captured++
+		}
+	}
+	return captured, pending
+}
+
+// decisionInputs turns the "Decision:" lines of message into proposed
+// decision writes; titles shorter than 8 runes are skipped.
+func decisionInputs(a *app.App, projectID, message, sessionID, harness string) []app.DecisionInput {
+	var inputs []app.DecisionInput
 	for _, match := range capturedDecisionLine.FindAllStringSubmatch(message, -1) {
 		title := strings.TrimSpace(strings.Trim(match[1], "*` "))
-		if len([]rune(title)) < 8 || captured == maxCapturedDecisions {
+		if len([]rune(title)) < 8 {
 			continue
 		}
-		if _, err := a.Decision(ctx, app.DecisionInput{
+		inputs = append(inputs, app.DecisionInput{
 			ProjectID:  projectID,
 			Title:      truncateRunes(title, 200),
 			Status:     domain.DecisionProposed,
 			Context:    "Captured from the agent's final message at session end; accept or reject with brain record status.",
 			Provenance: a.AutoCaptureProvenance(sessionID, harness),
-		}); err == nil {
-			captured++
-		}
+		})
 	}
-	return captured
+	return inputs
 }
 
 func catchupDigest(result app.CatchupResult) string {

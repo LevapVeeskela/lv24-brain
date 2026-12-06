@@ -615,8 +615,50 @@ whenever it differs from the normalized human default, so connector, import and
 session-less agent writes keep their origin, review state and trust, while a
 plain human write keeps the previous request body.
 
+The same four endpoints accept an optional `Idempotency-Key` header (1 to 128
+characters of `A-Z a-z 0-9 . _ : -`; anything else, or a repeated header, is
+`400 invalid_idempotency_key`). The record id is derived from the actor, the
+project, the record kind and the key, so a key can only ever reach a record the
+same actor created in the same project: another actor or project with the same
+key gets a different id. The first create answers `201`; a repeat writes
+nothing (no revision, audit or journal entry) and answers `200` with the stored
+record and `Idempotent-Replay: true`. Project access is checked before the
+lookup, so a caller without write access gets `403` or `404` and never the
+stored record. Known limits, kept on purpose: the body of a repeat is not
+compared with the stored record (the client always resends the same bytes);
+there are no tombstones, so a record deleted on the server is created again by a
+later request with its key; and the loser of two simultaneous first requests
+may leave a gap in the revision numbers.
+
 HTTP API record responses embed the stored `domain.Provenance`, so an
 unreviewed record omits `reviewed: false` under `omitempty`; the local API
 `provenance` view always exposes `reviewed` and `quarantined`. This is a
 response-shape limitation, not a route change.
 
+## Client outbox at rest (server mode)
+
+In server mode the session hooks queue a record create that could not reach the
+server (no answer, timeout, `5xx`, `401`, `408`, `429`) in the per-user config
+directory: `<config-dir>/outbox/<id>.json`, one file per write, directory `0700`
+and files `0600` (POSIX modes; on Windows the profile ACL applies). New files are
+written through a temp file and a rename; the attempt count is rewritten in
+place, so an entry removed meanwhile is never recreated. A file holds the request
+method and API path, the JSON body, the idempotency key, the record kind, the
+attempt count, the last error class (such as `unreachable`, `auth` or
+`http_503`) and a SHA-256 prefix of the server URL; it never holds a token, a
+cookie, the server host or a response. The body is the record after the same
+redaction as an online write, so secret patterns are already replaced when the
+file is written. `outbox/projects.json` keeps the checkout path to project id
+hints used to resolve a project while the server is down.
+
+A replay sends only a `POST` to `/v1/projects/<project>/<notes|decisions|attempts|handoffs>`
+whose collection matches the entry's kind; a project segment of `..` or with an
+encoded `/` or `\` is refused. Any other entry, for example a hand-edited file,
+is never sent: it moves to `outbox/rejected/` as `not_allowed` and is logged.
+Only regular files of at most 4 MiB are read; symlinks, directories and larger
+files are reported and skipped. A write the server refused with another `4xx` is
+not queued; an entry refused during replay moves to `outbox/rejected/` (at most
+50 files, oldest removed first). Entries of another server URL are never sent to
+this one, but they count toward the 500-entry and 20 MiB limits and can be
+dropped by them. Deleting the `outbox` directory discards the queued writes and
+the project hints, and nothing else.

@@ -273,6 +273,20 @@ with 403 and an audit event unless the request carries the admin opt-in
 raw items only to admins. The in-memory development store has no raw zone and
 rejects connector runs as unsupported.
 
+The record creates `POST /v1/projects/{id}/notes`, `/decisions`, `/attempts`
+and `/handoffs` accept an optional `Idempotency-Key` header (1 to 128 characters
+of `A-Z a-z 0-9 . _ : -`; `400 invalid_idempotency_key` otherwise). The record id
+is derived from the caller, the project, the kind and the key, so the first
+request answers `201` and a repeat answers `200` with the stored record and
+`Idempotent-Replay: true` without writing anything. It needs no migration and
+works the same on Postgres and the in-memory store. Project access is checked
+before the lookup. The server-mode client sends it on session-hook record
+creates and their outbox replays, never on other requests; a reverse proxy must
+pass the header through unchanged. Known limits: a repeat is not compared with
+the stored body (the client always resends the same bytes); a record deleted on
+the server is created again by a later request with its key; and two
+simultaneous first requests can leave a gap in the revision numbers.
+
 Current limits:
 
 - Pending migrations on an existing schema require a backup and

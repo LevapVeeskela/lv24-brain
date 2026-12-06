@@ -87,7 +87,8 @@ only server Markdown export is one connector run. `brain export` and `brain impo
 server mode through the API, for notes, decisions, attempts and handoffs only (ideas and memos are
 skipped).
 - **`brain sync` and `brain index` are local/git only.** In server mode the API is the sync path and
-  search goes through `GET /v1/search`.
+  search goes through `GET /v1/search`; the only server-mode sync is `brain sync --outbox`, which
+  replays the session-hook writes queued while the server was unreachable (unreleased, 0.30).
 - **There is no CLI OIDC flow.** `brain login` supports local accounts; OIDC is browser-based.
 - **Curation is local and rule-based.** `brain digest --source` reads already-stored items and writes
   machine-local, git-ignored proposals; `brain promote` is the only path into curated records. There

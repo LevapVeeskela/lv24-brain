@@ -1936,6 +1936,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	autostash := fs.Bool("autostash", true, "stash and restore uncommitted changes around the pull (--autostash=false disables)")
 	watch := fs.Bool("watch", false, "run forever, syncing every --interval (for a service manager or terminal)")
 	interval := fs.Duration("interval", 5*time.Minute, "with --watch, delay between runs (minimum 30s)")
+	outbox := fs.Bool("outbox", false, "send the writes queued in the server-mode outbox and report sent/left/rejected (the only sync in server mode)")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1943,6 +1944,13 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "brain sync: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
+	}
+	if *outbox {
+		if *statusOnly || *push || *watch {
+			fmt.Fprintln(stderr, "brain sync: --outbox cannot be combined with --status, --push or --watch")
+			return 2
+		}
+		return runSyncOutbox(*cfgPath, *asJSON, stdout, stderr)
 	}
 	if *watch {
 		switch {

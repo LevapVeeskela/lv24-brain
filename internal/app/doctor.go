@@ -43,6 +43,7 @@ func (a *App) Doctor(ctx context.Context, opts DoctorOptions) (DoctorReport, err
 	checks = append(checks, a.doctorLimits())
 	if a.cfg.Mode == config.ModeServer {
 		checks = append(checks, a.doctorServer(ctx))
+		checks = append(checks, a.doctorOutbox())
 	}
 	checks = append(checks, a.doctorDataDir())
 	checks = append(checks, a.doctorLocks(ctx))
