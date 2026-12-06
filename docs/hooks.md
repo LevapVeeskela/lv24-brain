@@ -51,6 +51,34 @@ Spec S1 §5 also names a prompt-store write at `prompts` and a redacted transcri
 no hook writes either yet. `capture.tools` limits the tools whose detail is kept at `excerpt` and
 `full`.
 
+## The `reflection` block (`brain.yaml`)
+
+Configures how a finished session becomes takeaways (spec S2). Omitted keys keep the defaults.
+Integer keys reject out-of-range values, including an explicit zero where zero is not allowed.
+
+```yaml
+reflection:
+  mode: agent              # off | agent | worker | both (default agent)
+  min_tool_calls: 10       # 0..10000; sessions with fewer tool calls are not reflected
+  max_per_session: 5       # 1..20
+  inject: 5                # 0..20 accepted takeaways at session start; 0 shows none
+  auto_accept_seen: 0      # 0 = never; 2..100 (1 is refused: one session is not a repeat)
+  provider:                # required for worker or both; ignored by agent and off
+    kind: openai-compatible   # openai-compatible | anthropic
+    base_url: http://127.0.0.1:11434/v1
+    model: local-model     # 1..200 characters, no control characters
+    api_key: $keychain     # empty or $keychain only; a literal secret is refused
+    max_input_tokens: 24000   # 1000..1000000
+    daily_budget_calls: 50    # 1..10000
+    allow_remote: false
+```
+
+- `base_url` is an absolute http or https URL with no credentials, query or fragment.
+- A host other than `localhost`, `127.0.0.0/8` or `::1` is remote. A remote `base_url` needs
+  `allow_remote: true` and must use https, because session excerpts leave the machine.
+- `api_key` never holds a value in `brain.yaml`. `$keychain` refers to the secret store entry;
+  validation errors do not echo the rejected input.
+
 `BRAIN_HOOK_OFF=1` in the agent's environment switches off session capture: no session record, no
 event log, no prompt or tool events, no checkpoints and no `index/hooks.log` lines. The
 session-start context and the session-end handoff still run.

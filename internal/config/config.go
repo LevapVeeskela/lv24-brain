@@ -58,6 +58,9 @@ type BrainConfig struct {
 	// Capture sets how much a hooked session records. An omitted block keeps
 	// the metadata level and the other documented defaults.
 	Capture CaptureConfig `yaml:"capture,omitempty"`
+	// Reflection sets how a finished session becomes takeaways. An omitted
+	// block keeps the agent-side defaults and no provider.
+	Reflection ReflectionConfig `yaml:"reflection,omitempty"`
 	// Graph selects the code-graph engine behind `brain code`. The zero value
 	// keeps it off.
 	Graph GraphConfig `yaml:"graph,omitempty"`
@@ -551,6 +554,9 @@ func (c BrainConfig) Validate() error {
 		return err
 	}
 	if err := c.Capture.Validate(); err != nil {
+		return err
+	}
+	if err := c.Reflection.Validate(); err != nil {
 		return err
 	}
 	if err := c.Graph.Validate(); err != nil {
