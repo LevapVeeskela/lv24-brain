@@ -72,6 +72,11 @@ type Capabilities struct {
 	Space domain.VectorSpace
 	// Updates: a changed memory is re-emitted on the next run.
 	Updates bool
+	// Rescans: the store has no change marker, so a finished source starts
+	// over on the next run and emits every live memory again, unchanged ones
+	// byte for byte the same (the host drops them by hash). Without it a
+	// second run must read nothing.
+	Rescans bool
 	// PageSize is a small ReadRequest.Limit that forces several batches
 	// (default 5).
 	PageSize int
@@ -160,14 +165,46 @@ func (k kit) fullRead(t *testing.T) {
 
 func (k kit) secondRun(t *testing.T) {
 	h := k.seed(t, Fixture())
-	_, checkpoints := Drain(t, h.Source, h.Connection, nil, k.caps.PageSize)
+	first, checkpoints := Drain(t, h.Source, h.Connection, nil, k.caps.PageSize)
 	again, _ := Drain(t, h.Source, h.Connection, checkpoints, k.caps.PageSize)
+	reopened, _ := Drain(t, h.Reopen(t), h.Connection, checkpoints, k.caps.PageSize)
+	if k.caps.Rescans {
+		k.expectSameItems(t, first, again)
+		k.expectSameItems(t, first, reopened)
+		return
+	}
 	if len(again) != 0 {
 		t.Fatalf("second run read %d items, want 0 (first: %s)", len(again), again[0].Ref.ExternalID)
 	}
-	reopened, _ := Drain(t, h.Reopen(t), h.Connection, checkpoints, k.caps.PageSize)
 	if len(reopened) != 0 {
 		t.Fatalf("second run on a reopened source read %d items, want 0", len(reopened))
+	}
+}
+
+// expectSameItems checks that a rescan emitted the items of the first run
+// again with the same content hash, so the host stores nothing new.
+func (k kit) expectSameItems(t *testing.T, first, again []domain.Item) {
+	t.Helper()
+	want := map[string]string{}
+	for _, item := range first {
+		want[item.Ref.ExternalID] = item.WithHash().Hash
+	}
+	seen := map[string]bool{}
+	for _, item := range again {
+		id := item.Ref.ExternalID
+		hash, known := want[id]
+		switch {
+		case !known:
+			t.Errorf("rescan emitted %q, which the first run did not", id)
+		case seen[id]:
+			t.Errorf("rescan emitted %q twice", id)
+		case item.WithHash().Hash != hash:
+			t.Errorf("rescan changed the content hash of %q", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != len(want) {
+		t.Errorf("rescan emitted %d of the %d items of the first run", len(seen), len(want))
 	}
 }
 
@@ -197,11 +234,22 @@ func (k kit) incremental(t *testing.T) {
 
 	var live []Memory
 	var tombstoned []Memory
+	changed := map[string]bool{}
 	for _, m := range changes {
+		changed[m.ID] = true
 		if m.Deleted {
 			tombstoned = append(tombstoned, m)
 		} else {
 			live = append(live, m)
+		}
+	}
+	if k.caps.Rescans {
+		// A rescan emits the whole live state: the changes and every
+		// untouched memory.
+		for _, m := range Fixture() {
+			if !changed[m.ID] {
+				live = append(live, m)
+			}
 		}
 	}
 	var liveItems []domain.Item

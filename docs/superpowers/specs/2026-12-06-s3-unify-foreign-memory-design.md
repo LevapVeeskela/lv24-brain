@@ -145,6 +145,27 @@ Decisions (2026-12-06, before WP1; they replace the wording above where it diffe
   item external ids; a source that cannot name its model reports the zero space and is never
   asked. The interface in §4.1 above is superseded by the one in the code.
 
+Decisions (2026-12-06, before WP3 and WP4):
+
+- **One fixture set.** Every memory source passes the conformance kit
+  `internal/adapters/memsource/memtest` against a fixture store of its type built in the test.
+- **Collection.** The `<collection>` part of an item id comes from a stable native name of the
+  store (collection, table, directory), never from what else is present.
+- **Stores without a change marker.** A source that cannot ask its store "what changed" starts
+  over on the next run and emits the live state again; unchanged items keep their content hash
+  and the host stores nothing new. Where the store has a usable marker the source reads only
+  the changes.
+- **Vectors and the model name.** A store does not know which model produced its vectors, so
+  the connection states it (`model`); without it the space is unknown and vectors are not read.
+  A source that cannot read the store's vectors reliably reports the unknown space and says so
+  in the documentation.
+- **Mapped tables.** `pgvector` and `sqlite-vec` take table and column names only; names are
+  checked against an identifier pattern and quoted. A free-text `where` is not accepted in 0.32.
+- **Presets.** `claude-memory` is its own source with the file rules of `folders`; `mem0` is a
+  payload mapping over `qdrant` and `pgvector` in 0.32 (over `chroma` when both are merged).
+- **Engram.** The source emits `engram:<collection>:<sync id>`; a record written earlier by
+  `brain migrate --from engram` is met by the exact-duplicate check of the digest.
+
 ## 5. Identity map
 
 One memory can come from several stores (the same note in a vault and in a vector store). The

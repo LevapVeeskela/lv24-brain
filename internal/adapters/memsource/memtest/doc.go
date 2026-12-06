@@ -21,5 +21,8 @@
 // StoreDir (the directory the read-only check snapshots; empty for a network
 // store). Capabilities say what the store can express; a field the store
 // cannot carry is listed in Capabilities.Unmapped instead of being faked.
+// A store with no change marker sets Capabilities.Rescans: every run then emits
+// the whole live state again and the kit checks that unchanged items keep
+// their content hash.
 // UnknownLayout checks the refusal of a store layout the source does not know.
 package memtest
