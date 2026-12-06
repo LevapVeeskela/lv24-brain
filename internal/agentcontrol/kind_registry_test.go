@@ -20,6 +20,7 @@ func TestValidateSearchKindsCoversEveryRecordKind(t *testing.T) {
 		ports.RecordIdea:     false,
 		ports.RecordMemo:     false,
 		ports.RecordSession:  false,
+		ports.RecordTakeaway: false,
 	}
 	for _, kind := range ports.RecordKinds() {
 		want, decided := accepted[kind]

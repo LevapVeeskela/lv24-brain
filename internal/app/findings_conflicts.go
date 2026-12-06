@@ -18,6 +18,9 @@ import (
 //
 //	projects/<id>/state-conflicts/*.md      state.md field conflicts
 //	projects/<id>/notes/merge-conflicts/*.md notes file conflicts
+//	projects/<id>/takeaways/merge-conflicts/*.md takeaway status conflicts
+//	global/takeaways/merge-conflicts/*.md   global takeaway status conflicts
+//	                                        (doctor only: no project owns them)
 //	registry-conflicts/*.md                 alias/path claims dropped by a merge
 //	merges/*.json                           consolidation merge manifests
 //	                                        (status "applied" is finished audit,
@@ -26,6 +29,7 @@ const (
 	stateConflictDir      = "state-conflicts"
 	notesConflictDir      = "merge-conflicts"
 	registryConflictDir   = "registry-conflicts"
+	takeawayConflictDir   = "takeaways/merge-conflicts"
 	mergeManifestDir      = "merges"
 	maxConflictFileBytes  = 1 << 20
 	maxManifestScanFiles  = 500
@@ -57,7 +61,7 @@ func (a *App) conflictFindings(projectID string) []Finding {
 	return findings
 }
 
-// mergeConflictArtifacts lists this project's state/notes conflict files and
+// mergeConflictArtifacts lists this project's state/notes/takeaway conflict files and
 // the consolidation manifests recorded for it, newest first. A manifest that
 // records a finished merge (status "applied") is audit, not a pending conflict.
 func mergeConflictArtifacts(dataDir, projectID string) []string {
@@ -65,6 +69,7 @@ func mergeConflictArtifacts(dataDir, projectID string) []string {
 	for _, dir := range []string{
 		filepath.Join(dataDir, "projects", projectID, stateConflictDir),
 		filepath.Join(dataDir, "projects", projectID, "notes", notesConflictDir),
+		filepath.Join(dataDir, "projects", projectID, filepath.FromSlash(takeawayConflictDir)),
 	} {
 		files = append(files, globFiles(dir, ".md")...)
 	}

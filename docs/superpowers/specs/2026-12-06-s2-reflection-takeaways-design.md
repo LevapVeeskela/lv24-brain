@@ -111,9 +111,16 @@ Lifecycle: `proposed → accepted | rejected`; `accepted → retired` when it st
 labels for S6.
 
 Merge: single-writer per file is not guaranteed (two machines can reinforce the same takeaway),
-so a merge driver `lv24-takeaways` unions `reinforced_by` and `evidence`, takes the maximum of
-each `helpful` counter, keeps the later `updated_at` for scalar fields (recomputing the
-fingerprint for the merged text) and writes a conflict artifact when `status` diverges. `seen` is
+so a merge driver `lv24-takeaways` unions `reinforced_by` and `evidence`, merges each `helpful`
+counter three-way (with a readable base: base + max(0, ours − base) + max(0, theirs − base), so
+votes cast on two machines both count; without a base, as in an add/add: the maximum), keeps the
+later `updated_at` for scalar fields (recomputing the fingerprint for the merged text) and
+resolves `status` three-way: equal statuses keep `reviewed: true` and the stronger `trust`
+(verified > stated > inferred) whichever side is later; a status only one side changed wins with
+that side's `reviewed` and `trust`; when both sides changed it to different values, or an add/add
+disagrees, the more restrictive status wins (rejected > retired > accepted > proposed) with that
+side's `reviewed` and `trust`, and a conflict artifact records both versions. The rule is
+commutative: the result does not depend on which side is ours. `seen` is
 the larger value and never less than one plus the sessions in `reinforced_by` (the union of both
 sides, counted before the 256-entry cap). A single reinforce does not count a session it cannot
 list once `reinforced_by` is full, so `seen` stays bounded.
@@ -377,6 +384,71 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   a `string` so adapters compile unchanged; `Validate` enforces the set. WP2/WP3 must add
   `outcomeNote` to the session front matter (`internal/adapters/fsstore/sessions.go`), the
   exchange export/import and `internal/sessionsview`; until then the note is not persisted.
+
+### 11.2 Notes from WP2a (file codec, store, merge driver)
+
+- **Codec** `internal/takeawayfile` (pure: domain + markdown, no I/O), the only mapping between a
+  file and `domain.Takeaway`; `fsstore` and `mergedriver` both import it and neither imports the
+  other. API: `Encode(t) ([]byte, error)`, `Decode(raw) (domain.Takeaway, error)`,
+  `Canonical(t)` (= `NormalizeTakeaway` + UTC whole seconds; `Decode(Encode(t)) == Canonical(t)`),
+  `*FormatError{Reason}` for bytes that are not a valid takeaway. Keys in the §4 order;
+  `project_id`, `reviewed`, `helpful` and `evidence` always written, `session`, `harness`, `model`,
+  `reinforced_by` and `trust` omitted when empty; lists in canonical order; LF and one trailing
+  newline. `Encode` validates, refuses a body line starting with `<<<<<<< ` or `>>>>>>> `
+  (`invalid_body`), then decodes its own output and compares it with `Canonical(t)`; a mismatch
+  is `ErrNotRoundTrip` (`not_round_trip`) and no bytes are returned, so every written file reads
+  back as written. `Decode` accepts a BOM and CRLF, refuses a real git conflict block (a line
+  starting `<<<<<<< `, later a line that is exactly `=======`, later a line starting `>>>>>>> `),
+  another `kind`, a newer `schema_version` and a failed validation, and repairs `seen` and the
+  fingerprint in memory. A body may contain a Markdown setext heading underlined with `=======`.
+  The domain refuses control characters and line breaks in `project_id` (`invalid_scope`), so a
+  project id cannot inject front-matter lines.
+- **Unknown keys** are ignored on read and not written back (the session precedent). A future
+  field that an older engine must not drop needs a `schema_version` bump: an older store then
+  reports the file as a problem and never rewrites it, and an older driver refuses to merge it
+  (git content conflict).
+- **Store** (`internal/adapters/fsstore/takeaways.go`): create-only publish (`ErrTargetExists`,
+  which is `ErrConflict`); a project takeaway needs a registered project; a file whose
+  `project_id` does not match its directory (a global takeaway in a project or the reverse) or
+  whose name does not match its id is a problem file. `MutateTakeaway` also refuses a status move
+  that `CanTransitionTo` forbids (`invalid_transition`), like the session store; the mutation runs
+  on a copy of the lists. `ListTakeaways` lists both copies of an id stored in two places; only
+  `GetTakeaway` without a project reports that as a conflict.
+- **Driver** `lv24-takeaways` (`internal/mergedriver/takeaways.go`, dispatched by
+  `brain merge-driver takeaways`): `helpful` and `status` are three-way on top of
+  `domain.MergeTakeaways` (rules in §4). A side that changed the status from the base wins with
+  its `reviewed` and `trust`, even when the other side has the later `updated_at` (otherwise a
+  later reinforce would silently undo an accept). A conflict (both sides changed it to different
+  values, or an add/add disagrees) keeps the more restrictive status, not the later one, and
+  returns one `Conflict{Kind: takeaway, Field: status}` with the kept file as `Ours` and the
+  other as `Theirs`, written to `takeaways/merge-conflicts/` and committed by sync; `brain review`
+  lists a project's records and `brain doctor` counts project and global ones. An unreadable base
+  with two readable sides counts as a missing base (add/add rules); an unreadable side makes the
+  driver exit non-zero, and git then leaves `%A` as the plain local version without conflict
+  markers and reports a content conflict. Other scalar fields keep the §4 rule (later
+  `updated_at` wins the whole set), so a body edit on the earlier side is lost; WP3 should not
+  edit text fields after creation or accept that rule. The merged result is stable when merged
+  again with either side as the new base; it is not idempotent against the original base,
+  because a side's `helpful` increase would count twice.
+- **Note for later phases (closed takeaways)**: a rejected or retired takeaway can still gain
+  `reinforced_by`, `seen` and evidence through a merge when the other side reinforced it before
+  it saw the verdict. The driver keeps that union on purpose (nothing is dropped); a later phase
+  that relies on closed takeaways being frozen (S6 labels) must read `seen` of a closed takeaway
+  as "sightings including those merged after the verdict".
+- **Upgrade of existing data repositories**: no new mechanism. The managed `.gitattributes`
+  lines live in `gitattributesContent` (`internal/app/init.go`); the `brain sync` preflight,
+  `brain init` and `brain doctor --fix` append missing lines and register every driver of
+  `gitstore.MergeDrivers()`, and `brain doctor` warns until they do.
+- **Not handled here** (kind registered, behaviour unchanged for the other kinds):
+  `internal/app/search.go`
+  (default search excludes the kind; `--kind takeaway` finds nothing until the index projection
+  of WP2b); `internal/app/context.go` (retrieval excludes it; the `lessons` layer is WP5);
+  `internal/app/lifecycle.go` `validateRecordKind` refuses it (own verbs, WP3/WP4);
+  `internal/exchange/export.go` `exportKinds` (not exported, no opt-in flag yet) and
+  `internal/exchange/import.go` `createRecord` (a takeaway line is an unknown kind, as before);
+  `internal/agentcontrol/memory.go` `validateSearchKinds` and
+  `internal/adapters/httpapi/memstore_provenance.go` `recordMemoryKind` (not accepted, decided in
+  their kind-registry tests); `internal/app/limits.go` `recordDir` (falls back to `records`).
 
 ## 12. Open questions
 

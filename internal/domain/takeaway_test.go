@@ -113,6 +113,9 @@ func TestTakeawayValidate(t *testing.T) {
 		{name: "harness scope with a non-slug harness", mutate: func(k *Takeaway) { k.Scope, k.Harness = TakeawayScopeHarness, "Claude Code" }, code: TakeawayCodeInvalidScope, field: "takeaway.harness"},
 		{name: "untrimmed project", mutate: func(k *Takeaway) { k.ProjectID = " demo" }, code: TakeawayCodeInvalidScope, field: "takeaway.projectId"},
 		{name: "long project", mutate: func(k *Takeaway) { k.ProjectID = strings.Repeat("p", MaxTakeawayProjectIDBytes+1) }, code: TakeawayCodeInvalidScope, field: "takeaway.projectId"},
+		{name: "project with front-matter break", mutate: func(k *Takeaway) { k.ProjectID = "a\n---\nkind: x" }, code: TakeawayCodeInvalidScope, field: "takeaway.projectId"},
+		{name: "project with control char", mutate: func(k *Takeaway) { k.ProjectID = "de\x00mo" }, code: TakeawayCodeInvalidScope, field: "takeaway.projectId"},
+		{name: "project with line separator", mutate: func(k *Takeaway) { k.ProjectID = "de mo" }, code: TakeawayCodeInvalidScope, field: "takeaway.projectId"},
 		{name: "project at limit", mutate: func(k *Takeaway) { k.ProjectID = strings.Repeat("p", MaxTakeawayProjectIDBytes) }},
 		{name: "commit of 41 characters", mutate: func(k *Takeaway) {
 			k.Evidence[1] = TakeawayEvidence{Kind: TakeawayEvidenceCommit, ID: strings.Repeat("a", 41)}

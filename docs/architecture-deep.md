@@ -64,7 +64,8 @@ internal/update/           release check, verify, stage, apply, rollback
 internal/version/          build identity
 internal/textbudget/       shared token estimate for context and previews
 internal/redact/           secret redaction applied before persistence
-internal/mergedriver/      git merge drivers for state, registry and notes
+internal/mergedriver/      git merge drivers for state, registry, notes, items, takeaways
+internal/takeawayfile/     takeaway file codec shared by fsstore and the driver
 eval/                      authored retrieval fixtures, runner and baseline
 templates/                 state, decision, attempt, handoff, AGENTS.md
 installers/windows/        install.ps1 and install.bat
@@ -321,6 +322,8 @@ projects/*/state.md merge=lv24-state
 registry.json merge=lv24-registry
 projects/*/notes/*.md merge=lv24-notes
 connectors/*/items/*.md merge=lv24-items
+projects/*/takeaways/*.md merge=lv24-takeaways
+global/takeaways/*.md merge=lv24-takeaways
 connectors/*/checkpoints/*.json -merge -text
 connectors/*/*.lock -merge -text
 ```
@@ -355,8 +358,24 @@ A clone without drivers falls back to a normal content conflict, which is safe.
   canonical path and theirs is written to a deterministic `*-<hash>.md` sibling;
   both survive and no rebase is blocked. Checkpoints stay `-merge -text` and
   gitignored.
+- **takeaways** decodes both sides with the shared codec
+  (`internal/takeawayfile`) and merges them with `domain.MergeTakeaways`:
+  `reinforced_by` and `evidence` are united, `seen` is never below the
+  sessions named, each `helpful` counter is base plus the increase of each
+  side (the larger value without a base), and the other fields come from the
+  later `updated_at`. The status is three-way: equal statuses keep
+  `reviewed: true` and the stronger `trust`; a side that changed it from the
+  base wins with its `reviewed` and `trust`. When both sides changed it to
+  different values (or an add/add disagrees) the more restrictive status
+  (rejected > retired > accepted > proposed) stays with that side's review
+  fields and both complete versions go to
+  `takeaways/merge-conflicts/<UTC>-status.md`. The result is byte-identical
+  whichever side is ours. An unreadable base counts as a missing one. An
+  unreadable side (conflict markers, a newer `schema_version`, a failed
+  validation) makes the driver exit non-zero: git leaves `%A` as the plain
+  local version, without markers, and reports a content conflict.
 
-The hidden `brain merge-driver <state|notes|registry|items> %O %A %B %L %P`
+The hidden `brain merge-driver <state|notes|registry|items|takeaways> %O %A %B %L %P`
 command is what git invokes. It rewrites `%A` and conflict files; diagnostics
 name paths and field names, while a conflict file carries the current and
 incoming values of that one field.

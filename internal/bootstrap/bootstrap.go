@@ -56,6 +56,10 @@ type Runtime struct {
 	// calls the server API instead of writing a local Markdown run store.
 	RunStore ports.ConnectorRunStore
 	index    *sqliteindex.Index
+	// takeaways is the takeaway store App received (nil in server mode). No
+	// use case reads takeaways yet, so the wiring test observes it here.
+	// WP3 removes this field once a use case reads takeaways through App.
+	takeaways ports.TakeawayStore
 }
 
 // Build selects adapters for cfg with production defaults.
@@ -103,6 +107,8 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 			// Session records live in the data directory in local and git
 			// mode; server mode leaves deps.Sessions nil (ErrUnsupported).
 			deps.Sessions = store
+			// Takeaways too; server mode leaves deps.Takeaways nil.
+			deps.Takeaways = store
 			runStore = store
 			index = openedIndex
 			deps.Index = index
@@ -161,11 +167,12 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 	deps.Updater = updater
 
 	return &Runtime{
-		App:      app.New(cfg, deps),
-		Secrets:  secretStore,
-		Updater:  updater,
-		RunStore: runStore,
-		index:    index,
+		App:       app.New(cfg, deps),
+		Secrets:   secretStore,
+		Updater:   updater,
+		RunStore:  runStore,
+		index:     index,
+		takeaways: deps.Takeaways,
 	}, nil
 }
 

@@ -862,7 +862,7 @@ func (a *App) doctorMergeDrivers(ctx context.Context, fix bool) DoctorCheck {
 		return DoctorCheck{Name: "merge-drivers", Status: doctorFail, Message: err.Error()}
 	}
 	if len(missing) == 0 {
-		return DoctorCheck{Name: "merge-drivers", Status: doctorOK, Message: "state, notes, registry, and items drivers are registered"}
+		return DoctorCheck{Name: "merge-drivers", Status: doctorOK, Message: "state, notes, registry, items, and takeaways drivers are registered"}
 	}
 	if fix {
 		if _, err := installer.RegisterMergeDrivers(ctx, executable); err != nil {
@@ -1218,8 +1218,8 @@ func (a *App) readTrackedConnectorFile(path string) ([]byte, error) {
 }
 
 // doctorPendingConflicts counts the conflict artifacts the merge drivers and
-// consolidation wrote: state field conflicts, registry claim conflicts and
-// pending merge manifests. An applied manifest is the audit of a finished
+// consolidation wrote: state field conflicts, registry claim conflicts,
+// takeaway status conflicts (project and global) and pending merge manifests. An applied manifest is the audit of a finished
 // consolidation and is not counted. The artifacts are kept in the data
 // repository on purpose — they are the audit of what each machine could not
 // decide alone — so a non-zero count is a warning to reconcile them, never a
@@ -1232,8 +1232,10 @@ func (a *App) doctorPendingConflicts(_ context.Context) DoctorCheck {
 	stateCount := len(globFiles(filepath.Join(dataDir, "projects", "*", stateConflictDir), ".md")) +
 		len(globFiles(filepath.Join(dataDir, "projects", "*", "notes", notesConflictDir), ".md"))
 	registryCount := len(globFiles(filepath.Join(dataDir, registryConflictDir), ".md"))
+	takeawayCount := len(globFiles(filepath.Join(dataDir, "projects", "*", takeawayConflictDir), ".md")) +
+		len(globFiles(filepath.Join(dataDir, "global", takeawayConflictDir), ".md"))
 	manifestCount := len(pendingMergeManifests(dataDir))
-	total := stateCount + registryCount + manifestCount
+	total := stateCount + registryCount + takeawayCount + manifestCount
 	if total == 0 {
 		return DoctorCheck{Name: "conflicts", Status: doctorOK, Message: "no pending conflict artifacts"}
 	}
@@ -1241,8 +1243,8 @@ func (a *App) doctorPendingConflicts(_ context.Context) DoctorCheck {
 		Name:   "conflicts",
 		Status: doctorWarn,
 		Code:   "pending-conflicts",
-		Message: fmt.Sprintf("%d conflict artifacts pending: %d state/notes (state-conflicts/), %d registry (registry-conflicts/), %d merge manifest (merges/); inspect them with `brain review` and delete each artifact once both sides are reconciled",
-			total, stateCount, registryCount, manifestCount),
+		Message: fmt.Sprintf("%d conflict artifacts pending: %d state/notes (state-conflicts/), %d registry (registry-conflicts/), %d takeaway (takeaways/merge-conflicts/), %d merge manifest (merges/); inspect them with `brain review` (global takeaway conflicts are listed only here) and delete each artifact once both sides are reconciled",
+			total, stateCount, registryCount, takeawayCount, manifestCount),
 	}
 }
 

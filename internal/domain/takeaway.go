@@ -449,10 +449,13 @@ func (t Takeaway) validateScope() error {
 			return newTakeawayError(TakeawayCodeInvalidScope, "takeaway.projectId",
 				fmt.Sprintf("is required for scope %s", t.Scope))
 		}
+		// A control character or line break would let a project id break out
+		// of its front-matter line or a file path, so it is refused outright.
 		if t.ProjectID != strings.TrimSpace(t.ProjectID) || len(t.ProjectID) > MaxTakeawayProjectIDBytes ||
-			!utf8.ValidString(t.ProjectID) {
+			!utf8.ValidString(t.ProjectID) || strings.IndexFunc(t.ProjectID, isLineBreakOrControl) >= 0 {
 			return newTakeawayError(TakeawayCodeInvalidScope, "takeaway.projectId", fmt.Sprintf(
-				"must be trimmed valid UTF-8 of at most %d bytes", MaxTakeawayProjectIDBytes))
+				"must be trimmed valid UTF-8 of at most %d bytes without control characters or line breaks",
+				MaxTakeawayProjectIDBytes))
 		}
 		if t.Scope == TakeawayScopeHarness && !validHarnessSlug(t.Harness) {
 			return newTakeawayError(TakeawayCodeInvalidScope, "takeaway.harness", fmt.Sprintf(
@@ -468,6 +471,12 @@ func (t Takeaway) validateScope() error {
 			fmt.Sprintf("must be project, harness or global, got %q", t.Scope))
 	}
 	return nil
+}
+
+// isLineBreakOrControl reports a control character (C0, C1, including CR, LF
+// and NEL) or a Unicode line or paragraph separator.
+func isLineBreakOrControl(r rune) bool {
+	return unicode.IsControl(r) || r == ' ' || r == ' '
 }
 
 func (t Takeaway) validateClassification() error {

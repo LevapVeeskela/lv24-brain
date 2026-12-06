@@ -215,3 +215,52 @@ func TestDoctorWarnsRepositoryUnderTwoIDs(t *testing.T) {
 		}
 	}
 }
+
+// Takeaway status conflicts are written by the lv24-takeaways merge driver
+// next to the takeaway: review lists a project's own, doctor counts both the
+// project and the global ones.
+func TestTakeawayConflictArtifactsAreVisible(t *testing.T) {
+	ctx := context.Background()
+	a, dataDir := newConflictFixture(t)
+
+	writeArtifact(t, filepath.Join(dataDir, "projects", "p", "takeaways", "merge-conflicts", "2026-12-06-status.md"),
+		"# Merge conflict: takeaway status\n")
+	writeArtifact(t, filepath.Join(dataDir, "projects", "q", "takeaways", "merge-conflicts", "2026-12-06-status.md"),
+		"# Merge conflict: takeaway status\n")
+	writeArtifact(t, filepath.Join(dataDir, "global", "takeaways", "merge-conflicts", "2026-12-06-status.md"),
+		"# Merge conflict: takeaway status\n")
+
+	findings, err := a.Findings(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge := conflictKinds(findings)[app.FindingMergeConflict]
+	if merge.Kind == "" {
+		t.Fatalf("no merge-conflict finding for a takeaway conflict in %+v", findings)
+	}
+	if !strings.Contains(merge.Message, "1 merge conflict artifacts") {
+		t.Fatalf("merge-conflict message = %q, want only p's takeaway conflict", merge.Message)
+	}
+	if !strings.Contains(filepath.ToSlash(merge.Evidence), "takeaways/merge-conflicts") {
+		t.Fatalf("merge-conflict evidence = %q, want the takeaway conflict path", merge.Evidence)
+	}
+
+	report, err := a.Doctor(ctx, app.DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check app.DoctorCheck
+	for _, item := range report.Checks {
+		if item.Name == "conflicts" {
+			check = item
+		}
+	}
+	if check.Status != "warn" || check.Code != "pending-conflicts" {
+		t.Fatalf("conflicts check = %+v, want warn/pending-conflicts", check)
+	}
+	for _, want := range []string{"3 conflict artifacts pending", "3 takeaway (takeaways/merge-conflicts/)", "0 state/notes"} {
+		if !strings.Contains(check.Message, want) {
+			t.Fatalf("conflicts message %q misses %q", check.Message, want)
+		}
+	}
+}

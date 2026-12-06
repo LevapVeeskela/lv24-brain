@@ -26,9 +26,9 @@ func runMergeDriver(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch driver {
-	case "state", "notes", "registry", "items":
+	case "state", "notes", "registry", "items", "takeaways":
 	default:
-		fmt.Fprintf(stderr, "brain merge-driver: unknown driver %q (want state, notes, registry, or items)\n", args[0])
+		fmt.Fprintf(stderr, "brain merge-driver: unknown driver %q (want state, notes, registry, items, or takeaways)\n", args[0])
 		return 2
 	}
 	if len(args) < 4 {
@@ -70,6 +70,8 @@ func runMergeDriver(args []string, stdout, stderr io.Writer) int {
 		result, err = mergedriver.MergeRegistry(base, ours, theirs, options)
 	case "items":
 		result, err = mergedriver.MergeItems(base, ours, theirs, options)
+	case "takeaways":
+		result, err = mergedriver.MergeTakeaways(base, ours, theirs, options)
 	}
 	if err != nil {
 		// Exit 1 makes git fall back to a normal content conflict, which is
@@ -147,6 +149,7 @@ func printMergeDriverUsage(w io.Writer) {
   brain merge-driver notes    <base> <ours> <theirs> [<marker-size> <path>]
   brain merge-driver registry <base> <ours> <theirs> [<marker-size> <path>]
   brain merge-driver items    <base> <ours> <theirs> [<marker-size> <path>]
+  brain merge-driver takeaways <base> <ours> <theirs> [<marker-size> <path>]
 
 The command merges the three inputs field by field and rewrites the second
 argument (ours). A field both sides changed differently keeps the current value

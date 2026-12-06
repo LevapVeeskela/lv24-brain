@@ -645,6 +645,20 @@ the next sync self-heals it.
   `observed_at`; when two hosts still diverge it keeps ours at the canonical
   path and writes theirs to a deterministic `*-<content-hash>.md` sibling, so
   neither side is lost and the rebase completes.
+- Takeaways (`projects/*/takeaways/*.md`, `global/takeaways/*.md`) unite the
+  reinforcing sessions and evidence and add the `helpful` votes of both sides.
+  A status one side changed wins; a status both sides changed differently keeps
+  the more restrictive one (rejected, retired, accepted, proposed) and writes
+  both complete versions to `takeaways/merge-conflicts/<UTC>-status.md`.
+  `brain review` lists a project's takeaway conflicts and `brain doctor` counts
+  them, global ones included. When one side is not a valid takeaway file (a
+  newer `schema_version` written by a newer engine, conflict markers or a hand
+  edit that fails validation) the driver exits non-zero. Git then reports a
+  content conflict on that path but leaves the file as the local ("ours")
+  version without conflict markers; `brain sync` aborts the rebase, exits 3
+  and names the path. Update `brain` on this machine if the other side has a
+  newer schema; otherwise fix the broken file on the machine that wrote it,
+  sync there, and run `brain sync` here again.
 
 To resolve a real conflict:
 
