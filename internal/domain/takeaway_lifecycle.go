@@ -159,7 +159,9 @@ type TakeawayMerge struct {
 //     producer that differs between the versions is kept in reinforced_by;
 //   - seen is the larger value and never less than the sessions the merged
 //     record names (TakeawaySeenFloor, counted before the reinforced_by cap);
-//   - each helpful counter takes the maximum;
+//   - each helpful counter takes the maximum (the git merge driver, which
+//     also has the common ancestor, adds the increases of both sides to
+//     the base instead);
 //   - every other field comes from the version with the later UpdatedAt, ties
 //     broken by a fixed comparison of the scalar fields; the fingerprint is
 //     recomputed for the merged trigger and recommendation;

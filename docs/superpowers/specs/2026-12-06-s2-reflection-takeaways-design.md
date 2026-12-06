@@ -450,6 +450,36 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   `internal/adapters/httpapi/memstore_provenance.go` `recordMemoryKind` (not accepted, decided in
   their kind-registry tests); `internal/app/limits.go` `recordDir` (falls back to `records`).
 
+### 11.3 Notes from WP2b (index projection, `outcome_note`)
+
+- **Document**: kind `takeaway`, title = trigger, body = recommendation plus a newline and the
+  body text. Generic columns carry status, scope, category (`subtype`), `seen` (`occurrences`,
+  floor 1), confidence, origin and trust; new columns `polarity`, `helpful_up`, `helpful_down`.
+  Local index schema is **13** and the fingerprint format is fp3: one automatic rebuild on first
+  open.
+- **Keying**: a project takeaway is indexed under its project; a global one under the synthetic
+  project `takeaway:global` (a real project id cannot contain a colon). A lessons query for a
+  project passes `Query.AlsoProjectIDs: ["takeaway:global"]`; a hit with that project id is
+  mapped back to the empty project id before it leaves the app layer.
+- **Query**: `ports.Query` gains `AlsoProjectIDs`, `Polarity` and `Order`
+  (`ports.SearchOrderLessons`: negative first, then `seen`, net helpfulness, recency, score, id);
+  `ports.Hit` gains `Polarity`, `HelpfulUp`, `HelpfulDown` and `UpdatedAt`. The lessons order
+  runs through full-text search and so needs query text: the `lessons` context layer (WP5) uses
+  it, while the session-start block (no task text) reads `ListTakeaways` (project plus
+  `IncludeGlobal`, status accepted) and sorts in the use case.
+- **Writes**: use cases take the store from `App.takeawayStore()`, which indexes every committed
+  create and mutation and marks the index dirty when the upsert fails; the raw
+  `deps.Takeaways` bypasses the index. Reindex and repair cover takeaways; `brain doctor` and
+  `brain index` report the count.
+- **Exclusion**: plain search and default context retrieval leave the kind out
+  (`defaultSearchExcludedKinds`, `retrievalExcludedKinds` in `internal/app/takeawayindex.go`);
+  only an explicit kind filter finds a takeaway.
+- **`outcome_note`** is persisted in the session file, exchange (`outcomeNote`), the session
+  views, the MCP session detail, `brain session show` and `openapi.json`; optional everywhere
+  and omitted when empty.
+- **Known limit**: in server mode, context retrieval sends exclude kinds that the server may not
+  know (memo, session, idea, now takeaway); this predates S2 and is left for S4.
+
 ## 12. Open questions
 
 - Q-S2-1. Kind name: `takeaway` (owner's word) or `lesson`. Recommended: `takeaway`.
