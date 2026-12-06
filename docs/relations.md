@@ -244,6 +244,14 @@ person.
   back to a records scan when the index has no rows, and a schema mismatch
   rebuilds the table.
 
+## Graph export
+
+Accepted and pending relations (never rejected ones), together with `[[id]]`
+links, become the record-to-record edges of the knowledge graph that
+`brain graph export`, `GET /v1/graph` and `brain_graph(action=knowledge)` emit;
+pending relations carry `status: pending` and are drawn dashed. See
+[graph-export.md](graph-export.md).
+
 ## Backward compatibility
 
 Records written before this feature carry no `relations` or merge fields and

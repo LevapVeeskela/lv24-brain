@@ -186,6 +186,8 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.sessionRoute(w, r, strings.TrimPrefix(path, "/v1/sessions/"))
 	case path == "/v1/takeaways":
 		h.takeaways(w, r)
+	case path == "/v1/graph":
+		h.graph(w, r)
 	case strings.HasPrefix(path, "/v1/takeaways/"):
 		h.takeawayRoute(w, r, strings.TrimPrefix(path, "/v1/takeaways/"))
 	case path == "/v1/records":

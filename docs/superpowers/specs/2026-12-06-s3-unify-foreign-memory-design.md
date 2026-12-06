@@ -446,6 +446,39 @@ Recorded by the WP1 implementer; they describe the code as built.
 - **For WP8.** Use `App.FindByExternalID(ctx, system, id)` / `ports.ExternalIDIndex` for "already
   imported" and cross-store overlap reports.
 
+### 11.4 Notes from WP7
+
+- **Contract.** `domain.KnowledgeGraph` is the one JSON shape for the CLI, `GET /v1/graph` and
+  `brain_graph(action=knowledge)`; schema `docs/schemas/knowledge-graph.schema.json`, checked by a
+  dependency-free subset validator in `internal/graphformat`. The schema and the OpenAPI
+  components are open objects (no `additionalProperties: false`) and a localapi test keeps them
+  identical; strictness lives in the test (an emitted key the schema does not document fails).
+  Edge `status` is always present; `stats.total_nodes`, `dangling_edges`, `cut_edges` and
+  `unavailable_kinds` are additive. `ts` is UTC, whole seconds. User doc: `docs/graph-export.md`.
+- **Ids.** Record ids are unique per project only, so an all-projects export qualifies record,
+  session and takeaway ids as `<project>/<id>`; a cross-project link always targets the qualified
+  id and is dangling in a one-project export; a `[[alias/id]]` project alias is resolved to the
+  project id. Projects are `project:<id>`; tags are `tag:<key>` with the key lower-cased,
+  whitespace-collapsed and stripped of control and invisible runes.
+- **Exclusions.** Memos and state are never exported (the kinds filter refuses `memo`). Quarantined
+  records and proposed takeaways (`--include-unreviewed`, the lesson-injection rule) and records
+  whose validity ended (`--include-superseded`, so `supersedes` edges need it) are excluded unless
+  asked; rejected relations, rejected or retired takeaways, global takeaways and commit evidence
+  are always excluded. Idea relations are read from `Idea.Relations` in the export only:
+  `Record.Relations` has no idea case because its setter has none either.
+- **Joins.** Record → session uses `SessionHarnessSlug(provenance.harness)` + native session id; a
+  takeaway gets `written_in` the same way and `evidence` edges to brain ids. Session labels are
+  harness + start date only (no machine, user or paths).
+- **Caps.** Nodes: CLI none by default, local API 2,000 (max 5,000), MCP 200. Edges: 4 × the node
+  limit whenever one is in force. Nodes rank degree desc, time desc, id asc; edges rank by the sum
+  of end degrees desc, then from, to, type. Cut edges are counted in `stats.cut_edges`, apart
+  from `dangling_edges`; weight is the degree after the cuts. Building 10k records takes ~7.5 ms.
+- **Deviation.** Server mode exports without sessions and takeaways (they are local-only) instead
+  of refusing, and names them in `stats.unavailable_kinds` (CLI stderr warning, MCP text).
+  A one-project token still sees the `dangling_edges` count of links into other projects. Writers live in a new leaf package `internal/graphformat` (domain-only import).
+- **For WP8/UI.** Consume the JSON contract only; add fields additively and update the schema, the
+  OpenAPI component and `testdata/localapi-v1.operations` together.
+
 ## 12. Open questions
 
 - Q-S3-1. Which stores does the owner actually have data in today? The list in §4.2 is ordered

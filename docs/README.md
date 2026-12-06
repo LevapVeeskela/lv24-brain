@@ -35,6 +35,7 @@ Chinese). This page indexes the repository docs by audience.
 | [context-budget.md](context-budget.md) | Layered context packing and token budgets |
 | [review.md](review.md) | Review findings, review dates and deterministic duplicates |
 | [relations.md](relations.md) | Typed relations and the two-phase merge |
+| [graph-export.md](graph-export.md) | Knowledge graph export: `brain graph export`, `GET /v1/graph`, `brain_graph(knowledge)` |
 | [limits.md](limits.md) | Write-time limits and protected paths |
 | [schema-compat.md](schema-compat.md) | Data schema compatibility and engram fields |
 | [code-graph.md](code-graph.md) | The code graph adapter used by `brain code` |

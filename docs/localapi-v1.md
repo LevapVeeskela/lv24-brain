@@ -119,6 +119,7 @@ rename one.
 | `GET` | `/v1/takeaways` |
 | `POST` | `/v1/takeaways/{id}/status` |
 | `POST` | `/v1/takeaways/{id}/feedback` |
+| `GET` | `/v1/graph` |
 | `GET` | `/v1/search` |
 | `GET` | `/v1/review` |
 | `POST` | `/v1/review/fix` |
@@ -667,6 +668,37 @@ message, for example
 Codes include `invalid_transition`, `unknown_status`, `invalid_id`,
 `invalid_reason`, `session_mismatch` and `invalid_session`. An unknown id is
 `404 not_found`; an unreadable file is `409 conflict` with `error.problem`.
+
+## Knowledge graph route (S3)
+
+`GET /v1/graph` exports the knowledge graph of curated memory: the same JSON
+document as `brain graph export --format json`, validated by
+[`docs/schemas/knowledge-graph.schema.json`](schemas/knowledge-graph.schema.json)
+(vocabulary, id rules and exclusions: [graph-export.md](graph-export.md)). The
+route is additive to `localapi-v1`, read-only and behind the same bearer
+token and loopback rules as the memory routes.
+
+Query: `project` (id, alias or path), `kinds` (comma-separated or repeated
+node kinds: `project`, `note`, `decision`, `attempt`, `handoff`, `idea`,
+`session`, `takeaway`, `tag`), `since` (`24h`, `7d`, `2w`, a date or an
+RFC3339 time) and `limit` (node cap, default 2000, max 5000; `0` is `400`).
+The edge cap is 4 × `limit`. The response is `{nodes, edges, truncated,
+stats}`; when the node cap cuts, nodes are ranked by degree, then recency,
+then id, and `stats.total_nodes` holds the uncut count; when the edge cap
+cuts, edges are ranked by the sum of their end degrees, then `from`, `to`,
+`type`. Either cut sets `truncated` and counts the dropped edges in
+`stats.cut_edges`. In server mode a requested `session` or `takeaway` kind is
+listed in `stats.unavailable_kinds`. The objects are open: ignore keys you do
+not know. Labels are record text cut to 80 characters: render them as data.
+
+Project scope: without `project` every project is exported and record,
+session and takeaway ids are qualified as `<project>/<id>`. Under a
+`--projects` allowlist an explicit project outside it is `400 validation`, an
+omitted `project` binds to a single allowed project, and a wider allowlist
+exports exactly the allowed projects. An unknown project is `404 not_found`.
+A token limited to one project never sees nodes or edges of another project,
+but its `stats.dangling_edges` count includes links into other projects (a
+count only, no ids).
 
 ## Pagination and size caps
 

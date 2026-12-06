@@ -172,6 +172,7 @@ func newContractFixture(t *testing.T) *testFixture {
 	fixture.handler.opts.Memory = newFakeMemory()
 	fixture.handler.opts.Sessions = newFakeSessions()
 	fixture.handler.opts.Takeaways = newFakeTakeaways()
+	fixture.handler.opts.Graph = newFakeGraph()
 	if err := fixture.connections.Create(context.Background(), domain.Connection{ID: "demo-1", Provider: "demo"}); err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}

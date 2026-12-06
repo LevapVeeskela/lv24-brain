@@ -186,7 +186,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_projects` | read | `list` (default), `current`, `register`, `merge` | project registry; `current` reports the resolution source |
 | `brain_prompt` | destructive | `save`, `search`, `discard` | opt-in local-only prompt zone |
 | `brain_code` | mixed | `status` (default), `search`, `node`, `explore`, `impact`, `index`, `sync` | query or index one checkout's code graph |
-| `brain_graph` | read | `stats` (default), `neighbors`, `path`, `communities`, `god_nodes`, `cycles`, `diff`, `pr_impact`, `surprises` | graph counts, neighbours, communities, degree ranking, path, import cycles, index deltas, local-diff impact and surprising cross-community edges |
+| `brain_graph` | read | `stats` (default), `neighbors`, `path`, `communities`, `god_nodes`, `cycles`, `diff`, `pr_impact`, `surprises`, `knowledge` | graph counts, neighbours, communities, degree ranking, path, import cycles, index deltas, local-diff impact, surprising cross-community edges and the knowledge graph of curated memory |
 | `brain_session` | read | `list` (default), `get`, `current` | work sessions the agent hooks recorded: metadata and counters only, never event text (§6.6) |
 | `brain_capabilities` | read | – | profile, engine, tools, features, limits, gaps, refusal codes, endpoints; `features.ideas`, `features.memos`, `features.sessions` and `features.reflection` are true on the native profile, which serves `brain_idea`, `brain_memo`, `brain_session` and `brain_reflect` |
 
@@ -236,7 +236,7 @@ Typed refusals, never empty answers:
 ### 6.2 `brain_graph`
 
 `brain_graph` exposes the graph as a graph rather than as a symbol reader. All
-eight actions are read-only; `pr_impact` runs `git diff` against two local refs
+actions are read-only; `pr_impact` runs `git diff` against two local refs
 and `diff` reads a second index, and neither fetches or stores pull-request
 data.
 
@@ -251,9 +251,18 @@ data.
 | `diff` | file, symbol, edge and (native) community deltas between this index and `base_project` |
 | `pr_impact` | changed files → changed symbols → reverse blast radius, risk tier and test files for `base..head` |
 | `surprises` | dependency edges whose endpoints live in different communities, scored by confidence, degree and rarity |
+| `knowledge` | the knowledge graph of curated memory (records, sessions, takeaways, tags and their edges), not the code graph; the JSON contract of [`graph-export.md`](graph-export.md) |
 
 Algorithms, limits and the risk tiers are documented in
 [`code-graph.md`](code-graph.md#analytics).
+
+`knowledge` takes `project` (bound implicitly when the policy allows exactly one
+project), `kinds` (node kinds; `memo` is refused), `since` (`7d`, a date or an
+RFC3339 time) and `limit` (≤200, default 200; edges are capped at 4 × the
+limit). It needs no code index and ignores `engine`. The answer is
+`{action, project, knowledge}`; the text form is a one-line summary (counts,
+what a cap cut, and any kinds not available in this mode, e.g. sessions on a
+server-mode brain) followed by the compact JSON document.
 
 Inputs: `project` (required), `symbol`, `file`, `engine` (`native`/`codegraph`,
 default `graph.engine`), `limit` (neighbours ≤100, communities ≤100, god nodes

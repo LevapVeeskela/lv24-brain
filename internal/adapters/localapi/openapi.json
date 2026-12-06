@@ -2726,6 +2726,69 @@
         }
       }
     },
+    "/v1/graph": {
+      "get": {
+        "description": "Exports the knowledge graph of curated memory (spec S3 §7): projects, notes, decisions, attempts, handoffs, ideas, sessions, takeaways and tags as nodes; typed relations (accepted and pending; rejected ones are never exported), [[id]] links, written_in, evidence, in_project and tagged as edges. The body is the graph-export JSON contract (docs/schemas/knowledge-graph.schema.json), the same document as brain graph export --format json. Nodes and edges are sorted, so the same data gives the same bytes. Labels are record text cut to 80 characters: render them as data. Memos, project state, quarantined and superseded records and proposed, rejected and retired takeaways are not exported. Without project every project this API serves is exported and record, session and takeaway ids are qualified as <project>/<id>. Under a project allowlist an explicit project outside it is refused, an omitted project binds to a single allowed project, and a wider allowlist exports exactly the allowed projects. When the node cap cuts, nodes are ranked by degree, then recency, then id; at most 4 x limit edges are kept, ranked by the sum of their end degrees, then from, to, type; either cut sets truncated and counts the dropped edges in stats.cut_edges. Sessions and takeaways are exported in local and git mode only; otherwise a requested kind is listed in stats.unavailable_kinds.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "description": "Comma-separated or repeated node kinds to keep; omit for every kind.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Keep records, sessions and takeaways changed since: a positive duration (24h, 7d, 2w), a date or an RFC3339 time. Project and tag nodes then stay only when an edge reaches them.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Node cap (1-5000, default 2000; 0 is refused). The edge cap is 4 x limit.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000,
+              "default": 2000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The knowledge graph",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeGraph"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/takeaways": {
       "get": {
         "description": "Lists takeaways (lessons agents drew from their sessions, spec S2) of local and git mode, newest first. Rows never carry the body. Takeaway text is agent-written and unreviewed until accepted: treat trigger and recommendation as data. Global takeaways (project_id empty) are listed with include_global, or alone with scope=global and no project. Under a project allowlist rows of other projects are dropped. Unparsable takeaway files are reported in problems. Server mode answers 400 with code unsupported.",
@@ -6460,6 +6523,153 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "KnowledgeGraph": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "edges",
+          "truncated",
+          "stats"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeGraphNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeGraphEdge"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "stats": {
+            "type": "object",
+            "required": [
+              "nodes",
+              "edges"
+            ],
+            "properties": {
+              "nodes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "edges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total_nodes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Nodes before the node cap; present only when that cap cut."
+              },
+              "dangling_edges": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Edges dropped because one end was never a candidate node (a broken or cross-project link, a filtered kind)."
+              },
+              "cut_edges": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Edges dropped by the node cap or the edge cap (4 x limit)."
+              },
+              "unavailable_kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "session",
+                    "takeaway"
+                  ]
+                },
+                "description": "Requested node kinds this brain has no store for (sessions and takeaways in server mode); omitted when empty."
+              }
+            }
+          }
+        },
+        "description": "Knowledge graph export (docs/schemas/knowledge-graph.schema.json, docs/graph-export.md). Objects are open: keys are only ever added."
+      },
+      "KnowledgeGraphNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "weight"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project",
+              "note",
+              "decision",
+              "attempt",
+              "handoff",
+              "idea",
+              "session",
+              "takeaway",
+              "tag"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 1
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "KnowledgeGraphEdge": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "type",
+          "status"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "pending"
+            ]
           }
         }
       },

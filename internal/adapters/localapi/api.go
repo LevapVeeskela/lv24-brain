@@ -429,6 +429,9 @@ type Options struct {
 	// person, and feedback votes. It is optional: a build without the
 	// takeaway use cases reports the takeaway routes as unavailable.
 	Takeaways TakeawayService
+	// Graph is the knowledge graph export (GET /v1/graph). It is optional: a
+	// build without the use case reports the route as unavailable.
+	Graph GraphService
 	// DataDir is the brain data directory. Problem-row paths are rendered
 	// relative to it when it is set; an absolute path is returned otherwise.
 	DataDir string

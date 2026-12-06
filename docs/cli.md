@@ -27,7 +27,7 @@ brain status
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Reflection | `reflect` (`prepare`, `submit`, `feedback`, `worker`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
-| Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
+| Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `graph` (`export`), `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
 | Connectors | `connection`, `connector`, `agent`, `secret` |
 | Server mode | `login`, `logout`, `password`, `token`, `serve` |
@@ -49,6 +49,7 @@ brain sync --push                           # commit, rebase, push
 brain sync --outbox [--json]                # server mode: replay queued hook writes
 brain record list --as-of 2026-11-01         # historical view
 brain record show <id> [--json]             # one record; prints its external origins when it has any
+brain graph export --format json --project P # knowledge graph (json|graphml|dot|mermaid), see graph-export.md
 ```
 
 `brain record show` prints an `origins:` block (one `system  id  first_seen` line per origin, the
