@@ -362,8 +362,17 @@ func newFreshnessMachines(t *testing.T) *freshnessMachines {
 	cfg.Mode = config.ModeGit
 	cfg.DataDir = m.a
 	cfg.SchemaVersion = config.CurrentSchemaVersion
-	m.app = New(cfg, Dependencies{Store: store, Index: m.index, Sync: provider})
+	// A fixed clock keeps machine A's notes (App.Note files them by
+	// CreatedAt) out of the 2026-12-06 daily file the seed and machine B
+	// write; on the real date 2026-12-06 both sides would edit one file and
+	// the pull would stop on a rebase conflict. Locks keep the real clock.
+	m.app = New(cfg, Dependencies{Store: store, Index: m.index, Sync: provider, Now: freshnessClock})
 	return m
+}
+
+// freshnessClock is machine A's clock: a day no hard-coded note id uses.
+func freshnessClock() time.Time {
+	return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 }
 
 func (m *freshnessMachines) reindex() {
