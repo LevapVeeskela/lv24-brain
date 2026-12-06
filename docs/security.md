@@ -294,6 +294,47 @@ Takeaways are lessons agents write about their own sessions
   that bound is not enforced by the engine yet. A local API vote may omit the
   session (a person's vote) and is not bounded by that rule.
 
+### Reflection provider (S2 worker)
+
+The optional background worker (`reflection.mode: worker|both`) sends session
+text to a language model through `reflection.provider`. Nothing else in the
+engine can reach that provider: an import test keeps the generator port and
+`internal/adapters/llm` out of use cases, MCP tools, the local API and the
+daemon.
+
+- **What leaves the machine.** One HTTP request per worker call: the engine's
+  instruction text, the reflection pack and the redacted session excerpt. With a
+  loopback `base_url` (`localhost` or a loopback IP literal) nothing leaves the
+  machine: the dialler refuses any resolved address that is not loopback, and no
+  proxy is used. Any other host is remote; the adapter refuses it unless
+  `reflection.provider.allow_remote: true` is set, and a remote endpoint must use
+  `https` and a key.
+- **The key.** `api_key` in `brain.yaml` is empty or `$keychain`; a literal key
+  is refused and never echoed. The value is read from the secret
+  `reflection/provider/api_key`: the environment variable
+  `BRAIN_SECRET_REFLECTION_PROVIDER_API_KEY` or the OS store
+  (`brain secret set reflection/provider/api_key`, value from stdin). It is sent
+  only as the provider's auth header (`Authorization: Bearer` or `x-api-key`).
+- **Redirects.** Never followed. A 3xx answer fails the call as `blocked`, so a
+  redirect cannot carry the key or the text to another host; the error names
+  the status only, not the target. A redirect answer means the configured host
+  already received the request, key and text included; only the next hop was
+  refused.
+- **Pinned Anthropic version.** The `anthropic` adapter sends
+  `anthropic-version: 2026-10-21`; it is not configurable, so an
+  Anthropic-compatible gateway that does not know that version answers 400
+  (`refused`).
+- **Configuration failures stop the run.** 401/403 (`unauthorized`) and 402
+  billing or 404 unknown model or path (`misconfigured`) mean no request of the
+  run can succeed; they say nothing about the session that was sent.
+- **Errors and logs.** The adapter logs nothing. Errors never hold the key, the
+  request text or the response body; from a provider error body only a short
+  machine code (such as `rate_limit_error`) may be named, and never one that
+  occurs in the request text. Response bodies are read up to 4 MiB. The client
+  keeps no cookies.
+- **No hidden retries.** One request per call; retry and budget decisions
+  (`daily_budget_calls`, `max_input_tokens`) belong to the worker.
+
 ## Raw context excerpts (Phase 4.2)
 
 Raw connector text stays default-deny. It can enter `brain context` only in
