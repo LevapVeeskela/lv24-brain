@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,7 +66,10 @@ type SessionLog struct {
 	dir string
 }
 
-var _ ports.SessionEventLog = (*SessionLog)(nil)
+var (
+	_ ports.SessionEventLog     = (*SessionLog)(nil)
+	_ ports.SessionPointerStore = (*SessionLog)(nil)
+)
 
 // NewSessionLog returns the session event log under dataDir.
 func NewSessionLog(dataDir string) *SessionLog {
@@ -310,6 +315,9 @@ func (l *SessionLog) PruneSessionLogs(ctx context.Context, cutoff time.Time) (in
 	if err != nil {
 		return 0, err
 	}
+	if err := l.prunePointers(ctx, cutoff); err != nil {
+		return 0, err
+	}
 	removed := 0
 	for id, modTime := range newest {
 		if err := ctx.Err(); err != nil {
@@ -377,6 +385,106 @@ func (l *SessionLog) DeleteSessionLog(ctx context.Context, sessionID string) err
 	for _, path := range []string{logPath, countPath} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("session log: remove %s: %w", filepath.Base(path), err)
+		}
+	}
+	return nil
+}
+
+const (
+	sessionPointerPrefix = "ptr-"
+	sessionPointerExt    = ".json"
+	// sessionPointerMaxBytes bounds one pointer read; a pointer is two ids.
+	sessionPointerMaxBytes = 4 << 10
+)
+
+// pointerPath names the pointer of one harness session. The name is a hash
+// of harness and native id, so any native id gives a safe file name.
+func (l *SessionLog) pointerPath(harness, nativeID string) string {
+	sum := sha256.Sum256([]byte(harness + "\x00" + nativeID))
+	return filepath.Join(l.dir, sessionPointerPrefix+hex.EncodeToString(sum[:16])+sessionPointerExt)
+}
+
+// WriteSessionPointer writes the pointer with a temporary file and a rename.
+func (l *SessionLog) WriteSessionPointer(ctx context.Context, harness, nativeID string, pointer ports.SessionPointer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !domain.IsSessionID(pointer.SessionID) {
+		return sessionIDError(pointer.SessionID)
+	}
+	raw, err := json.Marshal(pointer)
+	if err != nil {
+		return fmt.Errorf("session pointer: encode: %w", err)
+	}
+	if err := os.MkdirAll(l.dir, 0o700); err != nil {
+		return fmt.Errorf("session pointer: create directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(l.dir, ".ptr-*.tmp")
+	if err != nil {
+		return fmt.Errorf("session pointer: create temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("session pointer: write: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("session pointer: close: %w", err)
+	}
+	if err := os.Rename(tmpName, l.pointerPath(harness, nativeID)); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("session pointer: publish: %w", err)
+	}
+	return nil
+}
+
+// ReadSessionPointer reads the pointer of one harness session.
+func (l *SessionLog) ReadSessionPointer(ctx context.Context, harness, nativeID string) (ports.SessionPointer, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.SessionPointer{}, err
+	}
+	file, err := os.Open(l.pointerPath(harness, nativeID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ports.SessionPointer{}, fmt.Errorf("session pointer: %w", domain.ErrNotFound)
+	}
+	if err != nil {
+		return ports.SessionPointer{}, fmt.Errorf("session pointer: open: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, sessionPointerMaxBytes))
+	if err != nil {
+		return ports.SessionPointer{}, fmt.Errorf("session pointer: read: %w", err)
+	}
+	var pointer ports.SessionPointer
+	if json.Unmarshal(raw, &pointer) != nil || !domain.IsSessionID(pointer.SessionID) {
+		return ports.SessionPointer{}, fmt.Errorf("session pointer: unusable: %w", domain.ErrNotFound)
+	}
+	return pointer, nil
+}
+
+// prunePointers removes regular pointer files not modified since cutoff.
+func (l *SessionLog) prunePointers(ctx context.Context, cutoff time.Time) error {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return fmt.Errorf("session log: list directory: %w", err)
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasPrefix(name, sessionPointerPrefix) ||
+			!strings.HasSuffix(name, sessionPointerExt) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(l.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("session pointer: remove: %w", err)
 		}
 	}
 	return nil

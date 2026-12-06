@@ -48,6 +48,8 @@ type hookInput struct {
 	LastAssistantMessage string `json:"last_assistant_message"`
 	SessionID            string `json:"session_id"`
 	HookEventName        string `json:"hook_event_name"`
+	// Model is the model a SessionStart hook reports (Claude Code, Codex).
+	Model string `json:"model"`
 }
 
 // jsonHook reports hook protocols that expect the Claude-style
@@ -62,6 +64,12 @@ type sessionOptions struct {
 	cwd     string
 	cfgPath string
 	input   hookInput
+	// noCapture is BRAIN_HOOK_OFF: no session record and no event log.
+	noCapture bool
+	// warn receives non-fatal problems of the session record.
+	warn io.Writer
+	// sessionLine is the extra session-start context line (spec S1 §7).
+	sessionLine string
 }
 
 // runSession implements `brain session start|end`, the handlers behind agent
@@ -69,8 +77,22 @@ type sessionOptions struct {
 // and the exit code is 0; an unregistered directory is silently ignored. Every
 // hook invocation appends one line to <data_dir>/index/hooks.log.
 func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 0 || (args[0] != "start" && args[0] != "end") {
-		fmt.Fprintln(stderr, "usage: brain session start|end [--hook claude|codex|opencode] [--cwd <dir>]")
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, sessionUsage)
+		return 2
+	}
+	switch args[0] {
+	case "start", "end":
+	case "event":
+		return runSessionEvent(args[1:], stdin, stdout, stderr)
+	case "list":
+		return runSessionList(args[1:], stdout, stderr)
+	case "show":
+		return runSessionShow(args[1:], stdout, stderr)
+	case "prune":
+		return runSessionPrune(args[1:], stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, sessionUsage)
 		return 2
 	}
 	action := args[0]
@@ -92,7 +114,8 @@ func runSession(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(rec, "brain session %s: unknown --hook %q (want claude, codex or opencode)\n", action, *hook)
 		return 2
 	}
-	opts := sessionOptions{hook: *hook, cwd: strings.TrimSpace(*cwd), cfgPath: *cfgPath}
+	opts := sessionOptions{hook: *hook, cwd: strings.TrimSpace(*cwd), cfgPath: *cfgPath,
+		noCapture: hookLogDisabled(), warn: rec}
 	started := time.Now()
 	if opts.hook != "" {
 		opts.input = readHookInput(stdin)
@@ -244,6 +267,7 @@ func sessionStart(ctx context.Context, opts sessionOptions, stdout io.Writer) er
 		return err
 	}
 	defer func() { _ = runtime.Close() }()
+	opts.sessionLine = recordSessionStart(ctx, runtime.App, target, opts)
 	text, err := sessionContext(ctx, runtime.App, target, opts)
 	if err != nil {
 		return err
@@ -299,6 +323,9 @@ func sessionContext(ctx context.Context, a *app.App, target app.Resolved, opts s
 	}
 	b.WriteString("\nKeep the brain current: `brain state set` when the goal or next step changes; " +
 		"`brain note` / `brain decision` / `brain attempt` for findings; `brain handoff` at the end.\n")
+	if opts.sessionLine != "" {
+		b.WriteString("\n" + opts.sessionLine + "\n")
+	}
 	return appendSessionAttribution(b.String(), opts), nil
 }
 
@@ -381,24 +408,56 @@ func sessionEnd(ctx context.Context, opts sessionOptions, stdout io.Writer) erro
 	a := runtime.App
 	// Decisions are captured even when the handoff below is skipped.
 	captureDecisions(ctx, a, target.Project.ID, finalMessage(opts), opts.input.SessionID, opts.hook)
-	_, _, handoffs, err := a.RecentRecords(ctx, target.Project.ID, 1)
-	if err != nil {
-		return err
+	summary, err := writeEndHandoff(ctx, a, target, opts, stdout)
+	// The session record closes after the handoff, so its summary and its
+	// records_written counter include what session end just wrote.
+	closeSessionRecord(ctx, a, target, opts, summary)
+	return err
+}
+
+// sessionEndHandoffScan is how many recent handoffs session end looks at to
+// find the latest one that is not a PreCompact checkpoint.
+const sessionEndHandoffScan = 20
+
+// latestNonCheckpointHandoff returns the newest handoff that is not a
+// [checkpoint]: a checkpoint does not count for the 30-minute rule.
+func latestNonCheckpointHandoff(handoffs []domain.Handoff) (domain.Handoff, bool) {
+	for _, handoff := range handoffs {
+		if !app.IsCheckpointHandoff(handoff.Summary) {
+			return handoff, true
+		}
 	}
-	if len(handoffs) > 0 && time.Since(handoffs[0].CreatedAt) < sessionHandoffGap {
-		return nil
+	return domain.Handoff{}, false
+}
+
+// writeEndHandoff writes the [auto] handoff unless one was written in the
+// last 30 minutes, and returns the summary of the session's handoff (the
+// new one, or the recent one that made it unnecessary).
+func writeEndHandoff(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions, stdout io.Writer) (string, error) {
+	_, _, handoffs, err := a.RecentRecords(ctx, target.Project.ID, sessionEndHandoffScan)
+	if err != nil {
+		return "", err
+	}
+	if recent, ok := latestNonCheckpointHandoff(handoffs); ok && time.Since(recent.CreatedAt) < sessionHandoffGap {
+		return recent.Summary, nil
 	}
 	summary, err := sessionSummary(ctx, a, target, opts)
 	if err != nil || summary == "" {
-		return err
+		return "", err
 	}
+	summary = autoHandoffPrefix + truncateRunes(summary, sessionSummaryRunes)
+	return summary, writeAutoHandoff(ctx, a, target, opts, summary, stdout)
+}
+
+// writeAutoHandoff stores the automatic session-end handoff.
+func writeAutoHandoff(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions, summary string, stdout io.Writer) error {
 	_, state, err := a.GetState(ctx, target.Project.ID)
 	if err != nil {
 		return err
 	}
 	result, err := a.Handoff(ctx, app.HandoffInput{
 		ProjectID:  target.Project.ID,
-		Summary:    autoHandoffPrefix + truncateRunes(summary, sessionSummaryRunes),
+		Summary:    summary,
 		GitContext: gitinfo.Read(ctx, gitDir(target)).Context(),
 		NextAction: state.NextAction,
 		Provenance: a.AutoCaptureProvenance(opts.input.SessionID, opts.hook),

@@ -148,6 +148,15 @@ required `session_id`/`harness` arguments of the four MCP record writes
 - MCP over stdio: `brain mcp` — see [mcp.md](mcp.md).
 - Session hooks: `brain agents sync --hooks` installs the Claude Code, Codex and OpenCode hooks;
   `brain session start|end` is what the hooks call.
+- `brain session event --hook claude|codex|opencode [--event <name>]` reads one hook JSON on stdin and
+  maps it to start, prompt, tool, compact, subagent_stop, stop or end; prompt and tool take a fast path
+  that opens no store or index, compact writes one `[checkpoint]` handoff, and it always exits 0.
+- `brain session list [--project] [--harness] [--machine <id-or-name>] [--since] [--status open|closed|abandoned]
+  [--limit N] [--json]` lists session records, newest first (default limit 50, `--limit 0` for all);
+  `brain session show <id> [--project] [--events [--limit N]] [--json]` prints one record with its
+  summary and counters, and `--events` adds this machine's event log (only what the capture level
+  stored); `brain session prune [--json]` removes event logs older than `capture.retention_days`.
+  Records stay. `brain export --include-sessions` adds session records (never event logs) to a bundle.
 - Server client: `brain login` stores one OS-secret-store bundle bound to `server_url`; `BRAIN_TOKEN`
   overrides stored credentials for automation.
 
@@ -155,5 +164,5 @@ required `session_id`/`harness` arguments of the four MCP record writes
 
 - [Quickstart](quickstart.md) — the full first-run walkthrough with expected output.
 - [Architecture](ARCHITECTURE.md) — how commands map to use cases and adapters.
-- [MCP](mcp.md) — the 19-tool agent surface.
+- [MCP](mcp.md) — the 20-tool agent surface.
 - [Status](status.md) — what is shipped and what is still a gap.

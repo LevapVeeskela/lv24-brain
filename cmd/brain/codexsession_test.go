@@ -84,7 +84,7 @@ func TestCodexSessionHooks(t *testing.T) {
 	if !strings.Contains(string(raw), "[auto] Done: shipped the parser.") {
 		t.Fatalf("handoff = %s", raw)
 	}
-	if left, _ := filepath.Glob(filepath.Join(dataDir, "index", "sessions", "*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(dataDir, "index", "sessions", "codex-*")); len(left) != 0 {
 		t.Fatalf("checkpoint not removed: %v", left)
 	}
 }

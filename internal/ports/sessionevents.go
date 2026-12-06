@@ -29,3 +29,24 @@ type SessionEventLog interface {
 	// an error.
 	DeleteSessionLog(ctx context.Context, sessionID string) error
 }
+
+// SessionPointer maps a harness session to its session record: the session
+// id and the project it belongs to. The per-prompt and per-tool hooks do not
+// know the start date in the session id and must not resolve the project
+// through the store, so session start leaves this pointer behind.
+type SessionPointer struct {
+	SessionID string `json:"session_id"`
+	ProjectID string `json:"project_id"`
+}
+
+// SessionPointerStore keeps machine-local session pointers next to the event
+// logs, keyed by harness and native session id. Pointers are pruned with the
+// logs.
+type SessionPointerStore interface {
+	// WriteSessionPointer stores the pointer atomically, replacing any
+	// earlier one for the same harness and native id.
+	WriteSessionPointer(ctx context.Context, harness, nativeID string, pointer SessionPointer) error
+	// ReadSessionPointer returns domain.ErrNotFound when there is no usable
+	// pointer (missing, unreadable or holding an invalid session id).
+	ReadSessionPointer(ctx context.Context, harness, nativeID string) (SessionPointer, error)
+}
