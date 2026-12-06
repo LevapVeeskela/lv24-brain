@@ -226,6 +226,12 @@ func (s *Server) sessionCurrent(ctx context.Context, backend SessionBackend, arg
 // sessionDetailResult renders one session with its summary and counters.
 func sessionDetailResult(session domain.Session) toolResult {
 	text := sessionLine(session)
+	if session.Outcome != "" {
+		text += "\noutcome: " + session.Outcome
+	}
+	if session.OutcomeNote != "" {
+		text += "\noutcome note: " + session.OutcomeNote
+	}
 	if strings.TrimSpace(session.Summary) != "" {
 		text += "\n" + session.Summary
 	}

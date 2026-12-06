@@ -15,8 +15,9 @@ Writes `manifest.json`, `records.jsonl`, `projects.jsonl` and
 and handoff by default. Ideas and memos are opt-in kinds: `--include-ideas`
 adds live ideas and `--include-memos` adds live (not trashed) memos, which are
 personal notes and stay out otherwise (see [memos.md](memos.md)).
-`--include-sessions` adds session records (metadata, counters and summary);
-the machine-local event logs and harness transcripts are never exported.
+`--include-sessions` adds session records (metadata, counters, the reflection
+`outcome` and `outcomeNote` when set, and summary); the machine-local event
+logs and harness transcripts are never exported.
 Ordering is deterministic and LF-terminated.
 
 ## Import

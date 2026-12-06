@@ -126,6 +126,7 @@ func entryToSession(re RecordEntry) domain.Session {
 		session.Model = fields.Model
 		session.Capture = fields.Capture
 		session.Outcome = fields.Outcome
+		session.OutcomeNote = fields.OutcomeNote
 	}
 	return session
 }

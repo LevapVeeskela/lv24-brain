@@ -596,7 +596,8 @@ a malformed id is `400 validation`. Event text is never logged.
 name), `status` (`open`, `closed`, `abandoned`), `since` (duration, date or
 RFC 3339), `limit` (default 50, max 200) and `cursor`. The response is
 `{items, total, next_cursor?, problems}`: `items` are session rows (metadata,
-git, counters; no summary), newest first, and `problems` lists unreadable
+git, counters, `outcome`, plus `outcome_note` when a reflection set one; no
+summary), newest first, and `problems` lists unreadable
 session files. Under a multi-project allowlist `project` is required.
 
 `GET /v1/sessions/{id}` returns `{session}`: the row plus `summary`.

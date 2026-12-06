@@ -423,7 +423,7 @@ every capture level; use `brain session show --events` on the machine instead.
 
 | Action | Arguments | Result |
 |---|---|---|
-| `list` (default) | `project`, `harness`, `machine` (id or name), `status` (`open`, `closed`, `abandoned`), `since` (duration, date or RFC 3339), `limit` (default 20, max 100), `cursor` | `{sessions, problems, total, next_cursor}`; rows carry metadata and counters, no summary |
+| `list` (default) | `project`, `harness`, `machine` (id or name), `status` (`open`, `closed`, `abandoned`), `since` (duration, date or RFC 3339), `limit` (default 20, max 100), `cursor` | `{sessions, problems, total, next_cursor}`; rows carry metadata, counters and `outcome` (plus `outcome_note` when set), no summary |
 | `get` | `id` (a session id; anything else is `INVALID_ARGUMENTS`) | `{session}` with the summary |
 | `current` | `project` (default: the server's default project) | `{found, session?}`: the newest open, non-abandoned session of this machine |
 

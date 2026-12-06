@@ -28,6 +28,7 @@ type Row struct {
 	Model         string   `json:"model"`
 	Capture       string   `json:"capture"`
 	Outcome       string   `json:"outcome"`
+	OutcomeNote   string   `json:"outcome_note,omitempty"`
 	SchemaVersion int      `json:"schema_version"`
 	UpdatedAt     *string  `json:"updated_at"`
 	Summary       *string  `json:"summary,omitempty"`
@@ -114,6 +115,7 @@ func RowOf(session domain.Session, withSummary bool) Row {
 		Model:         session.Model,
 		Capture:       string(session.Capture),
 		Outcome:       session.Outcome,
+		OutcomeNote:   session.OutcomeNote,
 		SchemaVersion: session.SchemaVersion,
 		UpdatedAt:     ideasview.Time(session.UpdatedAt),
 		Summary:       summary,

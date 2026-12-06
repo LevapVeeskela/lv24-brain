@@ -289,6 +289,9 @@ func printSessionDetail(w io.Writer, session domain.Session) {
 	if session.Outcome != "" {
 		fmt.Fprintf(w, "outcome: %s\n", session.Outcome)
 	}
+	if session.OutcomeNote != "" {
+		fmt.Fprintf(w, "outcome note: %s\n", session.OutcomeNote)
+	}
 	fmt.Fprintf(w, "updated: %s\n", session.UpdatedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(w, "path: %s\n", sessionsview.StoragePath(session))
 	if strings.TrimSpace(session.Summary) != "" {

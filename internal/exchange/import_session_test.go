@@ -40,6 +40,7 @@ func seedSessionSource(t *testing.T, ctx context.Context) (*fsstore.Store, strin
 	}
 	closed, err := src.MutateSession(ctx, "p1", sessions[0].ID, sessions[0].UpdatedAt, func(s *domain.Session) error {
 		s.Status, s.EndedAt, s.EndReason = domain.SessionClosed, sessionClock.Add(30*time.Minute), "exit"
+		s.Outcome, s.OutcomeNote = string(domain.SessionOutcomePartial), "Export landed; import is still open"
 		return nil
 	})
 	if err != nil {
@@ -100,7 +101,8 @@ func TestExportSessionsIsOptInAndHoldsNoEvents(t *testing.T) {
 	}
 }
 
-// A session bundle imports with status, end and counters intact, and a rerun
+// A session bundle imports with status, end, counters and outcome intact (the
+// open session has no outcome and no note), and a rerun
 // is unchanged even though the store stamped new updated_at values.
 func TestImportSessionsRoundTripsAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
@@ -126,7 +128,8 @@ func TestImportSessionsRoundTripsAndIsIdempotent(t *testing.T) {
 			t.Fatalf("GetSession: %v", err)
 		}
 		if got.Status != want.Status || !got.EndedAt.Equal(want.EndedAt) || got.EndReason != want.EndReason ||
-			got.Counters != want.Counters || got.Summary != want.Summary || got.MachineID != want.MachineID {
+			got.Counters != want.Counters || got.Summary != want.Summary || got.MachineID != want.MachineID ||
+			got.Outcome != want.Outcome || got.OutcomeNote != want.OutcomeNote {
 			t.Fatalf("round trip = %+v, want %+v", got, want)
 		}
 	}

@@ -463,6 +463,7 @@ func sessionToEntry(session domain.Session) RecordEntry {
 			Model:         session.Model,
 			Capture:       session.Capture,
 			Outcome:       session.Outcome,
+			OutcomeNote:   session.OutcomeNote,
 		},
 	}
 }

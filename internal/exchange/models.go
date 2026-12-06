@@ -161,6 +161,7 @@ type SessionFields struct {
 	Model         string                  `json:"model,omitempty"`
 	Capture       domain.CaptureLevel     `json:"capture"`
 	Outcome       string                  `json:"outcome,omitempty"`
+	OutcomeNote   string                  `json:"outcomeNote,omitempty"`
 }
 
 // ProjectEntry is one project line.

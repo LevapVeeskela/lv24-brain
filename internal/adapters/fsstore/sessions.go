@@ -69,6 +69,7 @@ type sessionFrontmatter struct {
 	Model         string                     `yaml:"model,omitempty"`
 	Capture       domain.CaptureLevel        `yaml:"capture"`
 	Outcome       string                     `yaml:"outcome,omitempty"`
+	OutcomeNote   string                     `yaml:"outcome_note,omitempty"`
 	UpdatedAt     time.Time                  `yaml:"updated_at"`
 }
 
@@ -132,10 +133,11 @@ func renderSession(session domain.Session) ([]byte, error) {
 			Compactions: session.Counters.Compactions, Subagents: session.Counters.Subagents,
 			RecordsWritten: session.Counters.RecordsWritten,
 		},
-		Model:     session.Model,
-		Capture:   session.Capture,
-		Outcome:   session.Outcome,
-		UpdatedAt: session.UpdatedAt.UTC(),
+		Model:       session.Model,
+		Capture:     session.Capture,
+		Outcome:     session.Outcome,
+		OutcomeNote: session.OutcomeNote,
+		UpdatedAt:   session.UpdatedAt.UTC(),
 	}
 	if !session.EndedAt.IsZero() {
 		ended := session.EndedAt.UTC()
@@ -206,11 +208,12 @@ func sessionFromFrontmatter(frontmatter sessionFrontmatter, body string) domain.
 			Compactions: frontmatter.Counters.Compactions, Subagents: frontmatter.Counters.Subagents,
 			RecordsWritten: frontmatter.Counters.RecordsWritten,
 		},
-		Model:     frontmatter.Model,
-		Capture:   frontmatter.Capture,
-		Outcome:   frontmatter.Outcome,
-		UpdatedAt: frontmatter.UpdatedAt,
-		Summary:   body,
+		Model:       frontmatter.Model,
+		Capture:     frontmatter.Capture,
+		Outcome:     frontmatter.Outcome,
+		OutcomeNote: frontmatter.OutcomeNote,
+		UpdatedAt:   frontmatter.UpdatedAt,
+		Summary:     body,
 	}
 	if frontmatter.EndedAt != nil {
 		session.EndedAt = *frontmatter.EndedAt

@@ -344,6 +344,7 @@ func TestSessionFrontMatterRoundTrip(t *testing.T) {
 		s.Counters = domain.SessionCounters{Prompts: 14, ToolCalls: 212, ToolErrors: 9, FilesTouched: 17,
 			Compactions: 1, Subagents: 4, RecordsWritten: 6}
 		s.Outcome = "partial"
+		s.OutcomeNote = "The index landed; the CLI flag is still missing"
 		return nil
 	})
 	if err != nil {
@@ -361,6 +362,7 @@ func TestSessionFrontMatterRoundTrip(t *testing.T) {
 	want.Git = domain.SessionGit{Branch: "feat/x", HeadStart: "abc1234", HeadEnd: "def5678", Commits: 3}
 	want.Counters = closed.Counters
 	want.Outcome = "partial"
+	want.OutcomeNote = "The index landed; the CLI flag is still missing"
 	want.UpdatedAt = clock.at
 	want.Summary = "First line\n\nSecond line"
 	if !reflect.DeepEqual(reread, want) || !reflect.DeepEqual(closed, want) {
@@ -374,7 +376,8 @@ func TestSessionFrontMatterRoundTrip(t *testing.T) {
 		"machine: demo-host", "machine_id: " + sessionMachineA, "user: demo", "status: closed", "started_at:", "ended_at:",
 		"end_reason: clear", "git:", "    branch: feat/x", "    head_start: abc1234", "    head_end: def5678", "    commits: 3",
 		"counters:", "    prompts: 14", "    tool_calls: 212", "    tool_errors: 9", "    files_touched: 17", "    compactions: 1",
-		"    subagents: 4", "    records_written: 6", "model: demo-model", "capture: metadata", "outcome: partial", "updated_at:"}
+		"    subagents: 4", "    records_written: 6", "model: demo-model", "capture: metadata", "outcome: partial",
+		"outcome_note: The index landed; the CLI flag is still missing", "updated_at:"}
 	position := 0
 	for _, key := range keys {
 		next := strings.Index(string(raw[position:]), key)
@@ -395,7 +398,7 @@ func TestSessionFileOmitsEmptyOptionalKeysAndToleratesUnknownOnes(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, absent := range []string{"outcome:", "ended_at:", "end_reason:", "model:", "user:"} {
+	for _, absent := range []string{"outcome:", "outcome_note:", "ended_at:", "end_reason:", "model:", "user:"} {
 		if strings.Contains(string(raw), absent) {
 			t.Fatalf("an open session without %s wrote it:\n%s", absent, raw)
 		}
@@ -411,5 +414,34 @@ func TestSessionFileOmitsEmptyOptionalKeysAndToleratesUnknownOnes(t *testing.T) 
 	// Assert
 	if err != nil || !reflect.DeepEqual(got, stored) {
 		t.Fatalf("GetSession with an unknown key = %+v, %v; want %+v", got, err, stored)
+	}
+}
+
+func TestSessionOutcomeWithoutNoteOmitsTheNoteKey(t *testing.T) {
+	// Arrange
+	store, _, projectID := newSessionStore(t)
+	ctx := context.Background()
+	stored := createSession(t, store, newOpenSession(projectID, "n-outcome", sessionMachineA, sessionStart))
+
+	// Act
+	updated, err := store.MutateSession(ctx, projectID, stored.ID, stored.UpdatedAt, func(s *domain.Session) error {
+		s.Outcome = string(domain.SessionOutcomeSuccess)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("MutateSession: %v", err)
+	}
+	raw, readErr := os.ReadFile(sessionFilePath(store, projectID, stored.ID))
+	reread, getErr := store.GetSession(ctx, projectID, stored.ID)
+
+	// Assert
+	if readErr != nil || getErr != nil {
+		t.Fatalf("read back: %v, %v", readErr, getErr)
+	}
+	if !strings.Contains(string(raw), "outcome: success") || strings.Contains(string(raw), "outcome_note:") {
+		t.Fatalf("front matter with an outcome and no note:\n%s", raw)
+	}
+	if reread.Outcome != "success" || reread.OutcomeNote != "" || !reflect.DeepEqual(reread, updated) {
+		t.Fatalf("reread = %+v, want the outcome without a note", reread)
 	}
 }
