@@ -186,7 +186,7 @@ never block lexical search.
 
 ### 6.2 Embedder
 
-New port `ports.Embedder{Embed(ctx, texts) ([][]float32, error); Space() domain.VectorSpace}`.
+New port `ports.Embedder{Embed(ctx, texts) ([][]float32, error); Space(ctx) (domain.VectorSpace, error)}`.
 One adapter in this release: an OpenAI-compatible `/v1/embeddings` client, which also covers
 Ollama, LM Studio and a corporate gateway. Nothing is bundled into the binary.
 
@@ -212,6 +212,27 @@ dimension, metric, normalisation). Otherwise the text is embedded locally and th
 it under "re-embedded". With the sidecar disabled, vectors are not read from the source at all.
 `brain unify report` shows the spaces seen per source so the owner can decide which model to
 make active.
+
+Decisions (2026-12-06, before WP5):
+
+- **Port.** `ports.Embedder` is `Space(ctx) (domain.VectorSpace, error)` and
+  `Embed(ctx, texts) ([][]float32, error)` (`internal/ports/embedder.go`). An adapter returns
+  unit-length vectors and reports `normalised: true`; the active space is always `cosine`. The
+  dimension comes from `embeddings.dim` when set (and is then checked against the answer) or from
+  one probe request.
+- **Shared endpoint rules.** The endpoint checks of the reflection provider (loopback guard, no
+  redirects, no cookies, response cap, own transport) move unchanged into a shared adapter
+  package used by both HTTP adapters. The credential is the secret `embeddings/api_key`.
+- **What is embedded.** Title and body of a projected record of the configured kinds, cut to a
+  fixed length, keyed by the document key and the content hash of the index projection.
+- **Foreign vectors.** A promoted record whose primary origin belongs to a connection with a
+  `VectorSource` takes the vector of that origin when the spaces are equal. A foreign vector
+  whose space differs only in `normalised: false` under `cosine` is normalised and accepted.
+  The vector describes the imported text; an edit of the record changes its content hash and the
+  record is then embedded locally.
+- **Sidecar port.** The sidecar is reached through a port that also answers the nearest-vector
+  query WP6 needs (brute force over the active space).
+- **Server mode.** No sidecar and no `brain index --vectors` in server mode.
 
 ### 6.4 Hybrid search
 
@@ -251,6 +272,20 @@ query; the brute-force choice is revisited only if a real corpus passes 200,000 
 - Local API (additive): `GET /v1/graph` with the same filters and a node cap (default 2,000,
   ranked by degree then recency; `truncated: true` when cut).
 - MCP `brain_graph` gains `action=knowledge` returning the same JSON, capped at 200 nodes.
+
+Decisions (2026-12-06, before WP7):
+
+- **Command.** `brain graph export` is a new command `graph`; the existing `brain graphs`
+  (refresh of external code graphs) keeps its name and meaning.
+- **Ids.** A record node uses its record id, a session its session id; projects and tags use the
+  prefixes `project:` and `tag:`. Nodes and edges are sorted, so the same data gives the same
+  bytes.
+- **Text is untrusted.** Labels are cut to a fixed length and escaped per format; the Mermaid
+  writer emits no directive taken from record text. A session node never carries a machine name.
+- **Scope.** The local route honours the project allowlist of the token; `--project` is optional
+  on the command line and required for the MCP action.
+- **Schema.** The JSON contract is a JSON Schema file in the repository, checked by a test
+  without a new dependency.
 
 ## 8. Server follow-up (not in 0.32)
 

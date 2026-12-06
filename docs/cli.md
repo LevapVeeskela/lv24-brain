@@ -57,6 +57,14 @@ array of `{system, id, first_seen, primary}`; both are omitted for a record with
 `brain record merge` shows the survivor's resulting origins the same way (`origins` in `--json`).
 See [schema-compat.md](schema-compat.md#identity-map).
 
+`brain digest --source <memory-connection> [--rule memory] [--all]` turns imported memory items
+into proposals: an item under 40 runes is counted as `too_short`, an exact duplicate of a curated
+record is not proposed (`duplicates`), and a near duplicate is proposed with "near duplicate of
+<id>" (`near_duplicates`; `near_duplicate_of` in `--json`). A promoted memory is `origin: import`,
+`reviewed: false`, and stays out of agent context until `brain record review <id>`. The digest
+window uses the memory's own dates, so an old store needs `--all`. See
+[import-memory.md](import-memory.md).
+
 ## Ideas
 
 `brain idea` is the agent-first TODO layer; the full contract is [ideas-contract.md](ideas-contract.md).
