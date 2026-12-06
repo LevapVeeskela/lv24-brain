@@ -40,7 +40,11 @@ Anti-goals
 
 - A hook that makes the agent slower in a way a person notices, or that fails the agent turn.
 - Prompt or tool-output text in a committed file when the capture level did not ask for it.
-- A session record invented for a session that produced no event besides start.
+- A session record invented by an event other than start for a session nobody saw start: an
+  `end` without a record writes none. (Clarified 2026-12-06: the record is created at start, as
+  G1 and §6.1 require, so a session with only a start event keeps its record and becomes
+  `abandoned` after 24 h. A `stop` or `compact` that finds no record opens one, because the
+  session is demonstrably running.)
 
 ## 3. Current state (evidence)
 
@@ -159,7 +163,9 @@ capture:
 | `excerpt` | yes | + tool target (command line or file path), first 500 runes of failing output | yes | no |
 | `full` | yes | same as `excerpt` | yes | redacted copy in `index/transcripts/<session-id>.jsonl`, machine-local |
 
-`BRAIN_HOOK_OFF` still disables everything. A server policy (S4 §7) can lower or raise the level
+`BRAIN_HOOK_OFF=1` switches off everything this spec adds (session records, the event log,
+prompt and tool events, checkpoints) together with the hook log it already switched off. As
+before it does not switch off the session-start context or the session-end handoff. A server policy (S4 §7) can lower or raise the level
 for server-mode clients; the lower of the two wins unless the policy is marked `enforce`.
 
 ## 6. Hooks
@@ -225,6 +231,18 @@ In server mode a hook write that fails with a network error or 5xx is stored as 
 next `start` event, and `brain sync --outbox`, replay the queue in order with the idempotency key;
 the server treats a repeated key as a no-op. Limits: 500 entries or 20 MiB; when full the oldest
 `tool`/`prompt` batches are dropped first and a line goes to `hooks.log`.
+
+Scope in S1 (decided 2026-12-06). Server mode writes no session record before S4, so the hook
+writes that can be queued today are the record creates of `session end`: the handoff and the
+decisions proposed from `Decision:` lines. The server has no idempotency store and S1 adds none:
+the client sends an `Idempotency-Key` header on a record create, and the server derives the
+record id from the actor, the project, the record kind and the key instead of drawing a random
+one. A repeated key therefore meets the primary key of the first write; the server answers with
+the stored record and writes nothing. This needs no migration and no new table. A request
+without the header behaves as before. Queued: a network error, `5xx`, `401`, `408` and `429`.
+Any other `4xx` is a rejected write, not a lost one: it goes to `hooks.log` and is not queued. A
+replay stops at the first entry that fails again and keeps the order. The session routes of S4
+reuse the same header.
 
 ## 7. Surfaces
 
@@ -344,6 +362,34 @@ Event log (WP3):
   that straddles the cut can still leak its head; hook stdin must therefore be capped by WP4.
 - `FilesTouched` is counted only at `excerpt` and `full`, where targets are stored.
 - The tool allow-list is matched without regard to case.
+
+### 10.3 Notes from WP4 for WP5 and WP7 (2026-12-06)
+
+- The command is `brain session event --hook claude|codex|opencode [--event <name>]`. Claude Code
+  and Codex pass the event name in the hook JSON; the OpenCode plugin has no stdin protocol and
+  must build the JSON with the Claude field names (`session_id`, `cwd`, `prompt`, `tool_name`,
+  `tool_input` with `command` or `file_path`, `error`, `trigger`) and pass `--event`.
+- Claude Code: install PostToolUseFailure next to PostToolUse; both map to `tool`.
+- Codex: no documented success flag or duration on a tool result, so `ok` stays unset. A Codex
+  Stop through `session event` still saves the last-message checkpoint.
+- OpenCode: `prompt`, `tool` and `compact` are unverified and unmapped. `session.idle` maps to
+  `stop`, which writes no handoff: the plugin keeps calling `session end` on idle if today's idle
+  handoff is to stay.
+- Fast path: `start` writes a pointer file under `index/sessions/`, keyed by a hash of harness
+  and native id; `prompt`, `tool` and `subagent_stop` read it and append one event without
+  bootstrapping. A missing pointer skips the event; the next `stop` or `compact` opens the
+  session. Stdin is capped at 72 KiB and decoded key by key.
+- Measured 2026-12-06 on the owner's Windows machine, 200 spawns: full tool event p50 31–32 ms,
+  p95 44–50 ms; an empty process start is p50 30–32 ms, p95 41–49 ms. The budget of §6.3 is met
+  without margin, and nearly all of it is process start. Going lower needs a smaller hook binary
+  or a resident agent.
+- A compaction within 60 s of the previous one counts as the same compaction. The checkpoint is
+  a handoff with the prefix `[checkpoint]`; `session end` skips checkpoints when it applies the
+  30-minute rule.
+- `records_written` counts notes, decisions, attempts and handoffs with this session's
+  attribution by listing the project's records at end; ideas and memos are not counted.
+- Server mode: start and end write no session record. The outbox of WP7 hooks in where
+  `SessionHooks` gets `ErrUnsupported` from the store and in `closeSessionRecord`.
 
 ## 11. Open questions
 
