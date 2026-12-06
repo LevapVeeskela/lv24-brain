@@ -535,9 +535,9 @@ Domain model (`internal/domain/takeaway.go`, `takeaway_fingerprint.go`, `takeawa
   root sets it and never copies it from agent-supplied input. MCP `brain_reflect` and CLI
   `brain reflect submit` always pass `agent`; only the background worker passes `worker`; no S2
   submit surface exposes `human`.
-- **Call rules**: `session_id` is required (the submit is session-bound); the project resolves
-  like `GetRecord` (explicit id or alias, else the working directory's or the only project) and
-  is needed even for a global-scope takeaway, because evidence and the session are resolved in
+- **Call rules**: `session_id` is required (the submit is session-bound); the project is required
+  (an id, alias or checkout path; empty and `auto` are refused, the surface resolves the working
+  directory before the call) and is needed even for a global-scope takeaway, because evidence and the session are resolved in
   it. A bad outcome or outcome note fails the call before any write; the note and `model` are
   redacted.
 - **Session binding**: submit and feedback take the same `ReflectionSessionRef` as the pack and
