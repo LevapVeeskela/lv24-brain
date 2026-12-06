@@ -193,3 +193,28 @@ type CredentialStore interface {
 type CredentialProvider interface {
 	Get(ctx context.Context, connectionID, field string) (string, error)
 }
+
+// VectorSource is implemented by sources that can return the vectors another
+// store keeps for its items (spec S3 §4.1). It is optional and discovered by
+// type assertion on a ports.Source.
+//
+// The host calls it only when the embedding sidecar is enabled, after Read
+// persisted the items, and only when VectorSpace equals the active space; a
+// source whose space is unknown or different is never asked, and its items
+// are embedded locally instead. A source never returns a vector of another
+// space than the one it reports.
+type VectorSource interface {
+	// VectorSpace reports the one space of the vectors this connection
+	// reads. The zero value means the source cannot name it (no model in
+	// the configuration, or mixed dimensions in the store).
+	VectorSpace() domain.VectorSpace
+	// Vectors returns the stored vectors of the given items, addressed by
+	// domain.ItemRef.ExternalID of this connection. An id without a vector
+	// is simply absent from the result; order is not significant. Every
+	// returned vector satisfies ForeignVector.Validate for VectorSpace. The
+	// call is read-only and bounded: at most MaxVectorBatch ids per call.
+	Vectors(ctx context.Context, externalIDs []string) ([]domain.ForeignVector, error)
+}
+
+// MaxVectorBatch bounds the ids of one VectorSource.Vectors call.
+const MaxVectorBatch = 256

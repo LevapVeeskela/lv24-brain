@@ -123,12 +123,51 @@ mapped to the relation verbs.
 A repeated run is a no-op for unchanged items (same `Ref` and hash). A foreign delete is honoured
 only when the source reports a tombstone.
 
+Decisions (2026-12-06, before WP1; they replace the wording above where it differs from the code):
+
+- **Item kind.** Memory sources emit the new item kind `memory`, not `document`. Digest gets one
+  rule for it; `document` items stay undigested as before.
+- **Item id.** `Ref.ExternalID` is `<provider>:<collection>:<foreign id>` (for example
+  `memory-jsonl:notes:42`); the connection id stays in `Ref.ConnectionID`.
+- **Near duplicate.** "simhash ≥ 0.6" means the definition the engine already uses for records:
+  64-bit simhash, Hamming distance ≤ 3, at least 8 words (`internal/domain/dedup.go`). No new
+  threshold is introduced.
+- **Dedup in digest is new.** Today digest never looks at curated records. For memory items it
+  does: an exact content-hash match with a curated record of the project is not proposed and is
+  counted as `duplicates`; a near duplicate is proposed with `near_duplicate_of: <record id>`
+  and counted as `near_duplicates`. Items shorter than 40 runes are counted as `too_short`.
+  Other item kinds keep today's behaviour.
+- **Provenance of a promoted import.** A proposal made by the memory rule is promoted with
+  `origin: import`, `trust: stated`, `reviewed: false` (Q-S3-3: recommended default). Every other
+  proposal keeps `origin: connector`, `reviewed: true`.
+- **Vectors.** `domain.VectorSpace`, `domain.ForeignVector` and the optional `ports.VectorSource`
+  are the contract (`internal/domain/vector.go`, `internal/ports/ingestion.go`). `Vectors` takes
+  item external ids; a source that cannot name its model reports the zero space and is never
+  asked. The interface in §4.1 above is superseded by the one in the code.
+
 ## 5. Identity map
 
 One memory can come from several stores (the same note in a vault and in a vector store). The
 index gains a table `external_ids(record_key, system, external_id, first_seen)`, a projection of
 the `source.external_id` list in frontmatter, which becomes a list (the single value stays
 readable). `brain record show` prints all origins. Merging two records unions their origins.
+
+Decisions (2026-12-06, before WP2):
+
+- **Shape.** `SourceRef` keeps its single `external_id` (and `connection_id`) as the primary
+  origin, written and read as today, and gains the list `external_ids` of
+  `{system, id, first_seen}` for further origins. A record written by an older version is read
+  unchanged.
+- **System of an origin.** For an entry of the list it is stored. For the primary origin it is
+  derived: the connection id when one is set; otherwise the prefix before the first `:` when the
+  id has the form `<slug>:<rest>` and is not a URL (this covers `engram:<sync_id>`); otherwise
+  `unknown`.
+- **Merge.** Merging records unions the origins of every merged record into the survivor
+  (primary first, no duplicates, earliest `first_seen` kept).
+- **Index.** `external_ids(record_key, system, external_id, first_seen)` is a projection built
+  with the other document rows; the local index schema becomes 14 and is rebuilt from Markdown.
+- **Server mode.** No Postgres migration in 0.32. If the server drops the list on a round trip,
+  that is documented as a limit, and nothing else may break.
 
 ## 6. Embedding sidecar
 
