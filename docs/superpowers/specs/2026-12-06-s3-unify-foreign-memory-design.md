@@ -166,6 +166,29 @@ Decisions (2026-12-06, before WP3 and WP4):
 - **Engram.** The source emits `engram:<collection>:<sync id>`; a record written earlier by
   `brain migrate --from engram` is met by the exact-duplicate check of the digest.
 
+Decisions (2026-12-06, before WP8):
+
+- **`brain unify report [--source <connection>] [--project <id>] [--json]`** is read-only. Without
+  `--source` it covers every connection whose source emits memory items.
+- **Where the numbers come from.** Items read: the raw items of the connection (live and
+  tombstoned, counted apart) and the last run of the connection. Duplicates, near-duplicates and
+  too short: a dry run of the memory digest over all items (nothing is written). Proposed,
+  promoted, rejected: stored proposals of the connection by status (`pending`, `promoted`,
+  `dismissed`; `stale` is shown apart). Vectors reused: sidecar rows of origin
+  `foreign:<connection id>`. Vectors re-embedded: promoted records of the connection whose vector
+  has origin `embedded`. Not embedded yet is shown apart. Space: the space the source reports now
+  and how it compares with the active space (`equal`, `normalised`, `different`, `unknown`).
+- **Not in 0.32.** Per-run read statistics of a source (skipped lines, invalid rows) are not
+  stored and are not in the report. Server mode prints the report without the vector columns.
+- **Cosine as a third dedup signal** uses only vectors that already exist: the foreign vector of
+  the item, when the space of the source equals the active space (or differs only by
+  normalisation), is compared with the vectors of curated records of the project; cosine of at
+  least 0.92 marks the proposal `near_duplicate_of`. No item text is sent to an embedder for
+  this. With another space, no sidecar or no foreign vector the signal is off. The digest counts
+  such matches in `vector_near_duplicates`, a part of `near_duplicates`.
+- **Acceptance 1** is an end-to-end test of WP8: 100 lines, 10 exact duplicates, the report shows
+  100 read, 10 duplicates, 90 proposed; a second run reads nothing new.
+
 ## 5. Identity map
 
 One memory can come from several stores (the same note in a vault and in a vector store). The
@@ -275,6 +298,56 @@ stays hidden.
 
 A 10,000-record corpus at 384 dimensions is about 4 MB of int8 data and one pass over it per
 query; the brute-force choice is revisited only if a real corpus passes 200,000 vectors.
+
+Decisions (2026-12-06, before WP6; they replace the wording of 6.4 and 6.5 where it differs):
+
+- **Lexical mode does not change.** With hybrid off the results, scores and `explain` are byte for
+  byte what they are today; `eval/baseline.json` stays valid without an edit.
+- **Where fusion lives.** In `internal/app`, not in the index adapter. A hybrid search asks the
+  lexical index for `max(limit, 50)` candidates (never above the index maximum) with `explain` on,
+  and the sidecar for 50 nearest vectors of the active space, filtered by project and kind.
+- **Score.** `relevance = (1/(60+lexical_rank) + 1/(60+vector_rank)) / (2/61)`, a missing list
+  adds nothing. `score = lexical_score - bm25_contribution + 0.55 * relevance`, so recency, pin,
+  importance and trust keep their value and weight. Order: score, then lexical rank, then id.
+- **Vector-only candidates.** A document the lexical pass did not return is loaded through a new
+  optional index port that takes document keys and the same `ports.Query` and applies the same
+  filters as search (validity, stubs, kinds, project, scope, since) with a zero lexical term.
+  A document the filters refuse is dropped, so a superseded or stub record cannot enter through
+  the vector side.
+- **Similarity floor.** A vector-only candidate is kept only when its cosine is at least
+  `search.min_similarity` (default 0.50, range 0 to 1). The floor depends on the model and is
+  documented as a setting to tune.
+- **Support tiers.** Documents with a lexical hit keep the tier the lexical evidence gives them.
+  A vector-only hit is `related` with match reason `vector`. When the lexical tier is `none` and
+  at least one vector-only hit passes the floor, the tier is `related` with reason `vector`;
+  otherwise `none` stays `none`.
+- **Fallback.** The query vector is requested with a 300 ms timeout. The search is lexical, with
+  `notice` set to `hybrid search fell back to lexical: <reason>`, when: embeddings are disabled
+  (`disabled`), the sidecar has no vector in the active space (`no-vectors`), the embedder timed
+  out (`embedder-timeout`) or failed (`embedder-error`), the sidecar is unreadable or was closed
+  by a running embedding pass (`index-unreadable`). A fallback is never an error and never changes
+  the exit code. The report carries `hybrid: {requested, used, fallback}`.
+- **Explain.** In a hybrid result `bm25` is 0 and a new `fusion` holds the relevance contribution;
+  `lexical_rank`, `vector_rank` (0 when absent) and `cosine` are added. All additive, omitted in
+  lexical mode.
+- **Switch.** `search.hybrid: off | on` (default `off`) in `brain.yaml`; `brain search --hybrid`
+  and `--lexical` override it for one call and exclude each other. The setting applies to
+  `brain search`, MCP `brain_search` and local API `GET /v1/search`. `brain context` and the
+  session hooks stay lexical in 0.32: they run under a tight time budget. No new MCP or local API
+  parameter in 0.32; their answers gain only the notice. Server mode: `--hybrid` is refused as a
+  local-only option, the setting is ignored.
+- **`brain eval --hybrid`.** Prints a lexical and a hybrid column for the same corpus and the gate
+  verdict. Without `--config` it uses a built-in deterministic hashing embedder (`hash-v1`, for
+  regression tests, labelled "not a gate measurement"). With `--config <brain.yaml>` it reads only
+  the `embeddings` block of that file and sends the fixture texts to that endpoint; this is the
+  gate measurement. `--baseline` keeps comparing the lexical column.
+- **Gate.** Hybrid recall@5 and MRR not below lexical, superseded leak 0, the number of tasks
+  answered `none` that have no expected record not lower than lexical, p95 under 100 ms at 10,000
+  records (a test builds the corpus, 384 dimensions, embedding time measured apart). The numbers
+  of the fixture corpus with a real local model go into the notes of WP6 and the release notes.
+  The real-query set needs the owner's corpus; it is measured on a copy by the owner or the
+  integrator and recorded as measured or not measured. Hybrid is off by default either way.
+- **Digest dedup by cosine** is part of WP8, not WP6.
 
 ## 7. Graph export and local route
 
