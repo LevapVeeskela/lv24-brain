@@ -435,9 +435,9 @@ Event log (WP3):
 - Claude `Stop` (`session event`, slow path with bootstrap), 50 spawns of a temp-built binary with a
   temp data directory: p50 60.0 / 68.3 ms, p95 79.5 / 75.0 ms over two runs (fast-path `tool` in the
   same run p50 29.3 ms, p95 32.9 ms).
-- Candidate harnesses (§6.5): Cursor, Gemini CLI and GitHub Copilot CLI document hook mechanisms
-  that cover start, end, prompt, tool and compaction; the Windsurf documentation URL now redirects
-  to a page that does not describe Cascade hooks, so Windsurf is unverified. No installer yet.
+- Candidate harnesses (§6.5): Gemini CLI and GitHub Copilot CLI document hook mechanisms that
+  cover start, end, prompt, tool and compaction. Cursor and Windsurf are not verified: their
+  documentation pages could not be read from an official source on 2026-12-06. No installer yet.
 
 ### 10.5 Notes from WP7 (2026-12-06)
 
