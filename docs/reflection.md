@@ -185,6 +185,28 @@ stops the pass rather than resetting the budget.
 from the CLI or the agent, reports `already_running`. The agent logs one line
 per pass with ids and counters only.
 
+**Provider.** The worker talks to one endpoint, set in `brain.yaml`:
+
+```yaml
+reflection:
+  mode: worker                     # or both
+  provider:
+    kind: openai-compatible        # or anthropic
+    base_url: http://127.0.0.1:11434/v1   # anthropic: https://<api-host> (the engine adds /v1/messages)
+    model: <model-name>
+    api_key: $keychain             # omit for a keyless local runtime
+    allow_remote: false            # true is required for any host outside this machine (https only)
+```
+
+`brain.yaml` never holds the key. Store it once with
+`brain secret set reflection/provider/api_key` (the value is read from stdin and
+never printed) or supply it in the environment variable
+`BRAIN_SECRET_REFLECTION_PROVIDER_API_KEY`. A `base_url` outside this machine
+sends the redacted session excerpt off the machine and needs
+`allow_remote: true` plus https. The engine makes one request per call, follows
+no redirect and keeps no cookies; see `docs/security.md` for what leaves the
+machine.
+
 ## Trust rules
 
 | Surface | Origin of a submit | Reviewer of a status change | What it may do |

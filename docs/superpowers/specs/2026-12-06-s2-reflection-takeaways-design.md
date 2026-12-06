@@ -993,6 +993,40 @@ are never read from input.
     id has no candidates until a hook mints one.
   - The daemon builds the runner once at start; a changed reflection block needs an agent restart.
 
+### 11.9 Notes from WP6a (provider adapters)
+
+`internal/adapters/llm` implements `ports.TextGenerator` for `openai-compatible` and `anthropic`.
+
+- **openai-compatible:** `POST {base_url}/chat/completions`, output limit sent as `max_tokens`, JSON
+  through `response_format: json_object`. A hosted model that accepts only `max_completion_tokens`
+  answers 400, reported as `refused`.
+- **anthropic:** `POST {base_url}/v1/messages`, or `/messages` when `base_url` ends in `/v1`.
+  Headers `x-api-key` and a pinned, non-configurable `anthropic-version`. `System` and `Prompt` are
+  sent as given, with no prefill; `JSON` is a no-op because structured output needs a schema, so
+  the worker tolerates one code fence around the answer.
+- **One request per call.** No retry, no cookies, no redirect is followed: a 3xx is `blocked`, and
+  the configured host already received the request. Response bodies are capped at 4 MiB; the
+  default output limit is 8192 tokens.
+- **Transport.** The adapter builds its own transport and never uses `http.DefaultTransport`. A
+  loopback endpoint (`localhost` or a loopback IP literal) is dialled with a loopback-only guard and
+  no proxy. Every other host is remote and needs `allow_remote: true`, https and a key.
+- **Status mapping.** 401/403 → `unauthorized`. 402/404 → `misconfigured`. 408/429/5xx and network
+  errors → `unavailable`. Other 4xx → `refused`. A filtered 2xx (`content_filter`, a non-empty
+  `message.refusal`, `stop_reason: refusal`) → `refused` with its real status. An unreadable 2xx →
+  `bad_response`.
+- **Errors** never hold the key, the request text or the response body. Only a provider error code
+  that matches `^[a-z0-9_.-]{1,64}$` and does not occur in the request text may appear.
+- **Key.** `ResolveAPIKey` accepts an empty reference or `$keychain` only; the secret is
+  `reflection/provider/api_key` (environment: `BRAIN_SECRET_REFLECTION_PROVIDER_API_KEY`).
+- **Import guard (acceptance 8).** `internal/ports/generator_imports_test.go` scans the whole
+  module: the three port types may be named only in `internal/ports/generator*.go`,
+  `internal/adapters/llm`, `internal/reflectworker` and `cmd/brain/reflectworker{,_test}.go`; the
+  `llm` and `reflectworker` packages may be imported only by the worker and that wiring file. A
+  canary fails the test on a wrong module path. Known limit: other files of package `main` in
+  `cmd/brain` can call the wiring file's helpers without an import.
+- **Not verified from a primary source in review:** the OpenAI-compatible response fields; the
+  Anthropic shape and version header were checked against the vendor reference.
+
 ## 12. Open questions
 
 - Q-S2-1. Kind name: `takeaway` (owner's word) or `lesson`. Recommended: `takeaway`.
