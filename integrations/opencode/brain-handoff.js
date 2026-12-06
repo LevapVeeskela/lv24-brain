@@ -21,13 +21,29 @@
  *     handoff was written in the last 30 minutes, so idle checkpoints no longer
  *     pile up placeholder handoffs.
  *
+ *   - Session events (engine 0.30): a user prompt, a finished tool call and a
+ *     compaction run `brain session event --hook opencode --event
+ *     prompt|tool|compact`. OpenCode has no stdin protocol of its own, so the
+ *     plugin builds the hook JSON with the Claude Code field names
+ *     (session_id, cwd, prompt, tool_name, tool_input with command or
+ *     file_path, error). These calls are fire-and-forget: the turn never
+ *     waits for them. V2 uses the documented hooks ctx.session.hook("prompt"),
+ *     ctx.tool.hook("execute.after") and ctx.session.hook("compaction"); V1
+ *     uses the "tool.execute.after" hook and the session.compacted event (V1
+ *     documents no user-prompt hook, so V1 sends no prompt events).
+ *
  * Every failure is swallowed so the brain CLI can never break an OpenCode
  * session. Builds without `ctx.session.hook` skip injection and keep the end
  * handoff; V2 builds without `ctx.event.subscribe` keep the start injection.
  *
- * Placeholders (replaced by installers/windows/install.ps1):
- *   __BRAIN_BIN__       absolute path to brain.exe (or `brain` on PATH)
- *   __BRAIN_CONFIG__    path to brain.yaml
+ * Placeholders (all three replaced by "brain agents sync --hooks" and by
+ * installers/windows/install.ps1, which writes the full event list):
+ *   __BRAIN_BIN__          absolute path to brain.exe (or `brain` on PATH)
+ *   __BRAIN_CONFIG__       path to brain.yaml
+ *   __BRAIN_HOOK_EVENTS__  comma list of enabled events (start, end, prompt,
+ *                          tool, compact); a copy that leaves it unreplaced
+ *                          (an older installer) enables all of them, and
+ *                          "brain hooks status" reads it the same way
  *
  * Environment overrides are supported: BRAIN_BIN, BRAIN_CONFIG.
  *
@@ -49,6 +65,10 @@ import { resolve, sep } from "node:path";
 
 const BRAIN_BIN = process.env.BRAIN_BIN || "__BRAIN_BIN__";
 const BRAIN_CONFIG = process.env.BRAIN_CONFIG || "__BRAIN_CONFIG__";
+const BRAIN_HOOK_EVENTS = "__BRAIN_HOOK_EVENTS__";
+
+// Every event the plugin can run; "brain agents sync --hooks-events" narrows it.
+const ALL_EVENTS = ["start", "end", "compact", "prompt", "tool"];
 
 // Idle is a checkpoint; deleted/disposed are final signals.
 const HANDOFF_EVENTS = new Set([
@@ -62,7 +82,16 @@ const IDLE_DEBOUNCE_MS = 10 * 60 * 1000;
 const FINAL_DEBOUNCE_MS = 60 * 1000;
 const HANDOFF_TIMEOUT_MS = 30 * 1000;
 const START_TIMEOUT_MS = 10 * 1000;
+const EVENT_TIMEOUT_MS = 10 * 1000;
 const MAX_TRACKED_SESSIONS = 200;
+// The engine reads at most 72 KiB of hook JSON from stdin. A prompt is cut
+// so its JSON-encoded form stays within 60 KiB of UTF-8 (counted in bytes,
+// not characters: a Cyrillic or CJK character takes 2-3 bytes), which leaves
+// room for the other fields.
+const PROMPT_MAX_BYTES = 60 * 1024;
+// At most this many event processes run at once; further events are dropped
+// (counted only) so a burst of tool calls cannot fork without bound.
+const MAX_IN_FLIGHT_EVENTS = 8;
 
 // V2 event streams end or throw when the shared server restarts; reconnect
 // with a bounded doubling delay that resets once a real event arrives.
@@ -73,11 +102,23 @@ const DEFAULT_DEPS = {
   spawn,
   bin: BRAIN_BIN,
   config: BRAIN_CONFIG,
+  events: BRAIN_HOOK_EVENTS,
   startTimeoutMs: START_TIMEOUT_MS,
 };
 
 function isConfigured(bin) {
   return Boolean(bin) && !bin.startsWith("__");
+}
+
+/** Parses the enabled event list; an unreplaced placeholder enables all. */
+function enabledEvents(value) {
+  if (typeof value !== "string" || value.startsWith("__")) return new Set(ALL_EVENTS);
+  return new Set(
+    value
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => ALL_EVENTS.includes(name))
+  );
 }
 
 function normalizePath(value) {
@@ -105,9 +146,12 @@ function resolveProjectDirectory(ctx, event) {
   return process.cwd();
 }
 
-/** Builds `brain session <subcommand> --hook opencode --cwd <dir> [--config cfg]`. */
-function brainArgs(subcommand, directory, config) {
-  const args = ["session", subcommand, "--hook", "opencode", "--cwd", directory];
+/**
+ * Builds `brain session <subcommand> --hook opencode [extra...] --cwd <dir>
+ * [--config cfg]`.
+ */
+function brainArgs(subcommand, directory, config, extra = []) {
+  const args = ["session", subcommand, "--hook", "opencode", ...extra, "--cwd", directory];
   if (config && !config.startsWith("__")) {
     args.push("--config", config);
   }
@@ -172,6 +216,104 @@ function runBrainHandoff(deps, directory, sessionID, message) {
     child.once("error", finish);
     child.once("exit", finish);
   });
+}
+
+/**
+ * Runs `brain session event --event <name>` with the hook JSON on stdin. The
+ * returned promise settles when the child exits, fails or times out; hooks do
+ * not await it, so a turn never waits for the engine.
+ */
+function runBrainEvent(deps, directory, name, payload) {
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = deps.spawn(
+        deps.bin,
+        brainArgs("event", directory, deps.config, ["--event", name]),
+        { cwd: directory, windowsHide: true, stdio: ["pipe", "ignore", "ignore"] }
+      );
+    } catch {
+      resolvePromise();
+      return;
+    }
+
+    try {
+      child.stdin?.on?.("error", () => {});
+      child.stdin?.end?.(JSON.stringify({ ...payload, cwd: directory }));
+    } catch {
+      // The engine skips an event without input.
+    }
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      killQuietly(child);
+      finish();
+    }, EVENT_TIMEOUT_MS);
+    timer.unref?.();
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise();
+    }
+    child.once("error", finish);
+    child.once("exit", finish);
+  });
+}
+
+/** Path-like tool argument keys, mapped to the Claude Code field names. */
+const TOOL_PATH_KEYS = ["filePath", "file_path", "path"];
+
+/**
+ * Builds a Claude-style tool_input: `command` for a shell call, `file_path`
+ * for a file tool. Other arguments are not forwarded.
+ */
+function toolInputFromArgs(args) {
+  if (!args || typeof args !== "object") return {};
+  if (typeof args.command === "string") return { command: args.command };
+  for (const key of TOOL_PATH_KEYS) {
+    if (typeof args[key] === "string") return { file_path: args[key] };
+  }
+  return {};
+}
+
+/** Builds the tool payload; an error marks the call as failed. */
+function toolPayload(sessionID, toolName, args, errorText) {
+  const payload = {
+    hook_event_name: errorText ? "PostToolUseFailure" : "PostToolUse",
+    session_id: sessionID || "",
+    tool_name: typeof toolName === "string" ? toolName : "",
+    tool_input: toolInputFromArgs(args),
+  };
+  if (errorText) payload.error = errorText;
+  return payload;
+}
+
+/** Cuts a UTF-8 buffer to at most max bytes without splitting a character. */
+function utf8Prefix(buffer, max) {
+  if (buffer.length <= max) return buffer.toString("utf8");
+  let end = Math.max(0, max);
+  // Continuation bytes are 10xxxxxx: back off to a character boundary.
+  while (end > 0 && (buffer[end] & 0xc0) === 0x80) end--;
+  return buffer.subarray(0, end).toString("utf8");
+}
+
+/**
+ * Cuts text so that JSON.stringify(text) takes at most maxBytes of UTF-8.
+ * Escapes (quotes, backslashes, control characters) count too, so the cut
+ * repeats with the overflow subtracted until the encoded form fits.
+ */
+function truncateForJSON(text, maxBytes) {
+  const buffer = Buffer.from(text, "utf8");
+  let limit = maxBytes;
+  let cut = utf8Prefix(buffer, limit);
+  let size = Buffer.byteLength(JSON.stringify(cut), "utf8");
+  while (size > maxBytes && limit > 0) {
+    limit -= size - maxBytes;
+    cut = utf8Prefix(buffer, limit);
+    size = Buffer.byteLength(JSON.stringify(cut), "utf8");
+  }
+  return cut;
 }
 
 function decodeStdout(chunks) {
@@ -288,19 +430,39 @@ function assistantTextFromEvent(event) {
   return part.text;
 }
 
+function sessionIdOf(value) {
+  return typeof value === "string" ? value : "";
+}
+
 /**
- * Builds the plugin instance. `deps` is a test seam:
- * { spawn, bin, config, startTimeoutMs }; defaults come from the template.
+ * Builds the shared plugin core. `deps` is a test seam:
+ * { spawn, bin, config, events, startTimeoutMs, v2, onDrop }; defaults come from the
+ * template. `v2` registers the V2 prompt, tool and compaction hooks and
+ * leaves compaction to them instead of the session.compacted event.
  */
-export function createServer(ctx, deps = {}) {
+function createCore(ctx, deps = {}) {
   const d = { ...DEFAULT_DEPS, ...deps };
+  const enabled = enabledEvents(d.events);
   let disposed = false;
   let lastHandoffAt = 0;
   // sessionID -> Promise<string> of the start context (run once per session).
   const startContexts = new Map();
   // sessionID -> newest assistant text seen in the event stream.
   const lastMessages = new Map();
-  let contextRegistration = null;
+  // Promises of hook registrations, disposed together.
+  const registrations = [];
+  // Event processes still running, and events dropped over the cap.
+  let inFlight = 0;
+  let dropped = 0;
+
+  const register = (target, name, fn) => {
+    if (typeof target?.hook !== "function") return;
+    try {
+      registrations.push(Promise.resolve(target.hook(name, fn)).catch(() => null));
+    } catch {
+      // A host that refuses the hook keeps the other hooks.
+    }
+  };
 
   const getStartContext = (directory, sessionID) => {
     let pending = startContexts.get(sessionID);
@@ -327,17 +489,76 @@ export function createServer(ctx, deps = {}) {
     }
   };
 
-  if (isConfigured(d.bin) && typeof ctx?.session?.hook === "function") {
-    try {
-      contextRegistration = Promise.resolve(
-        ctx.session.hook("context", onSystemContext)
-      ).catch(() => null);
-    } catch {
-      contextRegistration = null;
+  /**
+   * Starts one session event without waiting for it. At most
+   * MAX_IN_FLIGHT_EVENTS run at once; an event beyond that is dropped and
+   * only counted (its content is never logged).
+   */
+  const sendEvent = (name, event, payload) => {
+    if (disposed || !isConfigured(d.bin) || !enabled.has(name)) return;
+    if (inFlight >= MAX_IN_FLIGHT_EVENTS) {
+      dropped++;
+      if (typeof d.onDrop === "function") d.onDrop(dropped);
+      return;
     }
+    const directory = resolveProjectDirectory(ctx, event);
+    inFlight++;
+    runBrainEvent(d, directory, name, payload)
+      .catch(() => {})
+      .finally(() => {
+        inFlight--;
+      });
+  };
+
+  /**
+   * V2 prompt hook. OpenCode hands the hook a mutable draft of the user
+   * input and persists whatever the hook leaves in it; the return value is
+   * not used. This observer only reads: it never edits event.prompt and
+   * returns nothing, so the prompt reaches the model unchanged.
+   */
+  const onPrompt = (event) => {
+    try {
+      const text = event?.prompt?.text;
+      if (typeof text !== "string" || !text) return;
+      sendEvent("prompt", event, {
+        hook_event_name: "UserPromptSubmit",
+        session_id: sessionIdOf(event?.sessionID),
+        prompt: truncateForJSON(text, PROMPT_MAX_BYTES),
+      });
+    } catch {
+      // Prompt capture never breaks a turn.
+    }
+  };
+
+  const onToolAfter = (event) => {
+    try {
+      const failed = event?.status === "error";
+      const errorText = failed ? sessionIdOf(event?.error?.message) || "error" : "";
+      sendEvent("tool", event, toolPayload(event?.sessionID, event?.tool, event?.input, errorText));
+    } catch {
+      // Tool capture never breaks a tool call.
+    }
+  };
+
+  const onCompaction = (event) => {
+    try {
+      sendEvent("compact", event, {
+        hook_event_name: "PreCompact",
+        session_id: sessionIdOf(event?.sessionID),
+      });
+    } catch {
+      // A checkpoint failure never blocks a compaction.
+    }
+  };
+
+  if (isConfigured(d.bin)) {
+    if (enabled.has("start")) register(ctx?.session, "context", onSystemContext);
+    if (d.v2 && enabled.has("prompt")) register(ctx?.session, "prompt", onPrompt);
+    if (d.v2 && enabled.has("tool")) register(ctx?.tool, "execute.after", onToolAfter);
+    if (d.v2 && enabled.has("compact")) register(ctx?.session, "compaction", onCompaction);
   }
 
-  return {
+  const hooks = {
     event: async (input) => {
       try {
         const event = input?.event;
@@ -348,7 +569,11 @@ export function createServer(ctx, deps = {}) {
         if (forgotten) startContexts.delete(forgotten);
 
         if (disposed || !isConfigured(d.bin)) return;
-        if (!HANDOFF_EVENTS.has(event?.type)) return;
+        if (!d.v2 && event?.type === "session.compacted") {
+          sendEvent("compact", event, { hook_event_name: "PreCompact", session_id: sessionID });
+          return;
+        }
+        if (!enabled.has("end") || !HANDOFF_EVENTS.has(event?.type)) return;
 
         const projectDirectory = resolveProjectDirectory(ctx, event);
         if (!projectDirectory) return;
@@ -378,15 +603,30 @@ export function createServer(ctx, deps = {}) {
       }
     },
 
+    // V1 tool hook: (input, output) with input.tool and input.sessionID.
+    "tool.execute.after": async (input, output) => {
+      try {
+        sendEvent("tool", null, toolPayload(input?.sessionID, input?.tool, input?.args ?? output?.args, ""));
+      } catch {
+        // Tool capture never breaks a tool call.
+      }
+    },
+
     dispose: () => {
       disposed = true;
       startContexts.clear();
       lastMessages.clear();
-      contextRegistration
-        ?.then((registration) => registration?.dispose?.())
-        .catch(() => {});
+      for (const registration of registrations) {
+        registration.then((r) => r?.dispose?.()).catch(() => {});
+      }
     },
   };
+  return hooks;
+}
+
+/** OpenCode V1 entrypoint: the hooks object `server(ctx)` returns. */
+export function createServer(ctx, deps = {}) {
+  return createCore(ctx, deps);
 }
 
 function delayUnlessAborted(ms, signal) {
@@ -411,7 +651,7 @@ function delayUnlessAborted(ms, signal) {
  * behind an event subscription. Returns the cleanup V2 expects.
  */
 export async function setupV2(ctx, deps = {}) {
-  const server = createServer(ctx, deps);
+  const server = createCore(ctx, { ...deps, v2: true });
   const controller = new AbortController();
 
   if (typeof ctx?.event?.subscribe !== "function") {

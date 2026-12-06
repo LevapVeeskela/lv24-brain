@@ -65,12 +65,18 @@ the desktop with the engine.
 | MCP | `brain mcp` over stdio, profile `lv24`, 20 tools: open/context/search/record/catchup/review/projects/graph/session/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo (mixed; read-only keeps 13 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
 | Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`; legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
 | Background agent | `brain agent`: foreground engine with one process per data dir, persisted schedules, bounded workers, watchdog, rotating redacted logs, and the authenticated desktop local API (SSE run logs, connections, projects, memory routes, merge, digest, sync, update, shutdown). |
+| Session hooks (0.30, unreleased) | `brain agents sync --hooks` installs Claude Code SessionStart, SessionEnd, UserPromptSubmit, PostToolUse, PostToolUseFailure, PreCompact, Stop and SubagentStop; Codex SessionStart, Stop, SessionEnd, UserPromptSubmit, PostToolUse, PreCompact and SubagentStop; the OpenCode plugin sends start, end, prompt (V2 only), tool and compaction. `--hooks-events` selects a subset that later syncs keep (`--hooks-events default` drops it); `brain hooks status --agents` and `brain doctor` report installs that predate the new events. See [hooks.md](hooks.md). |
 | Desktop | `localapi-v1` is frozen and additive; the Tauri desktop app lives in the separate `lv24-brain-desktop` repository (1.9.0 pairs with engine 0.29.0). |
 | Distribution | npm `lv24-brain` with platform packages; PyPI thin launcher that delegates to the same npm version; signed Windows PowerShell/BAT and macOS/Linux bash installers; GitHub Releases; GHCR server image; `brain update` with Ed25519-signed manifest, SHA-256 verification and rollback. |
 | Migration | `brain migrate` imports legacy `.brain` knowledge (idempotent, dry-run, backup manifest, rollback), and engram import is supported. |
 
 ## Known gaps
 
+- **A manual downgrade below 0.30 with session hooks installed blocks Claude Code.** A 0.29 binary
+  answers the new `session event` hooks with a usage error and exit 2, which Claude Code reads as
+  "block". `brain update --rollback` reduces the hooks to start/end first; before an older install or
+  a copied binary run `brain agents sync --hooks --hooks-events start,end`
+  ([hooks.md](hooks.md#downgrade-and-rollback)).
 - **Server auto-update is not implemented.** `BRAIN_SERVER_AUTO_UPDATE` is a reserved placeholder;
   upgrade by replacing the image.
 - **Multi-replica server deployment is unsupported.** The SSE broker and login rate limiter are

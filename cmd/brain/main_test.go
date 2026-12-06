@@ -39,6 +39,9 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv(name, isolated)
 	}
 	_ = os.Unsetenv("BRAIN_CONFIG")
+	// brain doctor inspects agent hooks under the home directory: point it
+	// at the isolated directory, never the real home.
+	agentHooksHomeDir = func() (string, error) { return isolated, nil }
 	code := m.Run()
 	_ = os.RemoveAll(isolated)
 	os.Exit(code)

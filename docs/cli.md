@@ -146,8 +146,15 @@ required `session_id`/`harness` arguments of the four MCP record writes
 ## Agent surfaces
 
 - MCP over stdio: `brain mcp` — see [mcp.md](mcp.md).
-- Session hooks: `brain agents sync --hooks` installs the Claude Code, Codex and OpenCode hooks;
-  `brain session start|end` is what the hooks call.
+- Session hooks: `brain agents sync --hooks [--hooks-events <list>] [--host <h>]... [--check]`
+  installs the Claude Code, Codex and OpenCode hooks; `brain session start|end|event` is what they
+  call. `--hooks-events` (implies `--hooks`) picks a subset of `start,end,compact,stop,prompt,tool,
+  subagent_stop` and removes brain's hooks of the other events, never a foreign hook; the default
+  is every event, or `start,end` at `capture.level: off`. A later sync without the flag keeps a set
+  chosen with it; `--hooks-events default` returns to the capture default, and an empty list exits 2. Each host prints the events it installed,
+  found present or removed. `brain hooks status --agents [--json]` reports per host the installed
+  events, Codex trust, the last run and whether the install predates the session events (with the
+  refresh command); `brain doctor` adds an `agent hooks` line. See [hooks.md](hooks.md).
 - `brain session event --hook claude|codex|opencode [--event <name>]` reads one hook JSON on stdin and
   maps it to start, prompt, tool, compact, subagent_stop, stop or end; prompt and tool take a fast path
   that opens no store or index, compact writes one `[checkpoint]` handoff, and it always exits 0.

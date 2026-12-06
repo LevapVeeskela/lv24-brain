@@ -157,7 +157,7 @@ var completionTable = []completionCmd{
 			valueFlag("db"), valueFlag("root"), boolFlag("json"), valueFlag("config")).withPos(2, "symbol"),
 	),
 	cmdGroup("agents",
-		cmdLeaf("sync", boolFlag("check"), choiceFlag("host", "claude", "codex", "opencode"), valueFlag("source"), valueFlag("root"), valueFlag("home"), boolFlag("hooks"), valueFlag("config")),
+		cmdLeaf("sync", boolFlag("check"), choiceFlag("host", "claude", "codex", "opencode"), valueFlag("source"), valueFlag("root"), valueFlag("home"), boolFlag("hooks"), valueFlag("hooks-events"), valueFlag("config")),
 	),
 	cmdGroup("state",
 		cmdLeaf("get", valueFlag("project"), boolFlag("json"), valueFlag("config")),

@@ -480,6 +480,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "doctor", err)
 	}
+	// Without a home directory there are no agent hooks to inspect.
+	home, _ := agentHooksHomeDir()
+	report.Checks = append(report.Checks, agentHooksDoctorChecks(*cfgPath, cfg, home)...)
 	failed := false
 	payload := jsonDoctor{Checks: make([]jsonDoctorCheck, 0, len(report.Checks))}
 	for _, check := range report.Checks {
@@ -3684,6 +3687,11 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 		return reportError(stderr, "update", err)
 	}
 	defer func() { _ = useCase.Close() }()
+	if *rollback {
+		// The previous binary may predate `session event`: reduce the agent
+		// hooks to start/end first. Never changes the exit code.
+		prepareAgentHooksForRollback(cfg, stdout, stderr)
+	}
 	result, err := useCase.App.Update(context.Background(), app.UpdateOptions{
 		Check:    *check,
 		Yes:      *yes,

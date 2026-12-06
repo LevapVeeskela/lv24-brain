@@ -624,6 +624,9 @@ function Install-OpenCodeHook {
     $text = [IO.File]::ReadAllText($template)
     $text = $text.Replace('__BRAIN_BIN__', $BrainExe.Replace('\', '\\'))
     $text = $text.Replace('__BRAIN_CONFIG__', $ConfigPath.Replace('\', '\\'))
+    # The same full list "brain agents sync --hooks" writes at capture level
+    # metadata; "brain agents sync --hooks-events" narrows it later.
+    $text = $text.Replace('__BRAIN_HOOK_EVENTS__', 'start,end,compact,prompt,tool')
     $encoding = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText($target, $text, $encoding)
     Write-Step "Installed the OpenCode handoff hook at $target"

@@ -1,0 +1,323 @@
+# Agent session hooks
+
+`brain agents sync --hooks` installs hooks into coding agents so a work session leaves a bounded
+trace without the agent calling a tool: the project context at start, a session record with
+counters, an event log on this machine, a `[checkpoint]` handoff before a compaction and an
+`[auto]` handoff at the end. This page lists what each harness sends, what is stored at each
+capture level, how to pick a subset and how to check an install. The design is
+[S1 §5–§6](superpowers/specs/2026-12-06-s1-sessions-and-capture-design.md).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `brain session start --hook <h>` | Prints the project context; opens the session record |
+| `brain session end --hook <h>` | Captures `Decision:` lines, writes the `[auto]` handoff, closes the record |
+| `brain session event --hook <h> [--event <name>]` | Every other event; reads the event name from the hook JSON (`hook_event_name`) unless `--event` is given |
+
+All three read the hook JSON on stdin, never fail the agent and exit 0 in hook mode. The installed
+command is the brain binary itself with absolute paths, for example
+`"<bin>/brain" session event --hook claude --config <dir>/brain.yaml`; there is no wrapper script
+and no second process.
+
+## Internal events
+
+| Event | Effect |
+|---|---|
+| `start` | Prints the session-start context; opens the session record; removes event logs past retention |
+| `prompt` | Fast path: one event-log line and a counter |
+| `tool` | Fast path: one event-log line and a counter |
+| `subagent_stop` | Fast path: a counter |
+| `compact` | Writes one `[checkpoint]` handoff (a re-fire within 60 s counts as the same compaction) |
+| `stop` | Refreshes the session counters |
+| `end` | `Decision:` lines, `[auto]` handoff, closes the record |
+
+## What is stored at each capture level
+
+`capture.level` in `brain.yaml` (default `metadata`). The event log is machine-local and git-ignored
+(`index/sessions/<session-id>.jsonl`); every string is redacted before it is written.
+
+| Event | `off` | `metadata` | `prompts` | `excerpt` | `full` |
+|---|---|---|---|---|---|
+| `start` | context only | + session record | same | same | same |
+| `prompt` | nothing | counter, size, hash | + prompt text | same | same |
+| `tool` | nothing | tool name, ok flag, duration | same | + command line or file path, first 500 runes of a failing output | same |
+| `subagent_stop` | nothing | counter | same | same | same |
+| `compact` | nothing | `[checkpoint]` handoff, counter | same | same | same |
+| `stop` | nothing | counters refreshed | same | same | same |
+| `end` | `[auto]` handoff, `Decision:` lines | + record closed | same | same | same |
+
+Spec S1 §5 also names a prompt-store write at `prompts` and a redacted transcript copy at `full`;
+no hook writes either yet. `capture.tools` limits the tools whose detail is kept at `excerpt` and
+`full`.
+
+`BRAIN_HOOK_OFF=1` in the agent's environment switches off session capture: no session record, no
+event log, no prompt or tool events, no checkpoints and no `index/hooks.log` lines. The
+session-start context and the session-end handoff still run.
+
+## Harness tables
+
+"Verified" means the event name, its trigger and the stdin fields brain reads were read in the
+harness documentation on 2026-12-06. Brain installs no matcher, so every hook fires for every tool
+or trigger.
+
+### Claude Code
+
+Source: <https://code.claude.com/docs/en/hooks> (verified 2026-12-06). File: `~/.claude/settings.json`.
+
+| Harness event | Command | Internal event | Fields brain reads | Verified |
+|---|---|---|---|---|
+| `SessionStart` | `session start` | `start` | `session_id`, `cwd`, `source`, `model` | yes |
+| `SessionEnd` | `session end` | `end` | `session_id`, `cwd`, `reason`, `transcript_path` | yes |
+| `UserPromptSubmit` | `session event` | `prompt` | `session_id`, `prompt` | yes |
+| `PostToolUse` | `session event` | `tool` | `tool_name`, `tool_input` (`command`, `file_path`), `tool_response`, `duration_ms` | yes |
+| `PostToolUseFailure` | `session event` | `tool` (failed) | `tool_name`, `tool_input`, `error`, `duration_ms` | yes |
+| `PreCompact` | `session event` | `compact` | `trigger`, `transcript_path` | yes |
+| `Stop` | `session event` | `stop` | `session_id` | yes |
+| `SubagentStop` | `session event` | `subagent_stop` | `session_id` | yes |
+
+`UserPromptSubmit` and `Stop` take no matcher. A PreCompact hook's stdout becomes compaction
+instructions; `session event` prints nothing for `compact`.
+
+brain writes `"timeout": 3` for `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` and
+`SubagentStop` (fast path) and `"timeout": 10` for the others. The same split applies to Codex. A
+sync updates an entry with an older timeout once (`updated`), and the next run finds it
+`unchanged`.
+
+Claude Code treats exit code 2 as "block": from `UserPromptSubmit` it blocks the prompt, from `Stop`
+and `SubagentStop` it keeps the agent from stopping, from `PreCompact` it blocks compaction. `brain
+session event` always exits 0 in hook mode; a binary older than 0.30 does not (see
+[Downgrade and rollback](#downgrade-and-rollback)).
+
+### Codex
+
+Source: <https://developers.openai.com/codex/hooks>, now served at
+<https://learn.chatgpt.com/docs/hooks> (verified 2026-12-06). File: `~/.codex/hooks.json`.
+
+| Harness event | Command | Internal event | Fields brain reads | Verified |
+|---|---|---|---|---|
+| `SessionStart` | `session start` | `start` | `session_id`, `cwd`, `source`, `model` | yes |
+| `Stop` | `session end` | `end` (checkpoint of the last message) | `session_id`, `last_assistant_message` | yes |
+| `SessionEnd` | `session end` | `end` | `session_id`, `reason` | yes |
+| `UserPromptSubmit` | `session event` | `prompt` | `session_id`, `prompt` | yes |
+| `PostToolUse` | `session event` | `tool` | `tool_name`, `tool_input`, `tool_response` | yes |
+| `PreCompact` | `session event` | `compact` | `trigger` | yes |
+| `SubagentStop` | `session event` | `subagent_stop` | `session_id` | yes |
+
+- Codex `Stop` keeps running `session end`, as before 0.30: it stores the last assistant message
+  that `SessionEnd` (or the next start) turns into the handoff. Codex therefore has no separate
+  `stop` event; the counters are refreshed at end.
+- Codex documents no `PostToolUseFailure`; `PostToolUse` also fires after a Bash command with a
+  non-zero exit. It documents no success flag and no duration, so `ok` and `ms` stay unset.
+- Codex keeps new or changed hooks disabled until they are approved in `/hooks`: it records trust
+  against each hook's hash. When brain adds or removes events, `brain agents sync --hooks` prints
+  one warning naming the new event set; approve the hooks in Codex once. brain never edits
+  `~/.codex/config.toml`.
+- The documented default timeout of `SessionEnd` is 1 s with a maximum of 3 s; brain writes 10 s.
+  Not verified whether Codex clamps the value or rejects it. The fast-path events get 3 s.
+
+### OpenCode
+
+Sources: <https://opencode.ai/docs/build/plugins/server/> (V2, verified 2026-12-06) and
+<https://opencode.ai/v1/docs/plugins/> (V1, verified 2026-12-06). File:
+`~/.config/opencode/plugins/brain-handoff.js` (or an existing `brain-session-end.js`).
+
+OpenCode has no stdin protocol: the plugin builds the hook JSON with the Claude Code field names
+and passes `--event`. Event calls are fire-and-forget; a turn never waits for them.
+
+| OpenCode signal | Command | Internal event | Fields sent | Verified |
+|---|---|---|---|---|
+| first `context` call of a session (V1, V2) | `session start` | `start` | `session_id`, `cwd` | yes (V2 hook; V1 from the plugin's own evidence) |
+| `session.idle`, `session.deleted`, `global.disposed` (V1) | `session end` | `end` | `session_id`, `last_assistant_message` | names yes; payloads not documented |
+| V2 `ctx.session.hook("prompt")` | `session event --event prompt` | `prompt` | `session_id`, `prompt` (`prompt.text`) | hook and `prompt.text` yes; the `sessionID` field name not documented |
+| V2 `ctx.tool.hook("execute.after")` | `session event --event tool` | `tool` | `tool_name` (`tool`), `tool_input`, `error` on `status: "error"` | hook, `status`, `error.message` yes; `tool`, `input` and `sessionID` on the after event not documented |
+| V2 `ctx.session.hook("compaction")` | `session event --event compact` | `compact` | `session_id` | yes |
+| V1 `"tool.execute.after"` hook | `session event --event tool` | `tool` | `tool_name`, `session_id`, `tool_input` | name yes; arguments not documented |
+| V1 `session.compacted` event | `session event --event compact` | `compact` | `session_id` | name yes; payload not documented |
+
+- V1 documents no user-prompt hook, so V1 sends no prompt events.
+- `session.idle` keeps running `session end`, so the idle handoff of earlier releases stays; OpenCode
+  has no `stop` or `subagent_stop` event.
+- A field the plugin cannot find is sent empty. An empty `session_id` makes the fast path skip the
+  event; nothing fails.
+- The V2 prompt hook is a transform, not an observer: the documentation says the hook "receives an
+  owned, mutable draft" and that edits to it become the persisted user input; the handler returns
+  `Promise<void> | void`, so the return value is not used. The plugin only reads `prompt.text`,
+  never edits the draft and returns nothing (tested). The documentation says nothing about
+  `execute.after` handlers changing a result; the plugin does not touch the event there either.
+- A prompt is cut so that its JSON-encoded form takes at most 60 KiB of UTF-8, counted in bytes (a
+  Cyrillic or CJK character is 2–3 bytes), which keeps the whole hook JSON under the engine's
+  72 KiB stdin cap.
+- At most 8 event processes run at once. An event beyond that is dropped and only counted; its
+  content is never logged.
+
+## Performance budget
+
+`prompt`, `tool` and `subagent_stop` run on every turn or tool call, so they take a fast path that
+opens no record store, no index and no git: they load the config, read the session pointer written
+at start and append one line. Budget: 50 ms p95 per spawn. `start`, `compact`, `stop` and `end` keep
+the 10 s hook budget.
+
+Measured 2026-12-06 on a Windows workstation (binary built into a temp directory, temp data
+directory, a session opened first), 200 spawns each for the first two rows and 50 for the third:
+
+| Run | p50 | p95 |
+|---|---|---|
+| Full `tool` event | 31–32 ms | 44–50 ms |
+| Empty process start | 30–32 ms | 41–49 ms |
+| Claude `Stop` (`session event`, slow path with bootstrap) | 60–68 ms | 75–80 ms |
+
+The fast-path budget is met without margin, and nearly all of it is process start. If that cost
+matters, keep the per-tool hook off with a subset (below). `Stop` runs once per turn, opens the
+store and stays far inside its 10 s timeout; the two `Stop` runs of 50 spawns gave p50 60.0 and
+68.3 ms, p95 79.5 and 75.0 ms (fast-path `tool` in the same run: p50 29.3 ms, p95 32.9 ms).
+
+## Picking a subset
+
+```sh
+brain agents sync --hooks                          # what capture.level needs, or the kept subset
+brain agents sync --hooks-events start,end         # the footprint of releases before 0.30
+brain agents sync --hooks-events start,end,compact,stop --host claude
+brain agents sync --hooks-events default           # drop a kept subset, back to capture.level
+```
+
+Names: `start`, `end`, `compact`, `stop`, `prompt`, `tool`, `subagent_stop`. The default is every
+event at `metadata` and above, and `start,end` at `off`. `--hooks-events` implies `--hooks`; an
+unknown name or an empty list (`--hooks-events=""`) exits 2. Events a host does not have are
+reported as "not supported" and skipped.
+
+A sync installs the selected events and removes brain's own hooks of the others. brain recognises
+its hooks by two things. First, the command starts with a brain binary: the first token, quoted or
+not, has a base name that (case-insensitive, without `.exe`) is `brain`, starts with `brain_` (release
+assets `brain_<version>_<os>_<arch>`) or `brain-` (the Desktop sidecar before bundling,
+`brain-<target-triple>`), or equals the name of the running executable. Second, it carries `session
+<command> --hook <host>` followed by a space or the end of the command. A wrapper such as `foo &&
+brain session event --hook claude-wrapper` or a script such as `brainstorm.sh session start --hook
+claude` is never rewritten or removed, even in the same group; hooks written by earlier releases or
+by a differently named brain binary still match, so a sync updates them in place instead of adding
+a duplicate. A group or event
+left empty is removed. The first change of an existing file, including a run that only removes
+hooks, writes a one-time `<file>.pre-brain-hooks` backup. Each host prints one line:
+
+```text
+updated /home/me/.claude/settings.json
+  claude events: install prompt,tool; present start,end; remove stop
+```
+
+The chosen set is recorded per host in `<data_dir>/index/agent-hooks.json` (git-ignored, next to
+the Codex trust hash), so a deliberate subset is not reported as outdated. A set chosen with
+`--hooks-events` is also kept: a later `brain agents sync --hooks` without the flag (the nightly job,
+or the refresh command that status prints) reuses it for that host and says so:
+
+```text
+  claude events: kept the set chosen earlier with --hooks-events; pass --hooks-events default to return to the capture.level default
+```
+
+`--hooks-events default` installs the capture-level default again and forgets the subset. A set
+recorded by a sync without the flag follows the capture level. `--check` writes nothing, prints
+`would install`/`would remove` and exits 1 when a file would change.
+
+## Seeing what is installed
+
+```sh
+brain hooks status --agents [--json]
+brain doctor
+```
+
+`hooks status --agents` prints per host: installed or not, the Codex trust state, the last hook run
+from `index/hooks.log`, a detail and an optional note. The JSON adds `events` (internal events brain
+hooks cover), `problem`, `outdated`, `refresh` and `note`. Details:
+
+| Detail | `problem` | Doctor code | Meaning |
+|---|---|---|---|
+| `ok` | — | — | The expected events are installed with this binary and config |
+| `predates the session hook events (missing …); refresh with: brain agents sync --hooks --host <h>` | `outdated` | `agent-hooks-outdated` | Installed by a release before 0.30 (start and end only, no recorded set) |
+| `incomplete (missing …); run brain agents sync --hooks --host <h>` | `incomplete` | `agent-hooks-incomplete` | An event of the recorded set lost its hook |
+| `stale command (binary or config moved); run …` / `stale plugin …` | `stale` | `agent-hooks-stale` | The hooks run another binary or config |
+| `unreadable: <file> (<kind>)` | `unreadable` | `agent-hooks-unreadable` | The file cannot be read or parsed; `<kind>` is `invalid JSON`, `permission denied`, `not found` or `read error`. Only the base name is printed, never the home path. Reported by doctor only for a file brain wrote before |
+
+The expected set is the one the last sync recorded, else the default of `capture.level`. The refresh
+command keeps a subset chosen with `--hooks-events`, so running it never undoes that choice. When
+the recorded set is smaller than the capture-level default, a note names the events left out, for
+example `not captured: prompt,tool (left out by the recorded event set; brain agents sync
+--hooks-events default --host claude installs them)`; the note is informational, the detail stays
+`ok` and no exit code changes. `brain doctor` adds `agent hooks` lines when at least one host has
+brain hooks: one `ok` line, or one warning per problem kind with the code above.
+
+## Troubleshooting
+
+- **No events in `brain session show <id> --events`.** The capture level is `off`, or
+  `BRAIN_HOOK_OFF=1` is set, or the hooks were installed mid-session (prompt and tool events wait for
+  the next start or a stop/compaction to open the session).
+- **Codex hooks do not run.** Approve them in Codex `/hooks`; `brain hooks status --agents` shows
+  `trust drift` when the file changed outside brain.
+- **A hook failure.** `brain hooks status --agents` shows the last error line of `index/hooks.log`
+  (redacted). Successful prompt and tool events are not logged.
+- **Undo.** Restore `<file>.pre-brain-hooks`, or run `brain agents sync --hooks-events start,end` to
+  return to the minimal footprint.
+
+## Downgrade and rollback
+
+The hooks of 0.30 run `brain session event`, which earlier releases do not have: a 0.29 binary
+prints `usage: brain session start|end ...` and exits 2. The installed hook names the binary path,
+not a version, so a binary replaced in place runs the new hooks. Claude Code reads exit 2 as
+"block" (see the Claude Code table): every prompt is rejected, the agent cannot stop at the end of a
+turn and compaction is blocked. Codex runs the same commands for `UserPromptSubmit`, `PostToolUse`,
+`PreCompact` and `SubagentStop`; how it treats exit 2 for each of them is not verified here, so
+treat it as the same risk. The OpenCode plugin ignores the exit code, so it only loses the events.
+
+**`brain update --rollback` does this for you.** Before it restores `<executable>.previous` over
+the running binary, it removes brain's `session event` hooks from every host that has them, keeps
+the `session start` and `session end` hooks (commands untouched) and every foreign hook, writes the
+one-time `<file>.pre-brain-hooks` backup if none exists, narrows the OpenCode plugin to `start,end`
+and records the set as not chosen by hand. It prints one line per changed host:
+
+```text
+agent hooks: claude reduced to start,end for the previous binary; after updating again restore them with: brain agents sync --hooks --host claude
+```
+
+After `brain update` brings back 0.30 or later, a plain `brain agents sync --hooks` restores the
+capture-level default. If a host cannot be rewritten, the rollback prints a warning naming the file
+and continues with the same exit code; fix that file by hand (step 2 below). The rewrite is skipped
+only when the previous binary's version can be read without running it and is 0.30 or newer; release
+builds use `-trimpath`, which omits that information, so in practice it always runs. No automatic
+path restores a previous binary: a failed self-update keeps the current binary, and the Desktop and
+local API update path only applies newer releases.
+
+**A manual downgrade** (the installer or a copied older binary at the same path) gets no such help.
+Before it, run with the 0.30 binary:
+
+```sh
+brain agents sync --hooks --hooks-events start,end
+```
+
+That leaves only `session start` and `session end`, which every release since the hooks were
+introduced understands. After upgrading back to 0.30 or later, run `brain agents sync --hooks-events
+default` (a plain `--hooks` keeps the `start,end` subset you chose).
+
+If you skipped it and already run an older binary:
+
+1. Upgrade back (`brain update`) and run the command above before downgrading again; or
+2. edit `~/.claude/settings.json` and `~/.codex/hooks.json` by hand and delete every hook whose
+   command contains `session event --hook`; leave the `session start` and `session end` hooks.
+   Restoring `<file>.pre-brain-hooks` also works but removes the start and end hooks as well;
+   re-run `brain agents sync --hooks` with the older binary afterwards.
+
+## Other harnesses
+
+Checked 2026-12-06 for a later package (spec §6.5). None of these has an installer yet; until one
+exists the harness relies on the instruction block in `AGENTS.md`.
+
+| Harness | Hook mechanism | Events relevant to brain | Config | Source | Verified |
+|---|---|---|---|---|---|
+| Cursor | command hooks with JSON on stdin (as reported earlier) | `sessionStart`, `sessionEnd`, `beforeSubmitPrompt`, `postToolUse`, `postToolUseFailure`, `afterShellExecution`, `preCompact`, `stop`, `subagentStop` (not confirmed) | `~/.cursor/hooks.json` (`version: 1`, not confirmed) | <https://cursor.com/docs/hooks> | not verified: the official Cursor documentation could not be read on 2026-12-06 |
+| Gemini CLI | yes, command hooks under `hooks` in settings | `SessionStart`, `SessionEnd`, `BeforeAgent` (after a prompt), `AfterTool`, `PreCompress`, `AfterAgent` | `~/.gemini/settings.json` | <https://geminicli.com/docs/hooks/> | events yes; stdin fields not documented on that page |
+| GitHub Copilot CLI | yes, command hooks | `sessionStart`, `sessionEnd`, `userPromptSubmitted`, `postToolUse`, `postToolUseFailure`, `preCompact`, `agentStop`, `subagentStop` | `~/.copilot/hooks/*.json` (`version: 1`, `bash`/`powershell` or `command`, `timeoutSec`) | <https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference> | yes |
+| Windsurf | Cascade hooks reported by third parties (`pre_user_prompt`, `post_run_command`, `.windsurf/hooks.json`) | unknown | unknown | <https://docs.windsurf.com/windsurf/cascade/hooks> redirects to a Devin Desktop page that does not describe Cascade | no |
+
+What a later package needs per harness: a data entry in the adapter table of
+`cmd/brain/sessionevent.go` mapping its event names; a config writer that keeps foreign hooks and
+key order (Cursor and Copilot use a `version: 1` file of their own); the field mapping where names
+differ from Claude Code (Cursor `conversation_id`/`tool_output`/`error_message`, Copilot camelCase
+`sessionId`/`toolName`/`toolArgs` unless the PascalCase event names are used, which select
+snake_case fields); and a re-check of Windsurf against its own documentation.

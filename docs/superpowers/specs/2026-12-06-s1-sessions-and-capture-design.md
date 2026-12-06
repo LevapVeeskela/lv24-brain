@@ -181,17 +181,16 @@ event to one internal event through a per-harness adapter table:
 
 | Internal event | Claude Code | Codex | OpenCode plugin | Effect |
 |---|---|---|---|---|
-| `start` | SessionStart | SessionStart | first event of a session | open the session record; print context (today's behaviour) |
-| `prompt` | UserPromptSubmit | — (verify) | `message.updated` from a user (verify) | counter; text at `prompts`+ |
-| `tool` | PostToolUse | — (verify) | `tool.execute.after` (verify) | counter; detail at `excerpt`+ |
-| `compact` | PreCompact | — (verify) | `session.compacted` (verify) | checkpoint, §6.2 |
-| `subagent_stop` | SubagentStop | — | — | counter |
-| `stop` | Stop | Stop | `session.idle` | refresh counters; S2 trigger |
-| `end` | SessionEnd | SessionEnd | `session.deleted`, `global.disposed` | close the record; handoff; `Decision:` lines |
+| `start` | SessionStart | SessionStart | first `context` call of a session | open the session record; print context (today's behaviour) |
+| `prompt` | UserPromptSubmit | UserPromptSubmit | V2 `ctx.session.hook("prompt")`; V1: none | counter; text at `prompts`+ |
+| `tool` | PostToolUse, PostToolUseFailure | PostToolUse (also after a failing Bash command) | V2 `ctx.tool.hook("execute.after")`; V1 `"tool.execute.after"` | counter; detail at `excerpt`+ |
+| `compact` | PreCompact | PreCompact | V2 `ctx.session.hook("compaction")`; V1 `session.compacted` | checkpoint, §6.2 |
+| `subagent_stop` | SubagentStop | SubagentStop | — | counter |
+| `stop` | Stop | — (Codex Stop runs `session end`, see §10.4) | — | refresh counters; S2 trigger |
+| `end` | SessionEnd | Stop, SessionEnd (`session end`) | `session.idle`, `session.deleted`, `global.disposed` (`session end`) | close the record; handoff; `Decision:` lines |
 
-Cells marked "verify" are assumptions: the implementer reads the current hook documentation of
-each harness, fills the table from it and records the result in `docs/hooks.md`. A harness
-without an event simply does not produce it.
+Filled from the harness documentation on 2026-12-06 (WP5); sources, field names and what stayed
+unverified are in `docs/hooks.md`. A harness without an event simply does not produce it.
 
 ### 6.2 PreCompact checkpoint (CAP-1)
 
@@ -391,9 +390,59 @@ Event log (WP3):
 - Server mode: start and end write no session record. The outbox of WP7 hooks in where
   `SessionHooks` gets `ErrUnsupported` from the store and in `closeSessionRecord`.
 
+### 10.4 Notes from WP5 (2026-12-06)
+
+- Installers: `brain agents sync --hooks` writes every event of the §6.1 table. Claude Code
+  SessionStart and SessionEnd keep `session start|end`, Codex SessionStart keeps `session start`
+  and Codex Stop and SessionEnd keep `session end`, so existing installs and their trust state do
+  not churn; every other event runs `session event` and the event name comes from the hook JSON.
+  No matcher is written.
+- Codex Stop stays on `session end` (the last-message checkpoint), so it belongs to the `end`
+  event and Codex has no separate `stop`; its counters are refreshed at end. Codex documents no
+  PostToolUseFailure. Its documented SessionEnd timeout is 1 s (maximum 3 s) while brain writes
+  10 s; whether Codex clamps or rejects it is not verified.
+- OpenCode: the plugin passes the internal names with `--event`, so the adapter table of
+  `cmd/brain/sessionevent.go` needed no entries. The V2 prompt, tool and compaction hooks are
+  documented; the session id on the prompt and tool events and the tool name and input on
+  `execute.after` are not, and are read best effort. V1 has no documented prompt hook. Event calls
+  are fire-and-forget.
+- `--hooks-events` takes `start,end,compact,stop,prompt,tool,subagent_stop`; the default is all of
+  them at `metadata` and above and `start,end` at `off` (Q-S1-1 answered with the recommended
+  default). A deselected event loses only brain's hooks; an emptied group or event key is removed.
+- The installed set is recorded per host in `index/agent-hooks.json` (`events`). Status compares an
+  install with the recorded set, else with the default of the capture level; an install with no
+  recorded set and only start/end is reported as predating the session events with the refresh
+  command `brain agents sync --hooks --host <h>`. `brain doctor` reports the same as `agent hooks`.
+- Codex: a changed event set prints one warning naming the new set; the next run is silent.
+- Review fixes: a set chosen with `--hooks-events` is recorded as explicit and kept by later syncs
+  without the flag (`--hooks-events default` drops it; an empty list exits 2). brain recognises its
+  hooks only when the command starts with the brain binary and the marker ends at a space or the end
+  of the command. Fast-path events get a 3 s timeout, the others 10 s. Doctor codes:
+  `agent-hooks-outdated|incomplete|stale|unreadable`; an unreadable file is named by base name and
+  error kind only. The OpenCode plugin cuts a prompt to 60 KiB of UTF-8 and caps in-flight event
+  processes at 8; the Windows installer now replaces `__BRAIN_HOOK_EVENTS__`.
+- Version skew: a 0.29 binary answers `session event` with exit 2, which Claude Code reads as
+  "block" (prompt, stop, compaction). `brain update --rollback` restores `<executable>.previous` at
+  the same path, so the rollback command (`cmd/brain`, not `internal/update`) first removes brain's
+  `session event` hooks per host (start/end and foreign hooks kept, backup written, OpenCode plugin
+  narrowed), records the set as not explicit so a later plain sync restores the default, and warns
+  and continues if a host cannot be rewritten. It is skipped only when the previous binary's
+  version is readable from its build info without running it (release builds omit it). No
+  automatic path restores a previous binary. A manual downgrade still needs `brain agents sync
+  --hooks --hooks-events start,end` first; no shell guard is installed.
+- Hook recognition accepts the binary names `brain`, `brain_*` (release assets), `brain-*` (Desktop
+  sidecar `brain-<target>` before bundling) and the running executable, compared without `.exe`.
+- Claude `Stop` (`session event`, slow path with bootstrap), 50 spawns of a temp-built binary with a
+  temp data directory: p50 60.0 / 68.3 ms, p95 79.5 / 75.0 ms over two runs (fast-path `tool` in the
+  same run p50 29.3 ms, p95 32.9 ms).
+- Candidate harnesses (§6.5): Cursor, Gemini CLI and GitHub Copilot CLI document hook mechanisms
+  that cover start, end, prompt, tool and compaction; the Windsurf documentation URL now redirects
+  to a page that does not describe Cascade hooks, so Windsurf is unverified. No installer yet.
+
 ## 11. Open questions
 
 - Q-S1-1. Should `metadata` install the per-tool hook by default, or only start/end/compact/stop?
-  Recommended: install it; the fast path keeps the cost under 50 ms.
+  Recommended: install it; the fast path keeps the cost under 50 ms. Implemented as recommended in
+  WP5; `--hooks-events` opts out.
 - Q-S1-2. Retention of event logs: 30 days by default; datasets (S6) may want longer.
 - Q-S1-3. Which extra harnesses matter to the owner first (§6.5)?
