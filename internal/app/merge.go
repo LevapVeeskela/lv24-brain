@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -130,13 +132,27 @@ func (a *App) Merge(ctx context.Context, opts MergeOptions) (MergeResult, error)
 }
 
 // RollbackMerge restores one merge manifest byte for byte and rebuilds the
-// derived index from the restored records.
+// derived index from the restored records. When the store offers proposal
+// locks, the locks of every proposal a restored record was promoted from are
+// held (taken in sorted id order) around the proposal check and the restore.
 func (a *App) RollbackMerge(ctx context.Context, manifest string) (MergeRollbackResult, error) {
 	merger, err := a.mergeStore()
 	if err != nil {
 		return MergeRollbackResult{}, err
 	}
-	outcome, err := merger.RollbackMerge(ctx, manifest)
+	guard, err := a.mergeRollbackGuard(ctx, manifest)
+	if err != nil {
+		return MergeRollbackResult{}, err
+	}
+	var outcome ports.RollbackOutcome
+	err = a.withProposalLocks(ctx, guard.projectID, guard.proposalIDs(), func() error {
+		if err := a.checkMergeRollbackProposals(ctx, guard); err != nil {
+			return err
+		}
+		var err error
+		outcome, err = merger.RollbackMerge(ctx, manifest)
+		return err
+	})
 	result := MergeRollbackResult{
 		Manifest: outcome.Manifest, Files: outcome.Files,
 		Conflicts: outcome.Conflicts, AlreadyRolledBack: outcome.AlreadyRolledBack,
@@ -159,6 +175,117 @@ func (a *App) RollbackMerge(ctx context.Context, manifest string) (MergeRollback
 		return result, fmt.Errorf("merge rollback restored the records but the journal append failed: %w", err)
 	}
 	return result, nil
+}
+
+// mergeRollbackGuard is what a merge rollback would bring back from the
+// trash: the absorbed records and the proposal each was promoted from.
+type mergeRollbackGuard struct {
+	manifest  string
+	projectID string
+	kind      string
+	survivor  string
+	// duplicates maps an absorbed record id to its source.proposal_id ("" for
+	// none), in manifest order through order.
+	duplicates map[string]string
+	order      []string
+}
+
+// proposalIDs lists the distinct proposal ids of the absorbed records.
+func (g mergeRollbackGuard) proposalIDs() []string {
+	var ids []string
+	for _, id := range g.order {
+		if proposalID := g.duplicates[id]; proposalID != "" {
+			ids = append(ids, proposalID)
+		}
+	}
+	return ids
+}
+
+// mergeRollbackGuard reads the manifest and the trash without writing. A
+// store that cannot read a manifest that way, or a manifest that cannot be
+// read, already rolled back or without duplicates, yields an empty guard: the
+// rollback itself reports those.
+func (a *App) mergeRollbackGuard(ctx context.Context, manifest string) (mergeRollbackGuard, error) {
+	reader, ok := a.deps.Store.(ports.MergeManifestReader)
+	if !ok {
+		return mergeRollbackGuard{}, nil
+	}
+	editor, ok := a.deps.Store.(ports.RecordEditor)
+	if !ok {
+		return mergeRollbackGuard{}, nil
+	}
+	summary, err := reader.MergeManifestRecords(ctx, manifest)
+	if err != nil || summary.RolledBack || len(summary.Duplicates) == 0 {
+		return mergeRollbackGuard{}, nil
+	}
+	trashed, err := editor.ListTrash(ctx, summary.ProjectID)
+	if err != nil {
+		return mergeRollbackGuard{}, fmt.Errorf("check merge rollback %s: list trash: %w", manifest, err)
+	}
+	proposals := make(map[string]string, len(trashed))
+	for _, item := range trashed {
+		proposals[item.ID] = item.ProposalID
+	}
+	guard := mergeRollbackGuard{
+		manifest: summary.Manifest, projectID: summary.ProjectID, kind: summary.Kind,
+		survivor: summary.Survivor, duplicates: map[string]string{},
+	}
+	for _, id := range summary.Duplicates {
+		guard.duplicates[id] = proposals[id]
+		guard.order = append(guard.order, id)
+	}
+	return guard, nil
+}
+
+// withProposalLocks runs fn holding the proposal locks of ids in projectID,
+// taken in sorted order (duplicates once) and released in reverse. Every
+// other path holds at most one proposal lock, so the order cannot deadlock.
+// A store without proposal locks runs fn directly.
+func (a *App) withProposalLocks(ctx context.Context, projectID string, ids []string, fn func() error) error {
+	locker, ok := a.deps.Proposals.(ports.ProposalLocker)
+	if !ok || len(ids) == 0 {
+		return fn()
+	}
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	sorted = slices.Compact(sorted)
+	var nest func(index int) error
+	nest = func(index int) error {
+		if index == len(sorted) {
+			return fn()
+		}
+		return locker.WithProposalLock(ctx, projectID, sorted[index], func() error { return nest(index + 1) })
+	}
+	return nest(0)
+}
+
+// checkMergeRollbackProposals runs, before a merge rollback writes anything,
+// the restore check for every record the rollback brings back from the trash:
+// a duplicate promoted from a proposal whose proposal another live record
+// (outside this merge) now holds would leave two records for one proposal, so
+// the whole rollback is refused naming the live holder.
+func (a *App) checkMergeRollbackProposals(ctx context.Context, guard mergeRollbackGuard) error {
+	merged := map[string]bool{guard.survivor: true}
+	for _, id := range guard.order {
+		merged[id] = true
+	}
+	for _, id := range guard.order {
+		proposalID := guard.duplicates[id]
+		if proposalID == "" {
+			continue
+		}
+		holder, found, err := a.findPromotedRecord(ctx, guard.projectID, proposalID)
+		if err != nil {
+			return fmt.Errorf("check merge rollback %s: %w", guard.manifest, err)
+		}
+		if found && !merged[holder.ID] {
+			return fmt.Errorf("%w: merge rollback %s would restore %s %s, but %s %s already holds its proposal %s; "+
+				"trash one of them first (brain record trash %s --project %s --yes); nothing was restored",
+				domain.ErrConflict, guard.manifest, guard.kind, id, holder.Kind, holder.ID, proposalID,
+				holder.ID, guard.projectID)
+		}
+	}
+	return nil
 }
 
 // checkMergeProtection refuses a merge that would edit a protected project or

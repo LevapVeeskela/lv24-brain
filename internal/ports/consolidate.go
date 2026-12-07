@@ -60,3 +60,13 @@ type ConsolidationRecorder interface {
 	// successful restore.
 	MarkConsolidationRolledBack(ctx context.Context, ref string, at time.Time) error
 }
+
+// ConsolidationArchiveLister is implemented by stores that can tell which
+// records an applied consolidation run archived (moved to the trash). It is
+// optional; bulk reopen uses it to leave such records in the trash.
+type ConsolidationArchiveLister interface {
+	// ArchivedRecords maps the id of every record of projectID that an
+	// applied (not rolled back) consolidation manifest archived to that
+	// manifest's data-directory-relative reference.
+	ArchivedRecords(ctx context.Context, projectID string) (map[string]string, error)
+}

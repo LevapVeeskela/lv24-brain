@@ -150,7 +150,7 @@ func (a *App) BulkPromote(ctx context.Context, opts BulkPromoteOptions) (BulkPro
 	if err != nil {
 		return BulkPromoteResult{}, err
 	}
-	projectID, err := a.bulkPromoteProject(setup, opts.ProjectID, connection)
+	projectID, err := a.bulkProject(setup, opts.ProjectID, connection, a.bulkSelect, "pending")
 	if err != nil {
 		return BulkPromoteResult{}, err
 	}
@@ -241,12 +241,18 @@ func (a *App) bulkConnection(ctx context.Context, connectionID string, memoryPro
 	return connection, nil
 }
 
-// bulkPromoteProject resolves the project of the run. An explicit project is
+// bulkSelector lists the proposals of one connection in one project that a
+// bulk run works on.
+type bulkSelector func(ctx context.Context, projectID, connectionID string) ([]domain.Proposal, error)
+
+// bulkProject resolves the project of a bulk run. An explicit project is
 // resolved like the single path does. Without one, the registered projects
-// are scanned for pending proposals of the connection: one project is the
-// answer, several are ambiguous. With none, the connection's only mapped
-// project is used, or "" (nothing to do).
-func (a *App) bulkPromoteProject(ctx context.Context, projectID string, connection domain.Connection) (string, error) {
+// are scanned with selectFn for proposals of the connection (pending ones for
+// bulk promotion, promoted ones for bulk reopen; noun names them in the
+// ambiguity error): one project is the answer, several are ambiguous. With
+// none, the connection's only mapped project is used, or "" (nothing to do).
+func (a *App) bulkProject(ctx context.Context, projectID string, connection domain.Connection,
+	selectFn bulkSelector, noun string) (string, error) {
 	if projectID = strings.TrimSpace(projectID); projectID != "" {
 		project, err := a.ensureProject(ctx, projectID, false)
 		if err != nil {
@@ -260,14 +266,14 @@ func (a *App) bulkPromoteProject(ctx context.Context, projectID string, connecti
 	}
 	var holders []string
 	for _, project := range projects {
-		pending, err := a.bulkSelect(ctx, project.ID, connection.ID)
+		held, err := selectFn(ctx, project.ID, connection.ID)
 		if errors.Is(err, domain.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return "", err
 		}
-		if len(pending) > 0 {
+		if len(held) > 0 {
 			holders = append(holders, project.ID)
 		}
 	}
@@ -276,7 +282,7 @@ func (a *App) bulkPromoteProject(ctx context.Context, projectID string, connecti
 		return holders[0], nil
 	case len(holders) > 1:
 		return "", domain.NewValidationError("project", fmt.Sprintf(
-			"connection %q has pending proposals in %d projects; pass --project", connection.ID, len(holders)))
+			"connection %q has %s proposals in %d projects; pass --project", connection.ID, noun, len(holders)))
 	case len(connection.Projects) == 1:
 		project, err := a.ensureProject(ctx, connection.Projects[0], false)
 		if err != nil {

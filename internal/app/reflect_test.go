@@ -76,7 +76,8 @@ func (j *packJournal) Read(_ context.Context, query ports.JournalQuery) ([]ports
 	for i := len(j.entries) - 1; i >= 0; i-- {
 		entry := j.entries[i]
 		if (query.Project != "" && entry.Project != query.Project) || (query.Event != "" && entry.Event != query.Event) ||
-			(!query.Since.IsZero() && entry.Time.Before(query.Since)) {
+			(!query.Since.IsZero() && entry.Time.Before(query.Since)) ||
+			(!query.Until.IsZero() && entry.Time.After(query.Until)) {
 			continue
 		}
 		out = append(out, entry)

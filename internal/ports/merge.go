@@ -118,3 +118,21 @@ type RecordMerger interface {
 	ApplyMerge(ctx context.Context, plan MergePlan) (MergeOutcome, error)
 	RollbackMerge(ctx context.Context, manifest string) (RollbackOutcome, error)
 }
+
+// MergeManifestSummary names the records of one merge manifest.
+type MergeManifestSummary struct {
+	Manifest   string
+	ProjectID  string
+	Kind       string
+	Survivor   string
+	Duplicates []string
+	RolledBack bool
+}
+
+// MergeManifestReader is implemented by stores that can read a merge manifest
+// without changing anything. It is optional: the app uses it to check, before
+// a rollback writes, that no record it would bring back collides with a live
+// record of the same proposal.
+type MergeManifestReader interface {
+	MergeManifestRecords(ctx context.Context, manifest string) (MergeManifestSummary, error)
+}

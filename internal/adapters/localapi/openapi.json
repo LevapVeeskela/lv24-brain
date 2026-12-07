@@ -718,7 +718,7 @@
         }
       ],
       "post": {
-        "description": "Restores one trashed record. An id that is not in the project trash is 404.",
+        "description": "Restores one trashed record. An id that is not in the project trash is 404. A record promoted from a proposal whose proposal another live record already holds (the proposal was reopened and promoted again) is 409 and nothing is restored.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Project"
@@ -739,6 +739,9 @@
             "$ref": "#/components/responses/Error"
           },
           "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
             "$ref": "#/components/responses/Error"
           }
         }

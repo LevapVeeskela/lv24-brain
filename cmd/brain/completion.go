@@ -123,7 +123,7 @@ var completionTable = []completionCmd{
 		choiceFlag("status", "proposed", "accepted"), valueFlag("title"), boolFlag("dismiss"), boolFlag("force"),
 		boolFlag("yes"), boolFlag("dry-run"), boolFlag("allow-protected"), boolFlag("allow-duplicate"),
 		valueFlag("snooze"), boolFlag("unsnooze"), valueFlag("source"), choiceFlag("kind", "note", "decision", "attempt"),
-		valueFlag("min-confidence"), valueFlag("limit"), boolFlag("include-near-duplicates"), boolFlag("json"), valueFlag("config")),
+		valueFlag("min-confidence"), valueFlag("limit"), boolFlag("include-near-duplicates"), boolFlag("reopen"), valueFlag("trashed-since"), boolFlag("json"), valueFlag("config")),
 	cmdLeaf("sync", boolFlag("status"), boolFlag("push"), boolFlag("json"), boolFlag("autostash"), boolFlag("watch"), valueFlag("interval"), boolFlag("outbox"), valueFlag("config")),
 	cmdLeaf("index", boolFlag("rebuild"), boolFlag("vectors"), valueFlag("limit"), boolFlag("dry-run"), boolFlag("json"), boolFlag("retry-failed"), valueFlag("config")),
 	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", completionSearchKinds...),

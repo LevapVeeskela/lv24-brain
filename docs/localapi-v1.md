@@ -219,7 +219,9 @@ through the same lifecycle use case as `brain record trash` and
 are reversible. An unknown live record is `404`; a hand-written note without an
 id marker is `400 validation` because it is listed but not addressable. A trash
 or restore move takes no compare-and-swap; the record keeps its ID and file, and
-a restore after an edit brings back the edited text.
+a restore after an edit brings back the edited text. A restore of a record promoted
+from a proposal is `409 conflict` when another live record already holds that
+proposal (it was reopened and promoted again); nothing is restored.
 
 `PATCH /v1/records/{id}?project=` edits the text of one record in place. The
 request is `{title?, body?, tags?, expected_updated_at?, allow_duplicate?}` and
@@ -414,7 +416,8 @@ lines (commit branch/head/subject only) and `quarantined_count`.
   touched data-directory-relative path.
 - `POST /v1/merge/rollback` with `{"plan_id"}` restores an applied merge byte
   for byte; it also accepts the `manifest` path. A file changed after the merge
-  is `409 merge_stale` and is not overwritten.
+  is `409 merge_stale` and is not overwritten. An absorbed record whose proposal
+  another live record now holds is `409 conflict`, checked before any write.
 - `POST /v1/digest` with `{"project","write"}` returns `generated_at`, `since`,
   `dry_run`, `projects` (activity counts, latest handoff, proposed decisions,
   open questions, blocked items and findings) and, when `write` is true,

@@ -43,7 +43,11 @@ type bulkPromoteFlags struct {
 	includeNear           bool
 	allowProtected        bool
 	yes, dryRun, asJSON   bool
-	cfgPath               string
+	// reopen switches the run to bulk reopen (runPromoteBulkReopen);
+	// trashedSince is its --trashed-since value.
+	reopen       bool
+	trashedSince string
+	cfgPath      string
 }
 
 // bulkPromoteConflicts are the single-proposal flags --source refuses.
@@ -78,6 +82,13 @@ func runPromoteBulk(fs *flag.FlagSet, positional []string, flags bulkPromoteFlag
 	}
 	if conflicts := setFlags(fs, bulkPromoteConflicts...); len(conflicts) > 0 {
 		fmt.Fprintf(stderr, "brain promote: --source cannot be combined with --%s\n", conflicts[0])
+		return 2
+	}
+	if flags.reopen {
+		return runPromoteBulkReopen(fs, flags, stdout, stderr)
+	}
+	if len(setFlags(fs, "trashed-since")) > 0 {
+		fmt.Fprintln(stderr, "brain promote: --trashed-since needs --reopen")
 		return 2
 	}
 	kind := domain.ProposalKind(strings.TrimSpace(flags.kind))

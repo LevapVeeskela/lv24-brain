@@ -65,6 +65,23 @@ off the engine behaves as before.
   `--limit`, `--dry-run` (writes nothing and predicts the write-time
   refusals), `--json`; Ctrl-C prints the summary, exits 130 and a rerun
   continues. Records stay quarantined.
+- Rollback and redo: a promoted proposal whose record was trashed (the
+  rollback of an import) used to be stuck as `already promoted`.
+  `brain promote <proposal-id> --reopen` and
+  `brain promote --source <connection> --reopen --trashed-since <time> --yes`
+  put such proposals back to pending (a live record is refused or counted as
+  `skipped_live`); promoting them again creates new record ids. The bulk run
+  lists every proposal with its old record id (`record_ids` in `--json`),
+  skips records a merge absorbed or a consolidation manifest on this
+  machine archived (`skipped_consolidated`; a manifest that cannot be read
+  stops the run), and `--trashed-since` limits it to records the
+  journal shows trashed since the rollback (`skipped_not_trashed_since`);
+  without it, records trashed on purpose come back too, so preview with
+  `--dry-run` first. `brain promote <id>` on a stuck proposal now says the
+  record is gone and names `brain record restore` and `--reopen`
+  (`record_missing` in `--json`). `brain record restore` and
+  `brain record merge --rollback` refuse a record whose proposal already has
+  a new live record (localapi restore: `409`).
 - `brain record review --source <connection> --yes` marks reviewed the
   unreviewed records whose primary origin is that connection, after a sampled
   check. Records of other origins are never touched.

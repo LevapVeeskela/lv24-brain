@@ -1166,7 +1166,10 @@ brain promote proposal-gh-main-1a2b3c4d5e6f --dismiss     # reject the candidate
   (`decision-...`, `attempt-...`, `note-...`) and the record stores
   `source.proposal_id` plus the connection, external id, URL and observed time.
   A rerun repairs the proposal status instead of creating a second record; a
-  promoted proposal cannot be promoted twice and reports `already promoted`.
+  promoted proposal cannot be promoted twice and reports `already promoted`;
+  when its record was trashed or deleted the output says so and names
+  `brain record restore <record-id>` and `brain promote <id> --reopen`, which
+  puts the proposal back to pending so the next promotion writes a new record.
   A dismissed proposal needs `--dismiss` to confirm its status and is never
   promoted.
 - `--yes` is required when the source connection (or its provider) is

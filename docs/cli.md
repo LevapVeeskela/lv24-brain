@@ -96,6 +96,49 @@ blank `--source`, an unknown or non-memory connection, an unknown or protected p
 mode exits 2; any failed proposal exits 1; Ctrl-C prints the summary and exits 130, and a rerun
 continues. Time per record grows with the number of records in the project (2,000 proposals took
 5 min 50 s on the test machine).
+`brain promote <proposal-id> --reopen [--project <id>] [--dry-run] [--json]` puts a promoted
+proposal back to pending when its record is not live (trashed or deleted); it writes no record and
+deletes nothing, and the next `brain promote <id>` creates a new record id. A live record is
+refused (exit 1, trash it first), a pending or stale proposal is an idempotent `already pending`
+(exit 0), and a dismissed proposal or an idea proposal is a conflict (exit 1). When the record was
+absorbed by a merge or archived by consolidation, the reopen still runs and adds a `note:` line
+naming the survivor or the consolidation manifest (`merged_into` and `archived_by` in `--json`).
+`--yes` is accepted and ignored here. `--reopen` with `--dismiss`, `--as`, `--status`, `--title`,
+`--force`, `--snooze`, `--unsnooze`, `--allow-duplicate` or `--allow-protected` exits 2.
+`brain promote --source <connection> --reopen [--project <id>] [--kind note|decision|attempt]
+[--trashed-since <duration|date|time>] [--limit N] [--dry-run] --yes [--json]` does the same for
+every promoted proposal of one memory connection in proposal id order. Without `--trashed-since`
+it brings back every proposal whose record is no longer live, including records trashed on
+purpose: run `--dry-run` first, read the `would reopen: <proposal-id> (old record <record-id>)`
+lines, and pass the time of the rollback. `--trashed-since` takes a duration (`2h`, `7d`), a date
+(local midnight) or an RFC3339 time; a time in the future exits 2. It keeps only records with a
+trash copy whose `trash` event in the journal is at or after that time: the trash times come from
+the journal, written with the clock of the machine that trashed the record, so a record trashed
+without a journal entry is not selected.
+Bulk reopen skips (`skipped_consolidated`) records a merge absorbed (marked on the trash copy) and
+records that an applied consolidation manifest on this machine lists. `backups/` is not synced, so a
+consolidation run on another machine, or one whose manifest was lost, is not recognised: one more
+reason to pass `--trashed-since`. A consolidation manifest that cannot be read stops the bulk run
+before any write (fix or remove the file, or reopen single proposals by id); a single `--reopen`
+still runs and prints one `brain promote: warning:` line on stderr (`history_warning` in `--json`)
+when that history cannot be read. Known limit: a record a consolidation archived, that you restored
+by hand and later trashed again, still counts as `skipped_consolidated`; reopen it by id.
+Counters: `selected`, `reopened`, `skipped_live` (the record is live, also when restored or
+promoted again after the listing), `skipped_consolidated`, `skipped_not_trashed_since`,
+`skipped_locked` (another writer reopened it, or promoted it to a record that is not live,
+meanwhile), `skipped_gone` (the proposal was deleted),
+`failed` and `remaining`; `--json` adds `project`, `connection`, `dry_run`, `interrupted`,
+`proposal_ids` and `record_ids` (index by index, at most 1,000 each, with `proposal_ids_truncated`
+and `record_ids_truncated`), and `failures` with `failures_truncated`. Exit codes as for bulk
+promotion; `--trashed-since` without `--reopen` exits 2. A connection promoted into two projects
+needs `--project`. Without `--reopen`, `brain promote <id>` on a promoted proposal whose record is
+gone still exits 0 with `already promoted`, says the record is not among the live records and names
+`brain record restore <record-id>` and `brain promote <id> --reopen`; `--json` adds
+`record_missing`. `brain record restore <id>` refuses (exit 1) a record whose `source.proposal_id`
+another live record already holds, naming that record, and `brain record merge --rollback` refuses
+the whole rollback before any write when it would restore such a record; both hold the lock of each
+affected proposal while they check and write. Proposals are
+machine-local, so reopen on the machine that promoted.
 `brain record review --source <connection> [--project <id>] [--limit N] [--dry-run] --yes [--json]`
 marks reviewed every unreviewed record whose primary origin is that connection, like
 `brain record review <id>`; other origins are never touched, a malformed origin is counted as

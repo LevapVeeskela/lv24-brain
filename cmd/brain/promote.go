@@ -20,6 +20,9 @@ type jsonPromote struct {
 	Status     string             `json:"status"`
 	Already    bool               `json:"already"`
 	Record     *jsonPromoteRecord `json:"record"`
+	// RecordMissing is true for an already promoted proposal whose record is
+	// not among the live records (additive, engine 0.32).
+	RecordMissing bool `json:"record_missing"`
 }
 
 // jsonPromoteRecord identifies the curated record a promotion created.
@@ -31,9 +34,10 @@ type jsonPromoteRecord struct {
 
 func toJSONPromote(result app.PromoteResult) jsonPromote {
 	out := jsonPromote{
-		ProposalID: result.Proposal.ID,
-		Status:     string(result.Proposal.StatusOrPending()),
-		Already:    result.Already,
+		ProposalID:    result.Proposal.ID,
+		Status:        string(result.Proposal.StatusOrPending()),
+		Already:       result.Already,
+		RecordMissing: result.RecordMissing,
 	}
 	if result.Record.Kind != "" || result.Record.ID != "" || result.Record.Title != "" {
 		out.Record = &jsonPromoteRecord{
@@ -67,6 +71,8 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 	minConfidence := fs.Float64("min-confidence", 0, "bulk: skip proposals below this confidence (0..1)")
 	limit := fs.Int("limit", 0, "bulk: promote at most N proposals (0 = no limit)")
 	includeNear := fs.Bool("include-near-duplicates", false, "bulk: also promote proposals marked as near duplicates")
+	reopen := fs.Bool("reopen", false, "put a promoted proposal whose record is not live (trashed or deleted) back to pending; with --source, every such proposal of the connection except merged or archived records (--yes is ignored for a single id)")
+	trashedSince := fs.String("trashed-since", "", "bulk --reopen: only records trashed at or after this time: 2h, 7d, 2026-12-01 (local midnight) or an RFC3339 time; not in the future")
 	asJSON := fs.Bool("json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
@@ -77,10 +83,10 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 		return runPromoteBulk(fs, positional, bulkPromoteFlags{
 			source: *source, project: *project, kind: *kind, minConfidence: *minConfidence, limit: *limit,
 			includeNear: *includeNear, allowProtected: *allowProtected, yes: *yes, dryRun: *dryRun,
-			asJSON: *asJSON, cfgPath: *cfgPath,
+			reopen: *reopen, trashedSince: *trashedSince, asJSON: *asJSON, cfgPath: *cfgPath,
 		}, stdout, stderr)
 	}
-	if bulkOnly := setFlags(fs, "kind", "min-confidence", "limit", "include-near-duplicates"); len(bulkOnly) > 0 {
+	if bulkOnly := setFlags(fs, "kind", "min-confidence", "limit", "include-near-duplicates", "trashed-since"); len(bulkOnly) > 0 {
 		fmt.Fprintf(stderr, "brain promote: --%s needs --source\n", bulkOnly[0])
 		return 2
 	}
@@ -92,6 +98,13 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 	if proposalID == "" {
 		fmt.Fprintln(stderr, "brain promote: the proposal id is required")
 		return 2
+	}
+	if *reopen {
+		if conflicts := setFlags(fs, reopenConflicts...); len(conflicts) > 0 {
+			fmt.Fprintf(stderr, "brain promote: --reopen cannot be combined with --%s\n", conflicts[0])
+			return 2
+		}
+		return runPromoteReopen(proposalID, strings.TrimSpace(*project), *dryRun, *asJSON, *cfgPath, stdout, stderr)
 	}
 	if kind := strings.TrimSpace(*as); kind != "" && !domain.ProposalKind(kind).Valid() {
 		fmt.Fprintf(stderr, "brain promote: unknown --as %q (use decision, attempt or note)\n", kind)
@@ -228,6 +241,12 @@ func printPromoteResult(w io.Writer, result app.PromoteResult) {
 		fmt.Fprintf(w, "already dismissed: %s\n", result.Proposal.ID)
 	case result.Dismissed:
 		fmt.Fprintf(w, "dismissed: %s\n", result.Proposal.ID)
+	case result.Already && result.RecordMissing:
+		fmt.Fprintf(w, "already promoted: %s -> %s %s\n", result.Proposal.ID, result.Record.Kind, result.Record.ID)
+		fmt.Fprintf(w, "record %s is not among the live records (trashed or deleted)\n", result.Record.ID)
+		fmt.Fprintf(w, "restore it: brain record restore %s --project %s\n", result.Record.ID, result.Proposal.ProjectID)
+		fmt.Fprintf(w, "or reopen the proposal and promote it again: brain promote %s --reopen --project %s\n",
+			result.Proposal.ID, result.Proposal.ProjectID)
 	case result.Already:
 		fmt.Fprintf(w, "already promoted: %s -> %s %s\n", result.Proposal.ID, result.Record.Kind, result.Record.ID)
 	default:

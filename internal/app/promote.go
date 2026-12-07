@@ -58,6 +58,10 @@ type PromoteResult struct {
 	Already   bool
 	Dismissed bool
 	DryRun    bool
+	// RecordMissing is true for an already promoted proposal whose record is
+	// not among the live records (trashed or deleted). The result stays
+	// idempotent; ReopenProposal or a restore of the record is the way out.
+	RecordMissing bool
 }
 
 // Promote creates one curated record from a pending proposal, or dismisses the
@@ -187,7 +191,8 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 		if !found {
 			// The status is authoritative even when the scan cannot see the
 			// record (for example a trashed record); report what the proposal
-			// retained so a rerun stays idempotent.
+			// retained so a rerun stays idempotent, and say that the record is
+			// gone so the caller can name the ways out (restore or reopen).
 			if proposal.PromotedRecordID == "" {
 				return PromoteResult{}, fmt.Errorf("proposal %s is marked promoted but has no promoted record id", proposal.ID)
 			}
@@ -196,6 +201,7 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 				ID:    proposal.PromotedRecordID,
 				Title: proposal.Title,
 			}
+			return PromoteResult{Proposal: proposal, Record: record, Already: true, RecordMissing: true}, nil
 		}
 		return PromoteResult{Proposal: proposal, Record: record, Already: true}, nil
 	}

@@ -778,13 +778,72 @@ trashed note note-2026-12-07-sync-retries-01m9… (brain record restore note-202
 
 What a rollback leaves behind, observed on the fixture: the proposals stay `promoted`. After the
 trash, `brain promote --source eng --yes` answers `connection eng, project demo: no pending
-proposals`; `brain promote <proposal-id> --yes` (also with `--force`) answers `already promoted:
-<proposal-id> -> note <record-id>`; a new digest counts the items as `skipped`; and
-`unify verify --sample` fails with "no promoted record of this connection exists in the project".
-**M4 cannot be repeated for the same proposals with the engine's commands.** The way back from a
-rollback is `brain record restore <id> --project demo --config …` for the same ids (observed:
-every record restored, the sample check passes again). Rehearse until the result is right before
-M4. The old store was never written to.
+proposals`; a new digest counts the items as `skipped`; `unify verify --sample` fails with "no
+promoted record of this connection exists in the project"; and `brain promote <proposal-id>`
+answers that the record is gone and names the two ways forward:
+
+```text
+already promoted: proposal-eng-… -> note note-2026-12-07-sync-retries-01m9…
+record note-2026-12-07-sync-retries-01m9… is not among the live records (trashed or deleted)
+restore it: brain record restore note-2026-12-07-sync-retries-01m9… --project demo
+or reopen the proposal and promote it again: brain promote proposal-eng-… --reopen --project demo
+```
+
+**Undo the rollback**: `brain record restore <id> --project demo --config …` for the same saved
+ids brings the same records back (observed: every record restored, the sample check passes again).
+
+**Redo the import**: put the proposals whose records are gone back to pending, then promote them
+again. Reopen writes no record and deletes nothing; a proposal whose record is still live is
+counted as `skipped_live` and left alone. Without `--trashed-since`, bulk reopen brings back
+**every** proposal of the connection whose record is no longer live, including records you trashed
+on purpose after the import. Bulk reopen skips (`skipped_consolidated`) records a merge absorbed
+(marked on the trash copy) and records that an applied consolidation manifest on this machine
+lists; `backups/` is not synced, so a consolidation run on another machine, or one whose manifest
+was lost, is not recognised, which is one more reason to pass `--trashed-since`. A consolidation
+manifest that cannot be read stops the run before any write: fix or remove the file, or reopen
+single proposals by id. So pass the time of the rollback, preview first, read the list, then
+write:
+
+```sh
+brain promote --source eng --reopen --project demo --trashed-since 2h --dry-run --config /path/to/brain-data/brain.yaml
+brain promote --source eng --reopen --project demo --trashed-since 2h --yes --json --config /path/to/brain-data/brain.yaml
+brain promote --source eng --project demo --yes --json --limit 1000 --config /path/to/brain-data/brain.yaml
+```
+
+```text
+dry-run: nothing was written
+connection eng, project demo
+selected: 2
+would reopen: 2
+skipped_live: 0
+skipped_consolidated: 0
+skipped_not_trashed_since: 0
+skipped_locked: 0
+skipped_gone: 0
+failed: 0
+remaining: 0
+would reopen: proposal-eng-… (old record note-2026-12-07-sync-retries-01m9…)
+…
+```
+
+Each line names the proposal and the old record it pointed to; `--json` gives the same pairs as
+`proposal_ids` and `record_ids`. Check that every old record id is one of the ids you trashed in the
+rollback. `--trashed-since` takes a duration (`2h`, `7d`), a date (`2026-12-07`, local midnight) or
+an RFC3339 time, never a time in the future (exit 2). The trash times come from the journal (one
+`trash` event per record, read in full however many there are) and use the clock of the machine
+that trashed the record, so a record trashed without a journal entry (moved to the trash by hand),
+or one with no trash copy, is not selected and counts as `skipped_not_trashed_since`. A record a
+consolidation archived, that you restored by hand and later trashed again, still counts as
+`skipped_consolidated`; reopen it by id.
+
+The redo creates **new record ids**: keep the new promote JSON as the record of the import, run
+bulk review and `unify verify --sample` again, and label the parity set again for the new ids. The
+old records stay in the trash; `brain record restore` of one of them is now refused while its
+proposal's new record is live (trash one of the two first), and so is `brain record merge --rollback`
+of a merge that absorbed one of them. A second reopen run finds nothing to reopen. Proposals are
+machine-local, so reopen on the machine that ran the import. When one connection was promoted into
+two projects, pass `--project`: without it the run refuses to pick one. The old store was never
+written to.
 
 ## M5 Parallel run
 
@@ -903,6 +962,27 @@ never quote memory text. The checks are defined in
 Exit 0, 1 when a proposal failed, 2 on a usage error (also a non-memory connection or a protected
 project), 130 on Ctrl-C (the summary is printed).
 
+### Counters of bulk reopen (`brain promote --source --reopen`)
+
+| Counter | Meaning |
+|---|---|
+| `selected` | promoted note, decision and attempt proposals of the connection in the project (of `--kind` when given) |
+| `reopened` (`would reopen` in a dry run) | proposals put back to pending because their record is not live (trashed or deleted) |
+| `skipped_live` | the record is live (also when it was restored or promoted again after the listing); trash it first to reopen the proposal |
+| `skipped_consolidated` | a merge absorbed the record (marker on its trash copy), or an applied consolidation manifest on this machine lists it as archived; reopen it by id if you really want it back |
+| `skipped_not_trashed_since` | with `--trashed-since`: the record has no trash copy, or the journal shows no trash event for it at or after that time |
+| `skipped_locked` | another writer changed the proposal before its lock was taken: reopened it, or promoted it to a record that is not live |
+| `skipped_gone` | the proposal was deleted after the listing |
+| `failed` | an error; the reason class is printed as for bulk promotion; rerun the same command |
+| `remaining` | not reached because of `--limit` or Ctrl-C; rerun to continue |
+
+Exit codes as for bulk promotion. The text output lists up to 50 `reopened: <proposal-id> (old
+record <record-id>)` lines (`would reopen:` in a dry run). `--json` has the keys `project`,
+`connection`, `selected`, `reopened`, `skipped_live`, `skipped_consolidated`,
+`skipped_not_trashed_since`, `skipped_locked`, `skipped_gone`, `failed`, `remaining`, `dry_run`,
+`interrupted`, `proposal_ids` and `record_ids` (index by index, at most 1,000 each, with
+`proposal_ids_truncated` and `record_ids_truncated`), and `failures` with `failures_truncated`.
+
 ### Counters of bulk review (`brain record review --source`)
 
 | Counter | Meaning |
@@ -989,9 +1069,15 @@ proven with counts and a fingerprint. The digest recognises the `engram:<sync id
   items again. A truncated `--write` run says so on stderr. Plain `unify verify` passes a partly
   proposed or promoted store; gate with `--expect-stage proposed` after the digest and
   `--expect-stage promoted` after the promotion.
-- **A rollback after M4 cannot be redone.** Trashed records leave their proposals `promoted`;
-  neither `brain promote --source` nor `brain promote <id>` writes them again, and the digest skips
-  their items. `brain record restore` is the only way back.
+- **A rollback after M4 is undone or redone explicitly.** Trashed records leave their proposals
+  `promoted`; neither `brain promote --source` nor `brain promote <id>` writes them again, and the
+  digest skips their items, until `brain promote --source <connection> --reopen
+  --trashed-since <rollback time> --yes` (or `brain promote <proposal-id> --reopen`) puts them back
+  to pending. Without `--trashed-since` the bulk run also brings back records trashed on purpose;
+  it skips records a merge absorbed and records a consolidation manifest on this machine lists
+  (`backups/` is not synced). The redo gives new record
+  ids. `brain record restore` undoes the rollback instead; it refuses a record whose proposal already
+  has a new live record. Idea proposals and dismissed proposals are not reopened.
 - **Bulk promotion slows with the size of the project.** Several steps of each write list the
   project's records, so a run is quadratic in the number of records.
 - **No command lists records by connection.** The `--json` output of bulk promotion
@@ -1051,6 +1137,9 @@ Store: ____________  Class: __  Decision: migrate / replace / stay  Data owner: 
         (sum of promoted over the batch files; failed 0; WOULD and PENDING 0); every promote JSON kept
 [ ] M4  verify passes; brain sync --push shows ahead: 0
 [ ] M4  Parity set re-labelled; eval on the real directory against the baseline ok
+[ ]     Rollback (only if needed): trash the saved record_ids; undo with record restore, or redo with
+        promote --source --reopen --trashed-since <rollback time> (dry run first, read the ids), then
+        --yes and promote again (new ids: keep the new JSON, re-label parity)
 [ ] M5  Parallel run of __ days; every miss fixed or explained
 [ ] M6  Configs backed up; old MCP server removed; instructions changed; agents sync; doctor clean;
         new session starts in every harness; no reference to the old tool

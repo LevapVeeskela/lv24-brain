@@ -422,6 +422,69 @@ func (s *Store) SetStatus(ctx context.Context, projectID, id string, status doma
 	return stored, err
 }
 
+var _ ports.ProposalReopener = (*Store)(nil)
+
+// ReopenProposal moves a promoted proposal back to pending. See
+// ports.ProposalReopener. The written file is an ordinary pending proposal:
+// status pending, no promoted_record_id, no promoted_at, no snooze.
+func (s *Store) ReopenProposal(ctx context.Context, projectID, id, recordID string) (domain.Proposal, error) {
+	if err := contextError(ctx); err != nil {
+		return domain.Proposal{}, err
+	}
+	if err := domain.ValidateProposalID("proposal.id", id); err != nil {
+		return domain.Proposal{}, err
+	}
+	if err := s.requireProject(projectID); err != nil {
+		return domain.Proposal{}, err
+	}
+	if err := s.ensureProposalsIgnore(); err != nil {
+		return domain.Proposal{}, err
+	}
+	path, err := s.proposalPath(projectID, id)
+	if err != nil {
+		return domain.Proposal{}, err
+	}
+	now := s.nowUTC()
+	var stored domain.Proposal
+	err = withFileLock(ctx, path, func() error {
+		proposal, err := readProposalFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return notFound("proposal", id)
+		}
+		if err != nil {
+			return err
+		}
+		if proposal.ProjectID != projectID {
+			return proposalInvalid(proposalReasonProject, nil)
+		}
+		if proposal.Confidence == 0 {
+			proposal.Confidence = 0
+		}
+		switch proposal.StatusOrPending() {
+		case domain.ProposalPending, domain.ProposalStale:
+			stored = proposal
+			return nil
+		case domain.ProposalDismissed:
+			return fmt.Errorf("fsstore: proposal %q is dismissed: %w", id, domain.ErrConflict)
+		}
+		if proposal.PromotedRecordID != recordID {
+			return fmt.Errorf("fsstore: proposal %q is promoted to %q, not %q: %w",
+				id, proposal.PromotedRecordID, recordID, domain.ErrConflict)
+		}
+		proposal.Status = domain.ProposalPending
+		proposal.PromotedRecordID = ""
+		proposal.PromotedAt = time.Time{}
+		proposal.SnoozedUntil = time.Time{}
+		proposal.CreatedAt, proposal.UpdatedAt = proposalTimes(proposal.CreatedAt, now)
+		if err := proposal.Validate(); err != nil {
+			return err
+		}
+		stored = proposal
+		return writeProposalFile(path, proposal)
+	})
+	return stored, err
+}
+
 // SetSnooze hides a pending or stale proposal until a time; the zero value
 // clears the snooze. Repeating the stored value writes nothing, so a desktop
 // retry with the same expected revision stays idempotent. A terminal proposal
