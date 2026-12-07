@@ -8,7 +8,7 @@
 - Input: owner brief 2026-12-06 (audit the product, formalise the ideas into specs agents can
   implement, propose extra features)
 - This file is the entry point. It holds the audit, the map from each owner idea to a spec, the
-  phase plan and the decisions the owner must make. The designs are in the seven sibling files.
+  phase plan and the decisions the owner must make. The designs are in the sibling files listed below.
 
 | Spec | File | Topic |
 |---|---|---|
@@ -19,6 +19,7 @@
 | S5 | `2026-12-06-s5-web-console-design.md` | Web console in Docker: admin pages, logs, graph page |
 | S6 | `2026-12-06-s6-datasets-design.md` | Training datasets from personal and corporate brains |
 | S7 | `2026-12-06-s7-killer-features.md` | Ranked feature proposals |
+| S8 | `2026-12-07-s8-rag-consolidation-design.md` | Moving every project's RAG and agent memory into one brain: stages, tests, engine gaps (draft, added 2026-12-07) |
 
 ## 1. Audit method
 
@@ -135,6 +136,7 @@ the docs site in en/ru/zh, release notes) in the same cycle.
 | P5 | 0.34 | S5: console SPA, graph page, admin pages, logs, one Docker image | P4 API frozen | XL |
 | P6 | 0.35 | S6: dataset recipes, PII pass, consent, CLI and server job, console page | P2; P4 for the server half | L |
 | P7 | later | S7 picks | per item | — |
+| P8 | 0.32.x for the engine half; operations per store | S8: verify and bulk promotion, parity eval on a real corpus, missing sources by inventory, staged migration of each store with recorded numbers, cutover of the old MCP servers | P3 released and installed; server vectors need P4 | L |
 
 Tracks that can run side by side once P0 is done:
 
@@ -144,6 +146,9 @@ Tracks that can run side by side once P0 is done:
 - Track C (unify): P3 touches the connector and index packages only and is independent of A and B.
 - Track D (console): scaffold against a mocked OpenAPI as soon as S4 §6 is approved; wire to the
   real API when P4 lands.
+- Track E (consolidation): the S8 engine packages WP1, WP2 and WP5 touch `cmd/brain`, the unify
+  use case and `eval`; the per-store migration is operations work on the owner's machines and
+  starts only after 0.32 is released and installed.
 
 Shared-file hot spots, one owner per wave: `internal/mcpserver/{profile,catalog,tools}.go`,
 `cmd/brain/main.go`, `internal/adapters/localapi/openapi.json`, `internal/adapters/httpapi/api.go`,
@@ -176,7 +181,8 @@ of order; never edit an applied migration):
 | P4 S4 corporate server | ⬜ 0% | 0 of 9 work packages |
 | P5 S5 console | ⬜ 0% | 0 of 9 work packages |
 | P6 S6 datasets | ⬜ 0% | 0 of 6 work packages |
-| Specs | ✅ 100% | 8 files, approved 2026-12-06 |
+| P8 S8 consolidation | ⬜ 0% | Spec drafted 2026-12-07, not approved (9 open questions, Q-S8-1..9). 0 of 8 work packages, 3 of them conditional with no trigger today; 0 of 1 stores migrated. Inventory of one workstation done: one Engram database to migrate , one empty note-style store to switch off, no vector database with data, code indexes in several repositories. The private inventory is kept outside this repository. Blocked on: the owner's answers, release and install of 0.32 |
+| Specs | 🔄 89% | 8 of 9 files approved 2026-12-06; S8 drafted 2026-12-07 and waits for approval |
 
 ## 7. Decisions for the owner
 

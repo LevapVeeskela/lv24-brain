@@ -1,0 +1,208 @@
+# S8 — Consolidation: moving every project's RAG and agent memory into one brain — design
+
+- Date: 2026-12-07
+- Status: **draft, not approved**. Written on the owner's request of 2026-12-07 ("add the migration
+  of all our RAG from the projects into one lv24-brain database, with tests and a staged export").
+  The open questions in §11 need the owner's answers before any work package starts.
+- Scope: an operational migration (stores that exist today) plus the engine additions it needs.
+  Builds on S3 (engine 0.32): eight memory sources, the identity map, the embedding sidecar,
+  `brain unify report`.
+- Program: `2026-12-06-program-overview-and-audit.md`, phase P8.
+- The inventory of real stores is private. It is kept in the private data repository and in the
+  workspace, never in this repository (`AGENTS.md`, invariant 3).
+
+## 1. Intent
+
+S3 gave the engine the means to read other memory stores. Nothing has been moved yet: the stores
+are still where they were, the agents still read them through their own MCP servers, and the
+shared agent instructions still name those tools first. S8 is the plan that empties those stores
+into the brain one by one, proves each move with numbers, and only then switches the old tool off.
+
+## 2. What "one database" means here
+
+This has to be said before the plan, because it decides what "export into our vector database"
+can mean.
+
+- The source of truth of a brain is the set of Markdown records in the private data repository.
+  Git carries it to every machine.
+- The vector store (`index/vectors.db`) is a derived sidecar: one vector per record, built on each
+  machine from the records, rebuildable, never synced, never the source of truth (S3 §6).
+- So a migration moves **text and identity** into records. Vectors are reused when the source
+  store holds them in the same space and are computed again otherwise. No vector is "exported"
+  as data of its own.
+- Server mode has no vectors yet (S3 §8, migration number 0021 reserved).
+
+Consequence: the brain is a curated memory with one vector per record. It is not a chunk store
+and not a vector database that a product can serve end users from. §3 sorts the stores by that.
+
+## 3. Store classes and what happens to each
+
+| Class | What it holds | Examples | Path into the brain | Engine state |
+|---|---|---|---|---|
+| A. Agent memory | Facts, decisions, observations that agents or people wrote | Engram, mem0, agent memory directories, memory JSON Lines, note-style memory tools | Memory source → raw items → digest → proposals → promote → review | 8 sources in 0.32; gaps in §6 |
+| B. Document corpus | Chunks of documents with vectors, built for retrieval | A Chroma, Qdrant, pgvector, FAISS or LanceDB collection filled by an indexing script | Not chunk by chunk. Read the **source documents** again through a content connector (`folders`, `web`, `confluence`, …) into the raw zone, searched with `brain search --dumps` | Lexical only today; chunk vectors are WP6, behind a gate |
+| C. Code index | Symbols and call graph derived from code | A code graph database, a graph report directory | Nothing to migrate. Replace with `brain code` where the language is covered (Go, TypeScript, JavaScript, Python); keep the old tool elsewhere | `graph.engine: native`, off by default |
+| D. Product RAG | A vector store that a shipped product reads at run time to answer its users | An assistant widget's index | **Stays.** It is production data of that product, not agent memory | Out of scope |
+
+Why class B is not imported chunk by chunk: a chunk is a fragment without an author, a decision or
+a date. Tens of thousands of such notes would bury the curated records, and every one would need
+review. The documents they were cut from are the real source and the connectors already read them.
+
+### 3.1 Inventory result, 2026-12-07 (one workstation, summary without paths or counts)
+
+A read-only pass over the workspace and the user-level stores of one workstation. Row counts were
+taken on copies of the databases; the counts are kept in a private file outside this repository.
+
+| Class | Found | Numbers |
+|---|---|---|
+| A | One Engram database, used by most repositories through one MCP server | Several thousand observations with relations between them, stored prompts and sessions |
+| A | One note-style memory database | Empty: 0 entities, 0 observations |
+| A | Agent memory directories | 0 memory files |
+| B | None. No Chroma, Qdrant, pgvector, sqlite-vec, LanceDB or FAISS store with data in a live project; the hits were reference material, vendored libraries and test fixtures | — |
+| C | Code graph databases and graph report directories in several repositories | Several gigabytes together; all of it can be generated again |
+| D | Two products with their own full-text retrieval in PostgreSQL, no vectors | Stay |
+
+Not checked: the other machines (macOS, the corporate workstation), stores on servers, the backend
+of one product's semantic search, and how many Engram observations an earlier
+`brain migrate --from engram` already brought in (the rehearsal's `brain unify report` shows that).
+
+What follows for this workstation:
+
+- The migration is **one store**: Engram. Everything else is "switch off" (the empty store),
+  "replace or keep" (class C) or "stays" (class D).
+- WP4 and WP6 have no trigger today. They stay in the plan as conditional packages.
+- There is no vector to reuse: Engram holds none, so the sidecar embeds the promoted records.
+
+## 4. Stages for one store
+
+Every store goes through the same stages. A stage has an exit check; a failed check stops the
+store, not the program.
+
+| Stage | Action | Exit check |
+|---|---|---|
+| M0 Inventory | Find the store, its size, its owner tool, who reads it. Assign a class and a decision: migrate, replace, stay | The owner approved the row |
+| M1 Snapshot | File stores: copy the store while its tool is closed; record size and SHA-256. Network stores: a read-only account | Copy opens; hash recorded |
+| M2 Rehearsal | On a **copy of the data directory with the git remote removed**: add the connection, run it, preview the digest, read `brain unify report` | The counts reconcile (§5, T4.1); no layout error |
+| M3 Parity set | 20 to 50 real questions for this store with the answers the old tool gives. Run them against the old tool and against the rehearsal copy | Recall@5 of the brain is not lower than the old tool by more than 0.02, or the owner signs the difference off |
+| M4 Import | The same commands on the real data directory. Proposals are written; promotion follows the policy of Q-S8-3 | Counts equal to the rehearsal; second run reads 0 new |
+| M5 Parallel run | Both tools stay on for an agreed number of days. Agents ask the brain first; every miss is written down | No miss that the old tool would have answered, or each one explained |
+| M6 Cutover | Remove the old MCP server from every harness configuration (backup first), change the shared agent instructions, run `brain agents sync` | No configuration and no instruction file names the removed tool; a new session starts clean in each harness |
+| M7 Archive | Keep the snapshot as a read-only archive | Deletion only on the owner's word, never by an agent on its own |
+
+Rollback: before M4 nothing real changed. After M4, promoted records carry `origin: import` and
+the connection id, so they can be listed and retired. After M6, the configuration backup restores
+the old server; the old store was never written to.
+
+Order of stores: class A first, smallest first; then class C replacements; class B last, because
+it may need WP6.
+
+## 5. Tests
+
+| Id | Level | What it proves | Exists |
+|---|---|---|---|
+| T1 | Engine, per source | Conformance kit: read, incremental run, unknown layout refused, no write next to the store | Yes (S3) |
+| T2 | Engine, per new work package | Unit and command tests of WP1–WP6 | With each package |
+| T3 | Engine, end to end | Migration rehearsal on a synthetic store of every type: import → digest → bulk promote → second run 0 new → verify passes → sidecar deleted and rebuilt → search still answers | New (WP1, WP2) |
+| T4 | Per real store, on the rehearsal copy | 1. `read = duplicates + too short + skipped + proposed`. 2. Source count equals `read` plus what the source reports as skipped. 3. A second run reads 0 new. 4. 20 random promoted records equal their source text byte for byte after the documented normalisation. 5. The store's hash is unchanged after the run | New (WP1 automates 1, 2, 3 and 5; 4 is `--sample`) |
+| T5 | Per real store | Parity set of M3, lexical and hybrid columns | New (WP5) |
+| T6 | After cutover | `brain doctor` clean; a search smoke per project; no reference to the removed tool | Runbook (WP7) |
+
+T4 and T5 numbers are recorded per store in the private inventory, with the date and the engine
+version. A store without recorded numbers is not migrated.
+
+## 6. Gaps in the engine that the migration needs
+
+Found by reading 0.32, not by running a migration.
+
+- **No bulk promotion.** `brain promote` takes one proposal id. A store of a thousand memories
+  means a thousand commands.
+- **No source-side count.** `brain unify report` says what was read. It does not ask the store how
+  many memories it holds, so "everything was read" is not checked by the engine.
+- **`brain eval` runs on fixtures only.** It cannot measure a real corpus with a real question
+  set. The hybrid gate of S3 has the same hole: hybrid is shown not to harm on the fixtures and
+  is not shown to help.
+- **The `engram` source reads observations only.** Relations between memories, stored prompts and
+  sessions are not read.
+- **No source for note-style memory tools** that keep Markdown notes with observations and
+  relations. The `folders` connector reads the files as documents, not as memories. The one such
+  store found is empty, so nothing is lost today.
+- **No chunk vectors.** Raw items and dumps are never embedded (class B).
+- **No server vectors.** A brain server cannot answer a hybrid query.
+
+## 7. Work packages
+
+Sizes: S up to a day, M a few days, L a week or more. File zones are given when the package is
+briefed; `cmd/brain/main.go` and `internal/connectorbuild/legacy.go` are shared hot spots with one
+owner per wave.
+
+| WP | Content | Depends on | Size |
+|---|---|---|---|
+| WP1 | `brain unify verify --source <connection> [--sample N] [--json]`: asks the source for its count through a new optional source method, checks the equations of T4, compares a sample of promoted records with the source text, exits 1 on a mismatch. Read-only | S3 | M |
+| WP2 | Bulk promotion: `brain promote --source <connection> [--kind] [--min-confidence] [--limit] [--dry-run] --yes`. Near duplicates and stale proposals are skipped and counted unless asked for. Every promoted record stays `reviewed: false`. One summary, one commit | S3 | M |
+| WP3 | Engram relations: read the relations between memories and write them as brain relations when the identity map resolves both ends to promoted records; the rest is counted as unresolved in the report. The table layout is checked against the Engram version in use first. Stored prompts and sessions follow Q-S8-8 | WP2 | M |
+| WP4 | Conditional. Sources for store types a later inventory finds and 0.32 cannot read (a note-style memory tool, LanceDB, others). One package per type, each with the conformance kit. A type whose index holds no text is not a source: its documents are read again (class B). No trigger on 2026-12-07 | A store with data | M each |
+| WP5 | `brain eval --corpus <data-dir> --tasks <file>`: a question set against a real index, lexical and hybrid columns, the same gate as S3. The data directory is opened read-only | S3 WP6 | M |
+| WP6 | Conditional; no class B store exists on 2026-12-07. Chunk vectors for raw documents. Design first (separate decision record): a second sidecar table keyed by item and chunk, a search scope that never mixes chunks into curated results. Built **only** if T5 shows that lexical search over the re-read documents loses to the old corpus RAG | WP5 result | L |
+| WP7 | Runbook `docs/migrate-rag.md`: the stages of §4 as commands, the T4 and T5 record template, cutover steps per harness, rollback. Docs site in en, ru, zh | WP1, WP2 | S |
+| WP8 | Server vectors (S3 §8, migration 0021): only if the owner wants a shared hybrid search on a brain server | P4 | L |
+
+Two tracks: engine (WP1, WP2, WP5 first, then WP3; WP4, WP6 and WP8 only on their triggers) and operations (M0–M7 per store,
+started as soon as 0.32 is released and installed; M4 waits for WP1 and WP2).
+
+## 8. Acceptance
+
+1. Every store of the inventory has a class, a decision and the owner's approval.
+2. Every migrated store has recorded T4 numbers with all five checks passing and a T5 result
+   inside the tolerance or signed off.
+3. No source store was written to: file hashes before and after are equal; network stores were
+   read with a read-only account.
+4. After each cutover no harness configuration and no agent instruction file names the removed
+   tool, and a new session starts without an error in every harness the owner uses.
+5. One rollback was rehearsed: the old server restored from the configuration backup and answering.
+6. The stores that stay (class D, uncovered languages of class C, anything the owner keeps) are
+   listed with the reason.
+
+## 9. Security
+
+- Rehearsals run on a copy of the data directory with the git remote removed. The real data
+  directory is touched only at M4.
+- Stores are opened read-only. Credentials of network stores come from the secret store and are
+  never written to `brain.yaml`, the inventory, a record or a log.
+- Imported text is untrusted: raw items stay out of context, promoted imports are quarantined
+  until reviewed. Bulk promotion does not change that.
+- **Data of an employer does not go into a personal brain.** A store that holds corporate data is
+  migrated only into a brain whose data repository and server belong to that company (P4), or it
+  stays. The inventory marks the owner of the data for every store.
+- Embedding sends record text to the configured endpoint. A loopback endpoint keeps it on the
+  machine; a remote one needs `allow_remote: true`.
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Search gets worse after a store is switched off | M3 parity set before the import, M5 parallel run before the cutover |
+| Imported memories bury curated records | Dedup in the digest (exact, identity, simhash, cosine), quarantine, `--min-confidence`, the review queue |
+| A store is open in its tool and refused | M1 copies the store with the tool closed; the copy is what the connection reads |
+| An agent keeps calling a removed tool | M6 changes the shared instructions in the same step and checks every harness |
+| A store type has no source and no text | Class B path: read the documents again |
+| Chunk vectors turn the brain into a second RAG stack | WP6 is gated by a measured loss and by a separate decision |
+
+## 11. Open questions
+
+- Q-S8-1. Is "one database" the git records plus a derived sidecar on each machine (recommended),
+  or does the owner want a shared vector index on a server (WP8, after P4)?
+- Q-S8-2. Class B: read the source documents again and search them lexically first (recommended),
+  or build chunk vectors now?
+- Q-S8-3. Bulk promotion: records stay quarantined until a sampled review (recommended), or are
+  they trusted at promotion?
+- Q-S8-4. Corporate stores: wait for a corporate brain server (recommended), or stay as they are
+  for good?
+- Q-S8-5. Order: the operational migration of class A right after the 0.32 release and before P4
+  (recommended), or after the server and the console?
+- Q-S8-6. Product RAG (class D) stays where it is (recommended)?
+- Q-S8-7. Length of the parallel run of M5: 7 days (recommended) or another number.
+- Q-S8-8. Engram prompts and sessions: leave them in the archive (recommended: prompts are raw
+  user text, and sessions are what the brain's own capture of S1 records from now on), or import
+  them too?
+- Q-S8-9. The other machines: run the same inventory on each before M4 (recommended), or treat
+  this workstation as the only place with data?
