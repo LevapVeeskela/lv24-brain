@@ -1,62 +1,41 @@
 //go:build realcorpus
 
 // Real-corpus retrieval gate. Unlike the authored fixtures, this test reads a
-// live brain data directory and scores the same search path the CLI uses.
+// live brain data directory and scores it through RunCorpus, the runner of
+// `brain eval --corpus`: the search use case of `brain search` with a top-5
+// limit, over an index of the curated Markdown kinds only (CorpusIndexedKinds;
+// connector dumps and raw items are not indexed, so term statistics differ
+// from the live index).
 //
-// The data directory is never modified: the Markdown store is opened for
-// reading only and every index write goes to a temporary directory, which is
-// also the app data dir so even a dirty-index repair cannot touch the source.
+// The data directory is never modified: RunCorpus reads the curated records
+// through a read-only view of the Markdown store and keeps the index in a
+// temporary directory that it removes.
 //
 // Run:
 //
-//	BRAIN_DATA_DIR=/path/to/lv24-brain-data go test -tags realcorpus ./eval \
+//	BRAIN_DATA_DIR=/path/to/a/copy/of/the/data go test -tags realcorpus ./eval \
 //	    -run TestRealQueries -count=1
 package eval
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
-	"github.com/levapveeskela/lv24-brain/internal/adapters/sqliteindex"
-	"github.com/levapveeskela/lv24-brain/internal/app"
-	"github.com/levapveeskela/lv24-brain/internal/config"
 )
 
 const (
 	realQueryFile    = "realqueries.json"
 	realQueryCount   = 30
-	realQueryPage    = 50
 	realQueryTop5Min = 0.80
 )
 
-// realQuery is one labelled query against the live corpus. The fixture keeps
-// record ids and query text only; notes explain why the label is unambiguous.
-type realQuery struct {
-	Project    string `json:"project"`
-	Query      string `json:"query"`
-	ExpectedID string `json:"expected_id"`
-	Note       string `json:"note"`
-}
-
-type realQueryFixture struct {
-	Version int         `json:"version"`
-	Source  string      `json:"source"`
-	Queries []realQuery `json:"queries"`
-}
-
 type realOutcome struct {
-	Query  realQuery
-	Rank   int // 1-based within the fetched page; 0 when absent.
+	Query  CorpusTask
+	Rank   int // 1-based within the top 5; 0 when absent.
 	MRR    float64
 	InTop5 bool
 }
@@ -68,91 +47,38 @@ func TestRealQueries(t *testing.T) {
 	if dataDir == "" {
 		t.Skip("BRAIN_DATA_DIR is not set; skipping the real-corpus gate")
 	}
-	if info, err := os.Stat(filepath.Join(dataDir, "projects")); err != nil || !info.IsDir() {
-		t.Fatalf("BRAIN_DATA_DIR %q has no projects directory: %v", dataDir, err)
+	if err := CheckCorpusLayout(dataDir); err != nil {
+		t.Fatalf("BRAIN_DATA_DIR: %v", err)
 	}
-	fixture, err := loadRealQueries(filepath.Join(".", realQueryFile))
+	fixture, err := LoadTasks(filepath.Join(".", realQueryFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.validate(); err != nil {
+	if err := validateRealQueries(fixture); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx := context.Background()
-	// The temp dir is both the index location and the app data dir. Index
-	// writes, the dirty marker and reindex bookkeeping therefore never land in
-	// BRAIN_DATA_DIR, while the Markdown store reads the live records.
-	tmp := t.TempDir()
-	store, err := fsstore.New(dataDir)
+	report, err := RunCorpus(context.Background(), dataDir, fixture, CorpusOptions{})
 	if err != nil {
-		t.Fatalf("open live store: %v", err)
+		t.Fatalf("score the live corpus: %v", err)
 	}
-	index, err := sqliteindex.Open(filepath.Join(tmp, "index", "brain.db"))
-	if err != nil {
-		t.Fatalf("open temp index: %v", err)
-	}
-	t.Cleanup(func() { _ = index.Close() })
-	cfg := config.Default()
-	cfg.Mode = config.ModeLocal
-	cfg.DataDir = tmp
-	useCase := app.New(cfg, app.Dependencies{Store: store, Index: index})
-
-	indexed, err := useCase.Reindex(ctx, app.IndexOptions{})
-	if err != nil {
-		t.Fatalf("reindex live corpus: %v", err)
-	}
-	ids, err := index.IDs(ctx)
-	if err != nil {
-		t.Fatalf("list indexed ids: %v", err)
-	}
-	present := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		present[id] = struct{}{}
-	}
-	for _, query := range fixture.Queries {
-		// Index ids carry the project prefix; hits expose the bare id.
-		if _, ok := present[query.Project+"/"+query.ExpectedID]; !ok {
-			t.Fatalf("expected id %q of query %q is not in the live index", query.ExpectedID, query.Query)
-		}
-	}
-
-	outcomes := make([]realOutcome, 0, len(fixture.Queries))
-	for _, query := range fixture.Queries {
-		hits, _, err := useCase.SearchWithNotice(ctx, app.SearchOptions{
-			Text:      query.Query,
-			ProjectID: query.Project,
-			Limit:     realQueryPage,
-		})
-		if err != nil {
-			t.Fatalf("search %q: %v", query.Query, err)
-		}
-		outcome := realOutcome{Query: query}
-		for position, hit := range hits {
-			if hit.ProjectID != query.Project {
-				continue
-			}
-			if trimProjectPrefix(hit.ID, query.Project) == query.ExpectedID {
-				outcome.Rank = position + 1
-				outcome.MRR = 1 / float64(position+1)
-				outcome.InTop5 = position < 5
-				break
-			}
+	outcomes := make([]realOutcome, 0, len(report.Tasks))
+	for index, task := range report.Tasks {
+		outcome := realOutcome{Query: fixture.Queries[index], Rank: task.FirstExpectedRank, InTop5: task.FirstExpectedRank > 0}
+		if outcome.InTop5 {
+			outcome.MRR = 1 / float64(task.FirstExpectedRank)
 		}
 		outcomes = append(outcomes, outcome)
 	}
 
-	report := summarizeReal(outcomes)
-	fmt.Printf("real corpus: %d queries over %d projects (%d notes, %d decisions, %d attempts, %d handoffs; %d documents)\n",
-		len(outcomes), indexed.Projects, indexed.Notes, indexed.Decisions,
-		indexed.Attempts, indexed.Handoffs, indexed.Documents)
-	fmt.Printf("top-1 %.3f  top-5 %.3f  MRR %.3f  page=%d\n",
-		report.top1, report.top5, report.mrr, realQueryPage)
+	summary := summarizeReal(outcomes)
+	fmt.Printf("real corpus: %d queries over %d indexed documents\n", len(outcomes), report.Records)
+	fmt.Printf("top-1 %.3f  top-5 %.3f  MRR@5 %.3f\n", summary.top1, summary.top5, summary.mrr)
 	printRealKinds(summarizeRealByKind(outcomes), []string{"decision", "attempt", "note", "handoff"})
 	printRealWorst(outcomes, 5)
 
-	if report.top5 < realQueryTop5Min {
-		t.Errorf("top-5 %.3f is below the %.2f gate", report.top5, realQueryTop5Min)
+	if summary.top5 < realQueryTop5Min {
+		t.Errorf("top-5 %.3f is below the %.2f gate", summary.top5, realQueryTop5Min)
 	}
 }
 
@@ -234,7 +160,7 @@ func printRealWorst(outcomes []realOutcome, count int) {
 		return
 	}
 	for _, outcome := range worst[:count] {
-		rank := "not in page"
+		rank := "not in top 5"
 		if outcome.Rank > 0 {
 			rank = fmt.Sprintf("rank %d", outcome.Rank)
 		}
@@ -242,28 +168,10 @@ func printRealWorst(outcomes []realOutcome, count int) {
 	}
 }
 
-func loadRealQueries(path string) (realQueryFixture, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return realQueryFixture{}, fmt.Errorf("read %s: %w", path, err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var fixture realQueryFixture
-	if err := decoder.Decode(&fixture); err != nil {
-		return realQueryFixture{}, fmt.Errorf("decode %s: %w", path, err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return realQueryFixture{}, fmt.Errorf("%s must contain exactly one JSON document", path)
-	}
-	return fixture, nil
-}
-
-func (f realQueryFixture) validate() error {
-	if f.Version != 1 {
-		return fmt.Errorf("realqueries: version = %d, want 1", f.Version)
-	}
+// validateRealQueries adds the rules of the committed real-query set to the
+// general task-file rules: a fixed count, one expected id per query, a note
+// that explains the label, no repeated query or label, a known record kind.
+func validateRealQueries(f TaskFile) error {
 	if len(f.Queries) != realQueryCount {
 		return fmt.Errorf("realqueries: %d queries, want %d; update the constant with the fixture", len(f.Queries), realQueryCount)
 	}
@@ -275,12 +183,8 @@ func (f realQueryFixture) validate() error {
 		text := strings.TrimSpace(query.Query)
 		expected := strings.TrimSpace(query.ExpectedID)
 		switch {
-		case project == "":
-			return fmt.Errorf("realqueries: %s: project is required", where)
-		case text == "":
-			return fmt.Errorf("realqueries: %s: query is required", where)
-		case expected == "":
-			return fmt.Errorf("realqueries: %s: expected_id is required", where)
+		case expected == "" || len(query.ExpectedIDs) > 0:
+			return fmt.Errorf("realqueries: %s: exactly one expected_id is required", where)
 		case strings.TrimSpace(query.Note) == "":
 			return fmt.Errorf("realqueries: %s: note is required", where)
 		case text != query.Query:

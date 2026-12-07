@@ -81,7 +81,7 @@ func fixtureBrain(t *testing.T, embedder ports.Embedder, tune func(*config.Brain
 	if _, err := useCase.Reindex(ctx, app.IndexOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := embedCorpus(ctx, useCase); err != nil {
+	if _, _, err := embedCorpus(ctx, useCase, false); err != nil {
 		t.Fatal(err)
 	}
 	return useCase, selected

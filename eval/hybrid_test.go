@@ -108,7 +108,7 @@ func TestRunHybridIsDeterministicWithHashEmbedder(t *testing.T) {
 func TestEvaluateGate(t *testing.T) {
 	lexical := Report{Metrics: Metrics{RecallAt5: 0.9, MRR: 0.8}, Tasks: []TaskResult{{Support: "none"}}}
 	pass := HybridColumn{Metrics: Metrics{RecallAt5: 0.9, MRR: 0.85}, Tasks: []TaskResult{{Support: "none"}}, SearchP95MS: 10, GateMeasurement: true}
-	if gate := evaluateGate(lexical, pass); !gate.OK || !gate.Measurement {
+	if gate := evaluateGate(lexical, pass, gateNote); !gate.OK || !gate.Measurement {
 		t.Fatalf("gate = %+v, want pass", gate)
 	}
 	failures := map[string]HybridColumn{
@@ -120,7 +120,7 @@ func TestEvaluateGate(t *testing.T) {
 		"latency":  {Metrics: Metrics{RecallAt5: 0.9, MRR: 0.8}, Tasks: []TaskResult{{Support: "none"}}, SearchP95MS: GateP95BoundMS},
 	}
 	for name, column := range failures {
-		if gate := evaluateGate(lexical, column); gate.OK {
+		if gate := evaluateGate(lexical, column, gateNote); gate.OK {
 			t.Errorf("%s: gate passed, want fail", name)
 		}
 	}
@@ -134,7 +134,7 @@ func TestEvaluateGateReportsUnexercisedCheck(t *testing.T) {
 	column := HybridColumn{Metrics: Metrics{RecallAt5: 0.9, MRR: 0.8}, Tasks: expecting, SearchP95MS: 10}
 
 	// Act
-	gate := evaluateGate(lexical, column)
+	gate := evaluateGate(lexical, column, gateNote)
 
 	// Assert
 	if !gate.OK || gate.NotExercised != 1 || gate.Verdict() != "PASS (1 check not exercised)" {
@@ -151,7 +151,7 @@ func TestEvaluateGateReportsUnexercisedCheck(t *testing.T) {
 	}
 	failing := column
 	failing.FallbackTasks = 1
-	if verdict := evaluateGate(lexical, failing).Verdict(); verdict != "FAIL (1 check not exercised)" {
+	if verdict := evaluateGate(lexical, failing, gateNote).Verdict(); verdict != "FAIL (1 check not exercised)" {
 		t.Fatalf("verdict = %q", verdict)
 	}
 }

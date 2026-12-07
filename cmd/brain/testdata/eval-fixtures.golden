@@ -1,0 +1,17 @@
+fixtures: 52 records, 63 tasks (63 run, top-5)
+  recall@5          0.968
+  precision@5       0.194
+  MRR                0.948
+  superseded leak    0.000 (0/13 tasks)
+  tokens/answer      120.7
+  p95 latency        4.21 ms (p50 3.10 ms)
+
+category    tasks  recall@5  MRR    leak   tokens
+as_of       3      1.000     1.000  0.000  87.3
+identifier  15     1.000     1.000  0.000  113.0
+morphology  6      1.000     1.000  0.000  85.3
+natural     3      1.000     1.000  0.000  154.0
+paraphrase  17     0.882     0.809  0.000  136.9
+paths       4      1.000     1.000  0.000  69.2
+staleness   10     1.000     1.000  0.000  139.6
+temporal    5      1.000     1.000  0.000  134.0

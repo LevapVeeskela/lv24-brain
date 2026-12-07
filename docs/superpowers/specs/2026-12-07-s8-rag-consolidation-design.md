@@ -326,6 +326,80 @@ Known limits:
 - The dry run reads the proposals as listed; a change made between the dry run and the real run is
   not foreseen. Relations are not size-capped, so they are not part of the prediction.
 
+### 7.4 WP5 notes
+
+Delivered: `brain eval --corpus <data-dir> --tasks <file> [--project] [--limit] [--hybrid
+[--config]] [--json] [--baseline | --write-baseline]`, documented in
+[eval.md](../../eval.md#a-question-set-against-a-real-corpus). Reviewed once; the findings below
+are folded in.
+
+Decisions:
+
+- **One runner.** The fixture run and the corpus run share the brain wiring (index, sidecar,
+  embedder), task execution, summaries, categories, the hybrid column and the gate
+  (`eval/brain.go`). They differ only in the record sources they hand in. Each task runs the
+  `brain search` use case for one project with a top-5 limit (the CLI shows 20).
+- **Indexed population (orchestrator decision D1).** The corpus index holds the curated Markdown
+  kinds the live index holds: project states, notes, decisions, attempts, handoffs, ideas, memos,
+  sessions and takeaways, through the same reindex code, so the same status rules apply.
+  Connector dumps and raw items are left out (they can hold mail and connector data). Because
+  they are missing, BM25 term statistics differ from the live index; the text output prints a
+  `scope:` line and the JSON lists `run.indexed_kinds` and `run.excluded_kinds`.
+  `TestRealQueries` now runs on this population too (through `RunCorpus`), not on the live
+  index population it used before (which included dumps and raw items).
+- **Read-only by construction.** The path is resolved once and opened with
+  `fsstore.OpenExisting`, which creates nothing and refuses a directory without `projects`. The
+  records are read through `readOnlyStore`, `readOnlySessions` and `readOnlyTakeaways`: read
+  methods delegate, every write method returns an error, and the view has none of the other
+  optional capabilities (no index-repair lock file, no dumps, no raw items, no record editing,
+  no sync lock). The index, the sidecar and `index/dirty` live in a temporary work directory
+  that is also the use case's data directory; it is removed after the index and the sidecar
+  are closed. A failed removal prints `could not remove <dir>` after the report and exits 1,
+  because the directory holds a full-text copy of the records.
+- **Task file.** JSON, backward compatible with `eval/realqueries.json`; unknown keys rejected; a
+  leading UTF-8 BOM ignored; `expected_id` and `expected_ids` merge; at least one expected id per
+  task (the `none_without_expected` gate check stays not exercised on a corpus too). Labels may
+  name `state:<project>`. A label that names a document the corpus does not hold exits 1 with
+  every such label listed (on stdout too under `--json`).
+- **Baseline.** The existing format holds a corpus run without a change: `fixture_digest` is the
+  task file digest. A corpus change does not trigger the digest warning. `--project`, like
+  `--limit`, does not combine with a baseline; a `--project` without tasks is a usage error.
+- **Parity.** `reference_recall` over the tasks with `reference_hit`, the brain's recall@5 on the
+  same tasks per column, `pass` when brain ≥ reference − 0.02. A report, not an exit code.
+- **Held records.** Unreviewed (quarantined) records get no vector, as in the product. The fixture
+  run still fails on a held record; the corpus run counts them as `held` in the hybrid column.
+
+Measured (development machine, Windows):
+
+- Fixture run against a build of HEAD: identical recall@5 (0.968), precision@5 (0.194), MRR
+  (0.948), leak (0/13), per-category recall and MRR, first-expected ranks of all 63 tasks, and
+  identical hybrid gate tables and verdicts. Two golden tests (plain and `--hybrid`) pin this
+  with latency and token lines masked.
+- Synthetic corpus of the tests (2 projects, 6 records, 5 tasks): recall@5 0.8, precision@5 0.16,
+  MRR 0.8, leak 0/1, parity 0.75 against 0.75 (pass). With the bait added (a state, an idea, a
+  memo, a takeaway, a mail dump, a `dumps/` file, a raw item, `.git`, `brain.yaml`) the corpus
+  index holds 10 documents, while a live reindex of the same directory also counts the dump and
+  the item. Index build about 50 ms.
+- `eval/realqueries.json` on the owner's corpus is not measured in this package (no real data
+  directory may be used by the implementer); the command line is in eval.md.
+
+Known limits:
+
+- Dumps and raw items are not indexed, so term statistics, and on a dump-heavy data directory the
+  ranking of curated records, differ from a live `brain search`.
+- `TestRealQueries` measures rank inside the top 5 (it was inside a 50-hit page), so MRR becomes
+  MRR@5; the 0.80 top-5 floor is unchanged.
+- The hybrid column of a rehearsal copy leaves unreviewed imported records without vectors (they
+  are `held`). Promoted but unreviewed records therefore compete lexically only; review them, or
+  read the lexical column, before deciding about hybrid on such a copy.
+- Fixture tokens/answer varies slightly between runs (120.5 to 120.8). Cause (orchestrator
+  decision D2): `appendRecord` leaves `UpdatedAt` zero, so the store stamps wall-clock time and
+  the recency term shifts across second boundaries; `orderClause` already ends with `id ASC`, so
+  it is not a tie-order problem. Proposed fix, not done here because it moves the baseline and
+  the recorded gate numbers: `UpdatedAt: createdAt` in `appendRecord` plus a baseline refresh.
+- The interrupt cleanup relies on the process exiting through the runner's deferred removal; a
+  hard kill leaves the work directory in the system temp folder (never in the corpus).
+
 ## 8. Acceptance
 
 1. Every store of the inventory has a class, a decision and the owner's approval.

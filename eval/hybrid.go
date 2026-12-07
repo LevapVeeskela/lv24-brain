@@ -32,8 +32,11 @@ type HybridColumn struct {
 	GateMeasurement bool   `json:"gate_measurement"`
 	Label           string `json:"label,omitempty"`
 	// Embedded is the number of records embedded into the temporary sidecar.
-	Embedded int     `json:"embedded"`
-	Metrics  Metrics `json:"metrics"`
+	Embedded int `json:"embedded"`
+	// Held counts quarantined records a corpus run left without a vector,
+	// as the product does; they can only rank lexically.
+	Held    int     `json:"held,omitempty"`
+	Metrics Metrics `json:"metrics"`
 	// EmbedP50MS and EmbedP95MS measure the query-vector request alone;
 	// SearchP95MS is the hybrid search latency without it.
 	EmbedP50MS  float64 `json:"embed_p50_latency_ms"`
@@ -97,9 +100,13 @@ const (
 	GateStatusNotExercised = "not exercised (0 tasks)"
 )
 
-// gateNote is the scope statement printed with every verdict.
+// gateNote is the scope statement printed with every fixture verdict.
 const gateNote = "fixture corpus only; p95 at 10,000 records is the BRAIN_HYBRID_BENCH test, " +
 	"the real-query set needs the owner's corpus"
+
+// corpusGateNote is the scope statement of a corpus run.
+const corpusGateNote = "curated records of the given data directory and this question set only; " +
+	"p95 at 10,000 records is the BRAIN_HYBRID_BENCH test"
 
 // timedEmbedder measures the query-vector requests of one task.
 type timedEmbedder struct {
@@ -161,17 +168,23 @@ func wireHybrid(ctx context.Context, cfg *config.BrainConfig, deps *app.Dependen
 }
 
 // embedCorpus embeds every record; a record left without a vector would turn
-// the hybrid column into a partial measurement, so it is an error.
-func embedCorpus(ctx context.Context, useCase *app.App) (int, error) {
+// the hybrid column into a partial measurement, so it is an error. With
+// allowHeld a quarantined (unreviewed) record may stay without a vector, as
+// it does in the product; it is counted in held, not failed.
+func embedCorpus(ctx context.Context, useCase *app.App, allowHeld bool) (embedded, held int, err error) {
 	result, err := useCase.IndexVectors(ctx, app.IndexVectorsOptions{})
 	if err != nil {
-		return 0, fmt.Errorf("eval: embed corpus: %w", err)
+		return 0, 0, fmt.Errorf("eval: embed corpus: %w", err)
 	}
-	if result.Failed > 0 || result.Held > 0 || result.Stopped != "" || result.Remaining == nil || *result.Remaining > 0 {
-		return 0, fmt.Errorf("eval: embed corpus: %d embedded, %d failed, %d held, stopped %q",
+	unexpected := result.Held
+	if allowHeld {
+		unexpected = 0
+	}
+	if result.Failed > 0 || unexpected > 0 || result.Stopped != "" || result.Remaining == nil || *result.Remaining > result.Held-unexpected {
+		return 0, 0, fmt.Errorf("eval: embed corpus: %d embedded, %d failed, %d held, stopped %q",
 			result.Embedded, result.Failed, result.Held, result.Stopped)
 	}
-	return result.Embedded + result.Already, nil
+	return result.Embedded + result.Already, result.Held, nil
 }
 
 // runHybridColumn runs every selected task with hybrid search.
@@ -249,7 +262,7 @@ func exercisedCheck(exercised map[string]bool, name string) bool {
 // evaluateGate checks the gate conditions on the two columns. A check no task
 // can fail (none_without_expected on a corpus where every task expects an
 // answer) is reported as not exercised and does not decide the verdict.
-func evaluateGate(lexical Report, hybrid HybridColumn) Gate {
+func evaluateGate(lexical Report, hybrid HybridColumn, note string) Gate {
 	const epsilon = 1e-12
 	checks := []GateCheck{
 		{Name: "recall_at_5", Lexical: lexical.Metrics.RecallAt5, Hybrid: hybrid.Metrics.RecallAt5,
@@ -269,7 +282,7 @@ func evaluateGate(lexical Report, hybrid HybridColumn) Gate {
 			Rule: fmt.Sprintf("hybrid < %.0f (embedding excluded)", GateP95BoundMS), OK: hybrid.SearchP95MS < GateP95BoundMS},
 	)
 	exercised := map[string]bool{"none_without_expected": withoutExpected(lexical.Tasks) > 0}
-	gate := Gate{OK: true, Measurement: hybrid.GateMeasurement, Note: gateNote}
+	gate := Gate{OK: true, Measurement: hybrid.GateMeasurement, Note: note}
 	for _, check := range checks {
 		switch {
 		case !exercisedCheck(exercised, check.Name):

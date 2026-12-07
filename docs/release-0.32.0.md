@@ -124,6 +124,23 @@ off the engine behaves as before.
   `CountMemories` and `Fingerprint`, and the conformance kit tests both. See
   [import-memory.md](import-memory.md#verifying-an-import).
 
+### Evaluate a real corpus
+
+- `brain eval --corpus <data-dir> --tasks <file> [--project <id>] [--limit N]
+  [--hybrid [--config brain.yaml]] [--json] [--baseline | --write-baseline]`
+  runs a JSON question set (the format of `eval/realqueries.json`, plus
+  optional `id`, `expected_ids`, `forbidden_ids`, `category` and
+  `reference_hit`) against the curated records of an existing data directory
+  (every curated Markdown kind of the live index; connector dumps and raw
+  items are not indexed).
+  Same metrics, lexical and hybrid columns and gate as the fixture run. The
+  directory is never written: records are read through a read-only view, and
+  the index and sidecar live in a temporary directory removed on exit. With
+  `reference_hit` labels the report adds a parity verdict against the old tool
+  (pass when brain recall@5 is at least the old tool's minus 0.02), the check
+  of migration stage M3. A label naming a record the corpus does not hold
+  exits 1. See [eval.md](eval.md#a-question-set-against-a-real-corpus).
+
 ### Hybrid search
 
 Hybrid search is optional and off by default. `search.hybrid: on` in `brain.yaml`, or

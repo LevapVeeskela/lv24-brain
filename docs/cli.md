@@ -42,6 +42,7 @@ brain context "add retry to sync push"      # task-shaped context pack
 brain search "checkpoint" --since 7d         # full-text search
 brain search "checkpoint" --hybrid --explain # one hybrid search (embeddings needed), see search.md
 brain eval --hybrid [--config brain.yaml]   # lexical and hybrid columns and the hybrid gate, see eval.md
+brain eval --corpus <copy> --tasks q.json   # a question set against a real data directory, read-only; parity verdict, see eval.md
 brain review                                # stale knowledge and pending proposals
 brain idea brief                            # today's ideas for the session block
 brain idea review [--stale-days 14]         # weekly review: overdue, stale, undated, old someday (read-only)

@@ -5,15 +5,12 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
-	"github.com/levapveeskela/lv24-brain/internal/adapters/sqliteindex"
 	"github.com/levapveeskela/lv24-brain/internal/app"
-	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
@@ -74,6 +71,8 @@ type TaskResult struct {
 	EmbedMS float64 `json:"embed_ms,omitempty"`
 	// Fallback is the reason a hybrid task ran lexical (hybrid column only).
 	Fallback string `json:"fallback,omitempty"`
+	// ReferenceHit is the old tool's answer to a corpus task (parity only).
+	ReferenceHit *bool `json:"reference_hit,omitempty"`
 }
 
 // CategoryRow is one compact table row.
@@ -96,6 +95,10 @@ type Report struct {
 	Tasks         []TaskResult  `json:"tasks"`
 	// Hybrid is the hybrid column and the gate; set only by a hybrid run.
 	Hybrid *HybridColumn `json:"hybrid,omitempty"`
+	// Run holds the facts of a corpus run; Parity its stage M3 verdict when a
+	// task has reference_hit. A fixture run sets neither.
+	Run    *RunFacts `json:"run,omitempty"`
+	Parity *Parity   `json:"parity,omitempty"`
 }
 
 // Run builds a temporary brain from the corpus, reindexes it through the public
@@ -148,26 +151,12 @@ func Run(ctx context.Context, corpus Corpus, opts RunOptions) (Report, error) {
 		}
 	}
 
-	index, err := sqliteindex.Open(filepath.Join(dataDir, "index", "brain.db"))
+	brain, err := openEvalBrain(ctx, dataDir, app.Dependencies{Store: store}, opts)
 	if err != nil {
-		return Report{}, fmt.Errorf("eval: open index: %w", err)
+		return Report{}, err
 	}
-	defer func() { _ = index.Close() }()
-
-	cfg := config.Default()
-	cfg.Mode = config.ModeLocal
-	cfg.DataDir = dataDir
-	deps := app.Dependencies{Store: store, Index: index}
-	var embedder *timedEmbedder
-	if opts.Hybrid {
-		embedder, err = wireHybrid(ctx, &cfg, &deps, dataDir, opts.Embedder)
-		if err != nil {
-			return Report{}, err
-		}
-		defer func() { _ = deps.Vectors.Store.Close() }()
-	}
-	useCase := app.New(cfg, deps)
-	indexed, err := useCase.Reindex(ctx, app.IndexOptions{})
+	defer brain.close()
+	indexed, err := brain.app.Reindex(ctx, app.IndexOptions{})
 	if err != nil {
 		return Report{}, fmt.Errorf("eval: reindex: %w", err)
 	}
@@ -175,42 +164,21 @@ func Run(ctx context.Context, corpus Corpus, opts RunOptions) (Report, error) {
 		return Report{}, err
 	}
 	embedded := 0
-	if embedder != nil {
-		if embedded, err = embedCorpus(ctx, useCase); err != nil {
+	if brain.embedder != nil {
+		if embedded, _, err = embedCorpus(ctx, brain.app, false); err != nil {
 			return Report{}, err
 		}
-	}
-
-	// One warm-up query keeps the first measured task from paying the SQLite
-	// page-cache cost alone.
-	if len(selected) > 0 {
-		_, _, _ = useCase.SearchWithNotice(ctx, app.SearchOptions{
-			Text: selected[0].Task.Query, ProjectID: selected[0].Project, Limit: K, Hybrid: app.SearchHybridOff,
-		})
 	}
 
 	report := Report{
 		Version: ReportVersion, FixtureDigest: corpus.Digest,
 		Records: recordCount, TaskCount: taskCount,
 		TasksRun: len(selected), K: K,
-		Tasks: make([]TaskResult, 0, len(selected)),
 	}
-	for _, choice := range selected {
-		result, err := runTask(ctx, useCase, choice, app.SearchHybridOff, nil)
-		if err != nil {
-			return Report{}, err
-		}
-		report.Tasks = append(report.Tasks, result)
-	}
-	report.Metrics = summarize(report.Tasks)
-	report.Categories = categorize(report.Tasks)
-	if embedder != nil {
-		column, err := runHybridColumn(ctx, useCase, selected, embedder, embedded, opts.Embedder == nil)
-		if err != nil {
-			return Report{}, err
-		}
-		column.Gate = evaluateGate(report, column)
-		report.Hybrid = &column
+	if err := brain.score(ctx, &report, selected, scoreOptions{
+		builtin: opts.Embedder == nil, embedded: embedded, gateNote: gateNote,
+	}); err != nil {
+		return Report{}, err
 	}
 	return report, nil
 }
@@ -218,6 +186,8 @@ func Run(ctx context.Context, corpus Corpus, opts RunOptions) (Report, error) {
 type taskChoice struct {
 	Project string
 	Task    Task
+	// ReferenceHit is the old tool's answer to a corpus task (parity).
+	ReferenceHit *bool
 }
 
 func selectTasks(corpus Corpus, limit int) ([]taskChoice, error) {
@@ -255,10 +225,11 @@ func runTask(ctx context.Context, useCase *app.App, choice taskChoice, mode app.
 	result := TaskResult{
 		ID: task.ID, Category: task.CategoryName(), Query: task.Query,
 		Expected: nonNil(task.Expected), Forbidden: nonNil(task.Forbidden),
-		Hits:      make([]string, 0, len(hits)),
-		LatencyMS: float64(elapsed) / float64(time.Millisecond),
-		Support:   report.Support.Tier,
-		Fallback:  report.Hybrid.Fallback,
+		Hits:         make([]string, 0, len(hits)),
+		LatencyMS:    float64(elapsed) / float64(time.Millisecond),
+		Support:      report.Support.Tier,
+		Fallback:     report.Hybrid.Fallback,
+		ReferenceHit: choice.ReferenceHit,
 	}
 	if embedder != nil {
 		result.EmbedMS = embedder.elapsedMS()
