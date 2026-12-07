@@ -258,9 +258,15 @@ hybrid stays off by default. Two limits of this measurement:
   sent up to 2,000 runes for a record, and llama.cpp rejects an input above the
   model's 512-token window with HTTP 500 instead of truncating it, which
   stopped the run. The engine now shortens and retries such a text (see
-  [embeddings.md](embeddings.md#limits)), so without the proxy the run no
-  longer stops at the first long record. It was not measured again without the
-  proxy.
+  [embeddings.md](embeddings.md#limits)).
+
+The run was repeated the same day with the fixed engine, directly against the
+server and without the proxy (5,172 indexed records by then): 5,128 records
+were embedded, the server rejected 8 requests in the whole run, and the result
+was the same for lexical and hybrid search: recall@5 0.967, MRR 0.933, the
+same 29 of 30 answers. Search p95 was 45.4 ms and 50.0 ms. The latency of the
+two runs differs more than lexical and hybrid differ within one run, so the
+latency figures are an order of magnitude, not a comparison.
 
 ## A question set against a real corpus
 
