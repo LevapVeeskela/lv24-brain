@@ -106,7 +106,9 @@ separate from the lexical index repair lock, so a long embedding run never delay
 
 A record promoted from an imported memory (its primary origin is `source.connection_id` +
 `source.external_id`) can take the vector the source store already holds, when that connection's
-source implements vector reads (today `memory-jsonl` with a `model` setting). The rule is strict
+source implements vector reads (`memory-jsonl`, `sqlite-vec`, `qdrant`, `pgvector`, and `mem0` over
+Qdrant or pgvector, each with a `model` setting; `chroma`, `claude-memory`, `engram` and `mem0`
+over Chroma read no vectors). The rule is strict
 equality of the space: model name byte for byte, dimension, metric and normalisation. One
 relaxation: a source that reports `cosine` with `normalised: false` and otherwise equals the active
 space is accepted, and its vectors are scaled to unit length on intake.
@@ -119,6 +121,35 @@ describes the imported text: once the record is edited, its content hash changes
 embedded locally.
 
 With embeddings disabled no vector is ever read from a source.
+
+## Vector dedup signal and the unify report
+
+The memory digest (`brain digest --source <connection>`) uses the sidecar as a third duplicate
+signal, after the exact check, the identity-map check and the simhash check. For each memory item
+it reads the item's foreign vector from the source (in batches of at most 256) and asks the sidecar
+for the 5 nearest notes, decisions, attempts or handoffs of the project in the active space and
+takes the first that is current (superseded, rejected, invalidated or deleted records whose vector
+is still in the sidecar are passed over); a cosine of at least 0.92 marks the proposal
+`near_duplicate_of: <record id>` and counts it in
+`vector_near_duplicates`, a part of `near_duplicates`. Nothing is embedded and no item text leaves
+the machine for this: only vectors that already exist are compared.
+
+The signal is on only with embeddings enabled, the active space known without a request (from
+`embeddings.dim`, or the one space of the model already in the sidecar), a vector source for the
+connection, and a source space that is equal or differs only by normalisation. Otherwise, and after
+any error reading a vector or the sidecar, it is off. Each lookup scans the project's vectors, so a
+run makes at most 2,000 lookups in at most 20 seconds; past either budget the signal is off for the
+rest of the run (`budget exceeded`). In both cases the digest prints
+`vector signal: off (<reason>)` and `vector_signal` in `--json`, and the other checks run as
+before. A missing sidecar is not created.
+
+`brain unify report` reads the sidecar for the records of each memory connection (the records of the
+configured kinds whose primary origin is the connection) and counts their current vector in the
+active space: `reused` (origin `foreign:<connection>`), `re_embedded` (origin `embedded`) or
+`not_embedded`. It also shows the space the source reports now and how it compares with the active
+space (`equal`, `normalised`, `different`, `unknown`, `error`). With embeddings off or the active
+space unknown the vector columns say `off` and the sidecar is not opened. See
+[import-memory.md](import-memory.md#the-unify-report).
 
 ## Storage and quantisation
 

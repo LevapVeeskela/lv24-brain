@@ -2,11 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // Memory digest rule (spec S3 §4.3, decisions of 2026-12-06). An item of kind
@@ -115,10 +119,13 @@ func memoryDedupText(proposal domain.Proposal) string {
 }
 
 // memoryDedupIndex holds the curated records of one project prepared for the
-// memory digest: exact fingerprints and simhash sketches.
+// memory digest: exact fingerprints, simhash sketches and the ids of the
+// records the checks compare with (current is also the allow-list of the
+// cosine check, so it never names a record the other checks skip).
 type memoryDedupIndex struct {
-	exact map[string]string
-	near  []memoryNearCandidate
+	exact   map[string]string
+	near    []memoryNearCandidate
+	current map[string]bool
 }
 
 type memoryNearCandidate struct {
@@ -130,7 +137,7 @@ type memoryNearCandidate struct {
 // newMemoryDedupIndex prepares the current notes, decisions, attempts and
 // handoffs, filtered exactly like the write-time duplicate check.
 func newMemoryDedupIndex(in reviewInputs) memoryDedupIndex {
-	index := memoryDedupIndex{exact: map[string]string{}}
+	index := memoryDedupIndex{exact: map[string]string{}, current: map[string]bool{}}
 	var candidates []duplicateCandidate
 	candidates = append(candidates, noteDuplicateCandidates(in.notes)...)
 	candidates = append(candidates, decisionDuplicateCandidates(in.decisions)...)
@@ -140,6 +147,7 @@ func newMemoryDedupIndex(in reviewInputs) memoryDedupIndex {
 		if domain.NormalizeDedupText(candidate.text) == "" {
 			continue
 		}
+		index.current[candidate.id] = true
 		if _, seen := index.exact[candidate.hash]; !seen {
 			index.exact[candidate.hash] = candidate.id
 		}
@@ -179,11 +187,15 @@ func (i memoryDedupIndex) nearDuplicate(text string) string {
 }
 
 // memoryDedup loads the project's dedup index once per digest run, on the
-// first memory item.
+// first memory item. The checks run in this order and the first one wins:
+// exact text, already imported (identity map), simhash, cosine.
 type memoryDedup struct {
-	app       *App
-	projectID string
-	index     *memoryDedupIndex
+	app        *App
+	projectID  string
+	connection string
+	index      *memoryDedupIndex
+	vectors    *memoryVectorSignal
+	knownSpace *SourceSpaceReading
 }
 
 func (d *memoryDedup) load(ctx context.Context) (memoryDedupIndex, error) {
@@ -211,15 +223,288 @@ func (d *memoryDedup) apply(ctx context.Context, proposal domain.Proposal, count
 		counts.Duplicates++
 		return proposal, false, nil
 	}
-	if id := index.nearDuplicate(text); id != "" {
-		marked := proposal
-		marked.NearDuplicateOf = id
-		// A record id that cannot be stored as a marker (hand-edited file)
-		// leaves the proposal unmarked rather than failing the digest.
-		if marked.Validate() == nil {
-			counts.NearDuplicates++
-			return marked, true, nil
-		}
+	imported, err := d.alreadyImported(ctx, proposal.ExternalID)
+	if err != nil {
+		return proposal, false, err
+	}
+	if imported {
+		counts.Duplicates++
+		return proposal, false, nil
+	}
+	if marked, ok := markNearDuplicate(proposal, index.nearDuplicate(text)); ok {
+		counts.NearDuplicates++
+		return marked, true, nil
+	}
+	id, err := d.vectors.nearest(ctx, d.app, d.projectID, proposal.ExternalID, index.current)
+	if err != nil {
+		return proposal, false, err
+	}
+	if marked, ok := markNearDuplicate(proposal, id); ok {
+		counts.NearDuplicates++
+		counts.VectorNearDuplicates++
+		return marked, true, nil
 	}
 	return proposal, true, nil
+}
+
+// markNearDuplicate sets the marker. A record id that cannot be stored as a
+// marker (hand-edited file) leaves the proposal unmarked rather than failing
+// the digest.
+func markNearDuplicate(proposal domain.Proposal, recordID string) (domain.Proposal, bool) {
+	if recordID == "" {
+		return proposal, false
+	}
+	marked := proposal
+	marked.NearDuplicateOf = recordID
+	if marked.Validate() != nil {
+		return proposal, false
+	}
+	return marked, true
+}
+
+// alreadyImported reports whether a curated record of the project already
+// carries the item's external id, or one of its legacy forms
+// (domain.LegacyExternalIDs), in the identity map. Such an item is an exact
+// duplicate even when the record text was edited since.
+func (d *memoryDedup) alreadyImported(ctx context.Context, externalID string) (bool, error) {
+	if strings.TrimSpace(externalID) == "" {
+		return false, nil
+	}
+	for _, id := range append([]string{externalID}, domain.LegacyExternalIDs(externalID)...) {
+		matches, err := d.app.FindByExternalID(ctx, "", id)
+		if errors.Is(err, domain.ErrValidation) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("look up imported records: %w", err)
+		}
+		for _, match := range matches {
+			if match.ProjectID == d.projectID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// Cosine dedup signal (spec S3 §4.3, decisions before WP8).
+const (
+	// VectorNearDuplicateThreshold is the cosine at or above which a memory
+	// item's foreign vector marks the proposal as a near duplicate.
+	VectorNearDuplicateThreshold = 0.92
+	// vectorNearestHits is how many sidecar hits one lookup asks for; the
+	// first current record at or above the threshold wins.
+	vectorNearestHits = 5
+	// VectorSignalMaxLookups and VectorSignalTimeBudget bound the cosine
+	// check of one digest run: each lookup scans the project's vectors, so
+	// past either budget the signal switches off for the rest of the run.
+	VectorSignalMaxLookups = 2000
+	VectorSignalTimeBudget = 20 * time.Second
+)
+
+// memoryDedupKinds are the record kinds the memory digest compares with.
+var memoryDedupKinds = []string{"note", "decision", "attempt", "handoff"}
+
+// MemoryVectorSignal says whether the cosine signal ran in a digest, and why
+// not when it did not.
+type MemoryVectorSignal struct {
+	On     bool   `json:"on"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// memoryVectorSignal is the cosine signal of one digest run. It uses only
+// vectors that already exist: the item's foreign vector from the
+// connection's VectorSource (read per page, in batches of
+// ports.MaxVectorBatch) and the curated record vectors of the sidecar. No
+// text is sent to an embedder. Any failure turns it off for the rest of the
+// run; the digest goes on without it.
+type memoryVectorSignal struct {
+	state       MemoryVectorSignal
+	source      ports.VectorSource
+	sourceSpace domain.VectorSpace
+	active      domain.VectorSpace
+	page        map[string][]float32
+	// lookups counts sidecar lookups against maxLookups; started and
+	// budget bound the wall-clock time measured with now.
+	lookups    int
+	maxLookups int
+	started    time.Time
+	budget     time.Duration
+	now        func() time.Time
+}
+
+// Reasons the signal is off.
+const (
+	vectorSignalDisabled      = "embeddings are disabled"
+	vectorSignalServer        = "server mode has no sidecar"
+	vectorSignalNoLookup      = "no vector source lookup"
+	vectorSignalActiveUnknown = "the active space is not known without a probe (set embeddings.dim or run brain index --vectors)"
+	vectorSignalSourceFailed  = "the vector source could not be opened"
+	vectorSignalNoSource      = "the source reads no vectors"
+	vectorSignalReadFailed    = "reading vectors from the source failed"
+	vectorSignalSidecarFailed = "the sidecar could not be read"
+	// VectorSignalBudgetExceeded is the reason once the lookup or time
+	// budget of a run is used up.
+	VectorSignalBudgetExceeded = "budget exceeded"
+)
+
+// startVectorSignal decides once per run whether the signal can run. known,
+// when set, is the source space the caller already read for this connection
+// (brain unify report), so the source is not asked twice.
+func (a *App) startVectorSignal(ctx context.Context, connectionID string, known *SourceSpaceReading) *memoryVectorSignal {
+	signal := &memoryVectorSignal{}
+	off := func(reason string) *memoryVectorSignal {
+		signal.state = MemoryVectorSignal{Reason: reason}
+		return signal
+	}
+	if err := a.vectorsEnabled(); err != nil {
+		return off(a.vectorsOffReason(err))
+	}
+	lookup := a.deps.Vectors.Sources
+	if lookup == nil {
+		return off(vectorSignalNoLookup)
+	}
+	active := a.knownVectorSpace(ctx)
+	if active.IsZero() {
+		return off(vectorSignalActiveUnknown)
+	}
+	source, ok, err := lookup.VectorSource(ctx, connectionID)
+	if err != nil {
+		return off(vectorSignalSourceFailed)
+	}
+	if !ok {
+		return off(vectorSignalNoSource)
+	}
+	var space domain.VectorSpace
+	var status string
+	var accepted bool
+	if known != nil {
+		space, status = known.Space, known.Status
+		accepted = status == SourceSpaceEqual || status == SourceSpaceNormalised
+	} else {
+		space, status, accepted = readSourceSpace(ctx, source, active)
+	}
+	if !accepted {
+		return off("the source space is " + status)
+	}
+	signal.state = MemoryVectorSignal{On: true}
+	signal.source, signal.sourceSpace, signal.active = source, space, active
+	signal.maxLookups, signal.budget, signal.now = VectorSignalMaxLookups, VectorSignalTimeBudget, time.Now
+	signal.started = signal.now()
+	return signal
+}
+
+// vectorsOffReason names why vectorsEnabled refused.
+func (a *App) vectorsOffReason(err error) string {
+	switch {
+	case errors.Is(err, ErrVectorsDisabled):
+		return vectorSignalDisabled
+	case a.cfg.Mode == config.ModeServer:
+		return vectorSignalServer
+	default:
+		return "the brain data store is not available"
+	}
+}
+
+func (s *memoryVectorSignal) off(reason string) {
+	s.state = MemoryVectorSignal{Reason: reason}
+	s.page = nil
+}
+
+// prefetch reads the foreign vectors of one page of memory items.
+func (s *memoryVectorSignal) prefetch(ctx context.Context, ids []string) error {
+	s.page = map[string][]float32{}
+	for start := 0; s.state.On && start < len(ids); start += ports.MaxVectorBatch {
+		batch := ids[start:min(start+ports.MaxVectorBatch, len(ids))]
+		vectors, err := readForeignVectors(ctx, s.source, s.sourceSpace, batch)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			s.off(vectorSignalReadFailed)
+			return nil
+		}
+		for id, values := range vectors {
+			s.page[id] = values
+		}
+	}
+	return nil
+}
+
+// nearest returns the first record of current (the records the other checks
+// compare with) among the nearest sidecar hits whose cosine with the item's
+// foreign vector reaches the threshold; "" when the signal is off, the item
+// has no vector or nothing current is close enough. A superseded, rejected,
+// invalidated or deleted record whose vector is still in the sidecar is
+// never named.
+func (s *memoryVectorSignal) nearest(ctx context.Context, a *App, projectID, externalID string, current map[string]bool) (string, error) {
+	if s == nil || !s.state.On {
+		return "", nil
+	}
+	vector, ok := s.page[externalID]
+	if !ok {
+		return "", nil
+	}
+	if s.overBudget() {
+		s.off(VectorSignalBudgetExceeded)
+		return "", nil
+	}
+	s.lookups++
+	hits, err := a.deps.Vectors.Store.Nearest(ctx, s.active, vector, vectorNearestHits,
+		ports.VectorFilter{ProjectIDs: []string{projectID}, Kinds: memoryDedupKinds})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	if err != nil {
+		s.off(vectorSignalSidecarFailed)
+		return "", nil
+	}
+	for _, hit := range hits {
+		if hit.Score < VectorNearDuplicateThreshold {
+			continue
+		}
+		if recordID, ok := strings.CutPrefix(hit.DocKey, projectID+"/"); ok && current[recordID] {
+			return recordID, nil
+		}
+	}
+	return "", nil
+}
+
+// overBudget reports that the lookup or the time budget of the run is used.
+func (s *memoryVectorSignal) overBudget() bool {
+	if s.maxLookups > 0 && s.lookups >= s.maxLookups {
+		return true
+	}
+	return s.now != nil && s.budget > 0 && s.now().Sub(s.started) >= s.budget
+}
+
+// prefetchPage starts the signal on the first page that holds memory items
+// of the project and reads their foreign vectors.
+func (d *memoryDedup) prefetchPage(ctx context.Context, items []domain.Item) error {
+	var ids []string
+	for _, item := range items {
+		if item.Kind == domain.ItemMemory && !item.Deleted && item.ProjectID == d.projectID && item.Ref.ExternalID != "" {
+			ids = append(ids, item.Ref.ExternalID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if d.vectors == nil {
+		d.vectors = d.app.startVectorSignal(ctx, d.connection, d.knownSpace)
+	}
+	if !d.vectors.state.On {
+		return nil
+	}
+	return d.vectors.prefetch(ctx, ids)
+}
+
+// signal is the state reported with the digest; nil when no memory item of
+// the project was seen.
+func (d *memoryDedup) signal() *MemoryVectorSignal {
+	if d.vectors == nil {
+		return nil
+	}
+	state := d.vectors.state
+	return &state
 }

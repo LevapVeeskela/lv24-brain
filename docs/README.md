@@ -25,8 +25,8 @@ Chinese). This page indexes the repository docs by audience.
 | [pypi.md](pypi.md) | The thin PyPI launcher and its release runbook |
 | [migration.md](migration.md) | Importing a legacy Company Brain `.brain` directory |
 | [import-engram.md](import-engram.md) | Importing engram memories into brain records |
-| [import-memory.md](import-memory.md) | Importing foreign memory (memory-jsonl) through digest and review |
-| [embeddings.md](embeddings.md) | Embedding sidecar: what is sent where, `brain index --vectors`, foreign vectors, rebuild |
+| [import-memory.md](import-memory.md) | Importing foreign memory: the eight memory sources, digest dedup, review, vectors, `brain unify report` |
+| [embeddings.md](embeddings.md) | Embedding sidecar: what is sent where, `brain index --vectors`, foreign vectors, vector dedup signal, unify report columns, rebuild |
 | [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
 | [reflection.md](reflection.md) | Reflection and takeaways: reflect flow, review, promotion, feedback, trust rules, config |
 | [exchange.md](exchange.md) | LV24 Exchange Format (LvEF v1) for portable knowledge |
@@ -36,7 +36,7 @@ Chinese). This page indexes the repository docs by audience.
 | [context-budget.md](context-budget.md) | Layered context packing and token budgets |
 | [review.md](review.md) | Review findings, review dates and deterministic duplicates |
 | [relations.md](relations.md) | Typed relations and the two-phase merge |
-| [graph-export.md](graph-export.md) | Knowledge graph export: `brain graph export`, `GET /v1/graph`, `brain_graph(knowledge)` |
+| [graph-export.md](graph-export.md) | Knowledge graph export: `brain graph export`, `GET /v1/graph`, `brain_graph(knowledge)`; relations become its edges ([relations.md](relations.md#graph-export)) |
 | [limits.md](limits.md) | Write-time limits and protected paths |
 | [schema-compat.md](schema-compat.md) | Data schema compatibility and engram fields |
 | [code-graph.md](code-graph.md) | The code graph adapter used by `brain code` |
@@ -81,7 +81,8 @@ Chinese). This page indexes the repository docs by audience.
 
 Every release from 0.15 to 0.29.0 has a note under `docs/release-*.md`. The indexed table is in
 [status.md](status.md#release-history); the latest is
-[release-0.29.0.md](release-0.29.0.md).
+[release-0.29.0.md](release-0.29.0.md). The draft for the unreleased 0.32 is
+[release-0.32.0.md](release-0.32.0.md).
 
 ## Conventions
 

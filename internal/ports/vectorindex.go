@@ -94,6 +94,10 @@ type VectorIndex interface {
 	// Missing returns the keys of want that have no vector with the same
 	// content hash in space. It never creates the file.
 	Missing(ctx context.Context, space domain.VectorSpace, want []VectorKey) ([]VectorKey, error)
+	// Origins returns, by doc key, the origin of the current vector (same
+	// content hash) of each key of want in space; a key without one is
+	// absent. It never creates the file; a missing file answers empty.
+	Origins(ctx context.Context, space domain.VectorSpace, want []VectorKey) (map[string]string, error)
 	// Upsert stores rows in space in one transaction, replacing the vector
 	// of the same doc key and clearing its failure. It creates the file and
 	// the space on first use.

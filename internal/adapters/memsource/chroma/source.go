@@ -127,6 +127,12 @@ type Source struct {
 	dir        string
 	collection string
 	mapping    Mapping
+	// provider is the first part of the item ids (Name, or a preset's).
+	provider string
+	// requireDocument refuses a collection whose first ProbeRecords records
+	// carry no text under the mapping's document key (a preset's layout
+	// check).
+	requireDocument bool
 
 	mu    sync.Mutex
 	stats Stats
@@ -157,7 +163,37 @@ func NewSourceWithMapping(conn domain.Connection, _ func() time.Time, mapping Ma
 			return nil, domain.NewValidationError("chroma.collection", "must be a Chroma collection name without ':' or control characters")
 		}
 	}
-	return &Source{connection: conn, dir: dir, collection: collection, mapping: mapping}, nil
+	return &Source{connection: conn, dir: dir, collection: collection, mapping: mapping, provider: Name}, nil
+}
+
+// ProbeRecords is the number of records per collection a preset with
+// RequireDocument inspects: when none of them carries a text under the
+// document key, the collection is refused as an unknown layout.
+const ProbeRecords = 20
+
+// Preset fixes the metadata mapping and the provider name of the item ids of
+// a store another product writes into Chroma (the mem0 preset). Provider must
+// be a registered provider name; RequireDocument turns a collection without
+// the mapped document key into ErrUnknownLayout instead of skipped records.
+type Preset struct {
+	Provider        string
+	Mapping         Mapping
+	RequireDocument bool
+}
+
+// NewPreset binds a source over conn (provider "chroma") whose mapping, item
+// provider and layout check come from preset.
+func NewPreset(conn domain.Connection, now func() time.Time, preset Preset) (*Source, error) {
+	if err := domain.ValidateProvider("chroma.preset.provider", preset.Provider); err != nil {
+		return nil, err
+	}
+	source, err := NewSourceWithMapping(conn, now, preset.Mapping)
+	if err != nil {
+		return nil, err
+	}
+	source.provider = preset.Provider
+	source.requireDocument = preset.RequireDocument
+	return source, nil
 }
 
 // Descriptor returns the provider description.
@@ -272,7 +308,11 @@ func (s *Source) Check(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := s.collections(ctx, db); err != nil {
+	collections, err := s.collections(ctx, db)
+	if err != nil {
+		return err
+	}
+	if err := s.checkDocuments(ctx, db, collections); err != nil {
 		return err
 	}
 	var other int
@@ -322,6 +362,31 @@ func (s *Source) collections(ctx context.Context, db *memutil.DB) ([]collection,
 		return nil, domain.NewValidationError("chroma.collection", fmt.Sprintf("collection %q not found", s.collection))
 	}
 	return out, nil
+}
+
+// checkDocuments refuses, for a preset with RequireDocument, a collection
+// that has records but none with a text under the document key among its
+// first ProbeRecords records (by seq_id, row id).
+func (s *Source) checkDocuments(ctx context.Context, db *memutil.DB, collections []collection) error {
+	if !s.requireDocument {
+		return nil
+	}
+	for _, c := range collections {
+		var total, withText int
+		err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(m.id) FROM (
+				SELECT e.id FROM embeddings e JOIN segments s ON s.id = e.segment_id
+				WHERE s.collection = ? ORDER BY e.seq_id, e.id LIMIT ?) r
+			LEFT JOIN embedding_metadata m ON m.id = r.id AND m.key = ? AND m.string_value IS NOT NULL`,
+			c.id, ProbeRecords, s.mapping.DocumentKey).Scan(&total, &withText)
+		if err != nil {
+			return fmt.Errorf("chroma: inspect documents: %w", err)
+		}
+		if total > 0 && withText == 0 {
+			return s.layoutError("collection %q: none of the first %d records has a text under the metadata key %q",
+				c.name, total, s.mapping.DocumentKey)
+		}
+	}
+	return nil
 }
 
 var _ ports.Source = (*Source)(nil)

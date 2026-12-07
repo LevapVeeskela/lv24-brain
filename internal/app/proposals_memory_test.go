@@ -201,11 +201,15 @@ func TestMemoryImportAcceptanceEndToEnd(t *testing.T) {
 
 // TestOnlyVectorIntakeCallsVectorSource asserts that the only production
 // code reading foreign vectors (VectorSource.Vectors and VectorSpace) is the
-// sidecar intake of IndexVectors, which runs only with embeddings enabled
-// (TestIndexVectorsDisabledCreatesNothing covers the switch).
+// helper file vectors_foreign.go. WP8 moved the calls there from
+// vectors_run.go so the sidecar intake of IndexVectors, the cosine dedup
+// signal of the memory digest and `brain unify report` share one
+// implementation; every caller runs it only with embeddings enabled
+// (TestIndexVectorsDisabledCreatesNothing and the digest and report tests
+// with embeddings off cover the switch).
 func TestOnlyVectorIntakeCallsVectorSource(t *testing.T) {
 	root := filepath.Join("..", "..")
-	allowed := "internal/app/vectors_run.go"
+	allowed := "internal/app/vectors_foreign.go"
 	var callers []string
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {

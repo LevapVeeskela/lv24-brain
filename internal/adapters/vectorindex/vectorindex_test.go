@@ -544,3 +544,35 @@ func BenchmarkNearest10kx384(b *testing.B) {
 		}
 	}
 }
+
+// TestOrigins: the origin of the current vector per doc key; a stale content
+// hash, another space or a missing file answer nothing and create nothing.
+func TestOrigins(t *testing.T) {
+	// Arrange
+	s := newStore(t)
+	ctx := context.Background()
+	want := []ports.VectorKey{{DocKey: "p/a", ContentHash: "h1"}, {DocKey: "p/c", ContentHash: "h3"}, {DocKey: "p/b", ContentHash: "stale"}}
+	if got, err := s.Origins(ctx, space3, want); err != nil || len(got) != 0 || s.Exists() {
+		t.Fatalf("Origins on a missing file = %v, %v (exists %v)", got, err, s.Exists())
+	}
+	foreign := row("p/c", "h3", "p", "note", 0, 0, 1)
+	foreign.Origin = ports.ForeignVectorOrigin("mem")
+	if err := s.Upsert(ctx, space3, []ports.VectorRow{row("p/a", "h1", "p", "note", 1, 0, 0), row("p/b", "h2", "p", "note", 0, 1, 0), foreign}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	got, err := s.Origins(ctx, space3, want)
+
+	// Assert
+	if err != nil || len(got) != 2 || got["p/a"] != ports.VectorOriginEmbedded || got["p/c"] != "foreign:mem" {
+		t.Fatalf("Origins = %v, %v", got, err)
+	}
+	other := domain.VectorSpace{Model: "other", Dim: 3, Metric: domain.VectorMetricCosine, Normalised: true}
+	if got, err := s.Origins(ctx, other, want); err != nil || len(got) != 0 {
+		t.Fatalf("Origins in another space = %v, %v", got, err)
+	}
+	if _, err := s.Origins(ctx, domain.VectorSpace{}, want); err == nil {
+		t.Fatal("Origins accepted the unknown space")
+	}
+}

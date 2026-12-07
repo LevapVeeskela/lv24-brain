@@ -402,7 +402,7 @@ func (s *Store) Missing(ctx context.Context, space domain.VectorSpace, want []po
 			}
 			have[key] = hash
 		}
-		if err := rows.Close(); err != nil {
+		if err := finishRows(rows); err != nil {
 			return nil, err
 		}
 	}
@@ -413,6 +413,63 @@ func (s *Store) Missing(ctx context.Context, space domain.VectorSpace, want []po
 		}
 	}
 	return out, nil
+}
+
+// Origins implements ports.VectorIndex.
+func (s *Store) Origins(ctx context.Context, space domain.VectorSpace, want []ports.VectorKey) (map[string]string, error) {
+	if err := checkSpace(space); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	if len(want) == 0 {
+		return out, nil
+	}
+	db, err := s.handle(ctx, modeRead)
+	if err != nil || db == nil {
+		return out, err
+	}
+	id, err := spaceID(ctx, db, space)
+	if err != nil || id == 0 {
+		return out, err
+	}
+	hashes := make(map[string]string, len(want))
+	keys := make([]string, 0, len(want))
+	for _, key := range want {
+		if _, seen := hashes[key.DocKey]; !seen {
+			keys = append(keys, key.DocKey)
+		}
+		hashes[key.DocKey] = key.ContentHash
+	}
+	for start := 0; start < len(keys); start += chunkSize {
+		chunk := keys[start:min(start+chunkSize, len(keys))]
+		args := append([]any{id}, stringArgs(chunk)...)
+		rows, err := db.QueryContext(ctx, "SELECT doc_key, content_hash, origin FROM vectors WHERE space_id = ? AND doc_key IN ("+
+			placeholders(len(chunk))+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var key, hash, origin string
+			if err := rows.Scan(&key, &hash, &origin); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if hashes[key] == hash {
+				out[key] = origin
+			}
+		}
+		if err := finishRows(rows); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// finishRows closes rows after a loop and reports an error that ended the
+// iteration early (rows.Err), so a loop never returns a partial result as a
+// complete one.
+func finishRows(rows *sql.Rows) error {
+	return errors.Join(rows.Err(), rows.Close())
 }
 
 // Upsert implements ports.VectorIndex.
@@ -535,7 +592,7 @@ func (s *Store) Prune(ctx context.Context, keep map[string]struct{}) (int, error
 			gone = append(gone, key)
 		}
 	}
-	if err := rows.Close(); err != nil {
+	if err := finishRows(rows); err != nil {
 		return 0, err
 	}
 	if len(gone) == 0 {

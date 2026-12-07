@@ -1,0 +1,141 @@
+# Release 0.32.0 - Unify: foreign memory, embeddings, graph export
+
+Status: draft, unreleased. Nothing in this file is published yet; version
+numbers, validation and the hybrid-search verdict are filled in when the
+release is cut.
+
+## Summary
+
+Engine 0.32.0 pulls memories that other tools keep (vector stores, agent
+memory layers, JSON dumps) into the raw zone and turns them into curated
+records through the ordinary digest and review path, with duplicate checks
+and quarantine. Records can carry several external origins (the **identity
+map**). An opt-in **embedding sidecar** stores one vector per record, reusing
+the vectors a source store already holds when the spaces match.
+`brain unify report` shows what happened per memory connection, and
+`brain graph export` writes the knowledge graph.
+
+The local index moves to schema **14** and rebuilds itself once. Data schema
+stays **1**. Everything is opt-in; with no memory connection and embeddings
+off the engine behaves as before.
+
+## What changed
+
+### Memory importers
+
+- Eight read-only sources emit items of the new kind `memory`:
+  `memory-jsonl` (JSON Lines files), `chroma` (a Chroma persistence directory),
+  `sqlite-vec` (a mapped SQLite table), `claude-memory` (agent memory
+  directories), `engram` (an Engram database or export, as a repeatable
+  source), `qdrant` (REST API 1.x), `pgvector` (a mapped PostgreSQL table) and
+  `mem0` (mem0's payload over Qdrant, pgvector or Chroma).
+- Item ids are `<provider>:<collection>:<foreign id>`. Each source keeps
+  per-connection checkpoints and reads only changes where the store has a
+  change marker; otherwise a run is a full pass and unchanged items store
+  nothing new. Deletes are reported only by `memory-jsonl` and `engram`.
+- Unknown layouts are refused with an error naming the supported one. Local
+  SQLite stores in use (side files present) are refused; network stores only
+  read, keep secrets in the secret store and are local-only by default.
+- See [import-memory.md](import-memory.md) for every source's settings,
+  mapping and limits.
+
+### From raw items to records
+
+- `brain digest --source <connection>` has a memory rule: under 40 runes is
+  `too_short`; a choice with a reason is a `decision` candidate; everything
+  else is a `note`.
+- Duplicate checks before proposing, first match wins: exact text;
+  **already imported** (a record of the project carries the item's external
+  id in the identity map, including the legacy `engram:<sync id>` form of
+  `brain migrate --from engram`); simhash near duplicate; and, with
+  embeddings enabled, a **cosine of at least 0.92** between the item's stored
+  vector and a record's vector (`vector_near_duplicates`). The vector signal
+  uses only vectors that exist; no item text is sent to an embedder.
+- A promoted memory is `origin: import`, `trust: stated`, `reviewed: false`:
+  quarantined until `brain record review`.
+
+### Identity map
+
+- `source.external_ids` lists further origins of a record
+  (`{system, id, first_seen}`); the primary origin stays in
+  `source.connection_id` + `source.external_id`. The local index projects
+  every origin (schema 14), `brain record show` prints them and
+  `brain record merge` unions them into the survivor (at most 32). See
+  [schema-compat.md](schema-compat.md#identity-map).
+
+### Embedding sidecar
+
+- Opt-in `embeddings` block. `brain index --vectors` (and a `brain agent`
+  loop) embeds records of the configured kinds into `index/vectors.db`, a
+  separate int8 SQLite file, through one OpenAI-compatible `/embeddings`
+  endpoint, loopback by default.
+- Quarantined records are never sent. A promoted memory takes the vector its
+  source already holds when the spaces are equal (or differ only by
+  normalisation), stored as `foreign:<connection>`; otherwise it is embedded
+  locally after review.
+- With `enabled: false` nothing is sent and no file is created. See
+  [embeddings.md](embeddings.md).
+
+### Graph export
+
+- `brain graph export --format json|graphml|dot|mermaid`, `GET /v1/graph` and
+  `brain_graph(action=knowledge)` emit the knowledge graph of curated memory.
+  See [graph-export.md](graph-export.md).
+
+### Unify report
+
+- `brain unify report [--source <connection>] [--project <id>] [--json]`,
+  read-only, per memory connection: raw items (live, tombstoned) and the last
+  run; a digest dry run (duplicates, near duplicates and those by vector, too
+  short, would propose); stored proposals by status; with embeddings enabled,
+  the vectors of the connection's records (reused, re-embedded, not embedded)
+  and the source's space against the active one. See
+  [import-memory.md](import-memory.md#the-unify-report).
+
+### Hybrid search
+
+<!-- HYBRID-GATE: numbers and verdict are filled in at integration -->
+
+Whether `brain search` reads the sidecar by default depends on the gate in
+[eval.md](eval.md); the result is recorded here when the release is cut.
+
+## Compatibility and upgrade notes
+
+- **Local index schema 14.** The first open rebuilds the index once; nothing
+  to do.
+- **Older engines drop `source.external_ids` on rewrite.** An engine older than
+  0.32 does not know the key and drops it whenever it rewrites the record or
+  note marker (pin, validity, relations, `brain record merge`, a topic
+  upsert); the primary origin survives. Upgrade every machine that shares the
+  data repository before any importer writes origin lists
+  ([schema-compat.md](schema-compat.md#identity-map)).
+- **Server mode** stores no `source` at all (neither the primary origin nor
+  the list; no Postgres migration in 0.32), has no embedding sidecar and no
+  `brain index --vectors`, and refuses `brain unify report` and
+  `brain digest --source`: the raw zone lives in a local or git data
+  directory.
+- Everything else is additive: new sources, a new item kind, new commands and
+  an optional config block.
+
+## Limitations
+
+- `qdrant`, `pgvector` and `mem0` were tested against local fakes, not live
+  servers; the Chroma and mem0 layouts were checked against their source code,
+  not against stores written by released builds.
+- Chroma (and mem0 over Chroma), `claude-memory` and `engram` give no vectors;
+  their records are embedded locally after review.
+- The unify report has no per-run read statistics (skipped lines, bad ids).
+- The vector dedup signal scans the project's vectors per item; it is bounded
+  to 2,000 lookups and 20 seconds per digest run, then switches off.
+
+## Validation
+
+To be filled in when the release is cut.
+
+## Upgrade
+
+```sh
+brain update --yes          # on every machine that writes to the data repository
+brain doctor                # index schema 14, embeddings check
+brain unify report          # after adding a memory connection
+```

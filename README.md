@@ -64,6 +64,9 @@ Detailed capability, known gaps and release history: [docs/status.md](docs/statu
 |---|---|---|---|---|
 | Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 11 | npm, PyPI, signed installers, Docker Compose, GHCR |
 
+Unreleased on `main` (0.32): import from eight memory stores with dedup and `brain unify report`
+([docs/import-memory.md](docs/import-memory.md)), an optional local embedding sidecar, graph export.
+
 ## Three modes
 
 | Mode | Store | Sync | Use when |

@@ -755,6 +755,92 @@ Recorded by the WP1 implementer; they describe the code as built.
   the record metadata (mem0 stores its payload, text in `data`, as Chroma metadata; not verified
   against mem0's chroma adapter in WP4), plus `ports.VectorSource`.
 
+### 11.8 Notes from WP8
+
+- **Unify report.** `App.UnifyReport` (`internal/app/unify.go`), CLI `brain unify report`
+  (`cmd/brain/unify.go`). Per connection: raw items live/tombstoned (`ItemStore.List` with
+  `IncludeDeleted`), the newest run of the connection among the newest 200 runs of its provider,
+  a memory digest dry run (`All`, limit = item count, rule `memory`), stored proposals by status,
+  and with the vector state on: `reused` / `re_embedded` / `not_embedded` and the source space
+  (`equal`, `normalised`, `different`, `unknown`, `error`). JSON keys are snake_case. Without
+  `--source` a connection whose project cannot be resolved is listed with `problem`; with
+  `--source` that is a validation error (exit 2), as are an unknown and a non-memory connection.
+- **Memory connections without a name list in app.** `connectorbuild.Registration` gained host
+  metadata `ItemKinds` (not in the descriptor, so the local API is unchanged);
+  `Registry.ProvidersEmitting(domain.ItemMemory)` gives the eight memory providers and the CLI
+  passes them in `UnifyReportOptions.MemoryProviders`.
+- **Deviation: server mode.** The decision said the report prints without vector columns in server
+  mode. The raw zone and the proposals live only in a local or git data directory, so the CLI
+  refuses server mode with exit 2, as `brain digest --source` does; the app-level vector state
+  would say "server mode has no sidecar".
+- **Deviation: what "reused" counts.** Not sidecar rows by origin over all spaces, but the current
+  vector (same content hash, active space) of each record of the configured kinds whose primary
+  origin is the connection, read with the new narrow port method
+  `ports.VectorIndex.Origins(ctx, space, keys)` (missing file: empty answer, nothing created).
+  A vector replaced after a model change is therefore counted as re-embedded, not reused.
+- **Vector state.** On only with embeddings enabled and the active space known without a request
+  (`embeddings.dim`, or the single stored space of the model); otherwise every vector column is
+  `off` with a reason and the sidecar is not opened (acceptance §10.4 covered by a test that wires
+  a sidecar path with embeddings off and checks that no file appears).
+- **Cosine signal.** Runs after exact, already-imported and simhash; uses only the item's foreign
+  vector (source space equal or normalised-only), prefetched per page in batches of
+  `ports.MaxVectorBatch`, and `VectorIndex.Nearest` (limit 1) over notes, decisions, attempts and
+  handoffs of the project; threshold `VectorNearDuplicateThreshold = 0.92`. Counted in
+  `VectorNearDuplicates` (`vector_near_duplicates`), a part of `NearDuplicates`. Any vector-side
+  error turns it off for the rest of the digest; `ProposalDigest.VectorSignal` says on/off and why;
+  a cancelled context is returned, not swallowed. The signal starts lazily on the first page with
+  memory items of the project, so a digest without memory items never touches vectors.
+- **Shared foreign-vector helpers.** `readSourceSpace`, `classifySourceSpace` and
+  `readForeignVectors` moved to `internal/app/vectors_foreign.go`, now the only host file that
+  calls `VectorSource.VectorSpace`/`Vectors` (guard test updated); IndexVectors, the digest signal
+  and the report share them.
+- **Already imported.** Before simhash, the digest looks the item's external id up with
+  `FindByExternalID` (any system) and counts a match in the same project as `duplicates`.
+  `domain.LegacyExternalIDs` maps the current engram form `engram:observations:<id>` to the form
+  `brain migrate --from engram` wrote (`engram:<id>`, `engram:local-<row>`). It lives in `domain`
+  because both forms are persisted data formats and `app` may not import the adapter or migration
+  packages that produce them. Without an index the identity map is empty and the check is a no-op.
+- **mem0 over chroma.** `store: chroma` with `path` and `collection` (default `mem0`), through
+  `chroma.NewPreset` (provider override for ids, fixed mapping, document key `data` required).
+  Verified 2026-12-06 against `mem0/vector_stores/chroma.py` (insert = `collection.add(ids,
+  embeddings, metadatas=payloads)`, no documents) and `mem0/configs/vector_stores/chroma.py`
+  (default `collection_name` "mem0"). Ids `mem0:<collection>:<id>`. A store whose first 20 records
+  carry no `data` key is refused as an unknown layout. No vectors (Chroma keeps them in HNSW
+  files), so the preset reports the unknown space. Passes `memtest.Run` (updates, hostile ids,
+  unmapped) and an unknown-layout test on a fixture store built in the test.
+- **Digest output.** Text: `near duplicates: N (by vector: M)` and `vector signal: on|off (reason)`
+  when the memory rule ran; JSON adds `counts.vector_near_duplicates` and `vector_signal` through
+  a wrapper type in `cmd/brain/digest.go` (the shared JSON helpers were left untouched; they can
+  be folded at integration).
+- **Not in the report.** Per-run read statistics of a source (not stored), server mode, and a
+  per-space history of vectors.
+- **Review fixes (WP8).**
+  - The cosine check names only records the exact and simhash checks compare with
+    (`memoryDedupIndex.current`): it asks `Nearest` for 5 hits and takes the first current one at
+    or above 0.92, so superseded/rejected/invalidated decisions and deleted records whose vectors
+    are not pruned yet are never named.
+  - Budget per digest run: `VectorSignalMaxLookups = 2000` sidecar lookups and
+    `VectorSignalTimeBudget = 20 s` wall clock; past either the signal is off for the rest of the
+    run with the reason `budget exceeded`. A cancelled context still stops the digest;
+    `brain digest --source` and `brain unify report` cancel on Ctrl-C/SIGTERM.
+  - The report reads each source's space once and passes it to the digest dry run
+    (`SourceSpaceReading`); the digest reads it itself when run alone.
+  - `UnifyDigest` gained `skipped` and `truncated` (SKIP column, `WOULD+` when truncated):
+    read (live items) = duplicates + too short + skipped + would propose; near duplicates are part
+    of would propose.
+  - `--project` is resolved once up front; an unknown id or alias is a validation error (exit 2).
+  - The digest JSON wrapper lists the fields explicitly so existing keys keep their order; new keys
+    are appended (`counts.vector_near_duplicates`, `vector_signal`).
+  - `vectorindex`: `Missing`, `Origins` and `Prune` now check `rows.Err()` after their loops
+    (`finishRows`); `Failures`, `Stats` and `Nearest` already did.
+  - **mem0 `Streams`, not restored.** The 0.32 draft descriptor listed `points` (qdrant) and the
+    pgvector stream. Over chroma the checkpoint streams are per-collection hashes of the store
+    directory and the collection id (`chroma-<hash>`), so they cannot be listed, and a host that
+    checks declared streams (`ingestiontest`) would reject them under a fixed list. The descriptor
+    therefore declares no streams (dynamic), as `chroma`, `folders` and `notion` do. The field was
+    never released, so no released consumer loses it; a fixed chroma stream for mem0 would lose
+    the reset on a recreated collection and is left out.
+
 ## 12. Open questions
 
 - Q-S3-1. Which stores does the owner actually have data in today? The list in §4.2 is ordered

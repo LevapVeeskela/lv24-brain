@@ -187,6 +187,8 @@ func runCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runCatchup(rest, stdout, stderr)
 	case "digest":
 		return runDigest(rest, stdout, stderr)
+	case "unify":
+		return runUnify(rest, stdout, stderr)
 	case "session":
 		return runSession(rest, stdin, stdout, stderr)
 	case "reflect":
@@ -280,6 +282,7 @@ Commands:
   state      Get or set a project's goal, next action, blockers and questions
   catchup    what changed since the latest handoff
   digest     Morning summary across projects: changes, and what needs you (--write saves it); --source <conn> previews proposals
+  unify      Report on memory imported from other stores (unify report [--source <conn>] [--json])
   record     List, show, change status, merge, trash and restore records
   idea       Capture and manage ideas (add, list, done, brief, ical)
   memo       Capture and manage personal memos (add, list, show, edit, pin, rm)

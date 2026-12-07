@@ -190,6 +190,49 @@ func TestBuiltinBuildsNativeSources(t *testing.T) {
 	}
 }
 
+// TestBuiltinMemoryProviders: the memory family declares the memory item
+// kind, which is how `brain unify report` finds memory connections.
+func TestBuiltinMemoryProviders(t *testing.T) {
+	// Arrange
+	registry := Builtin()
+
+	// Act
+	memory := registry.ProvidersEmitting(domain.ItemMemory)
+
+	// Assert
+	want := []string{"chroma", "claude-memory", "engram", "mem0", "memory-jsonl", "pgvector", "qdrant", "sqlite-vec"}
+	if !slices.Equal(memory, want) {
+		t.Fatalf("ProvidersEmitting(memory) = %v, want %v", memory, want)
+	}
+	if got := registry.ProvidersEmitting(domain.ItemIssue); len(got) != 0 {
+		t.Fatalf("ProvidersEmitting(issue) = %v, want none declared", got)
+	}
+	entry, _ := registry.Lookup("mem0")
+	entry.ItemKinds[0] = domain.ItemOther
+	if again, _ := registry.Lookup("mem0"); again.ItemKinds[0] != domain.ItemMemory {
+		t.Fatal("Lookup returned the registry's own item kind slice")
+	}
+	bad := Registration{Descriptor: GitHubDescriptor(), Factory: newNativeGitHub, ItemKinds: []domain.ItemKind{"nope"}}
+	if err := NewRegistry().RegisterEntry(bad); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("RegisterEntry(unknown kind) = %v", err)
+	}
+}
+
+// TestBuiltinBuildsMem0OverChroma: the mem0 preset accepts store=chroma.
+func TestBuiltinBuildsMem0OverChroma(t *testing.T) {
+	conn := domain.Connection{ID: "m0", Provider: "mem0", Settings: map[string]string{"store": "chroma", "path": t.TempDir()}}
+
+	source, err := Builtin().Build(conn, Deps{})
+
+	if err != nil || source.Descriptor().Provider != "mem0" {
+		t.Fatalf("Build() = %v, %v", source, err)
+	}
+	missingPath := domain.Connection{ID: "m0", Provider: "mem0", Settings: map[string]string{"store": "chroma"}}
+	if _, err := Builtin().Build(missingPath, Deps{}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Build(no path) = %v", err)
+	}
+}
+
 func TestBuiltinBuildValidatesSettingsAndDeps(t *testing.T) {
 	// Arrange
 	registry := Builtin()

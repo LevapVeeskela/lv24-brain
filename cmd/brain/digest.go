@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
@@ -187,7 +189,11 @@ func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, li
 	if seen["since"] && !all {
 		opts.Since = time.Now().Add(-window)
 	}
-	result, err := runtime.App.ProposalDigest(context.Background(), opts)
+	// Ctrl-C or SIGTERM cancels the digest (the vector signal scans the
+	// sidecar per item), as `brain index --vectors` does.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, err := runtime.App.ProposalDigest(ctx, opts)
 	if err != nil {
 		if errors.Is(err, domain.ErrValidation) {
 			fmt.Fprintf(stderr, "brain digest: %v\n", err)
@@ -196,7 +202,7 @@ func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, li
 		return reportError(stderr, "digest", err)
 	}
 	if asJSON {
-		if err := writeJSONMode(stdout, "proposals", toJSONProposalDigest(result, windowLabel, dryRun)); err != nil {
+		if err := writeJSONMode(stdout, "proposals", toJSONMemoryProposalDigest(result, windowLabel, dryRun)); err != nil {
 			return reportError(stderr, "digest", err)
 		}
 		return 0
@@ -223,10 +229,17 @@ func renderProposalDigest(result app.ProposalDigest, window string) string {
 	fmt.Fprintf(&b, "updated: %d\n", result.Counts.Updated)
 	fmt.Fprintf(&b, "unchanged: %d\n", result.Counts.Unchanged)
 	fmt.Fprintf(&b, "skipped: %d\n", result.Counts.Skipped)
-	if counts := result.Counts; counts.Duplicates+counts.NearDuplicates+counts.TooShort > 0 {
+	if counts := result.Counts; counts.Duplicates+counts.NearDuplicates+counts.TooShort > 0 || result.VectorSignal != nil {
 		fmt.Fprintf(&b, "duplicates: %d\n", counts.Duplicates)
-		fmt.Fprintf(&b, "near duplicates: %d\n", counts.NearDuplicates)
+		if result.VectorSignal != nil {
+			fmt.Fprintf(&b, "near duplicates: %d (by vector: %d)\n", counts.NearDuplicates, counts.VectorNearDuplicates)
+		} else {
+			fmt.Fprintf(&b, "near duplicates: %d\n", counts.NearDuplicates)
+		}
 		fmt.Fprintf(&b, "too short: %d\n", counts.TooShort)
+	}
+	if signal := result.VectorSignal; signal != nil {
+		fmt.Fprintf(&b, "vector signal: %s\n", vectorSignalLabel(*signal))
 	}
 	if result.Counts.Truncated {
 		b.WriteString("truncated: true (raise --limit to scan more)\n")
@@ -252,6 +265,52 @@ func renderProposalDigest(result app.ProposalDigest, window string) string {
 		b.WriteString("\npreview: no proposal files written; rerun with --write to persist\n")
 	}
 	return b.String()
+}
+
+// vectorSignalLabel is "on" or "off (<reason>)".
+func vectorSignalLabel(signal app.MemoryVectorSignal) string {
+	if signal.On {
+		return "on"
+	}
+	return "off (" + signal.Reason + ")"
+}
+
+// jsonMemoryProposalDigest is the digest JSON with the cosine dedup signal
+// (S3 WP8). It lists the fields of jsonProposalDigest explicitly, in the same
+// order, so existing keys keep their order; the new keys are appended: the
+// counts end with vector_near_duplicates and the document with vector_signal.
+type jsonMemoryProposalDigest struct {
+	Mode         string                   `json:"mode"`
+	Project      string                   `json:"project"`
+	Connection   string                   `json:"connection"`
+	Window       string                   `json:"window"`
+	Since        *string                  `json:"since"`
+	GeneratedAt  *string                  `json:"generated_at"`
+	All          bool                     `json:"all"`
+	Write        bool                     `json:"write"`
+	DryRun       bool                     `json:"dry_run"`
+	Counts       jsonMemoryProposalCounts `json:"counts"`
+	Proposals    []jsonProposalEntry      `json:"proposals"`
+	VectorSignal *app.MemoryVectorSignal  `json:"vector_signal,omitempty"`
+}
+
+// jsonMemoryProposalCounts embeds the counter block (its keys first, in their
+// order) and appends vector_near_duplicates, the part of near_duplicates
+// found by cosine.
+type jsonMemoryProposalCounts struct {
+	jsonProposalCounts
+	VectorNearDuplicates int `json:"vector_near_duplicates"`
+}
+
+func toJSONMemoryProposalDigest(digest app.ProposalDigest, window string, dryRun bool) jsonMemoryProposalDigest {
+	base := toJSONProposalDigest(digest, window, dryRun)
+	return jsonMemoryProposalDigest{
+		Mode: base.Mode, Project: base.Project, Connection: base.Connection, Window: base.Window,
+		Since: base.Since, GeneratedAt: base.GeneratedAt, All: base.All, Write: base.Write, DryRun: base.DryRun,
+		Counts:       jsonMemoryProposalCounts{jsonProposalCounts: base.Counts, VectorNearDuplicates: digest.Counts.VectorNearDuplicates},
+		Proposals:    base.Proposals,
+		VectorSignal: digest.VectorSignal,
+	}
 }
 
 // parseDigestWindow accepts Go durations plus a whole number of days (7d).

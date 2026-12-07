@@ -2,24 +2,69 @@
 
 LV24 Brain can pull memories kept by other tools (vector stores, agent memory
 layers, notes dumped by a script) into its raw zone and turn them into curated
-records through the ordinary review path. Engine 0.32 ships the first memory
-source, `memory-jsonl`: a JSON Lines file that anything able to dump its memory
-can write. Further sources (Chroma, Qdrant, pgvector, sqlite-vec, mem0,
-agent memory folders) follow the same path and are documented here when they
-land.
+records through the ordinary review path. Engine 0.32 ships eight memory
+sources. `brain unify report` shows, per connection, what was read, what the
+digest would do with it, what was promoted and where the vectors came from.
 
 Imported memory is untrusted text. It stays in the raw zone until you promote
 it, and a promoted import is a quarantined record until you review it.
 
+The path is always the same:
+
+```sh
+brain connection add <source> --id <connection> --setting ... --project demo
+brain connection run <connection>                # items land in the raw zone
+brain digest --source <connection> --all --write # proposals, with dedup
+brain review --project demo                      # pending candidates
+brain promote <proposal-id> --yes                # quarantined record
+brain record review <id>                         # trusted after you check it
+brain unify report                               # what happened, per connection
+```
+
+## Sources at a glance
+
 | Source | Reads | Changes | Deletes | Vectors |
 |---|---|---|---|---|
-| `memory-jsonl` | JSON Lines files | appended lines | tombstone lines | yes, with `model` |
+| [`memory-jsonl`](#memory-jsonl) | JSON Lines files | appended lines | tombstone lines | yes, with `model` |
 | [`chroma`](#chroma) | a Chroma persistence directory (`chroma.sqlite3`) | by `seq_id` | no | no (re-embedded) |
 | [`sqlite-vec`](#sqlite-vec) | a mapped table of a SQLite file | by `updatedcolumn`, else full pass | no | yes, with `model` |
 | [`claude-memory`](#claude-memory) | agent memory directories (`MEMORY.md` + one file per memory) | by file size and time | no | no |
 | [`engram`](#engram) | an Engram SQLite database or JSON export | by `updated_at`, else full pass | `deleted_at` | no |
+| [`qdrant`](#qdrant) | one Qdrant collection over REST | full pass every run | no | yes, with `model` |
+| [`pgvector`](#pgvector) | one mapped PostgreSQL table or view | by `updatedcolumn`, else full pass | no | yes, with `model` |
+| [`mem0`](#mem0) | what mem0 writes to Qdrant, pgvector or Chroma | as the store below it | no | over Qdrant and pgvector, with `model` |
 
-Every store source opens its store read-only and never writes next to it. A
+## Common rules
+
+These hold for every memory source.
+
+- **Read-only.** A source opens its store read-only and never writes next to
+  it.
+- **Memory items.** Every source emits items of kind `memory`. The item id is
+  `<provider>:<collection>:<foreign id>`; the collection comes from a stable
+  native name of the store (file, collection, table, directory), never from
+  what else is present.
+- **Untrusted and local.** Each connection is local-only by default: its raw
+  items never leave this machine unless you change its publish policy. Raw
+  items stay out of context; a promoted import is quarantined (see
+  [Provenance](#provenance-and-context)).
+- **Long ids.** Ids and change values (record ids, `updatedcolumn` values,
+  Engram times) longer than 1 KiB are never written into a checkpoint: such
+  rows are skipped and counted as bad ids, so one hostile row cannot block a
+  connection.
+- **Unknown layouts fail closed.** A store whose layout is not the documented
+  one is refused with an error that names the supported layout instead of
+  being guessed at.
+- **Re-reading a store from the start.** The CLI has no command that clears
+  the checkpoint of one connection. Removing the connection keeps its
+  checkpoints; `brain connection remove` prints how to purge them (delete the
+  connection's folder under the data directory and rebuild the index), which
+  also drops its retained items. Adding the store again under a new connection
+  id also reads it in full.
+
+### Local SQLite stores
+
+`chroma`, `sqlite-vec`, `engram` and `mem0` over Chroma read a SQLite file. A
 SQLite store that has a `-wal`, `-shm` or non-empty `-journal` file beside it
 is in use (or was not closed cleanly) and is refused: close the program that
 owns it, or copy the database together with its side files to another folder
@@ -30,21 +75,39 @@ keeps the `-wal` file after closing must always be copied first. A store that
 gets side files while a batch is being read fails that batch; nothing from it
 is emitted and the next run retries.
 
-Ids and change values (record ids, `updatedcolumn` values, Engram times)
-longer than 1 KiB are never written into a checkpoint: such rows are skipped and counted
-as bad ids, so one hostile row cannot block a connection.
+### Network stores
 
-Re-reading a store from the start: the CLI has no command that clears the
-checkpoint of one connection. Removing the connection keeps its checkpoints;
-`brain connection remove` prints how to purge them (delete the connection's
-folder under the data directory and rebuild the index), which also drops its
-retained items. Adding the store again under a new connection id also reads
-it in full.
+The `qdrant`, `pgvector` and `mem0` (over Qdrant or pgvector) sources read a
+store over the network. They only read: no write, delete, index or collection
+call is ever sent, and PostgreSQL sessions are verified read-only. Each
+connection is marked as carrying personal data.
 
-## The memory-jsonl format (layout v1)
+- Secrets (`apikey`, `password`) never go in settings: a secret in settings is
+  refused. Store them with `brain connection secret set <id> <field>`. They are
+  never written to logs, errors or checkpoints.
+- The title is the mapped title or the first non-empty line of the text (at
+  most 120 runes); labels are at most 32; a URL must be `http` or `https`.
+- A point or row without usable text (missing, blank, invalid UTF-8, NUL, or
+  longer than 1 MiB) is skipped and counted, never stored. A store whose first
+  5 points or rows of a pass carry no text in the mapped place is refused with
+  an error naming the supported layout.
+- **Deletes are not detected.** A point or row removed from the store stops
+  being read, but its raw item stays until you remove it.
+- Ids are used as stored: an id with leading or trailing whitespace is
+  skipped and counted as a bad id, never trimmed.
+- Vectors are never stored in items. With `model` set, the source reports the
+  vector space and hands stored vectors to the embedding sidecar on request
+  (see [Vectors](#vectors)).
 
-One JSON object per line, UTF-8, `\n` or `\r\n` line ends, an optional BOM at
-the start of the file. Files ending in `.jsonl` or `.ndjson` are read.
+## Sources
+
+### memory-jsonl
+
+A JSON Lines file that anything able to dump its memory can write.
+
+**Format (layout v1).** One JSON object per line, UTF-8, `\n` or `\r\n` line
+ends, an optional BOM at the start of the file. Files ending in `.jsonl` or
+`.ndjson` are read.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -61,6 +124,20 @@ the start of the file. Files ending in `.jsonl` or `.ndjson` are read.
 {"id":"m-1","deleted":true}
 ```
 
+```sh
+# One file, one directory, or a comma-separated list of both.
+brain connection add memory-jsonl --id old-memory \
+  --setting paths='/absolute/path/memories.jsonl' --project demo
+brain connection run old-memory
+```
+
+| Setting | Meaning |
+|---|---|
+| `paths` | Required. Absolute files or directories; a relative path is refused. A directory is scanned without recursion for `.jsonl` and `.ndjson` files; symbolic links are skipped, and a symbolic link given directly is refused. |
+| `model` | Optional. The embedding model that produced the stored vectors. Without it the source reports no vector space. |
+| `metric` | Optional, `cosine` (default), `dot` or `l2`. |
+| `normalised` | Optional, `true` or `false`. |
+
 Mapping to a raw item:
 
 - `Ref.ExternalID` is `memory-jsonl:<collection>:<id>`. The collection is the
@@ -70,8 +147,8 @@ Mapping to a raw item:
   adding other files never changes it. Moving or renaming a file makes it a
   new collection: its memories are imported again under new ids, and the old
   items stay until you remove them.
-- `Kind` is `memory`; `Title` is the metadata title or the first non-empty
-  line of the text, at most 120 runes.
+- `Title` is the metadata title or the first non-empty line of the text, at
+  most 120 runes.
 - Secrets in the text are redacted on ingest, and e-mail addresses are hashed
   (the source is marked as carrying personal data).
 
@@ -79,36 +156,13 @@ Skipped lines are counted, never stored: invalid JSON, a missing `id` or
 `text`, invalid UTF-8 or NUL bytes, an id that is too long, and lines longer
 than 1 MiB. A file larger than 1 GiB is skipped. A file whose first lines are
 not memory-jsonl objects is refused with an error that names the file and
-the layout ("memory-jsonl v1") instead of being guessed at. The refusal fails
-closed: one file with an unknown layout stops the whole connection run until
-the file is fixed or removed from `paths` (or from the directory).
+the layout ("memory-jsonl v1"). The refusal fails closed: one file with an
+unknown layout stops the whole connection run until the file is fixed or
+removed from `paths` (or from the directory).
 
-## Adding and running the connection
-
-```sh
-# One file, one directory, or a comma-separated list of both.
-brain connection add memory-jsonl --id old-memory \
-  --setting paths='/absolute/path/memories.jsonl' --project demo
-brain connection run old-memory
-```
-
-Settings:
-
-| Setting | Meaning |
-|---|---|
-| `paths` | Required. Absolute files or directories; a relative path is refused. A directory is scanned without recursion for `.jsonl` and `.ndjson` files; symbolic links are skipped, and a symbolic link given directly is refused. |
-| `model` | Optional. The embedding model that produced the stored vectors. Without it the source reports no vector space. |
-| `metric` | Optional, `cosine` (default), `dot` or `l2`. |
-| `normalised` | Optional, `true` or `false`. |
-
-The connection is local-only by default: its raw items never leave this
-machine unless you change its publish policy.
-
-### Incremental reads
-
-Each file keeps its own checkpoint: the byte offset read so far, the file size
-and modification time, and hashes of the first and last 4 KiB before the
-offset.
+Incremental reads: each file keeps its own checkpoint (the byte offset read so
+far, the file size and modification time, and hashes of the first and last
+4 KiB before the offset).
 
 - An unchanged file is not read again, so a repeated run reads nothing new.
 - Lines appended to a file are read from the stored offset.
@@ -123,239 +177,7 @@ detected until the file is rewritten or truncated, and a replacement with the
 same size and modification time is not detected at all. Rewrite or touch the
 file when you edit lines in the middle.
 
-## Network memory stores: common rules
-
-The `qdrant`, `pgvector` and `mem0` sources read a store over the network.
-They only read: no write, delete, index or collection call is ever sent, and
-PostgreSQL sessions are verified read-only. Each connection is local-only by
-default and marked as carrying personal data.
-
-- Secrets (`apikey`, `password`) never go in settings: a secret in settings is
-  refused. Store them with `brain connection secret set <id> <field>`. They are
-  never written to logs, errors or checkpoints.
-- `Kind` is `memory`; the title is the mapped title or the first non-empty
-  line of the text (at most 120 runes); labels are at most 32; a URL must be
-  `http` or `https`.
-- A point or row without usable text (missing, blank, invalid UTF-8, NUL, or
-  longer than 1 MiB) is skipped and counted, never stored. A store whose first
-  5 points or rows of a pass carry no text in the mapped place is refused with
-  an error naming the supported layout instead of being guessed at.
-- **Deletes are not detected.** A point or row removed from the store stops
-  being read, but its raw item stays until you remove it.
-- Ids are used as stored: an id with leading or trailing whitespace is
-  skipped and counted as a bad id, never trimmed.
-- Vectors are never stored in items. With `model` set, the source reports the
-  vector space and hands stored vectors to the embedding sidecar on request, as
-  for `memory-jsonl` (see [Vectors](#vectors)).
-- **Verification limit.** These sources were not run against a live Qdrant or
-  PostgreSQL in this release cycle; the default tests use local fakes. The
-  pgvector integration test runs when `BRAIN_TEST_DATABASE_URL` points at a
-  database with the `vector` extension.
-
-## Qdrant (`qdrant`)
-
-Reads the points of one Qdrant collection through the REST API (`GET /`,
-`GET /collections/<name>`, `POST /collections/<name>/points/scroll` and
-`POST /collections/<name>/points`; all are read endpoints). Supported: **Qdrant
-REST API 1.x** (the server's reported major version must be 1). Verified on
-2026-12-06 against the Qdrant API reference and documentation (scroll,
-retrieve, collection info, instance info) and the server's request types; tests
-run against a local fake server, not a live Qdrant.
-
-```sh
-brain connection add qdrant --id agent-memory --base-url http://localhost:6333 \
-  --setting collection=memories --setting textkey=text --project demo
-brain connection secret set agent-memory apikey   # only when the server needs one
-brain connection run agent-memory
-```
-
-| Setting | Meaning |
-|---|---|
-| `collection` | Required. Collection name (letters, digits, `_`, `.`, `-`). |
-| `textkey` | Payload key holding the text (default `text`). |
-| `titlekey`, `authorkey`, `urlkey` | Optional payload keys. |
-| `labelskey` | Optional payload key holding a string or a list of strings. |
-| `createdkey`, `updatedkey` | Optional payload keys holding RFC 3339 or Unix times. |
-| `idkey` | Optional payload key holding a stable id used instead of the point id. |
-| `vectorname` | Name of the dense vector when the collection uses named vectors. |
-| `model`, `normalised` | As for `memory-jsonl`; the metric and dimension come from the collection (`Cosine`, `Dot`, `Euclid`). |
-| `apikey` | Secret, optional; sent as the `api-key` header. |
-
-The base URL defaults to `http://localhost:6333`. It must be `https`, or
-`http` only for a loopback host; redirects are refused.
-
-- Id: `qdrant:<collection>:<point id>`; an unsigned integer point id is written
-  in decimal, a UUID in lower-case hyphenated form. With `idkey` the payload
-  value (a string, or an integer written in decimal) replaces the point id.
-  **The `idkey` value must be unique in the collection**: within one page only
-  the first point of an id is read and the others are counted as duplicates;
-  across pages the later point replaces the earlier item.
-- Incremental: Qdrant has no change feed, so every run scrolls the whole
-  collection again (in pages, at most 5000 points per call, resumable from a
-  checkpoint). Unchanged points are stored as unchanged.
-- Large answers: a scroll page over the 32 MiB response cap is asked again
-  with half as many points, down to one. A single point still over the cap is
-  stepped over (only its id and the next offset are read) and counted as too
-  long, so it never blocks the import. Vector lookups split the same way; such
-  a point gets no vector.
-- Vectors: sparse vectors, multivectors and unknown distances give no vector
-  space.
-
-## PostgreSQL pgvector (`pgvector`)
-
-Reads one mapped table or view in PostgreSQL with the pgvector extension.
-Supported layout: an id column (`smallint`, `integer`, `bigint`, `uuid`,
-`text` or `varchar`), a text column (`text` or `varchar`) and optionally a
-`vector(N)` column. The source reads the table's column types first and
-refuses any other type. Verified on 2026-12-06 against the pgvector
-documentation (the `vector(N)` type and its text form); the default tests run
-on an in-memory fake, and a real-database test runs only when
-`BRAIN_TEST_DATABASE_URL` is set.
-
-```sh
-brain connection add pgvector --id pg-memory --project demo \
-  --setting host=db.example.test --setting database=app --setting user=brain_ro \
-  --setting table=memories --setting idcolumn=id --setting textcolumn=body \
-  --setting updatedcolumn=updated_at --setting vectorcolumn=embedding
-brain connection secret set pg-memory password
-```
-
-| Setting | Meaning |
-|---|---|
-| `host`, `port`, `database`, `user` | Required except `port` (default 5432). Use a role that can only read this table. |
-| `password` | Secret, required. |
-| `sslmode` | `verify-full` (default and recommended for a remote host), `verify-ca`, `require` (encrypts but does not verify the server) or `disable` (only for a loopback host such as `localhost`; refused otherwise). |
-| `schema`, `table` | Table or view; schema default `public`. |
-| `idcolumn`, `textcolumn` | Required. |
-| `titlecolumn`, `authorcolumn`, `urlcolumn` | Optional `text`/`varchar` columns. |
-| `labelscolumn` | Optional `text[]`, `varchar[]` or a `jsonb` array of strings. |
-| `createdcolumn`, `updatedcolumn` | Optional `timestamptz` or `timestamp` (read as UTC). |
-| `vectorcolumn` | Optional `vector(N)` column. |
-| `metric`, `model`, `normalised` | `cosine` (default), `dot` or `l2`; as for `memory-jsonl`. |
-
-Names are plain identifiers (letters, digits, `_`, at most 63 bytes) and are
-folded to lower case like unquoted SQL names. Every query names its columns,
-quotes identifiers and passes values as parameters; there is no free `WHERE`.
-Each statement runs in a read-only transaction with a 30-second timeout.
-
-- Id: `pgvector:<schema>.<table>:<id>`. Rows whose id is longer than 1 KiB
-  in its text form are skipped by the query itself (they are not counted).
-- Incremental with `updatedcolumn`: a run reads rows in order of the updated
-  time, then the id. The next run starts **5 minutes before** the highest
-  updated time the previous run read, and always reads rows whose updated
-  time is NULL. So a row updated in the same instant as the last one read, or
-  committed a little late, is not lost; the rows in that window are read
-  again and stored as unchanged. The column must only grow and be set by the
-  writer on every change (for example `now()` in the update); a time moved
-  backwards by more than the window is not seen.
-- Without `updatedcolumn` every run reads the whole table again; unchanged
-  rows are stored as unchanged.
-- Vectors: `halfvec`, `sparsevec`, `bit` and a `vector` without a dimension
-  give no vector space.
-
-## mem0 (`mem0`)
-
-Reads the memories [mem0](https://github.com/mem0ai/mem0) writes to a Qdrant
-collection or a pgvector table, with mem0's payload mapping. Set `store` to
-`qdrant` or `pgvector`; the other settings are those of that store, without the
-mapping. Verified on 2026-12-06 against the mem0 repository (main branch; the
-package version was not pinned): mem0 keeps one row per memory with a UUID id,
-the vector, and a payload with `data` (the text), `created_at` and
-`updated_at` (ISO 8601) and the scope keys `user_id`, `agent_id`, `run_id`.
-`store: chroma` is not available yet in this source; mem0 data kept in Chroma
-cannot be read through `mem0` in this release.
-
-```sh
-brain connection add mem0 --id mem0-memory --base-url http://localhost:6333 \
-  --setting store=qdrant --setting collection=mem0 --project demo
-```
-
-| Setting | Meaning |
-|---|---|
-| `store` | Required: `qdrant` or `pgvector`. |
-| `collection` | mem0's `collection_name`: the Qdrant collection or the PostgreSQL table (default `mem0`). |
-| `idkey` | `qdrant` only, advanced (see Qdrant). |
-| `host`, `port`, `database`, `user`, `sslmode`, `schema` | `pgvector` only, as for pgvector. |
-| `metric` | `pgvector` only (default `cosine`, as mem0 indexes). |
-| `model`, `normalised` | The embedding model mem0 was configured with. |
-| `apikey` / `password` | Secrets of the chosen store. |
-
-- Text from `data`; times from `created_at`/`updated_at`; labels
-  `user:<user_id>`, `agent:<agent_id>`, `run:<run_id>`. Title, author and URL
-  are not mapped; other payload keys are ignored. `data` must be a JSON
-  string: a number, boolean, object or array there is counted as missing
-  text, never imported as text. A time or scope key of an unexpected JSON
-  type is ignored.
-- Id: `mem0:<collection>:<id>` over Qdrant and `mem0:<schema>.<table>:<id>`
-  over pgvector.
-- Incremental: every run reads the whole collection or table again (mem0's
-  update time lives inside the payload, so there is no keyset on it).
-
-## From raw items to records
-
-```sh
-brain digest --source old-memory --all                   # preview, writes nothing
-brain digest --source old-memory --all --write           # persist proposals
-brain review --project demo                              # pending candidates
-brain promote <proposal-id> --yes                        # local-only source needs --yes
-brain promote <proposal-id> --dismiss
-```
-
-The digest has one rule for memory items (`--rule memory`):
-
-- A text shorter than 40 runes is not proposed and is counted as `too short`.
-- A text that both states a choice and gives a reason becomes a `decision`
-  candidate (confidence 0.6). The markers are matched as whole words in English
-  and Russian, for example "we decided", "we chose", "opted for", "решили",
-  "выбрали" with "because", "so that", "потому что", "чтобы". When unsure, it is
-  a `note`.
-- Everything else becomes a `note` candidate (confidence 0.5). A promoted note
-  has exactly the memory text as its body; a decision keeps the text as its
-  context.
-
-Before proposing, each memory candidate is compared with the project's current
-notes, decisions, attempts and handoffs, using the same normalisation as the
-write-time duplicate check:
-
-- An exact match (same normalised title and text) is not proposed and is
-  counted as `duplicates`.
-- A near duplicate (64-bit simhash within Hamming distance 3, both texts at
-  least 8 words) is proposed with the marker `near_duplicate_of: <record id>`
-  and counted as `near duplicates`. `brain review` and the digest show
-  "near duplicate of <id>"; merge the text into that record instead of
-  promoting a second one, or dismiss the candidate.
-
-The digest window (default 30 days) applies to the memory's own dates
-(`updated_at`, else `created_at`, else the time it was imported), so a store of
-older memories needs `--all`.
-
-The counts appear in the digest output and in `--json` as `duplicates`,
-`near_duplicates` and `too_short`. Duplicates and too-short items are not
-counted as `skipped`. Other item kinds keep their rules and are never
-deduplicated by the digest.
-
-## Provenance and context
-
-A record promoted from a memory candidate is written with `origin: import`,
-`trust: stated` and `reviewed: false`. Such a record is quarantined: `brain
-open`, `brain context` and `brain catchup` leave it out of trusted context and
-list it as quarantined, unless `--include-unreviewed` is passed. Mark it
-reviewed with `brain record review <id>` once you have checked it. Records
-promoted from other connectors keep `origin: connector` and `reviewed: true`.
-
-## Vectors
-
-A line's `vector` is not stored with the item, and a connector run never reads
-it and never creates a vector index. When `model` is set, the source reports
-the vector space (the model, the metric and the dimension shared by every
-usable vector in the files) and returns stored vectors on request. Only the
-embedding sidecar asks, and only with `embeddings.enabled: true`: `brain index
---vectors` takes the vector of a promoted memory when the spaces are equal and
-embeds the text locally otherwise (see [embeddings.md](embeddings.md)).
-Vectors of mixed dimensions, non-finite values or values that overflow 32-bit
-floats are not usable.
-
-## chroma
+### chroma
 
 Reads the records of a local Chroma persistence directory from its
 `chroma.sqlite3`. Only that file is opened (read-only); the per-segment index
@@ -413,7 +235,7 @@ brain connection add chroma --id chroma-notes \
   are not read; the embedding sidecar embeds Chroma items itself.
 - Limits: 500 items and 10,000 records per batch, 1,000 collections.
 
-## sqlite-vec
+### sqlite-vec
 
 Reads memories from an ordinary table of a SQLite file, with an explicit
 column mapping. This covers tables that keep vectors the way sqlite-vec stores
@@ -472,7 +294,7 @@ id column are checked before any row is read.
   space. Stored vectors are looked up by id.
 - Limits: 500 items and 10,000 rows per batch.
 
-## claude-memory
+### claude-memory
 
 Reads the file-based memory directories that agent harnesses keep: an index
 `MEMORY.md` and one Markdown file per memory with YAML frontmatter.
@@ -524,7 +346,7 @@ brain connection add claude-memory --id agent-memory \
 - Limits: at most 1,000 memory files per directory (a larger directory is
   refused), 500 items per batch. No vectors.
 
-## engram
+### engram
 
 Reads an Engram store as a repeatable source, so later pulls bring only what
 changed. `brain migrate --from engram` keeps working unchanged.
@@ -544,12 +366,14 @@ brain connection add engram --id engram --setting path='/absolute/path/engram.db
   in WAL mode while it runs: close Engram or copy the database first.
 - Item id: `engram:observations:<sync id>`, or `engram:observations:local-<row
   id>` for a row without a sync id; a sync id or change time over 1 KiB is
-  skipped and counted. Records imported earlier by `brain migrate --from
-  engram` carry `engram:<sync id>`. Plain notes migrated that way are met by
-  the digest's exact-duplicate check. Decisions and policies are rebuilt by
-  `brain migrate` into structured fields, so their text differs: the source
-  can propose them again, and they are then met by the near-duplicate marker
-  or by review.
+  skipped and counted.
+- Records imported earlier by `brain migrate --from engram` carry the legacy
+  form `engram:<sync id>` (or `engram:local-<row id>`) in
+  `source.external_id`. The digest looks an item up under both forms in the
+  identity map (see [already imported](#already-imported)), so such a memory
+  is counted as a duplicate even when `brain migrate` rebuilt its text into
+  structured fields (decisions and policies). Without the identity map (no
+  index) only the exact-duplicate and near-duplicate checks apply.
 - Mapping: title, else the first content line; the content unchanged as the
   body; labels `type`, `scope`, `topic_key`, `project` and `superseded` when
   another observation supersedes it (superseded rows stay live; review decides);
@@ -562,8 +386,328 @@ brain connection add engram --id engram --setting path='/absolute/path/engram.db
   that second is read, and the rows already emitted (recognised by
   fingerprints in the checkpoint) are not emitted again. A row that arrives
   through Engram's own sync import with an `updated_at` older than the
-  checkpoint is not seen until it changes again (see re-reading a store
-  above). Without `updated_at` every run is a full pass. A JSON export is
-  always read whole.
+  checkpoint is not seen until it changes again (see re-reading a store in
+  [Common rules](#common-rules)). Without `updated_at` every run is a full
+  pass. A JSON export is always read whole.
 - Limits: 500 items and 10,000 rows per batch, content over 1 MiB skipped,
   exports over 256 MiB refused. No vectors.
+
+### qdrant
+
+Reads the points of one Qdrant collection through the REST API (`GET /`,
+`GET /collections/<name>`, `POST /collections/<name>/points/scroll` and
+`POST /collections/<name>/points`; all are read endpoints). Supported: **Qdrant
+REST API 1.x** (the server's reported major version must be 1). Verified on
+2026-12-06 against the Qdrant API reference and documentation (scroll,
+retrieve, collection info, instance info) and the server's request types; tests
+run against a local fake server, not a live Qdrant.
+
+```sh
+brain connection add qdrant --id agent-memory --base-url http://localhost:6333 \
+  --setting collection=memories --setting textkey=text --project demo
+brain connection secret set agent-memory apikey   # only when the server needs one
+brain connection run agent-memory
+```
+
+| Setting | Meaning |
+|---|---|
+| `collection` | Required. Collection name (letters, digits, `_`, `.`, `-`). |
+| `textkey` | Payload key holding the text (default `text`). |
+| `titlekey`, `authorkey`, `urlkey` | Optional payload keys. |
+| `labelskey` | Optional payload key holding a string or a list of strings. |
+| `createdkey`, `updatedkey` | Optional payload keys holding RFC 3339 or Unix times. |
+| `idkey` | Optional payload key holding a stable id used instead of the point id. |
+| `vectorname` | Name of the dense vector when the collection uses named vectors. |
+| `model`, `normalised` | As for `memory-jsonl`; the metric and dimension come from the collection (`Cosine`, `Dot`, `Euclid`). |
+| `apikey` | Secret, optional; sent as the `api-key` header. |
+
+The base URL defaults to `http://localhost:6333`. It must be `https`, or
+`http` only for a loopback host; redirects are refused.
+
+- Id: `qdrant:<collection>:<point id>`; an unsigned integer point id is written
+  in decimal, a UUID in lower-case hyphenated form. With `idkey` the payload
+  value (a string, or an integer written in decimal) replaces the point id.
+  **The `idkey` value must be unique in the collection**: within one page only
+  the first point of an id is read and the others are counted as duplicates;
+  across pages the later point replaces the earlier item.
+- Incremental: Qdrant has no change feed, so every run scrolls the whole
+  collection again (in pages, at most 5000 points per call, resumable from a
+  checkpoint). Unchanged points are stored as unchanged.
+- Large answers: a scroll page over the 32 MiB response cap is asked again
+  with half as many points, down to one. A single point still over the cap is
+  stepped over (only its id and the next offset are read) and counted as too
+  long, so it never blocks the import. Vector lookups split the same way; such
+  a point gets no vector.
+- Vectors: sparse vectors, multivectors and unknown distances give no vector
+  space.
+
+### pgvector
+
+Reads one mapped table or view in PostgreSQL with the pgvector extension.
+Supported layout: an id column (`smallint`, `integer`, `bigint`, `uuid`,
+`text` or `varchar`), a text column (`text` or `varchar`) and optionally a
+`vector(N)` column. The source reads the table's column types first and
+refuses any other type. Verified on 2026-12-06 against the pgvector
+documentation (the `vector(N)` type and its text form); the default tests run
+on an in-memory fake, and a real-database test runs only when
+`BRAIN_TEST_DATABASE_URL` is set.
+
+```sh
+brain connection add pgvector --id pg-memory --project demo \
+  --setting host=db.example.test --setting database=app --setting user=brain_ro \
+  --setting table=memories --setting idcolumn=id --setting textcolumn=body \
+  --setting updatedcolumn=updated_at --setting vectorcolumn=embedding
+brain connection secret set pg-memory password
+```
+
+| Setting | Meaning |
+|---|---|
+| `host`, `port`, `database`, `user` | Required except `port` (default 5432). Use a role that can only read this table. |
+| `password` | Secret, required. |
+| `sslmode` | `verify-full` (default and recommended for a remote host), `verify-ca`, `require` (encrypts but does not verify the server) or `disable` (only for a loopback host such as `localhost`; refused otherwise). |
+| `schema`, `table` | Table or view; schema default `public`. |
+| `idcolumn`, `textcolumn` | Required. |
+| `titlecolumn`, `authorcolumn`, `urlcolumn` | Optional `text`/`varchar` columns. |
+| `labelscolumn` | Optional `text[]`, `varchar[]` or a `jsonb` array of strings. |
+| `createdcolumn`, `updatedcolumn` | Optional `timestamptz` or `timestamp` (read as UTC). |
+| `vectorcolumn` | Optional `vector(N)` column. |
+| `metric`, `model`, `normalised` | `cosine` (default), `dot` or `l2`; as for `memory-jsonl`. |
+
+Names are plain identifiers (letters, digits, `_`, at most 63 bytes) and are
+folded to lower case like unquoted SQL names. Every query names its columns,
+quotes identifiers and passes values as parameters; there is no free `WHERE`.
+Each statement runs in a read-only transaction with a 30-second timeout.
+
+- Id: `pgvector:<schema>.<table>:<id>`. Rows whose id is longer than 1 KiB
+  in its text form are skipped by the query itself (they are not counted).
+- Incremental with `updatedcolumn`: a run reads rows in order of the updated
+  time, then the id. The next run starts **5 minutes before** the highest
+  updated time the previous run read, and always reads rows whose updated
+  time is NULL. So a row updated in the same instant as the last one read, or
+  committed a little late, is not lost; the rows in that window are read
+  again and stored as unchanged. The column must only grow and be set by the
+  writer on every change (for example `now()` in the update); a time moved
+  backwards by more than the window is not seen.
+- Without `updatedcolumn` every run reads the whole table again; unchanged
+  rows are stored as unchanged.
+- Vectors: `halfvec`, `sparsevec`, `bit` and a `vector` without a dimension
+  give no vector space.
+
+### mem0
+
+Reads the memories [mem0](https://github.com/mem0ai/mem0) writes to a Qdrant
+collection, a pgvector table or a local Chroma store, with mem0's payload
+mapping. Set `store` to `qdrant`, `pgvector` or `chroma`; the other settings
+are those of that store, without the mapping.
+
+What was verified, on 2026-12-06 against the mem0 repository (main branch; the
+package version was not pinned): mem0 keeps one row per memory with a UUID id,
+the vector, and a payload with `data` (the text), `created_at` and
+`updated_at` (ISO 8601) and the scope keys `user_id`, `agent_id`, `run_id`
+(`mem0/memory/main.py`, `mem0/vector_stores/qdrant.py`,
+`mem0/vector_stores/pgvector.py`). For Chroma, `mem0/vector_stores/chroma.py`
+inserts with `collection.add(ids, embeddings, metadatas=payloads)` and no
+documents, so the payload above is stored as Chroma metadata, text under
+`data`; `mem0/configs/vector_stores/chroma.py` gives the default
+`collection_name` `mem0`. Tests run on fixture stores built in the test, not on
+a store written by mem0 itself.
+
+```sh
+brain connection add mem0 --id mem0-memory --base-url http://localhost:6333 \
+  --setting store=qdrant --setting collection=mem0 --project demo
+brain connection add mem0 --id mem0-local \
+  --setting store=chroma --setting path='/absolute/path/chroma-data' --project demo
+```
+
+| Setting | Meaning |
+|---|---|
+| `store` | Required: `qdrant`, `pgvector` or `chroma`. |
+| `collection` | mem0's `collection_name`: the Qdrant or Chroma collection or the PostgreSQL table (default `mem0`). |
+| `path` | `chroma` only, required: the Chroma persistence directory, as for `chroma`. |
+| `idkey` | `qdrant` only, advanced (see [qdrant](#qdrant)). |
+| `host`, `port`, `database`, `user`, `sslmode`, `schema` | `pgvector` only, as for pgvector. |
+| `metric` | `pgvector` only (default `cosine`, as mem0 indexes). |
+| `model`, `normalised` | The embedding model mem0 was configured with (Qdrant and pgvector). |
+| `apikey` / `password` | Secrets of the chosen store. |
+
+- Text from `data`; times from `created_at`/`updated_at`; labels
+  `user:<user_id>`, `agent:<agent_id>`, `run:<run_id>`. Title, author and URL
+  are not mapped; other payload keys are ignored. `data` must be a JSON
+  string: a number, boolean, object or array there is counted as missing
+  text, never imported as text. A time or scope key of an unexpected JSON
+  type is ignored.
+- Id: `mem0:<collection>:<id>` over Qdrant and Chroma,
+  `mem0:<schema>.<table>:<id>` over pgvector.
+- Incremental: over Qdrant and pgvector every run reads the whole collection or
+  table again (mem0's update time lives inside the payload, so there is no
+  keyset on it). Over Chroma the `seq_id` rule of `chroma` applies.
+- Over Chroma: the layout rules, limits and side-file rules of `chroma` apply.
+  A store whose first 20 records (in `seq_id` order) carry no `data` key is
+  refused as an unknown layout; the error names the key and the supported
+  Chroma migrations. Chroma's own document (`chroma:document`) is not read.
+  No vectors: the sidecar embeds these memories itself.
+
+## From raw items to records
+
+```sh
+brain digest --source old-memory --all                   # preview, writes nothing
+brain digest --source old-memory --all --write           # persist proposals
+brain review --project demo                              # pending candidates
+brain promote <proposal-id> --yes                        # local-only source needs --yes
+brain promote <proposal-id> --dismiss
+```
+
+The digest has one rule for memory items (`--rule memory`):
+
+- A text shorter than 40 runes is not proposed and is counted as `too short`.
+- A text that both states a choice and gives a reason becomes a `decision`
+  candidate (confidence 0.6). The markers are matched as whole words in English
+  and Russian, for example "we decided", "we chose", "opted for", "решили",
+  "выбрали" with "because", "so that", "потому что", "чтобы". When unsure, it is
+  a `note`.
+- Everything else becomes a `note` candidate (confidence 0.5). A promoted note
+  has exactly the memory text as its body; a decision keeps the text as its
+  context.
+
+The digest window (default 30 days) applies to the memory's own dates
+(`updated_at`, else `created_at`, else the time it was imported), so a store of
+older memories needs `--all`. Other item kinds keep their rules and are never
+deduplicated by the digest.
+
+### Deduplication
+
+Before proposing, each memory candidate is compared with the project's current
+notes, decisions, attempts and handoffs. The checks run in this order; the
+first that matches wins.
+
+1. **Exact.** Same normalised title and text as a record (the normalisation of
+   the write-time duplicate check): not proposed, counted as `duplicates`.
+2. **Already imported.** <a id="already-imported"></a>A record of the project
+   already carries the item's external id (`source.external_id` or one of its
+   origins), looked up in the identity map: not proposed, counted as
+   `duplicates`. This catches a memory whose text was edited after import. For
+   `engram` items the legacy form `engram:<sync id>` written by `brain migrate
+   --from engram` is looked up too. Without an index the identity map is empty
+   and this check finds nothing.
+3. **Near duplicate by text.** 64-bit simhash within Hamming distance 3, both
+   texts at least 8 words: proposed with the marker
+   `near_duplicate_of: <record id>` and counted as `near duplicates`.
+4. **Near duplicate by vector.** With `embeddings.enabled: true`, a cosine of
+   at least 0.92 between the item's stored foreign vector and the vector of a
+   record of the project in the sidecar: marked and counted the same way, and
+   also in `vector_near_duplicates` (a part of `near duplicates`). Only the
+   records the other checks compare with can be named: a superseded,
+   rejected or invalidated record, or a deleted one whose vector is still in
+   the sidecar, is passed over for the next current record above the
+   threshold (of the 5 nearest). Only vectors that already exist are used:
+   the item's text is never sent to an embedder for this. The signal is on
+   only when the source's space equals the active space or differs only by
+   normalisation; with another space, no sidecar, no foreign vector, or any
+   error reading vectors, it is off and the digest says why
+   (`vector signal: off (...)`, `vector_signal` in `--json`). Each lookup
+   scans the project's vectors, so one digest run makes at most 2,000
+   lookups and spends at most 20 seconds on them; past either budget the
+   signal switches off for the rest of the run with the reason
+   `budget exceeded`, and the remaining items get only the other checks.
+   Ctrl-C stops the digest.
+
+`brain review` and the digest show "near duplicate of <id>"; merge the text
+into that record instead of promoting a second one, or dismiss the candidate.
+
+The counts appear in the digest output and in `--json` as `duplicates`,
+`near_duplicates`, `vector_near_duplicates` and `too_short`. Duplicates and
+too-short items are not counted as `skipped`; an item whose proposal was
+already promoted or dismissed is.
+
+### Provenance and context
+
+A record promoted from a memory candidate is written with `origin: import`,
+`trust: stated` and `reviewed: false`, and its `source` names the connection
+and the item's external id. Such a record is quarantined: `brain open`,
+`brain context` and `brain catchup` leave it out of trusted context and list
+it as quarantined, unless `--include-unreviewed` is passed. Mark it reviewed
+with `brain record review <id>` once you have checked it. Records promoted
+from other connectors keep `origin: connector` and `reviewed: true`.
+
+## Vectors
+
+A store's vector is not stored with the item, and a connector run never reads
+it and never creates a vector index. When `model` is set, a source that can
+read vectors (`memory-jsonl`, `sqlite-vec`, `qdrant`, `pgvector`, `mem0` over
+Qdrant or pgvector) reports the vector space (the model, the metric and the
+dimension shared by every usable vector) and returns stored vectors on
+request. Only the embedding sidecar asks, and only with
+`embeddings.enabled: true`:
+
+- `brain index --vectors` takes the vector of a promoted memory when the spaces
+  are equal (or differ only by normalisation) and stores it with origin
+  `foreign:<connection>`; otherwise it embeds the text locally (origin
+  `embedded`). A quarantined record is never embedded: its text is held until
+  you review it.
+- The digest's vector signal reads the same foreign vectors (see
+  [Deduplication](#deduplication)).
+
+Vectors of mixed dimensions, non-finite values or values that overflow 32-bit
+floats are not usable. See [embeddings.md](embeddings.md).
+
+## The unify report
+
+```sh
+brain unify report                       # every memory connection
+brain unify report --source old-memory   # one connection
+brain unify report --project demo --json
+```
+
+Read-only: the digest runs as a dry run, nothing is written, and the sidecar is
+only read (never created). Without `--source` it covers every connection whose
+source emits memory items; an unknown connection, or one whose source does not
+read memory, is an error.
+
+| Column | Meaning |
+|---|---|
+| `READ`, `TOMB` | Raw items of the connection, live and tombstoned. |
+| `DUP`, `SHORT`, `SKIP`, `WOULD` | A dry run of the memory digest over every live item: duplicates (exact or already imported), too short, skipped (proposal already promoted, dismissed or stale; other project), and what a digest would hold as proposals. `READ` = `DUP` + `SHORT` + `SKIP` + `WOULD`; `WOULD+` means the dry run hit its limit. |
+| `NEAR (VEC)` | The part of `WOULD` marked as near duplicates, and of them those found by vector. |
+| `PENDING`, `PROMOTED`, `DISMISSED`, `STALE` | Stored proposals of the connection by status. |
+| `REUSED`, `RE-EMB`, `NOT-EMB` | For the records of the project whose source is the connection (and whose kind is embedded): the current vector came from the store (`foreign:<connection>`), was embedded locally, or does not exist yet. |
+
+Below the table, one line per connection gives the last run (time, status,
+seen, new or changed, deleted), the vector signal, and the source's space now
+compared with the active space (`equal`, `normalised`, `different`, `unknown`
+or `error`). With `--json` the same data uses snake_case keys
+(`items.live`, `digest.vector_near_duplicates`, `vectors.re_embedded`, ...).
+
+- **Embeddings off**, or the active space not yet known (no `embeddings.dim`,
+  and nothing, or more than one space, of the model in the sidecar): the
+  vector columns say `off` with the reason, and no sidecar file is created.
+- **Space read once.** With vectors on, each source is asked for its space
+  once per connection; the vector columns and the digest's vector signal
+  share the answer.
+- **Project.** `--project` sets the project of the dry run and the proposals;
+  an unknown id or alias is an error (exit 2). Without it, the project is
+  resolved per connection as for `brain digest --source`; a connection whose
+  project cannot be resolved is listed with its items and last run and the
+  reason the digest part did not run. Ctrl-C stops the report.
+- **Server mode.** The raw zone and the proposals live in the data directory
+  of a local or git brain, so the report refuses server mode (as `brain digest
+  --source` does).
+
+## Limits and what was not verified
+
+- Deletes are detected only by `memory-jsonl` (tombstone lines) and `engram`
+  (`deleted_at`).
+- `qdrant`, `pgvector` and `mem0` were not run against a live Qdrant or
+  PostgreSQL in this release cycle; the default tests use local fakes. The
+  pgvector integration test runs when `BRAIN_TEST_DATABASE_URL` points at a
+  database with the `vector` extension.
+- The Chroma layout was checked against Chroma's source, and mem0's layout
+  against mem0's source; neither was checked against a store written by a
+  released Chroma or mem0 build, and the mapping from Chroma migrations to
+  release numbers was not verified.
+- The unify report does not show per-run read statistics of a source (skipped
+  lines, invalid rows, bad ids): they are not stored after the run. "Reused" counts current vectors, so a vector replaced after a
+  model change is no longer counted as reused.
+- The vector dedup signal finds the nearest records by a full scan of the
+  project's vectors for each item, so it is bounded per digest run (2,000
+  lookups, 20 seconds). On a large store or sidecar the later items of a run
+  get only the text checks (`vector signal: off (budget exceeded)`).

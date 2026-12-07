@@ -247,30 +247,12 @@ func (r *vectorRun) intakeConnection(ctx context.Context, lookup ports.VectorSou
 // vectors may be used: an equal space, or one that differs only by
 // normalised false under cosine (normalised on intake).
 func (r *vectorRun) sourceSpace(ctx context.Context, connectionID string, source ports.VectorSource) (domain.VectorSpace, bool) {
-	space, err := source.VectorSpace(ctx)
-	report := SourceSpaceReport{ConnectionID: connectionID, Space: space}
-	accepted := false
-	switch {
-	case err != nil:
-		report.Space = domain.VectorSpace{}
-		report.Status = SourceSpaceError
+	space, status, accepted := readSourceSpace(ctx, source, r.space)
+	if status == SourceSpaceError {
 		r.warn("connection %s: vector space could not be determined", connectionID)
-	case space.IsZero() || space.Validate() != nil:
-		report.Status = SourceSpaceUnknown
-	case space.Equal(r.space):
-		report.Status, accepted = SourceSpaceEqual, true
-	case space.Metric == domain.VectorMetricCosine && !space.Normalised && withNormalised(space).Equal(r.space):
-		report.Status, accepted = SourceSpaceNormalised, true
-	default:
-		report.Status = SourceSpaceDifferent
 	}
-	r.sources[connectionID] = report
+	r.sources[connectionID] = SourceSpaceReport{ConnectionID: connectionID, Space: space, Status: status}
 	return space, accepted
-}
-
-func withNormalised(space domain.VectorSpace) domain.VectorSpace {
-	space.Normalised = true
-	return space
 }
 
 // fetchForeign reads one batch of vectors and returns the rows to store and
@@ -285,18 +267,9 @@ func (r *vectorRun) fetchForeign(ctx context.Context, connectionID string, sourc
 			ids = append(ids, id)
 		}
 	}
-	vectors, err := source.Vectors(ctx, ids)
+	byID, err := readForeignVectors(ctx, source, sourceSpace, ids)
 	if err != nil {
 		return nil, nil, err
-	}
-	byID := make(map[string][]float32, len(vectors))
-	for _, vector := range vectors {
-		if !seen[vector.ExternalID] || vector.Validate(sourceSpace) != nil {
-			continue
-		}
-		if unit, ok := unitVector(vector.Values); ok {
-			byID[vector.ExternalID] = unit
-		}
 	}
 	var rows []ports.VectorRow
 	var rest []localItem

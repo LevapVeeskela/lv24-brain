@@ -1,8 +1,6 @@
 // Package mem0 implements the mem0 memory source: a preset that reads the
-// stores mem0 writes with mem0's payload mapping over the qdrant and pgvector
-// sources (spec S3 §4.2, decisions before WP3 and WP4). Over chroma it is not
-// offered yet: the chroma source is a separate package (see
-// docs/import-memory.md).
+// stores mem0 writes with mem0's payload mapping over the qdrant, pgvector and
+// chroma sources (spec S3 §4.2, decisions before WP3, WP4 and WP8).
 //
 // Layout verified on 2026-12-06 against the mem0 repository (main branch, as
 // indexed by Context7): mem0/memory/main.py (_create_memory writes the
@@ -13,6 +11,12 @@
 // above, default collection "mem0") and mem0/vector_stores/pgvector.py
 // (CREATE TABLE <collection> (id UUID PRIMARY KEY, vector vector(N), payload
 // JSONB)). The mem0 Python package version was not pinned by that check.
+// Chroma (checked 2026-12-06 against mem0/vector_stores/chroma.py and
+// mem0/configs/vector_stores/chroma.py on the main branch): insert calls
+// collection.add(ids, embeddings, metadatas=payloads) without documents, so
+// the payload above becomes Chroma metadata (text under "data"); the default
+// collection_name is "mem0". The chroma source reads no vectors, so over
+// chroma the preset reports the unknown space and the sidecar re-embeds.
 //
 // Mapping: text <- "data"; created/updated <- "created_at"/"updated_at";
 // labels "user:<user_id>", "agent:<agent_id>", "run:<run_id>". Title, author
@@ -25,7 +29,9 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/chroma"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/memmap"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/pgvector"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/qdrant"
@@ -36,9 +42,11 @@ import (
 const (
 	// Name is the registered provider name.
 	Name = "mem0"
-	// StoreQdrant and StorePgvector are the values of the "store" setting.
+	// StoreQdrant, StorePgvector and StoreChroma are the values of the
+	// "store" setting.
 	StoreQdrant   = "qdrant"
 	StorePgvector = "pgvector"
+	StoreChroma   = "chroma"
 	// DefaultCollection is mem0's default collection (Qdrant) or table
 	// (pgvector).
 	DefaultCollection = "mem0"
@@ -49,6 +57,18 @@ func Mapping() memmap.PayloadMapping {
 	return memmap.PayloadMapping{
 		Text: "data", Created: "created_at", Updated: "updated_at",
 		LabelKeys: []memmap.LabelKey{{Key: "user_id", Prefix: "user:"}, {Key: "agent_id", Prefix: "agent:"}, {Key: "run_id", Prefix: "run:"}},
+	}
+}
+
+// ChromaMapping is mem0's payload mapping as Chroma metadata: the text under
+// "data", the times under "created_at"/"updated_at" and the scope keys as
+// labels. Title, author and URL are not mapped.
+func ChromaMapping() chroma.Mapping {
+	return chroma.Mapping{
+		DocumentKey: "data",
+		LabelRules:  []chroma.LabelRule{{Key: "user_id", Prefix: "user:"}, {Key: "agent_id", Prefix: "agent:"}, {Key: "run_id", Prefix: "run:"}},
+		CreatedKeys: []string{"created_at"},
+		UpdatedKeys: []string{"updated_at"},
 	}
 }
 
@@ -64,8 +84,9 @@ func Descriptor() domain.SourceDescriptor {
 		},
 		DefaultPublish: domain.PublishLocalOnly,
 		ConfigFields: []domain.ConfigField{
-			{Key: "store", Label: "Store", Required: true, Help: "qdrant or pgvector: the vector store mem0 writes to."},
-			{Key: "collection", Label: "Collection", Help: "mem0 collection_name: the Qdrant collection or the PostgreSQL table (default mem0)."},
+			{Key: "store", Label: "Store", Required: true, Help: "qdrant, pgvector or chroma: the vector store mem0 writes to."},
+			{Key: "collection", Label: "Collection", Help: "mem0 collection_name: the Qdrant or Chroma collection or the PostgreSQL table (default mem0)."},
+			{Key: "path", Label: "Chroma directory", Help: "chroma only: absolute path of the Chroma persistence directory (the folder holding chroma.sqlite3)."},
 			{Key: "idkey", Label: "Id key", Help: "qdrant only, advanced: payload key holding a stable id used instead of the point id."},
 			{Key: "host", Label: "Host", Help: "pgvector only: PostgreSQL host."},
 			{Key: "port", Label: "Port", Help: "pgvector only: TCP port; default 5432."},
@@ -79,31 +100,30 @@ func Descriptor() domain.SourceDescriptor {
 			{Key: "apikey", Label: "API key", Secret: true, Help: "qdrant only, optional; set with brain connection secret set."},
 			{Key: "password", Label: "Password", Secret: true, Help: "pgvector only; set with brain connection secret set."},
 		},
-		Backends:     []domain.Backend{domain.BackendNative},
-		Streams:      []string{qdrant.Stream, pgvector.Stream},
+		Backends: []domain.Backend{domain.BackendNative},
+		// Streams stays empty: over chroma the stream names are per
+		// collection (dynamic), so the host must not expect a fixed set.
 		PersonalData: true,
 	}
 }
 
-// wrapped is what the preset needs from the store source.
-type wrapped interface {
-	ports.Source
-	ports.VectorSource
-}
-
-// Source is the mem0 preset over one store source.
+// Source is the mem0 preset over one store source. vectors is nil over
+// chroma, whose source reads no vectors.
 type Source struct {
 	connection domain.Connection
 	inner      domain.Connection
 	store      string
-	source     wrapped
+	source     ports.Source
+	vectors    ports.VectorSource
 	qdrant     *qdrant.Source
 	pgvector   *pgvector.Source
+	chroma     *chroma.Source
 }
 
 var (
 	qdrantKeys   = []string{"collection", "idkey", "model", "normalised"}
 	pgvectorKeys = []string{"collection", "host", "port", "database", "user", "sslmode", "schema", "metric", "model", "normalised"}
+	chromaKeys   = []string{"collection", "path"}
 )
 
 // NewSource validates the connection and binds the preset over the
@@ -115,12 +135,16 @@ func NewSource(conn domain.Connection, credentials ports.CredentialProvider, cli
 		return nil, err
 	}
 	out := &Source{connection: conn, inner: inner, store: store}
-	if store == StoreQdrant {
+	switch store {
+	case StoreQdrant:
 		out.qdrant, err = qdrant.NewPreset(inner, credentials, client, qdrant.Preset{Provider: Name, Mapping: Mapping()})
-		out.source = out.qdrant
-	} else {
+		out.source, out.vectors = out.qdrant, out.qdrant
+	case StoreChroma:
+		out.chroma, err = chroma.NewPreset(inner, time.Now, chroma.Preset{Provider: Name, Mapping: ChromaMapping(), RequireDocument: true})
+		out.source = out.chroma
+	default:
 		out.pgvector, err = pgvector.NewPreset(inner, credentials, pgvectorPreset())
-		out.source = out.pgvector
+		out.source, out.vectors = out.pgvector, out.pgvector
 	}
 	if err != nil {
 		return nil, err
@@ -143,7 +167,7 @@ func NewWithPgvectorBackend(conn domain.Connection, backend pgvector.Backend) (*
 	if err != nil {
 		return nil, err
 	}
-	return &Source{connection: conn, inner: inner, store: store, source: source, pgvector: source}, nil
+	return &Source{connection: conn, inner: inner, store: store, source: source, vectors: source, pgvector: source}, nil
 }
 
 func pgvectorPreset() pgvector.Preset {
@@ -163,8 +187,10 @@ func innerConnection(conn domain.Connection) (domain.Connection, string, error) 
 	case StoreQdrant:
 	case StorePgvector:
 		allowed = pgvectorKeys
+	case StoreChroma:
+		allowed = chromaKeys
 	default:
-		return domain.Connection{}, "", domain.NewValidationError("mem0.store", "must be qdrant or pgvector")
+		return domain.Connection{}, "", domain.NewValidationError("mem0.store", "must be qdrant, pgvector or chroma")
 	}
 	settings := map[string]string{}
 	for key, value := range conn.Settings {
@@ -182,12 +208,18 @@ func innerConnection(conn domain.Connection) (domain.Connection, string, error) 
 	}
 	inner := conn
 	inner.Provider = store
-	if store == StorePgvector {
+	switch store {
+	case StorePgvector:
 		delete(settings, "collection")
 		settings["table"] = collection
 		settings["idcolumn"] = "id"
 		settings["vectorcolumn"] = "vector"
-	} else {
+	case StoreChroma:
+		if settings["path"] == "" {
+			return domain.Connection{}, "", domain.NewValidationError("mem0.settings.path", "is required for a chroma store")
+		}
+		settings["collection"] = collection
+	default:
 		settings["collection"] = collection
 	}
 	inner.Settings = settings
@@ -206,7 +238,7 @@ func contains(values []string, value string) bool {
 // Descriptor returns the provider description.
 func (s *Source) Descriptor() domain.SourceDescriptor { return Descriptor() }
 
-// Store is the wrapped store ("qdrant" or "pgvector").
+// Store is the wrapped store ("qdrant", "pgvector" or "chroma").
 func (s *Source) Store() string { return s.store }
 
 // Stats are the counters of the wrapped store source; one of the two is set.
@@ -214,6 +246,7 @@ type Stats struct {
 	Store    string          `json:"store"`
 	Qdrant   *qdrant.Stats   `json:"qdrant,omitempty"`
 	Pgvector *pgvector.Stats `json:"pgvector,omitempty"`
+	Chroma   *chroma.Stats   `json:"chroma,omitempty"`
 }
 
 // Stats returns the wrapped source's counters.
@@ -226,6 +259,10 @@ func (s *Source) Stats() Stats {
 	if s.pgvector != nil {
 		stats := s.pgvector.Stats()
 		out.Pgvector = &stats
+	}
+	if s.chroma != nil {
+		stats := s.chroma.Stats()
+		out.Chroma = &stats
 	}
 	return out
 }
@@ -246,14 +283,22 @@ func (s *Source) Read(ctx context.Context, req ports.ReadRequest) (ports.ReadBat
 	return s.source.Read(ctx, req)
 }
 
-// VectorSpace delegates to the wrapped store source.
+// VectorSpace delegates to the wrapped store source. Over chroma it is the
+// zero (unknown) space, so the host never asks for vectors.
 func (s *Source) VectorSpace(ctx context.Context) (domain.VectorSpace, error) {
-	return s.source.VectorSpace(ctx)
+	if s.vectors == nil {
+		return domain.VectorSpace{}, ctx.Err()
+	}
+	return s.vectors.VectorSpace(ctx)
 }
 
 // Vectors delegates to the wrapped store source (ids are mem0:<collection>:<id>).
+// Over chroma it returns no vectors.
 func (s *Source) Vectors(ctx context.Context, externalIDs []string) ([]domain.ForeignVector, error) {
-	return s.source.Vectors(ctx, externalIDs)
+	if s.vectors == nil {
+		return nil, ctx.Err()
+	}
+	return s.vectors.Vectors(ctx, externalIDs)
 }
 
 var (

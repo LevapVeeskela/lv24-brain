@@ -120,21 +120,25 @@ func Builtin() *Registry {
 		{Descriptor: feeds.RSSDescriptor(), Factory: newNativeRSS},
 		{Descriptor: feeds.WebDescriptor(), Factory: newNativeWeb},
 		{Descriptor: mcpsource.Descriptor(), Factory: newNativeMCP},
-		{Descriptor: memoryjsonl.Descriptor(), Factory: newNativeMemoryJSONL},
-		{Descriptor: memorychroma.Descriptor(), Factory: newNativeMemoryChroma},
-		{Descriptor: memorysqlitevec.Descriptor(), Factory: newNativeMemorySQLiteVec},
-		{Descriptor: memoryclaude.Descriptor(), Factory: newNativeMemoryClaude},
-		{Descriptor: memoryengram.Descriptor(), Factory: newNativeMemoryEngram},
-		{Descriptor: qdrant.Descriptor(), Factory: newNativeQdrant},
-		{Descriptor: pgvector.Descriptor(), Factory: newNativePgvector},
-		{Descriptor: mem0.Descriptor(), Factory: newNativeMem0},
+		{Descriptor: memoryjsonl.Descriptor(), Factory: newNativeMemoryJSONL, ItemKinds: memoryItemKinds},
+		{Descriptor: memorychroma.Descriptor(), Factory: newNativeMemoryChroma, ItemKinds: memoryItemKinds},
+		{Descriptor: memorysqlitevec.Descriptor(), Factory: newNativeMemorySQLiteVec, ItemKinds: memoryItemKinds},
+		{Descriptor: memoryclaude.Descriptor(), Factory: newNativeMemoryClaude, ItemKinds: memoryItemKinds},
+		{Descriptor: memoryengram.Descriptor(), Factory: newNativeMemoryEngram, ItemKinds: memoryItemKinds},
+		{Descriptor: qdrant.Descriptor(), Factory: newNativeQdrant, ItemKinds: memoryItemKinds},
+		{Descriptor: pgvector.Descriptor(), Factory: newNativePgvector, ItemKinds: memoryItemKinds},
+		{Descriptor: mem0.Descriptor(), Factory: newNativeMem0, ItemKinds: memoryItemKinds},
 	} {
-		if err := registry.Register(entry.Descriptor, entry.Factory); err != nil {
+		if err := registry.RegisterEntry(entry); err != nil {
 			panic("connectorbuild: invalid built-in provider: " + err.Error())
 		}
 	}
 	return registry
 }
+
+// memoryItemKinds is declared by the memory family (spec S3 §4.1): their
+// sources emit items of kind memory, which `brain unify report` covers.
+var memoryItemKinds = []domain.ItemKind{domain.ItemMemory}
 
 // GitHubDescriptor describes the native GitHub provider.
 func GitHubDescriptor() domain.SourceDescriptor { return github.Descriptor() }

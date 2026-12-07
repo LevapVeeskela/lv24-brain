@@ -48,6 +48,9 @@ func (s *Source) Read(ctx context.Context, req ports.ReadRequest) (ports.ReadBat
 	if err != nil {
 		return ports.ReadBatch{}, err
 	}
+	if err := s.checkDocuments(ctx, db, collections); err != nil {
+		return ports.ReadBatch{}, err
+	}
 	budget := &budget{limit: memutil.ReadLimit(req.Limit)}
 	var checkpoints []domain.Checkpoint
 	more := false
@@ -233,7 +236,7 @@ func placeholders(n int) string {
 // mapRecord maps one record; false skips it (counted).
 func (s *Source) mapRecord(c collection, r record, meta map[string]metaValue) (domain.Item, bool) {
 	s.count(func(st *Stats) { st.Records++ })
-	externalID, ok := memutil.ExternalID(Name, c.name, r.id)
+	externalID, ok := memutil.ExternalID(s.provider, c.name, r.id)
 	if !ok {
 		s.count(func(st *Stats) { st.BadID++ })
 		return domain.Item{}, false

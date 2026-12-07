@@ -26,7 +26,7 @@ brain status
 | Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Reflection | `reflect` (`prepare`, `submit`, `feedback`, `worker`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
-| Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
+| Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `unify` (`report`), `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `graph` (`export`), `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
 | Connectors | `connection`, `connector`, `agent`, `secret` |
@@ -59,12 +59,28 @@ array of `{system, id, first_seen, primary}`; both are omitted for a record with
 See [schema-compat.md](schema-compat.md#identity-map).
 
 `brain digest --source <memory-connection> [--rule memory] [--all]` turns imported memory items
-into proposals: an item under 40 runes is counted as `too_short`, an exact duplicate of a curated
-record is not proposed (`duplicates`), and a near duplicate is proposed with "near duplicate of
-<id>" (`near_duplicates`; `near_duplicate_of` in `--json`). A promoted memory is `origin: import`,
-`reviewed: false`, and stays out of agent context until `brain record review <id>`. The digest
-window uses the memory's own dates, so an old store needs `--all`. See
-[import-memory.md](import-memory.md).
+into proposals: an item under 40 runes is counted as `too_short`; an exact duplicate of a curated
+record, or an item a record already carries as its external id (identity map), is not proposed
+(`duplicates`); a near duplicate by text (simhash) or, with embeddings enabled, by the stored
+foreign vector (cosine at least 0.92) is proposed with "near duplicate of <id>"
+(`near_duplicates`, of them `vector_near_duplicates`; `near_duplicate_of` in `--json`). The
+output says whether the vector signal was on (`vector signal: on|off (reason)`, `vector_signal`
+in `--json`); it is bounded per run (2,000 lookups, 20 s, then `off (budget exceeded)`), and
+Ctrl-C stops the digest. Scanned = duplicates + too short + skipped + created + updated +
+unchanged; near duplicates are part of the last three. A promoted memory is `origin: import`, `reviewed: false`, and stays out of agent
+context until `brain record review <id>`. The digest window uses the memory's own dates, so an
+old store needs `--all`. See [import-memory.md](import-memory.md).
+
+`brain unify report [--source <connection>] [--project <id>] [--json]` is a read-only report per
+memory connection: raw items (live, tombstoned) and the last run; a dry run of the memory digest
+(duplicates, too short, skipped, would propose, and the near duplicates among the would-be proposals
+with those found by vector; read = duplicates + too short + skipped + would propose); stored
+proposals by status (pending, promoted, dismissed, stale); and, with embeddings enabled, the vectors of the
+connection's records (reused from the store, re-embedded, not embedded yet) with the source's space
+compared with the active one. Embeddings off: the vector columns say `off` and no sidecar is
+created. An unknown or non-memory `--source` or an unknown `--project` exits 2; server mode exits 2 (the raw zone lives in a
+local or git data directory). `--json` uses snake_case keys. See
+[import-memory.md](import-memory.md#the-unify-report).
 
 `brain index --vectors [--limit N] [--dry-run] [--retry-failed] [--json]` embeds records without
 a current vector into the sidecar `index/vectors.db` (needs `embeddings.enabled: true`;

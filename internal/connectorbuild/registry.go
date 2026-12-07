@@ -45,6 +45,11 @@ type Factory func(conn domain.Connection, deps Deps) (ports.Source, error)
 type Registration struct {
 	Descriptor domain.SourceDescriptor
 	Factory    Factory
+	// ItemKinds lists the item kinds the source emits, when the composition
+	// root declares them (the memory family declares domain.ItemMemory);
+	// empty means not declared. It is host metadata, not part of the
+	// descriptor served to clients.
+	ItemKinds []domain.ItemKind
 }
 
 // Registry maps provider names to descriptors and factories. It is safe for
@@ -63,19 +68,47 @@ func NewRegistry() *Registry {
 // Register adds a provider. Invalid descriptors and nil factories return a
 // validation error; an already registered provider returns domain.ErrConflict.
 func (r *Registry) Register(descriptor domain.SourceDescriptor, factory Factory) error {
+	return r.RegisterEntry(Registration{Descriptor: descriptor, Factory: factory})
+}
+
+// RegisterEntry adds a provider with its declared item kinds. It validates
+// like Register; an unknown item kind is a validation error.
+func (r *Registry) RegisterEntry(entry Registration) error {
+	descriptor := entry.Descriptor
 	if err := descriptor.Validate(); err != nil {
 		return err
 	}
-	if factory == nil {
+	if entry.Factory == nil {
 		return domain.NewValidationError("registry.factory", "is required for "+descriptor.Provider)
+	}
+	for _, kind := range entry.ItemKinds {
+		if !kind.Valid() {
+			return domain.NewValidationError("registry.itemKinds", fmt.Sprintf("unknown item kind %q for %s", kind, descriptor.Provider))
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists := r.entries[descriptor.Provider]; exists {
 		return fmt.Errorf("%w: provider %q is already registered", domain.ErrConflict, descriptor.Provider)
 	}
-	r.entries[descriptor.Provider] = Registration{Descriptor: cloneDescriptor(descriptor), Factory: factory}
+	r.entries[descriptor.Provider] = Registration{Descriptor: cloneDescriptor(descriptor), Factory: entry.Factory,
+		ItemKinds: slices.Clone(entry.ItemKinds)}
 	return nil
+}
+
+// ProvidersEmitting returns the sorted providers that declared kind among
+// their item kinds (for example the memory sources for domain.ItemMemory).
+func (r *Registry) ProvidersEmitting(kind domain.ItemKind) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []string
+	for provider, entry := range r.entries {
+		if slices.Contains(entry.ItemKinds, kind) {
+			out = append(out, provider)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Lookup returns the provider's registration or domain.ErrNotFound.
@@ -87,6 +120,7 @@ func (r *Registry) Lookup(provider string) (Registration, error) {
 		return Registration{}, fmt.Errorf("%w: unknown provider %q", domain.ErrNotFound, provider)
 	}
 	entry.Descriptor = cloneDescriptor(entry.Descriptor)
+	entry.ItemKinds = slices.Clone(entry.ItemKinds)
 	return entry, nil
 }
 
