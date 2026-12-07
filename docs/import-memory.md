@@ -723,9 +723,11 @@ those of bulk promotion; server mode exits 2.
 
 Recommended order for one store:
 
-1. `brain unify report --source <connection>`: raw items, digest dry run and proposals add up.
+1. `brain unify verify --source <connection>`: the store was read completely (see
+   [Verifying an import](#verifying-an-import)).
 2. `brain promote --source <connection> --dry-run`, then `--yes`.
-3. Sample the promoted records: `brain record list --json`, `brain record show <id>`.
+3. Sample the promoted records: `brain unify verify --source <connection> --sample 20`, then read
+   a few with `brain record show <id>`.
 4. `brain record review --source <connection> --yes` once the sample is right.
 
 Time per record grows with the number of records in the project: 2,000
