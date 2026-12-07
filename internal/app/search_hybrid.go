@@ -72,8 +72,10 @@ const (
 	// hybridMaxCandidates is the lexical index maximum page
 	// (sqliteindex.MaxLimit); a test keeps the two equal.
 	hybridMaxCandidates = 200
-	// hybridRRFK is the reciprocal-rank constant k.
-	hybridRRFK = 60
+	// hybridLexicalShare is the lexical share a of the relevance mix
+	// a*bm25_norm + (1-a)*cosine_norm (chosen by the WP6 gate measurement,
+	// spec S3 §11.7).
+	hybridLexicalShare = 0.7
 	// hybridRelevanceWeight is the share the fused relevance takes in the
 	// score: the share of the lexical relevance it replaces
 	// (sqliteindex.WeightBM25); a test keeps the two equal.
@@ -96,19 +98,6 @@ type hybridPlan struct {
 // hybridCandidateLimit is the lexical candidate count of a hybrid search.
 func hybridCandidateLimit(limit int) int {
 	return min(max(limit, hybridCandidates), hybridMaxCandidates)
-}
-
-// hybridRelevance is the normalized reciprocal-rank relevance of two 1-based
-// ranks; 0 means the list did not contain the document and adds nothing. A
-// document first in both lists scores 1.
-func hybridRelevance(lexicalRank, vectorRank int) float64 {
-	sum := 0.0
-	for _, rank := range []int{lexicalRank, vectorRank} {
-		if rank > 0 {
-			sum += 1 / float64(hybridRRFK+rank)
-		}
-	}
-	return sum / (2 / float64(hybridRRFK+1))
 }
 
 // hybridDocKey is the index document key of a hit, the key the sidecar stores
@@ -367,15 +356,19 @@ type hybridCandidate struct {
 	lexicalRank int
 	vectorRank  int
 	cosine      float64
+	// strict marks a hit of the strict (AND) pass.
+	strict bool
 }
 
 // fuseHybrid merges the lexical candidates (in their order) with the nearest
-// vectors and returns the fused page cut to limit, plus the hit keys found by
-// the vector side only. A vector-only document is loaded through the index
-// with the filters of query, so a superseded, stub, other-project or
-// excluded-kind record cannot enter through the vector side; it must also
-// reach the similarity floor.
-func (a *App) fuseHybrid(ctx context.Context, plan *hybridPlan, query ports.Query, lexical []ports.Hit, opts SearchOptions, limit int) ([]ports.Hit, map[string]bool, error) {
+// vectors and returns every fused candidate in fused order, plus the hit keys
+// found by the vector side only. The page is cut by hybridSupportGate, after
+// the gate. strict holds the strict-pass hits, which stay ahead of every other
+// candidate as they do on a lexical page. A vector-only document is loaded
+// through the index with the filters of query, so a superseded, stub,
+// other-project or excluded-kind record cannot enter through the vector side;
+// it must also reach the similarity floor.
+func (a *App) fuseHybrid(ctx context.Context, plan *hybridPlan, query ports.Query, lexical []ports.Hit, opts SearchOptions, strict map[string]bool) ([]ports.Hit, map[string]bool, error) {
 	vectorRank := make(map[string]int, len(plan.neighbours))
 	cosine := make(map[string]float64, len(plan.neighbours))
 	for index, neighbour := range plan.neighbours {
@@ -389,7 +382,8 @@ func (a *App) fuseHybrid(ctx context.Context, plan *hybridPlan, query ports.Quer
 	for index, hit := range lexical {
 		key := hybridDocKey(hit)
 		seen[key] = true
-		fused = append(fused, hybridCandidate{hit: hit, lexicalRank: index + 1, vectorRank: vectorRank[key], cosine: cosine[key]})
+		fused = append(fused, hybridCandidate{hit: hit, lexicalRank: index + 1, vectorRank: vectorRank[key], cosine: cosine[key],
+			strict: strict[hitKey(hit)]})
 	}
 	vectorOnly := map[string]bool{}
 	loaded, err := a.loadVectorOnly(ctx, plan, query, seen)
@@ -406,18 +400,16 @@ func (a *App) fuseHybrid(ctx context.Context, plan *hybridPlan, query ports.Quer
 		fused = append(fused, hybridCandidate{hit: hit, vectorRank: vectorRank[key], cosine: cosine[key]})
 		vectorOnly[hitKey(hit)] = true
 	}
+	scale := newCosineScale(plan.neighbours, plan.minSimilarity)
 	hits := make([]hybridCandidate, 0, len(fused))
 	for _, candidate := range fused {
-		candidate.hit = scoreHybrid(candidate, opts.Explain)
+		candidate.hit = scoreHybrid(candidate, scale, opts.Explain)
 		if candidate.hit.Score < opts.MinScore {
 			continue
 		}
 		hits = append(hits, candidate)
 	}
 	sortHybrid(hits)
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
 	out := make([]ports.Hit, 0, len(hits))
 	for _, candidate := range hits {
 		out = append(out, candidate.hit)
@@ -444,10 +436,58 @@ func (a *App) loadVectorOnly(ctx context.Context, plan *hybridPlan, query ports.
 	return loader.HitsByKeys(ctx, keys, query)
 }
 
+// cosineScale min-max normalises the cosine of the nearest vectors that pass
+// the similarity floor; a document outside that set has no vector signal.
+type cosineScale struct {
+	floor    float64
+	min, max float64
+	any      bool
+}
+
+// newCosineScale builds the scale of one search from its nearest vectors.
+func newCosineScale(neighbours []ports.VectorHit, floor float64) cosineScale {
+	scale := cosineScale{floor: floor}
+	for _, neighbour := range neighbours {
+		if neighbour.Score < floor {
+			continue
+		}
+		if !scale.any || neighbour.Score < scale.min {
+			scale.min = neighbour.Score
+		}
+		if !scale.any || neighbour.Score > scale.max {
+			scale.max = neighbour.Score
+		}
+		scale.any = true
+	}
+	return scale
+}
+
+// normalised is the min-max normalised cosine of a vector hit that passed
+// the floor: the best 1, the worst 0, a single one 1. Any other document has
+// no vector signal (0).
+func (s cosineScale) normalised(candidate hybridCandidate) float64 {
+	if candidate.vectorRank == 0 || !s.any || candidate.cosine < s.floor {
+		return 0
+	}
+	if s.max-s.min <= 0 {
+		return 1
+	}
+	return (candidate.cosine - s.min) / (s.max - s.min)
+}
+
+// hybridRelevance mixes the lexical relevance (bm25 normalised exactly as
+// lexical mode does, 0 for a vector-only hit) with the normalised cosine, and
+// keeps the lexical relevance when it is higher: the vector signal can only
+// add to a document's relevance, never take from it.
+func hybridRelevance(bm25Norm, cosineNorm float64) float64 {
+	return max(hybridLexicalShare*bm25Norm+(1-hybridLexicalShare)*cosineNorm, bm25Norm)
+}
+
 // scoreHybrid replaces the lexical relevance contribution of a candidate by
-// the fused one: score = lexical score - bm25 contribution + 0.55 x relevance.
-// Recency, pin, importance and trust keep their value and weight.
-func scoreHybrid(candidate hybridCandidate, explain bool) ports.Hit {
+// the fused one: score = lexical score - bm25 contribution + 0.55 x relevance,
+// relevance = max(0.7 x bm25_norm + 0.3 x cosine_norm, bm25_norm). Recency,
+// pin, importance and trust keep their value and weight.
+func scoreHybrid(candidate hybridCandidate, scale cosineScale, explain bool) ports.Hit {
 	hit := candidate.hit
 	bm25 := 0.0
 	var signals ports.Explain
@@ -455,7 +495,7 @@ func scoreHybrid(candidate hybridCandidate, explain bool) ports.Hit {
 		signals = *hit.Explain
 		bm25 = signals.BM25
 	}
-	fusion := hybridRelevanceWeight * hybridRelevance(candidate.lexicalRank, candidate.vectorRank)
+	fusion := hybridRelevanceWeight * hybridRelevance(bm25/hybridRelevanceWeight, scale.normalised(candidate))
 	hit.Score = hit.Score - bm25 + fusion
 	hit.Explain = nil
 	if explain {
@@ -469,7 +509,8 @@ func scoreHybrid(candidate hybridCandidate, explain bool) ports.Hit {
 	return hit
 }
 
-// sortHybrid orders by score, then lexical rank (a vector-only document after
+// sortHybrid keeps the strict-pass hits first, as the lexical merge does, and
+// orders each group by score, then lexical rank (a vector-only document after
 // every lexical one), then id.
 func sortHybrid(candidates []hybridCandidate) {
 	rank := func(candidate hybridCandidate) int {
@@ -480,6 +521,9 @@ func sortHybrid(candidates []hybridCandidate) {
 	}
 	sort.SliceStable(candidates, func(left, right int) bool {
 		a, b := candidates[left], candidates[right]
+		if a.strict != b.strict {
+			return a.strict
+		}
 		if a.hit.Score != b.hit.Score {
 			return a.hit.Score > b.hit.Score
 		}
@@ -490,23 +534,54 @@ func sortHybrid(candidates []hybridCandidate) {
 	})
 }
 
-// hybridSupportGate runs the support gate on the hits with lexical evidence,
-// which keep the tier that evidence gives them. A vector-only hit is related.
-// When the lexical page is no answer, the vector-only hits that passed the
-// floor make it related with SupportReasonVector; without them none stays
-// none.
-func (a *App) hybridSupportGate(ctx context.Context, opts SearchOptions, hits []ports.Hit, strict map[string]bool, vectorOnly map[string]bool) (Support, []ports.Hit, []ExcludedHit) {
-	lexical := make([]ports.Hit, 0, len(hits))
+// hybridSupportGate gates a fused candidate list and cuts it to the page. The
+// answer never ranks below the lexical page (the page lexical mode returns
+// for the same query):
+//
+//   - every hit keeps the tier its lexical evidence gives it (the gate test of
+//     a hit does not depend on the other hits); a vector-only hit is related;
+//   - every supported hit of the lexical page stays on the hybrid page,
+//     replacing the lowest-ranked other hit, unless more supported hits than
+//     the limit exist;
+//   - the page tier is the higher of the lexical page tier and the tier of the
+//     hybrid page's lexical hits; when both are none, the vector-only hits that
+//     passed the floor make the page related with SupportReasonVector.
+func (a *App) hybridSupportGate(ctx context.Context, opts SearchOptions, fused, lexicalPage []ports.Hit, strict, vectorOnly map[string]bool, limit int) (Support, []ports.Hit, []ExcludedHit) {
+	lexicalSupport, lexicalGated, _ := a.supportGate(ctx, opts, slices.Clone(lexicalPage), strict)
+	keep := map[string]bool{}
+	if lexicalSupport.Tier == SupportSupported {
+		for _, hit := range lexicalGated {
+			if hit.Tier == SupportSupported {
+				keep[hitKey(hit)] = true
+			}
+		}
+	}
+	page := hybridPage(fused, keep, limit)
+	lexical := make([]ports.Hit, 0, len(page))
+	for _, hit := range page {
+		if !vectorOnly[hitKey(hit)] {
+			lexical = append(lexical, hit)
+		}
+	}
+	support, gated, withheld := a.supportGate(ctx, opts, lexical, strict)
+	if supportTierRank(lexicalSupport.Tier) > supportTierRank(support.Tier) {
+		// The lexical page was related (its supported hits are all kept, so
+		// it cannot have been supported) and the hybrid page's lexical hits
+		// alone are not: the page stays related, as the lexical page was.
+		support, withheld = lexicalSupport, nil
+		gated = make([]ports.Hit, 0, len(lexical))
+		for _, hit := range lexical {
+			hit.Tier = SupportRelated
+			gated = append(gated, hit)
+		}
+	}
 	vectors := make([]ports.Hit, 0, len(vectorOnly))
-	for _, hit := range hits {
+	for _, hit := range page {
 		if vectorOnly[hitKey(hit)] {
 			hit.Tier = SupportRelated
 			vectors = append(vectors, hit)
-			continue
 		}
-		lexical = append(lexical, hit)
 	}
-	support, gated, withheld := a.supportGate(ctx, opts, lexical, strict)
 	if support.Tier == SupportNone {
 		if len(vectors) == 0 {
 			return support, gated, withheld
@@ -519,18 +594,67 @@ func (a *App) hybridSupportGate(ctx context.Context, opts SearchOptions, hits []
 	for _, hit := range gated {
 		tiers[hitKey(hit)] = hit.Tier
 	}
-	page := make([]ports.Hit, 0, len(hits))
-	for _, hit := range hits {
+	out := make([]ports.Hit, 0, len(page))
+	for _, hit := range page {
 		key := hitKey(hit)
 		if vectorOnly[key] {
 			hit.Tier = SupportRelated
-			page = append(page, hit)
+			out = append(out, hit)
 			continue
 		}
 		if tier, ok := tiers[key]; ok {
 			hit.Tier = tier
+			out = append(out, hit)
+		}
+	}
+	return support, out, withheld
+}
+
+// hybridPage is the first limit hits of the fused order, with every hit of
+// keep guaranteed a slot: a kept hit below the cut replaces the lowest-ranked
+// selected hit that is not kept. The page stays in fused order.
+func hybridPage(fused []ports.Hit, keep map[string]bool, limit int) []ports.Hit {
+	selected := make(map[string]bool, limit)
+	order := make([]string, 0, limit)
+	for _, hit := range fused[:min(len(fused), limit)] {
+		selected[hitKey(hit)] = true
+		order = append(order, hitKey(hit))
+	}
+	for _, hit := range fused[min(len(fused), limit):] {
+		key := hitKey(hit)
+		if !keep[key] {
+			continue
+		}
+		for index := len(order) - 1; index >= 0; index-- {
+			if !keep[order[index]] {
+				delete(selected, order[index])
+				order = slices.Delete(order, index, index+1)
+				selected[key] = true
+				order = append(order, key)
+				break
+			}
+		}
+	}
+	page := make([]ports.Hit, 0, len(order))
+	for _, hit := range fused {
+		if selected[hitKey(hit)] {
 			page = append(page, hit)
 		}
 	}
-	return support, page, withheld
+	return page
+}
+
+// supportTierRank orders support tiers; a tier that was not evaluated ranks
+// lowest.
+func supportTierRank(tier string) int {
+	switch tier {
+	case SupportSupported:
+		return 3
+	case SupportRelated:
+		return 2
+	case SupportNone:
+		return 1
+	default:
+		return 0
+	}
 }

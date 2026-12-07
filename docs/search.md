@@ -322,23 +322,30 @@ space, filtered by project and kind. A document that only the vector side found
 is loaded through the index with the same filters as search (validity, stubs,
 kinds, project, scope, since), so a superseded, stub or other-project record
 cannot enter through the vector side; it must also reach `min_similarity`. The
-two lists are fused by reciprocal rank (k = 60):
+vector signal mixes into the lexical relevance and can only add to it:
 
 ```text
-relevance = (1/(60 + lexical_rank) + 1/(60 + vector_rank)) / (2/61)   # a missing rank adds nothing
-score     = lexical_score - bm25_contribution + 0.55 * relevance
+bm25_norm   = the lexical relevance exactly as lexical mode computes it (0 for a vector-only hit)
+cosine_norm = cosine min-max normalised over the nearest vectors that pass min_similarity
+              (best 1, worst 0, a single one 1; 0 for a document without such a vector)
+relevance   = max(0.7 * bm25_norm + 0.3 * cosine_norm, bm25_norm)
+score       = lexical_score - bm25_contribution + 0.55 * relevance
 ```
 
-Recency, pin, importance and trust keep their value and weight; order is score,
-then lexical rank, then id. `--min-score` applies to the fused score. Duplicate
-collapse, the support gate, the preview cut and the raw-zone grants run on the
-fused page as they do on a lexical one.
+Recency, pin, importance and trust keep their value and weight. Strict-pass
+hits stay ahead of relaxed and vector-only hits, as on a lexical page; inside
+each group the order is score, then lexical rank, then id. `--min-score` applies
+to the fused score. Duplicate collapse, the support gate, the preview cut and
+the raw-zone grants run on the fused list as they do on a lexical one; the page
+is cut after the gate.
 
-**Support tiers.** A hit with lexical evidence keeps the tier that evidence
-gives it. A hit found only by the vector side is `related` and carries the
-match reason `vector`. When the lexical page is `none` and a vector-only hit
-passed the floor, the page is `related` with reason `vector`; otherwise `none`
-stays `none`.
+**Support tiers.** A hybrid answer never ranks below the lexical answer to the
+same query. A hit with lexical evidence keeps the tier that evidence gives it;
+every `supported` hit of the lexical page stays on the hybrid page; the page
+tier is never lower than the lexical page tier. A hit found only by the vector
+side is `related` and carries the match reason `vector`. When the lexical page
+is `none` and a vector-only hit passed the floor, the page is `related` with
+reason `vector`; otherwise `none` stays `none`.
 
 **Explain.** In a hybrid result `bm25` is 0 and `fusion` holds the fused
 relevance contribution, so the contributions still add up to the score;
@@ -379,9 +386,10 @@ shows the `cosine` of every hit.
 **Limits.** The query vector adds the embedder's latency (bounded by 300 ms) to
 every hybrid search. The nearest-vector query is a brute-force pass over the
 active space; at 10,000 records and 384 dimensions the hybrid search without the
-query vector measured p95 42 ms (51 ms with the floor at 0) on the development
-machine. Hybrid stays off by default until the gate in
-[eval.md](eval.md#hybrid-column-and-gate) passes with a real model.
+query vector measured p95 56 ms (69 ms with the floor at 0) on the development
+machine. The gate in [eval.md](eval.md#hybrid-column-and-gate) passes with
+`all-minilm` (384 dimensions) on the fixture corpus, where hybrid returns the
+same top 5 as lexical; it gains nothing there yet. Hybrid stays off by default.
 
 **Privacy.** The query text of every hybrid search is sent to the configured
 embedder. With a loopback `base_url` it stays on this machine; with

@@ -202,22 +202,25 @@ BRAIN_HYBRID_BENCH=1 go test ./eval -run TestHybridLatency10k -count=1 -v
 The real-query set needs the owner's corpus and is measured on a copy, not by
 `brain eval`.
 
-Measured on 2026-12-06 (development machine, Windows, fixtures of digest
-`d2c0bc15…`):
+Measured on 2026-12-07 (development machine, Windows, fixtures of digest
+`d2c0bc15…`, loopback embedding server):
 
-| | lexical | hybrid, `hash-v1` |
-| --- | --- | --- |
-| recall@5 | 0.968 | 0.905 |
-| MRR | 0.948 | 0.785 |
-| superseded leak | 0/13 | 0/13 |
-| p95 latency | 3.6 ms | 4.5 ms |
-| gate | | FAIL (1 check not exercised) (not a gate measurement) |
+| | lexical | hybrid, `hash-v1` | hybrid, `all-minilm` (384) |
+| --- | --- | --- | --- |
+| recall@5 | 0.968 | 0.968 | 0.968 |
+| MRR | 0.948 | 0.948 | 0.948 |
+| superseded leak | 0/13 | 0/13 | 0/13 |
+| search p95 (without the query vector) | 4.7 ms | 6.8 ms | 8.5 ms |
+| query vector p95 | | below timer resolution | 7.2 ms |
+| fallback tasks | | 0 | 0 |
+| gate | | PASS (1 check not exercised), not a gate measurement | **PASS (1 check not exercised)** |
 
-At 10,000 records the hybrid search without the query vector measured p95
-42.2 ms (51 ms with `min_similarity: 0`, every nearest vector loaded); lexical
-p95 was 14.8 ms. No local embedding model was running during that session, so
-the gate has **not been measured with a real model** yet; hybrid stays off by
-default.
+On these fixtures hybrid returns the same top 5 as lexical for every task with
+both embedders: the vector side neither helps (paraphrase recall stays 0.88) nor
+hurts. At 10,000 records the hybrid search without the query vector measured
+p95 56.2 ms (68.8 ms with `min_similarity: 0`, every nearest vector loaded);
+lexical p95 was 14.7 ms. Hybrid stays off by default; the real-query set on the
+owner's corpus is still to be measured.
 
 ## Temporal and staleness tasks
 

@@ -389,7 +389,10 @@ func (a *App) searchWithPlan(ctx context.Context, opts SearchOptions, rawKinds [
 	}
 	report := SearchReport{}
 	strict := hits
-	if relaxed && searchTermCount(text) > 1 && len(hits) < SearchFallbackThreshold {
+	// A hybrid search reads more candidates than the page; the fallback
+	// decision counts the strict hits a lexical page would hold, so both
+	// modes take the same passes.
+	if relaxed && searchTermCount(text) > 1 && min(len(hits), limit) < SearchFallbackThreshold {
 		relaxedQuery := query
 		relaxedQuery.MatchMode = ports.MatchModeAny
 		relaxedHits, runErr := run(ctx, relaxedQuery)
@@ -401,9 +404,20 @@ func (a *App) searchWithPlan(ctx context.Context, opts SearchOptions, rawKinds [
 			report.Relaxed = true
 		}
 	}
+	// Only an AND pass is a strict pass. Under MatchModeAny the first page is
+	// the OR page, so nothing may be promoted to supported just because it
+	// matched.
+	var strictSet map[string]bool
+	if local && query.MatchMode == ports.MatchModeAll {
+		strictSet = hitKeys(strict)
+	}
 	var vectorOnly map[string]bool
+	var lexicalPage []ports.Hit
 	if plan != nil {
-		hits, vectorOnly, err = a.fuseHybrid(ctx, plan, query, hits, opts, limit)
+		// The page a lexical search would return: the hybrid answer never
+		// ranks below it (hybridSupportGate).
+		lexicalPage, _ = collapseDuplicateHits(slices.Clone(hits[:min(len(hits), limit)]))
+		hits, vectorOnly, err = a.fuseHybrid(ctx, plan, query, hits, opts, strictSet)
 		if err != nil {
 			return SearchReport{}, err
 		}
@@ -415,15 +429,8 @@ func (a *App) searchWithPlan(ctx context.Context, opts SearchOptions, rawKinds [
 	report.Excluded = append(report.Excluded, duplicates...)
 	if local {
 		var withheld []ExcludedHit
-		// Only an AND pass is a strict pass. Under MatchModeAny the first
-		// page is the OR page, so nothing may be promoted to supported just
-		// because it matched.
-		var strictSet map[string]bool
-		if query.MatchMode == ports.MatchModeAll {
-			strictSet = hitKeys(strict)
-		}
 		if plan != nil {
-			report.Support, hits, withheld = a.hybridSupportGate(ctx, opts, hits, strictSet, vectorOnly)
+			report.Support, hits, withheld = a.hybridSupportGate(ctx, opts, hits, lexicalPage, strictSet, vectorOnly, limit)
 		} else {
 			report.Support, hits, withheld = a.supportGate(ctx, opts, hits, strictSet)
 		}

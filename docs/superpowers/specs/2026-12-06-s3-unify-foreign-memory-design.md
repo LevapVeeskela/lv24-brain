@@ -760,7 +760,8 @@ Recorded by the WP1 implementer; they describe the code as built.
 - **Where it lives.** `internal/app/search_hybrid.go` (mode, plan, fusion, gate, fallback);
   `search.go` only routes the local branch through `searchLocal` and passes an optional plan to
   the existing core (`searchWithPlan`), which widens the lexical candidate query, fuses before
-  dedup and gates the lexical subset. With no plan the core is the old code path; the lexical
+  dedup without cutting, runs the support gate on the whole fused list and cuts the page after
+  it (`hybridSupportGate`, fix round 2 below). With no plan the core is the old code path; the lexical
   SQL and arguments of the base commit are pinned as golden text in
   `sqliteindex/keys_test.go` (default query and every filter), and `eval/baseline.json` was not
   edited.
@@ -795,20 +796,67 @@ Recorded by the WP1 implementer; they describe the code as built.
   search keeps its old cursors), and the cursor records whether its page was fused; a
   continuation that ranked the other way is refused with exit 2. MCP and local API cursors use
   their own mechanisms and are unchanged. `brain eval --hybrid [--config brain.yaml]`; `--config` alone is exit 2.
-- **Numbers (2026-12-06, development machine).** Fixtures (52 records, 63 tasks), lexical vs
-  hybrid with `hash-v1`: recall@5 0.968 vs 0.905, MRR 0.948 vs 0.785, leak 0/13 vs 0/13,
-  p95 3.6 vs 4.5 ms, no fallback. Gate: **FAIL** on recall and MRR, `none_without_expected` not
-  exercised (no fixture task expects no answer); not a gate measurement.
-  10,000 records x 384 dimensions (`BRAIN_HYBRID_BENCH=1`): hybrid without the query vector p95
-  42.2 ms (p50 29.5 ms), 50.8 ms with the floor at 0 (1,375 vector-only hits over 200 queries);
-  lexical p95 14.8 ms; `hash-v1` embedding time below timer resolution. The latency condition
-  holds. **Not measured with a real model**: no embedding endpoint was running on 127.0.0.1:11434
-  or :1234. The lexical column differs from `eval/baseline.json` (recall 0.968 vs 0.984) at the
-  head commit too; the baseline comparison passes within its tolerance.
-- **For WP8 and the release notes.** Hybrid stays off by default; the gate has not passed and has
-  not been measured with a real model. Say so, give the `hash-v1` and 10k numbers above, and that
-  `brain eval --hybrid --config <brain.yaml>` is the measurement to run once a model is chosen
-  (Q-S3-2). Docs: `docs/search.md` § Hybrid search, `docs/eval.md` § Hybrid column and gate.
+- **Fix round 2 (2026-12-07): the score formula used.** This replaces the score formula of the
+  "before WP6" decision block (reciprocal-rank fusion):
+
+  ```text
+  bm25_norm   = lexical relevance as lexical mode computes it (0 for a vector-only hit)
+  cosine_norm = cosine min-max normalised over the nearest vectors that pass min_similarity
+                (best 1, worst 0, one vector 1; 0 without such a vector)
+  relevance   = max(0.7 * bm25_norm + 0.3 * cosine_norm, bm25_norm)
+  score       = lexical_score - bm25_contribution + 0.55 * relevance
+  ```
+
+  Recency, pin, importance and trust are unchanged; vector-only hits are at most `related`;
+  `fusion` is still the relevance contribution, and `lexical_rank`, `vector_rank`, `cosine` keep
+  their meaning. Why the reciprocal-rank formula lost: it compresses relevance (a lexical-only
+  rank 1 gets 0.5, rank 50 gets 0.28, so about 0.12 of spread after the 0.55 weight) while pin,
+  recency and importance keep their full range, so accepted decisions won every page.
+- **Fix round 2: the tier defect.** Cause: the fused list was cut to the limit *before* the
+  support gate, and the fused order dropped the lexical strict-first partition. Relaxed-pass
+  decisions with a high pin and recency filled the page, the gate then saw only them, and the
+  page tier fell (`supported` to `related`, `related` to `none` with no hits). Fix
+  (`internal/app/search_hybrid.go`, `hybridSupportGate`, `hybridPage`, `sortHybrid`; caller in
+  `search.go`): strict-pass hits stay first as on a lexical page; the gate runs before the cut;
+  every supported hit of the lexical page keeps a slot; the page tier is the higher of the
+  lexical page tier and the hybrid page tier. The relaxed-pass decision counts the strict hits
+  a lexical page would hold (`min(len, limit) < 5`), so both modes take the same passes.
+  Property tests over all fixture tasks (`eval/hybrid_property_test.go`): tier never lower,
+  supported lexical hits kept (with `hash-v1` and an embedder that makes every record a perfect
+  neighbour), and with floor 1.0 hybrid equals lexical exactly. With the old formula and without
+  the structural fix the property test fails (q-doctor, q-crdt); with the old formula and the fix
+  it passes.
+- **Variant comparison (fixtures, 52 records, 63 tasks, K 5; structural fix in place).** Lexical:
+  recall@5 0.968, MRR 0.948, leak 0/13, paraphrase recall 0.88, every other category 1.00.
+
+  | Variant | Embedder | recall@5 | MRR | leak | paraphrase | worse / better than lexical |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | V0 RRF k=60 (shipped) | all-minilm | 0.937 | 0.836 | 0/13 | 0.76 | 11 / 1 |
+  | V0 | hash-v1 | 0.937 | 0.831 | 0/13 | 0.76 | 12 / 1 |
+  | V1 RRF min-max | all-minilm | 0.968 | 0.902 | 0/13 | 0.88 | 5 / 1 |
+  | V1 | hash-v1 | 0.968 | 0.903 | 0/13 | 0.88 | 6 / 1 |
+  | V2 a=0.8 | all-minilm | 0.968 | 0.948 | 0/13 | 0.88 | 0 / 0 |
+  | V2 a=0.8 | hash-v1 | 0.968 | 0.948 | 0/13 | 0.88 | 0 / 0 |
+  | V2 a=0.7 (chosen) | all-minilm | 0.968 | 0.948 | 0/13 | 0.88 | 0 / 0 |
+  | V2 a=0.7 | hash-v1 | 0.968 | 0.948 | 0/13 | 0.88 | 0 / 0 |
+
+  V0 worse: q-update-windows, q-lock-age (dropped from the top 5), q-doctor, q-desktop-terminal,
+  q-crdt, q-eval-gate, s-http2, s-bcrypt, s-latency-metrics, s-september-deploy,
+  st-asof-fixtures-august (+ st-write-lock with hash-v1); V1 worse: q-update-windows, q-lock-age,
+  q-doctor, q-crdt, q-eval-gate (+ st-write-lock with hash-v1); better in both: q-two-sessions.
+  V2 changes no top 5 at either share; a = 0.7 is chosen over 0.8 (equal results, equal
+  formula) because it gives the vector signal more room on a corpus where it can help. V3 was not
+  needed.
+- **Gate verdict (2026-12-07, `all-minilm`, 384 dimensions, loopback, 0 fallback tasks):
+  PASS (1 check not exercised)**: recall@5 0.968 = 0.968, MRR 0.948 = 0.948, leak 0/13, search
+  p95 8.5 ms without the query vector (query vector p95 7.2 ms). `hash-v1`: the same metrics,
+  not a gate measurement. 10,000 records x 384 dimensions: hybrid without the query vector p95
+  56.2 ms (68.8 ms with the floor at 0), lexical 14.7 ms. The lexical column and the
+  `--baseline` comparison are unchanged (0.968 / 0.948 / 0 of 13).
+- **For WP8 and the release notes.** The gate passes with a real model on the fixtures, but on
+  them hybrid returns the same top 5 as lexical: it is safe, not yet shown to help. Hybrid stays
+  off by default until the real-query set on the owner's corpus is measured (Q-S3-2). Docs:
+  `docs/search.md` § Hybrid search, `docs/eval.md` § Hybrid column and gate.
 - **Fixed (found in WP6).** Writing a stub note, attempt or handoff into a project with other
   records panicked: `relationDupRecord` (`internal/app/relations.go`) indexed `records[0]` of a
   helper that skips stubs. All three kinds now guard with `len(records) == 1` like decisions, so a
