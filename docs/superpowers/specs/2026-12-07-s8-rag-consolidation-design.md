@@ -538,7 +538,8 @@ build called by absolute path and a temporary home, on new throwaway directories
   --yes` printed "no pending proposals", `brain promote <proposal-id> --yes` (also `--force`)
   printed "already promoted: … -> note …", a new digest counted the 5 items `skipped`, and
   `verify --sample` failed with "no promoted record of this connection exists in the project".
-  A rolled-back M4 cannot be redone with the engine's commands; `brain record restore` of the same
+  A rolled-back M4 could not be redone with the engine's commands at that time (fixed later, see
+  §7.6); `brain record restore` of the same
   ids brought every record back and the sample check passed. The trash loop was executed in
   PowerShell 7 (`ConvertFrom-Json`) and, in sh, with a stand-in for `jq` (jq is not installed on
   the test machine), followed by `brain sync --push` (`ahead: 0`).
@@ -556,6 +557,41 @@ build called by absolute path and a temporary home, on new throwaway directories
   sum of `promoted` over batches (2 + 2 + 1 observed); parity on the real directory without a copy.
 - **Timing.** The figures are from the Go benchmark of the use case, not from the CLI: 9.6
   records/s at 300 proposals and 5.7 records/s at 2,000 (5 min 50 s), as in §7.2.
+
+### 7.6 Fixes after WP7 (2026-12-07)
+
+The two engine defects of §7.5 are fixed on `feat/0.32-unify`.
+
+- **Complete digest and stage gate (`469485a`).** `brain digest --source <c> --all` without
+  `--limit` scans every stored item (`ProposalDigestOptions.Unbounded`; `Limit == 0` keeps the
+  default of 500 for every other caller, and the windowed digest is unchanged). A truncated
+  `--write` run says on stderr that a rerun starts from the first item. `digest_reconciles` gains
+  `not_proposed` (no proposal written) and `pending` (written, not promoted or dismissed; a stale
+  proposal counts here). New opt-in check `stage`: `brain unify verify --expect-stage proposed`
+  passes when `not_proposed` is 0, `promoted` when both numbers are 0; a truncated dry run fails
+  it. Decided limits, documented and not coded: a pending proposal whose memory is now an exact
+  duplicate counts under `duplicates`, so the report can show `PENDING` above 0 while the stage
+  passes; the check is per project and does not prove that records exist, so M4 runs it together
+  with `--sample` and `source_count`. Tests: 501 items at the use case, the 620-memory scenario
+  through the CLI (24 s, skipped under `-short`), T3 extended with both stages.
+- **Redo after a rollback (`030b038`).** `brain promote <id> --reopen` puts a promoted proposal
+  back to pending when its record is not live (optional port `ProposalReopener`, compare-and-swap
+  on the record id; `SetStatus` keeps terminal statuses frozen). A live record, a dismissed
+  proposal and an idea proposal are conflicts. Bulk `brain promote --source <c> --reopen` lists
+  what would come back in a dry run and skips records a merge absorbed and records an applied
+  consolidation manifest on the same machine lists (`skipped_consolidated`); an unreadable
+  manifest stops the run before any write. `--trashed-since` narrows the run to records trashed
+  since the rollback; trash times come from the journal, read in pages with the additive
+  `JournalQuery.Until` (inclusive), so a rollback of several thousand records is covered.
+  Promotion after a reopen writes a new record id. `brain record restore` and merge rollback
+  refuse, under the proposal lock, a record whose proposal another live record already holds; the
+  local API restore route declares the 409 additively. The check under the lock reads one record
+  by id (optional port `RecordLocator`): 0.16 to 0.45 ms per candidate against 10.9 ms for a
+  listing of 2,000 notes; the whole reopen is about 22 ms per proposal.
+- **Not done.** No reopen through MCP or the local API. Archive detection is local to the machine.
+  A record archived by consolidation, restored by hand and trashed again still counts as
+  `skipped_consolidated` in bulk (single reopen works). The redo commands of the runbook were
+  executed on a JSON Lines store named `eng`, not on an Engram store.
 
 ## 8. Acceptance
 
