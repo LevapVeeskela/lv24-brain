@@ -271,7 +271,7 @@ func TestStoreUsersAndOIDC(t *testing.T) {
 		t.Fatalf("ListUsers = (%d, %v)", len(users), err)
 	}
 	roles, err := store.ListRoles(ctx)
-	if err != nil || len(roles) != 3 {
+	if err != nil || len(roles) != 4 {
 		t.Fatalf("ListRoles = (%d, %v)", len(roles), err)
 	}
 	// Deleting the only admin is refused by the last-admin guard, so a second

@@ -251,15 +251,17 @@ func validateOIDC(cfg oidc.Config) error {
 	if strings.TrimSpace(cfg.RedirectURL) == "" {
 		return errors.New("server: BRAIN_OIDC_REDIRECT_URL is required when OIDC is enabled")
 	}
-	if cfg.DefaultRole != "" && !cfg.DefaultRole.Valid() {
-		return fmt.Errorf("server: OIDC default role %q is invalid", cfg.DefaultRole)
+	if cfg.DefaultRole != "" {
+		if err := oidc.ValidateMappedRole(cfg.DefaultRole); err != nil {
+			return fmt.Errorf("server: OIDC default role: %w", err)
+		}
 	}
 	for group, role := range cfg.GroupRoles {
 		if strings.TrimSpace(group) == "" {
 			return errors.New("server: OIDC group names must not be empty")
 		}
-		if !role.Valid() {
-			return fmt.Errorf("server: OIDC role %q for group %q is invalid", role, group)
+		if err := oidc.ValidateMappedRole(role); err != nil {
+			return fmt.Errorf("server: OIDC role for group %q: %w", group, err)
 		}
 	}
 	return nil

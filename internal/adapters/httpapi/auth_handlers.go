@@ -237,6 +237,10 @@ func (a *API) revokeUserSessions(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	if !canManageAccount(r.Context(), target.Role) {
+		refuseAccountChange(w, target.Role)
+		return
+	}
 	a.revokeSessionsFor(w, r, target.User.ID, "admin")
 }
 
@@ -426,7 +430,7 @@ func (a *API) resolveOIDCUser(r *http.Request, claims auth.OIDCClaims) (domain.U
 				"request_id", requestIDFrom(ctx), "user_id", record.ID)
 			return refuse("unverified_email", auth.ErrForbidden)
 		}
-		if record.Role == domain.RoleAdmin {
+		if record.Role.IsAdmin() {
 			a.logger.Warn("oidc login matches an admin account; refusing to link implicitly",
 				"request_id", requestIDFrom(ctx), "user_id", record.ID)
 			return refuse("admin_account", auth.ErrForbidden)
@@ -445,6 +449,10 @@ func (a *API) resolveOIDCUser(r *http.Request, claims auth.OIDCClaims) (domain.U
 	role := claims.Role
 	if !role.Valid() {
 		role = domain.RoleViewer
+	}
+	// superadmin is never provisioned through an identity provider.
+	if role == domain.RoleSuperadmin {
+		role = domain.RoleAdmin
 	}
 	created, _, err := a.store.CreateUser(ctx, domain.User{
 		Login:       claims.Login,
@@ -530,9 +538,9 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetID := principal.User.ID
-	if body.UserID != "" && body.UserID != principal.User.ID {
-		if principal.User.Role != domain.RoleAdmin {
-			writeErrorCode(w, http.StatusForbidden, "forbidden", "only admins can mint tokens for other users")
+	forOther := body.UserID != "" && body.UserID != principal.User.ID
+	if forOther {
+		if !requireCapability(w, r, domain.CapManageUsers, "only admins can mint tokens for other users") {
 			return
 		}
 		targetID = body.UserID
@@ -540,6 +548,10 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 	target, err := a.store.GetUser(r.Context(), targetID)
 	if err != nil {
 		a.writeError(w, r, err)
+		return
+	}
+	if forOther && !canManageAccount(r.Context(), target.Role) {
+		refuseAccountChange(w, target.Role)
 		return
 	}
 	role := body.Role
@@ -550,11 +562,11 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, domain.NewValidationError("token.role", "unknown role"))
 		return
 	}
-	if roleRank(role) > roleRank(principal.User.Role) {
+	if role.Rank() > principal.User.Role.Rank() {
 		writeErrorCode(w, http.StatusForbidden, "forbidden", "token role exceeds your role")
 		return
 	}
-	if roleRank(role) > roleRank(target.User.Role) {
+	if role.Rank() > target.User.Role.Rank() {
 		writeErrorCode(w, http.StatusForbidden, "forbidden", "token role exceeds the owner's role")
 		return
 	}
@@ -613,13 +625,17 @@ func (a *API) listTokens(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
 	target := principal.User.ID
 	if requested := queryString(r, "userId"); requested != "" && requested != principal.User.ID {
-		if principal.User.Role != domain.RoleAdmin {
-			writeErrorCode(w, http.StatusForbidden, "forbidden", "only admins can list other users' tokens")
+		if !requireCapability(w, r, domain.CapManageUsers, "only admins can list other users' tokens") {
 			return
 		}
 		target = requested
 	}
-	if principal.User.Role == domain.RoleAdmin && queryString(r, "all") == "true" {
+	// all=true is ignored for non-admin roles (as before); an admin's token
+	// must carry the admin scope for it.
+	if principal.User.Role.Can(domain.CapManageUsers) && queryString(r, "all") == "true" {
+		if !requireCapability(w, r, domain.CapManageUsers, "only admins can list every token") {
+			return
+		}
 		target = ""
 	}
 	tokens, err := a.store.ListAPITokens(r.Context(), target)
@@ -637,9 +653,23 @@ func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if record.UserID != principal.User.ID && principal.User.Role != domain.RoleAdmin {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "only the owner or an admin can revoke this token")
-		return
+	if record.UserID != principal.User.ID {
+		if !requireCapability(w, r, domain.CapManageUsers, "only the owner or an admin can revoke this token") {
+			return
+		}
+		// A token of an admin or superadmin is revoked only by a superadmin;
+		// a token whose owner no longer exists stays revocable by any admin.
+		owner, err := a.store.GetUser(r.Context(), record.UserID)
+		switch {
+		case err == nil:
+			if !canManageAccount(r.Context(), owner.Role) {
+				refuseAccountChange(w, owner.Role)
+				return
+			}
+		case !errors.Is(err, domain.ErrNotFound):
+			a.writeError(w, r, err)
+			return
+		}
 	}
 	if err := a.store.RevokeAPIToken(r.Context(), record.ID, a.cfg.Now().UTC()); err != nil {
 		a.writeError(w, r, err)

@@ -53,6 +53,17 @@ type UserRecord struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+// BootstrapResult reports the start-up account step (BootstrapSuperadmin of
+// the memory and PostgreSQL stores).
+type BootstrapResult struct {
+	// Created is true when the bootstrap account was created as superadmin.
+	Created bool
+	// Promoted is the admin promoted to superadmin, or nil.
+	Promoted *UserRecord
+	// SuperadminExisted is true when a superadmin existed before the step.
+	SuperadminExisted bool
+}
+
 // APITokenRecord is one scoped API token. TokenHash is never serialized.
 type APITokenRecord struct {
 	ID         string      `json:"id"`
@@ -363,7 +374,7 @@ func (b authBridge) authenticateAPIToken(ctx context.Context, rawToken string) (
 	}
 	principal := user.User
 	// A token can narrow but never raise its owner's current privilege.
-	if roleRank(record.Role) < roleRank(principal.Role) {
+	if record.Role.Rank() < principal.Role.Rank() {
 		principal.Role = record.Role
 	}
 	principal.AuthSource = "api_token"

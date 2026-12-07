@@ -41,52 +41,62 @@ type RoleRecord struct {
 // account has no local password. An empty role defaults to member and an empty
 // auth source defaults to local.
 func (s *Store) CreateUser(ctx context.Context, user domain.User, passwordHash string) (UserRecord, domain.SyncRevision, error) {
-	if user.ID == "" {
-		id, err := newID("user")
-		if err != nil {
-			return UserRecord{}, domain.SyncRevision{}, err
-		}
-		user.ID = id
-	}
-	user, err := normalizeNewUser(user)
+	user, err := prepareNewUser(user)
 	if err != nil {
 		return UserRecord{}, domain.SyncRevision{}, err
 	}
-
-	at := s.nowUTC()
-	actor := ActorFromContext(ctx)
-	record := UserRecord{User: user, PasswordHash: passwordHash, CreatedAt: at, UpdatedAt: at}
-	var revision domain.SyncRevision
-
+	var record UserRecord
 	err = s.withTx(ctx, func(tx pgx.Tx) error {
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "user", user.ID, map[string]any{"role": string(user.Role)}, at)
-		if err != nil {
-			return err
-		}
-		record.Revision = revisionID
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO users
-			 (id, login, display_name, role, auth_source, password_hash, oidc_issuer, oidc_subject, revision, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			user.ID, user.Login, user.DisplayName, string(user.Role), user.AuthSource, passwordHash, "", "", revisionID, at, at,
-		); err != nil {
-			return mapPgError("create user", err)
-		}
-		if err := insertAuditTx(ctx, tx, auditEntry{
-			Revision: revisionID, Actor: actor, Action: "user.create",
-			EntityKind: "user", EntityID: user.ID,
-			Detail: map[string]any{"role": string(user.Role)}, At: at,
-		}); err != nil {
-			return err
-		}
-		revision = RevisionFromValue(revisionID, at)
-		return nil
+		created, err := s.insertUserTx(ctx, tx, user, passwordHash)
+		record = created
+		return err
 	})
 	if err != nil {
 		return UserRecord{}, domain.SyncRevision{}, err
 	}
-	return record, revision, nil
+	return record, RevisionFromValue(record.Revision, record.CreatedAt), nil
+}
+
+// prepareNewUser assigns an id when missing and applies the new-user defaults
+// and validation.
+func prepareNewUser(user domain.User) (domain.User, error) {
+	if user.ID == "" {
+		id, err := newID("user")
+		if err != nil {
+			return domain.User{}, err
+		}
+		user.ID = id
+	}
+	return normalizeNewUser(user)
+}
+
+// insertUserTx inserts a prepared user with its revision and audit row.
+func (s *Store) insertUserTx(ctx context.Context, tx pgx.Tx, user domain.User, passwordHash string) (UserRecord, error) {
+	at := s.nowUTC()
+	actor := ActorFromContext(ctx)
+	record := UserRecord{User: user, PasswordHash: passwordHash, CreatedAt: at, UpdatedAt: at}
+	revisionID, err := insertRevisionTx(ctx, tx, actor, "user", user.ID, map[string]any{"role": string(user.Role)}, at)
+	if err != nil {
+		return UserRecord{}, err
+	}
+	record.Revision = revisionID
+	if _, err := tx.Exec(
+		ctx,
+		`INSERT INTO users
+		 (id, login, display_name, role, auth_source, password_hash, oidc_issuer, oidc_subject, revision, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		user.ID, user.Login, user.DisplayName, string(user.Role), user.AuthSource, passwordHash, "", "", revisionID, at, at,
+	); err != nil {
+		return UserRecord{}, mapPgError("create user", err)
+	}
+	if err := insertAuditTx(ctx, tx, auditEntry{
+		Revision: revisionID, Actor: actor, Action: "user.create",
+		EntityKind: "user", EntityID: user.ID,
+		Detail: map[string]any{"role": string(user.Role)}, At: at,
+	}); err != nil {
+		return UserRecord{}, err
+	}
+	return record, nil
 }
 
 // GetUser loads a user by ID.
@@ -182,7 +192,7 @@ func (s *Store) UpdateUser(ctx context.Context, user domain.User, expected int64
 		if err := lockAdminGuard(ctx, tx); err != nil {
 			return err
 		}
-		if err := ensureAdminRemains(ctx, tx, user.ID, user.Role != domain.RoleAdmin); err != nil {
+		if err := ensureAdminRemains(ctx, tx, user.ID, user.Role); err != nil {
 			return err
 		}
 		revisionID, err := insertRevisionTx(ctx, tx, actor, "user", user.ID, map[string]any{"role": string(user.Role)}, at)
@@ -342,7 +352,7 @@ func (s *Store) DeleteUser(ctx context.Context, id string, expected int64) (doma
 		if err := lockAdminGuard(ctx, tx); err != nil {
 			return err
 		}
-		if err := ensureAdminRemains(ctx, tx, id, true); err != nil {
+		if err := ensureAdminRemains(ctx, tx, id, ""); err != nil {
 			return err
 		}
 		revisionID, err := insertRevisionTx(ctx, tx, actor, "user", id, nil, at)
@@ -384,14 +394,13 @@ func lockAdminGuard(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// ensureAdminRemains returns domain.ErrLastAdmin when removing the admin role
-// (demoting or deleting the user id) would leave no other admin. It must run
-// under lockAdminGuard. A missing user or a non-admin target passes through so
-// the caller's own not-found and revision handling still applies.
-func ensureAdminRemains(ctx context.Context, tx pgx.Tx, id string, removesAdmin bool) error {
-	if !removesAdmin {
-		return nil
-	}
+// ensureAdminRemains applies domain.CheckRoleRemoval to changing user id to
+// role next ("" for a delete): it returns domain.ErrLastSuperadmin or
+// domain.ErrLastAdmin when the change would leave no superadmin or no
+// admin-or-higher account. It must run under lockAdminGuard. A missing user
+// passes through so the caller's own not-found and revision handling still
+// applies.
+func ensureAdminRemains(ctx context.Context, tx pgx.Tx, id string, next domain.Role) error {
 	var role string
 	err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -400,17 +409,137 @@ func ensureAdminRemains(ctx context.Context, tx pgx.Tx, id string, removesAdmin 
 	if err != nil {
 		return mapPgError("read user role", err)
 	}
-	if domain.Role(role) != domain.RoleAdmin {
+	current := domain.Role(role)
+	if !current.IsAdmin() {
 		return nil
 	}
-	var others int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE role = 'admin' AND id <> $1`, id).Scan(&others); err != nil {
+	var admins, superadmins int
+	if err := tx.QueryRow(
+		ctx,
+		`SELECT count(*) FILTER (WHERE role IN ('admin', 'superadmin')),
+		        count(*) FILTER (WHERE role = 'superadmin')
+		 FROM users WHERE id <> $1`,
+		id,
+	).Scan(&admins, &superadmins); err != nil {
 		return mapPgError("count other admins", err)
 	}
-	if others == 0 {
-		return domain.ErrLastAdmin
+	return domain.CheckRoleRemoval(current, next, admins, superadmins)
+}
+
+// BootstrapResult reports the start-up account step.
+type BootstrapResult struct {
+	// Created is true when the bootstrap account was created as superadmin.
+	Created bool
+	// Promoted is the admin promoted to superadmin, or nil.
+	Promoted *UserRecord
+	// SuperadminExisted is true when a superadmin existed before the step.
+	SuperadminExisted bool
+}
+
+// BootstrapSuperadmin runs the start-up account step in one transaction under
+// the admin-guard lock, so concurrent starts decide once: it creates the
+// bootstrap account as superadmin when account.Login is set and no user has
+// that login, then, if still no superadmin exists, promotes the bootstrap
+// account when it is an admin, otherwise the oldest admin (by creation time,
+// then id), with a revision and an audit row (user.superadmin_promoted).
+// Once a superadmin exists it promotes nobody.
+func (s *Store) BootstrapSuperadmin(ctx context.Context, account domain.User, passwordHash string) (BootstrapResult, error) {
+	login := strings.TrimSpace(account.Login)
+	if login != "" {
+		account.Role = domain.RoleSuperadmin
+		prepared, err := prepareNewUser(account)
+		if err != nil {
+			return BootstrapResult{}, err
+		}
+		account = prepared
 	}
-	return nil
+	var result BootstrapResult
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		result = BootstrapResult{}
+		if err := lockAdminGuard(ctx, tx); err != nil {
+			return err
+		}
+		existed, err := superadminExistsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		result.SuperadminExisted = existed
+		preferred := ""
+		if login != "" {
+			err := tx.QueryRow(ctx, `SELECT id FROM users WHERE lower(login) = lower($1)`, login).Scan(&preferred)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				if _, err := s.insertUserTx(ctx, tx, account, passwordHash); err != nil {
+					return err
+				}
+				result.Created = true
+				return nil
+			case err != nil:
+				return mapPgError("find bootstrap account", err)
+			}
+		}
+		if existed {
+			return nil
+		}
+		promoted, err := s.promoteToSuperadminTx(ctx, tx, preferred)
+		result.Promoted = promoted
+		return err
+	})
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	return result, nil
+}
+
+func superadminExistsTx(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE role = 'superadmin')`).Scan(&exists); err != nil {
+		return false, mapPgError("check superadmin", err)
+	}
+	return exists, nil
+}
+
+// promoteToSuperadminTx promotes preferred when it is an admin, otherwise the
+// oldest admin; nil when there is no admin. It must run under lockAdminGuard.
+func (s *Store) promoteToSuperadminTx(ctx context.Context, tx pgx.Tx, preferred string) (*UserRecord, error) {
+	var id string
+	err := tx.QueryRow(
+		ctx,
+		`SELECT id FROM users WHERE role = 'admin'
+		 ORDER BY (id = $1) DESC, created_at, id LIMIT 1`,
+		preferred,
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapPgError("find admin to promote", err)
+	}
+	at := s.nowUTC()
+	actor := ActorFromContext(ctx)
+	detail := map[string]any{"role": string(domain.RoleSuperadmin), "from": string(domain.RoleAdmin)}
+	revisionID, err := insertRevisionTx(ctx, tx, actor, "user", id, detail, at)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(
+		ctx,
+		`UPDATE users SET role = 'superadmin', revision = $1, updated_at = $2 WHERE id = $3`,
+		revisionID, at, id,
+	); err != nil {
+		return nil, mapPgError("promote superadmin", err)
+	}
+	if err := insertAuditTx(ctx, tx, auditEntry{
+		Revision: revisionID, Actor: actor, Action: domain.AuditSuperadminPromoted,
+		EntityKind: "user", EntityID: id, Detail: detail, At: at,
+	}); err != nil {
+		return nil, err
+	}
+	updated, err := getUser(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
 // ValidateOIDCPair checks that issuer and subject are either both empty or both

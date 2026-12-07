@@ -204,12 +204,12 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /v1/auth/oidc/login", a.oidcLogin)
 	a.mux.HandleFunc("GET /v1/auth/oidc/callback", a.oidcCallback)
 
-	a.authed("GET /v1/users", a.listUsers, domain.RoleAdmin, false)
-	a.authed("POST /v1/users", a.createUser, domain.RoleAdmin, false)
-	a.authed("GET /v1/users/{id}", a.getUser, domain.RoleAdmin, false)
-	a.authed("PATCH /v1/users/{id}", a.updateUser, domain.RoleAdmin, false)
-	a.authed("DELETE /v1/users/{id}", a.deleteUser, domain.RoleAdmin, false)
-	a.authed("POST /v1/users/{id}/sessions/revoke", a.revokeUserSessions, domain.RoleAdmin, false)
+	a.authedCap("GET /v1/users", a.listUsers, domain.CapManageUsers)
+	a.authedCap("POST /v1/users", a.createUser, domain.CapManageUsers)
+	a.authedCap("GET /v1/users/{id}", a.getUser, domain.CapManageUsers)
+	a.authedCap("PATCH /v1/users/{id}", a.updateUser, domain.CapManageUsers)
+	a.authedCap("DELETE /v1/users/{id}", a.deleteUser, domain.CapManageUsers)
+	a.authedCap("POST /v1/users/{id}/sessions/revoke", a.revokeUserSessions, domain.CapManageUsers)
 
 	a.authed("GET /v1/tokens", a.listTokens, domain.RoleViewer, false)
 	a.authed("POST /v1/tokens", a.createToken, domain.RoleViewer, false)
@@ -219,11 +219,11 @@ func (a *API) routes() {
 	a.authed("POST /v1/projects", a.createProject, domain.RoleMember, false)
 	a.authed("GET /v1/projects/{id}", a.getProject, domain.RoleViewer, false)
 	a.authed("PATCH /v1/projects/{id}", a.updateProject, domain.RoleMember, false)
-	a.authed("DELETE /v1/projects/{id}", a.deleteProject, domain.RoleAdmin, false)
-	a.authed("GET /v1/projects/{id}/members", a.listProjectMembers, domain.RoleAdmin, false)
-	a.authed("PUT /v1/projects/{id}/members/{user}", a.putProjectMember, domain.RoleAdmin, false)
-	a.authed("DELETE /v1/projects/{id}/members/{user}", a.deleteProjectMember, domain.RoleAdmin, false)
-	a.authed("PUT /v1/projects/{id}/access", a.putProjectAccess, domain.RoleAdmin, false)
+	a.authedCap("DELETE /v1/projects/{id}", a.deleteProject, domain.CapManageProjects)
+	a.authedCap("GET /v1/projects/{id}/members", a.listProjectMembers, domain.CapManageProjects)
+	a.authedCap("PUT /v1/projects/{id}/members/{user}", a.putProjectMember, domain.CapManageProjects)
+	a.authedCap("DELETE /v1/projects/{id}/members/{user}", a.deleteProjectMember, domain.CapManageProjects)
+	a.authedCap("PUT /v1/projects/{id}/access", a.putProjectAccess, domain.CapManageProjects)
 
 	a.authed("GET /v1/projects/{id}/state", a.getState, domain.RoleViewer, false)
 	a.authed("PUT /v1/projects/{id}/state", a.putState, domain.RoleMember, false)
@@ -256,9 +256,9 @@ func (a *API) routes() {
 
 	a.authed("GET /v1/search", a.search, domain.RoleViewer, false)
 	a.authed("GET /v1/revisions", a.listRevisions, domain.RoleViewer, false)
-	a.authed("GET /v1/audit", a.listAudit, domain.RoleAdmin, false)
+	a.authedCap("GET /v1/audit", a.listAudit, domain.CapReadAudit)
 
-	a.authed("POST /v1/connectors/run", a.runConnector, domain.RoleAdmin, false)
+	a.authedCap("POST /v1/connectors/run", a.runConnector, domain.CapConnectors)
 	a.authed("GET /v1/connectors/runs", a.listConnectorRuns, domain.RoleViewer, false)
 	a.authed("GET /v1/connectors/runs/{id}/markdown", a.exportConnectorRun, domain.RoleViewer, false)
 	a.authed("GET /v1/connectors/runs/{id}", a.getConnectorRun, domain.RoleViewer, false)
@@ -271,7 +271,16 @@ func (a *API) routes() {
 // allowTicket additionally accepts a single-use event-stream ticket in the
 // query string (GET /v1/events only); long-lived tokens are header-only.
 func (a *API) authed(pattern string, handler http.HandlerFunc, min domain.Role, allowTicket bool) {
-	a.mux.Handle(pattern, a.withAuth(min, requiredScope(pattern, min), allowTicket, handler))
+	check := func(role domain.Role) bool { return role.AtLeast(min) }
+	a.mux.Handle(pattern, a.withAuth(check, requiredScope(pattern, min), allowTicket, handler))
+}
+
+// authedCap registers a handler behind authentication and one capability of
+// the role table (domain.Role.Can). The token scope is the capability's scope,
+// so a scoped API token narrows its owner's capabilities.
+func (a *API) authedCap(pattern string, handler http.HandlerFunc, capability domain.Capability) {
+	check := func(role domain.Role) bool { return role.Can(capability) }
+	a.mux.Handle(pattern, a.withAuth(check, capability.Scope(), false, handler))
 }
 
 func (a *API) health(w http.ResponseWriter, _ *http.Request) {
@@ -300,7 +309,7 @@ func principalFrom(ctx context.Context) (auth.Principal, bool) {
 	return principal, ok
 }
 
-func (a *API) withAuth(min domain.Role, scope domain.TokenScope, allowTicket bool, next http.Handler) http.Handler {
+func (a *API) withAuth(allowed func(domain.Role) bool, scope domain.TokenScope, allowTicket bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var principal auth.Principal
 		var grant *tokenGrant
@@ -332,7 +341,7 @@ func (a *API) withAuth(min domain.Role, scope domain.TokenScope, allowTicket boo
 			writeErrorCode(w, http.StatusForbidden, "insufficient_scope", "api token lacks the "+string(scope)+" scope")
 			return
 		}
-		if !roleAtLeast(principal.User.Role, min) {
+		if !allowed(principal.User.Role) {
 			writeErrorCode(w, http.StatusForbidden, "forbidden", "insufficient role")
 			return
 		}
@@ -385,23 +394,6 @@ func bearerToken(r *http.Request) string {
 		return ""
 	}
 	return parts[1]
-}
-
-func roleRank(role domain.Role) int {
-	switch role {
-	case domain.RoleAdmin:
-		return 3
-	case domain.RoleMember:
-		return 2
-	case domain.RoleViewer:
-		return 1
-	default:
-		return 0
-	}
-}
-
-func roleAtLeast(have, min domain.Role) bool {
-	return roleRank(have) >= roleRank(min)
 }
 
 func (a *API) publish(revision domain.SyncRevision, entityKind, entityID, action string) {

@@ -72,15 +72,47 @@ const (
 	// TokenScopeAdmin allows admin-only endpoints (users, memberships, audit,
 	// connector runs, project deletion); implies read.
 	TokenScopeAdmin TokenScope = "admin"
+	// TokenScopeSuperadmin allows superadmin-only actions (managing admins and
+	// superadmins, and the later settings, dataset and data-deletion routes);
+	// implies admin and read. Only a superadmin-role token may carry it.
+	TokenScopeSuperadmin TokenScope = "superadmin"
 )
 
 // Valid reports whether s is a known token scope.
 func (s TokenScope) Valid() bool {
 	switch s {
-	case TokenScopeRead, TokenScopeWrite, TokenScopeAdmin:
+	case TokenScopeRead, TokenScopeWrite, TokenScopeAdmin, TokenScopeSuperadmin:
 		return true
 	default:
 		return false
+	}
+}
+
+// Implies reports whether holding s grants need: every scope grants itself,
+// write, admin and superadmin grant read, and superadmin grants admin. Write
+// is never implied: an admin-scoped token cannot write knowledge.
+func (s TokenScope) Implies(need TokenScope) bool {
+	switch {
+	case s == need:
+		return true
+	case need == TokenScopeRead:
+		return s == TokenScopeWrite || s == TokenScopeAdmin || s == TokenScopeSuperadmin
+	case need == TokenScopeAdmin:
+		return s == TokenScopeSuperadmin
+	default:
+		return false
+	}
+}
+
+// MinRole is the least global role a token must carry to hold scope s.
+func (s TokenScope) MinRole() Role {
+	switch s {
+	case TokenScopeSuperadmin:
+		return RoleSuperadmin
+	case TokenScopeAdmin:
+		return RoleAdmin
+	default:
+		return RoleViewer
 	}
 }
 

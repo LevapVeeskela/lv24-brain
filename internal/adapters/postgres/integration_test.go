@@ -21,6 +21,16 @@ import (
 // TestDatabaseURLEnv is unset so the default `go test` run stays offline.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
+	store := newEmptyTestStore(t)
+	if _, err := store.Migrate(testContext(t)); err != nil {
+		t.Fatalf("migrate test schema: %v", err)
+	}
+	return store
+}
+
+// newEmptyTestStore opens a store on a fresh, unmigrated schema.
+func newEmptyTestStore(t *testing.T) *Store {
+	t.Helper()
 	databaseURL := os.Getenv(TestDatabaseURLEnv)
 	if databaseURL == "" {
 		t.Skipf("%s is not set; skipping PostgreSQL integration test", TestDatabaseURLEnv)
@@ -67,10 +77,6 @@ func newTestStore(t *testing.T) *Store {
 	}
 	store := New(pool)
 	t.Cleanup(store.Close)
-
-	if _, err := store.Migrate(adminCtx); err != nil {
-		t.Fatalf("migrate test schema: %v", err)
-	}
 	return store
 }
 
@@ -131,8 +137,9 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if err := store.Pool().QueryRow(ctx, `SELECT count(*) FROM roles`).Scan(&roleCount); err != nil {
 		t.Fatalf("count roles: %v", err)
 	}
-	if roleCount != 3 {
-		t.Fatalf("role count = %d, want 3", roleCount)
+	// viewer, member, admin (0001) and superadmin (0012).
+	if roleCount != 4 {
+		t.Fatalf("role count = %d, want 4", roleCount)
 	}
 	if _, err := store.Pool().Exec(ctx, `INSERT INTO roles (name) VALUES ('root')`); err == nil {
 		t.Fatal("roles table accepted an invalid role")
@@ -294,7 +301,7 @@ func TestUsersCRUD(t *testing.T) {
 		t.Fatalf("ListUsers = (%d, %v)", len(users), err)
 	}
 	roles, err := store.ListRoles(ctx)
-	if err != nil || len(roles) != 3 {
+	if err != nil || len(roles) != 4 {
 		t.Fatalf("ListRoles = (%d, %v)", len(roles), err)
 	}
 

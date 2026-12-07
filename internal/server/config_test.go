@@ -1,9 +1,13 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/levapveeskela/lv24-brain/internal/adapters/oidc"
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 func TestLoadConfigClampsConnectorTimeout(t *testing.T) {
@@ -63,5 +67,25 @@ func TestConfigValidateRejectsUnboundedConnectorTimeout(t *testing.T) {
 		if err := cfg.Validate(); err == nil {
 			t.Fatalf("Validate accepted timeout %s", timeout)
 		}
+	}
+}
+
+// TestValidateOIDCRefusesSuperadminMapping: config validation reports the
+// same refusal as the OIDC adapter.
+func TestValidateOIDCRefusesSuperadminMapping(t *testing.T) {
+	base := oidc.Config{Issuer: "https://idp.example.com", ClientID: "brain", RedirectURL: "https://brain.example.com/cb"}
+	group := base
+	group.GroupRoles = map[string]domain.Role{"root": domain.RoleSuperadmin}
+	fallback := base
+	fallback.DefaultRole = domain.RoleSuperadmin
+	for name, cfg := range map[string]oidc.Config{"group": group, "default": fallback} {
+		if err := validateOIDC(cfg); !errors.Is(err, oidc.ErrSuperadminNotMappable) {
+			t.Fatalf("%s: validateOIDC = %v, want ErrSuperadminNotMappable", name, err)
+		}
+	}
+	allowed := base
+	allowed.GroupRoles = map[string]domain.Role{"ops": domain.RoleAdmin}
+	if err := validateOIDC(allowed); err != nil {
+		t.Fatalf("admin mapping refused: %v", err)
 	}
 }

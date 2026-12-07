@@ -206,6 +206,21 @@ func (s *Store) DeleteUser(ctx context.Context, id string, expected int64) (doma
 	return revision, mapError(err)
 }
 
+// BootstrapSuperadmin runs the start-up account step in one locked
+// transaction. See postgres.Store.BootstrapSuperadmin.
+func (s *Store) BootstrapSuperadmin(ctx context.Context, account domain.User, passwordHash string) (httpapi.BootstrapResult, error) {
+	result, err := s.pg.BootstrapSuperadmin(ctx, account, passwordHash)
+	if err != nil {
+		return httpapi.BootstrapResult{}, mapError(err)
+	}
+	out := httpapi.BootstrapResult{Created: result.Created, SuperadminExisted: result.SuperadminExisted}
+	if result.Promoted != nil {
+		promoted := toUserRecord(*result.Promoted)
+		out.Promoted = &promoted
+	}
+	return out, nil
+}
+
 // CreateProject inserts a project.
 func (s *Store) CreateProject(ctx context.Context, project domain.Project) (httpapi.ProjectRecord, domain.SyncRevision, error) {
 	record, revision, err := s.pg.CreateProject(ctx, project)

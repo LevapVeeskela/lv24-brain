@@ -22,6 +22,10 @@ var (
 	// ErrLastAdmin marks a change that would leave no admin account: demoting
 	// or deleting the last remaining admin.
 	ErrLastAdmin = errors.New("last admin")
+	// ErrLastSuperadmin marks a change that would leave no superadmin:
+	// demoting or deleting the last one. It wraps ErrLastAdmin so callers that
+	// only know the older guard still recognise it.
+	ErrLastSuperadmin = fmt.Errorf("%w: last superadmin", ErrLastAdmin)
 	// ErrTargetExists marks a write that would replace a record file that
 	// already exists. It is never resolved with a numeric suffix: the caller
 	// must surface the conflict and name the existing record.

@@ -15,8 +15,9 @@ import (
 // Authorization model (server mode). A request passes, in order:
 //
 //  1. authentication (JWT, API token or event-stream ticket);
-//  2. token scopes, for API tokens that carry them (read/write/admin);
-//  3. the route's minimum global role;
+//  2. token scopes, for API tokens that carry them (read/write/admin/superadmin);
+//  3. the route's minimum global role, or its capability in the role table
+//     (domain.Role.Can, S4 §4) for admin and superadmin routes;
 //  4. project access, in every handler that touches a project: the token's
 //     project allow-list, then the project ACL. A project without a
 //     restriction is open to every user per their global role (the behaviour
@@ -53,16 +54,16 @@ func (g *tokenGrant) scoped() bool { return g != nil && len(g.scopes) > 0 }
 // projectLimited reports whether the token carries a project allow-list.
 func (g *tokenGrant) projectLimited() bool { return g != nil && len(g.projects) > 0 }
 
-// allowsScope applies scope implication: write and admin imply read.
+// allowsScope applies scope implication (domain.TokenScope.Implies): write,
+// admin and superadmin imply read; superadmin implies admin.
 func (g *tokenGrant) allowsScope(need domain.TokenScope) bool {
 	if !g.scoped() {
 		return true
 	}
-	if slices.Contains(g.scopes, need) {
-		return true
-	}
-	if need == domain.TokenScopeRead {
-		return slices.Contains(g.scopes, domain.TokenScopeWrite) || slices.Contains(g.scopes, domain.TokenScopeAdmin)
+	for _, scope := range g.scopes {
+		if scope.Implies(need) {
+			return true
+		}
 	}
 	return false
 }
@@ -85,10 +86,11 @@ var readOnlyRoutes = map[string]bool{
 	"POST /v1/auth/logout":   true,
 }
 
-// requiredScope derives the token scope a route needs: admin-only routes need
-// admin, safe methods need read, everything else needs write.
+// requiredScope derives the token scope a role-ranked route needs: admin-only
+// routes need admin, safe methods need read, everything else needs write.
+// Capability routes (authedCap) take the capability's scope instead.
 func requiredScope(pattern string, min domain.Role) domain.TokenScope {
-	if min == domain.RoleAdmin {
+	if min.IsAdmin() {
 		return domain.TokenScopeAdmin
 	}
 	method, _, _ := strings.Cut(pattern, " ")
@@ -133,7 +135,7 @@ func (a *API) accessView(ctx context.Context) (accessView, error) {
 		return accessView{}, err
 	}
 	return accessView{
-		admin:        principal.User.Role == domain.RoleAdmin,
+		admin:        principal.User.Role.IsAdmin(),
 		globalRole:   principal.User.Role,
 		grant:        grantFrom(ctx),
 		restrictions: restrictions,
@@ -160,12 +162,12 @@ func (v accessView) project(projectID string) projectAccess {
 
 // globalLevel is the level a global role grants in an open project.
 func globalLevel(role domain.Role) projectLevel {
-	switch role {
-	case domain.RoleAdmin:
+	switch {
+	case role.IsAdmin():
 		return levelMaintain
-	case domain.RoleMember:
+	case role == domain.RoleMember:
 		return levelWrite
-	case domain.RoleViewer:
+	case role == domain.RoleViewer:
 		return levelRead
 	default:
 		return levelNone
@@ -337,8 +339,10 @@ func (a *API) resolveTokenLimits(r *http.Request, body createTokenRequest, role 
 	if err != nil {
 		return nil, nil, err
 	}
-	if slices.Contains(scopes, domain.TokenScopeAdmin) && role != domain.RoleAdmin {
-		return nil, nil, domain.NewValidationError("token.scopes", "the admin scope requires an admin token role")
+	for _, scope := range scopes {
+		if !role.AtLeast(scope.MinRole()) {
+			return nil, nil, domain.NewValidationError("token.scopes", "the "+string(scope)+" scope requires a "+string(scope.MinRole())+" token role")
+		}
 	}
 	projectIDs := make([]string, 0, len(body.ProjectIDs))
 	for _, raw := range body.ProjectIDs {
@@ -419,4 +423,48 @@ func auditScopes(scopes []domain.TokenScope) []string {
 		out[i] = string(scope)
 	}
 	return out
+}
+
+// callerCan reports whether the caller holds capability c: its role holds c
+// (domain.Role.Can) and, for a scoped API token, a scope that grants c's
+// scope. Login sessions and unscoped tokens carry their full role.
+func callerCan(ctx context.Context, c domain.Capability) bool {
+	principal, ok := principalFrom(ctx)
+	if !ok {
+		return false
+	}
+	return principal.User.Role.Can(c) && grantFrom(ctx).allowsScope(c.Scope())
+}
+
+// requireCapability writes 403 and returns false when the caller lacks c:
+// insufficient_scope when only the token scope is missing, forbidden with
+// roleMessage when the role lacks it.
+func requireCapability(w http.ResponseWriter, r *http.Request, c domain.Capability, roleMessage string) bool {
+	if callerCan(r.Context(), c) {
+		return true
+	}
+	if principal, ok := principalFrom(r.Context()); ok && principal.User.Role.Can(c) {
+		writeErrorCode(w, http.StatusForbidden, "insufficient_scope", "api token lacks the "+string(c.Scope())+" scope")
+		return false
+	}
+	writeErrorCode(w, http.StatusForbidden, "forbidden", roleMessage)
+	return false
+}
+
+// canManageAccount reports whether the caller may create, change, remove or
+// revoke credentials of an account holding role target (S4 §4): viewer and
+// member accounts need users.manage (admin role, admin scope), admin and
+// superadmin accounts need admins.manage (superadmin role, superadmin scope).
+// A token only ever narrows its owner.
+func canManageAccount(ctx context.Context, target domain.Role) bool {
+	return callerCan(ctx, domain.AccountCapability(target))
+}
+
+// refuseAccountChange writes the 403 used when canManageAccount fails.
+func refuseAccountChange(w http.ResponseWriter, target domain.Role) {
+	if domain.AccountCapability(target) == domain.CapManageAdmins {
+		writeErrorCode(w, http.StatusForbidden, "forbidden", "only a superadmin can create, change or remove an admin or superadmin")
+		return
+	}
+	writeErrorCode(w, http.StatusForbidden, "forbidden", "insufficient role")
 }

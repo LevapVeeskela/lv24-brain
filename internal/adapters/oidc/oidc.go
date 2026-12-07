@@ -68,12 +68,12 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if cfg.DefaultRole == "" {
 		cfg.DefaultRole = domain.RoleViewer
 	}
-	if !cfg.DefaultRole.Valid() {
-		return nil, fmt.Errorf("oidc default role %q is invalid", cfg.DefaultRole)
+	if err := ValidateMappedRole(cfg.DefaultRole); err != nil {
+		return nil, fmt.Errorf("oidc default role: %w", err)
 	}
 	for group, role := range cfg.GroupRoles {
-		if !role.Valid() {
-			return nil, fmt.Errorf("oidc role %q for group %q is invalid", role, group)
+		if err := ValidateMappedRole(role); err != nil {
+			return nil, fmt.Errorf("oidc role for group %q: %w", group, err)
 		}
 	}
 	scopes := append([]string(nil), cfg.Scopes...)
@@ -236,7 +236,7 @@ func MapRole(groups []string, mapping map[string]domain.Role, fallback domain.Ro
 		if !ok {
 			continue
 		}
-		if roleRank(role) > roleRank(best) {
+		if role.Rank() > best.Rank() {
 			best = role
 		}
 	}
@@ -246,17 +246,19 @@ func MapRole(groups []string, mapping map[string]domain.Role, fallback domain.Ro
 	return best
 }
 
-func roleRank(role domain.Role) int {
-	switch role {
-	case domain.RoleAdmin:
-		return 3
-	case domain.RoleMember:
-		return 2
-	case domain.RoleViewer:
-		return 1
-	default:
-		return 0
+// ErrSuperadminNotMappable refuses an OIDC role mapping to superadmin.
+var ErrSuperadminNotMappable = errors.New("superadmin cannot be mapped from OIDC; it comes from the bootstrap account or from another superadmin")
+
+// ValidateMappedRole checks a role an identity-provider group (or the default)
+// maps to: it must be a known role, and never superadmin.
+func ValidateMappedRole(role domain.Role) error {
+	if role == domain.RoleSuperadmin {
+		return ErrSuperadminNotMappable
 	}
+	if !role.Valid() {
+		return fmt.Errorf("role %q is invalid", role)
+	}
+	return nil
 }
 
 func claimStrings(value any) []string {

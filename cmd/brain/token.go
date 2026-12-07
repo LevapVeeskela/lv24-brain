@@ -20,8 +20,8 @@ import (
 func printTokenUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage (server mode):
   brain token list [--json]
-  brain token create --name <name> [--scope read|write|admin]... [--project <id>]...
-                     [--role admin|member|viewer] [--expires 30d|720h] [--json]
+  brain token create --name <name> [--scope read|write|admin|superadmin]... [--project <id>]...
+                     [--role superadmin|admin|member|viewer] [--expires 30d|720h] [--json]
   brain token revoke <id>
 
 list shows token records, never secrets: admins see every user's tokens,
@@ -30,7 +30,9 @@ status.
 
 Without --scope the token carries its full role (unscoped). read allows GET
 requests, write allows knowledge/state/project writes, admin allows admin
-endpoints; write and admin imply read. --project limits the token to those
+endpoints, superadmin allows superadmin actions such as managing admins
+(superadmin role only); write, admin and superadmin imply read, superadmin
+implies admin. --project limits the token to those
 projects. --expires takes days (30d) or a Go duration (720h); without it the
 token never expires (--expires-in-days N is the older spelling). The raw token
 is printed once and cannot be shown again.
@@ -144,7 +146,7 @@ func runTokenCreate(args []string, stdout, stderr io.Writer) int {
 	days := fs.Int("expires-in-days", 0, "expire after N days (0 = never); older form of --expires")
 	asJSON := fs.Bool("json", false, "print JSON")
 	var scopes, projects repeatedFlag
-	fs.Var(&scopes, "scope", "read, write or admin (repeatable)")
+	fs.Var(&scopes, "scope", "read, write, admin or superadmin (repeatable)")
 	fs.Var(&projects, "project", "allowed project id (repeatable)")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {

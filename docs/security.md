@@ -606,7 +606,9 @@ Implemented in `internal/adapters/httpapi` and `internal/auth`:
   best-effort: a failed write is logged and never fails the request. The
   in-memory development store keeps only the last 10,000 security events.
 - Server-side authorization on every route (model below). `viewer` reads,
-  `member` writes, `admin` manages users and destructive operations. Members
+  `member` writes, `admin` manages viewer and member accounts, projects and
+  destructive operations, `superadmin` additionally manages admin and
+  superadmin accounts. Members
   create notes, decisions, attempts and handoffs and may update or delete only
   their own (owner = creating user id, `createdBy` in responses). Records with
   an unknown owner, created before ownership tracking, are admin-only (and
@@ -636,12 +638,15 @@ Every authenticated request passes these checks in order:
    only what they allow: `read` (GET requests and the event-stream ticket),
    `write` (knowledge, state and project writes, token minting), `admin`
    (admin-only endpoints: users, project members, audit log, connector runs,
-   project deletion; requires an admin-role token). `write` and `admin` imply
-   `read`. A missing scope answers `403 insufficient_scope` before any role or
+   project deletion; requires an admin- or superadmin-role token),
+   `superadmin` (superadmin-only actions such as managing admin accounts;
+   requires a superadmin-role token). `write`, `admin` and `superadmin` imply
+   `read`; `superadmin` implies `admin`. A missing scope answers `403 insufficient_scope` before any role or
    ACL check. Tokens without scopes (every token minted before migration
    `0008`) keep their full role, so nothing existing is widened or broken.
-2. **Global role**: the route's minimum role (`viewer`, `member`, `admin`).
-   An API token's own `role` can only narrow its owner's role.
+2. **Global role**: the route's minimum role (`viewer`, `member`), or for
+   admin routes the route's capability in the role table below. An API
+   token's own `role` can only narrow its owner's role.
 3. **Project access**, enforced in every project-scoped handler: projects,
    state, notes/decisions/attempts/handoffs (list, create, read, update,
    delete by id), search, the revision trail and the SSE event stream.
@@ -673,6 +678,67 @@ project allow-list) are written to the security audit log. A token minted by
 an API token may only narrow it: its scopes, project allow-list and expiry
 must be within the calling token's. Project ACLs never change global roles, so
 the last-admin guard is unaffected.
+
+### Roles and capabilities (0.33)
+
+The global roles are `viewer`, `member`, `admin` and `superadmin`. Their
+powers are one table in the domain layer (`internal/domain/capability.go`,
+S4 design §4); the HTTP layer asks the table (`Role.Can`) instead of comparing
+role names. Each capability also names the token scope it needs, so a scoped
+token narrows its owner.
+
+| Capability | viewer | member | admin | superadmin | Token scope |
+|---|---|---|---|---|---|
+| Read shared records where the project ACL allows | yes | yes | yes | yes | read |
+| Read own private records and sessions (WP2/WP4) | no | yes | yes | yes | read |
+| Write records, own sessions, own takeaways | no | yes | yes | yes | write |
+| Share own private record (WP2) | no | yes | yes | yes | write |
+| Read other users' private records, audited (WP2/WP6) | no | no | yes | yes | admin |
+| Manage viewer and member accounts, their sessions and tokens | no | no | yes | yes | admin |
+| Manage projects and project ACLs; moderate any record | no | no | yes | yes | admin |
+| Run connectors; read raw connector text (one capability, `connectors.manage`) | no | no | yes | yes | admin |
+| Read the audit log (and later the server logs) | no | no | yes | yes | admin |
+| Create, change or remove admin and superadmin accounts | no | no | no | yes | superadmin |
+| Change server settings and capture policy (WP6) | no | no | no | yes | superadmin |
+| Run dataset jobs (S6) | no | no | no | yes | superadmin |
+| Delete a user's data; legal hold | no | no | no | yes | superadmin |
+
+Rows marked with a later work package are defined now but have no route yet.
+A viewer writes nothing and has no private space. Raw connector text in search
+is deliberately gated by the same capability as running connectors
+(`connectors.manage`): whoever may run a connector may read what it fetched,
+and nobody else. Splitting them needs a new row in the table.
+
+Every capability check covers the token scope too: a scoped API token holds a
+capability only when one of its scopes grants the capability's scope. This
+also applies inside handlers (minting, listing and revoking another user's
+tokens need `users.manage`, so a scoped admin token needs the `admin` scope;
+before 0.33 a `read`- or `write`-scoped admin token could do this).
+
+- **Account management.** Creating, changing or deleting an admin or
+  superadmin account, granting either role, revoking such an account's
+  sessions, and minting or revoking its API tokens all need a superadmin (and,
+  for a scoped token, the `superadmin` scope). An admin may still edit their
+  own account without changing its role.
+- **Guards.** The last superadmin cannot be demoted or deleted
+  (`409 last_superadmin`; the error wraps the older last-admin error), and the
+  last account with admin rights cannot be removed (`409 last_admin`). Both
+  checks run under one transaction-scoped advisory lock, so concurrent changes
+  cannot both pass. Accounts have no disabled state.
+- **Provisioning.** The bootstrap account from the environment is created as
+  `superadmin` when its login does not exist. On a server upgraded from schema
+  11, when no superadmin exists, the bootstrap account is promoted if it is an
+  admin, otherwise the oldest admin, once and audited as
+  `user.superadmin_promoted`; creation and promotion run under one database
+  lock. Remove the bootstrap variables after the first start: while they are
+  set, a deleted bootstrap account comes back as `superadmin` with the
+  environment password on the next restart (the server logs a warning while
+  the variables are set and a superadmin exists).
+- **Writes are pinned.** `PATCH` and `DELETE /v1/users/{id}` without a client
+  `revision` are applied only to the row the authorisation was decided on, so
+  a role change in between answers `409 conflict` instead of being undone. OIDC never provisions a superadmin: a group
+  mapped to `superadmin` is refused at start-up, and an OIDC login is never
+  linked implicitly to an existing admin or superadmin account.
 
 Current limits, stated plainly:
 

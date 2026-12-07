@@ -116,11 +116,23 @@ func (m *MemoryStore) nextRevisionLocked(ctx context.Context, entityKind, entity
 // CreateUser inserts a user. An empty role defaults to member, an empty auth
 // source defaults to local, and an empty ID is generated.
 func (m *MemoryStore) CreateUser(ctx context.Context, user domain.User, passwordHash string) (UserRecord, domain.SyncRevision, error) {
+	user, err := prepareNewUser(user)
+	if err != nil {
+		return UserRecord{}, domain.SyncRevision{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.createUserLocked(ctx, user, passwordHash)
+}
+
+// prepareNewUser fills defaults (id, member role, local auth source) and
+// validates a new user.
+func prepareNewUser(user domain.User) (domain.User, error) {
 	user.Login = strings.TrimSpace(user.Login)
 	if user.ID == "" {
 		id, err := auth.RandomID("user")
 		if err != nil {
-			return UserRecord{}, domain.SyncRevision{}, err
+			return domain.User{}, err
 		}
 		user.ID = id
 	}
@@ -131,11 +143,13 @@ func (m *MemoryStore) CreateUser(ctx context.Context, user domain.User, password
 		user.AuthSource = "local"
 	}
 	if err := user.Validate(); err != nil {
-		return UserRecord{}, domain.SyncRevision{}, err
+		return domain.User{}, err
 	}
+	return user, nil
+}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// createUserLocked inserts a prepared user. The caller must hold m.mu.
+func (m *MemoryStore) createUserLocked(ctx context.Context, user domain.User, passwordHash string) (UserRecord, domain.SyncRevision, error) {
 	if _, exists := m.users[user.ID]; exists {
 		return UserRecord{}, domain.SyncRevision{}, domain.ErrConflict
 	}
@@ -247,8 +261,8 @@ func (m *MemoryStore) UpdateUser(ctx context.Context, user domain.User, expected
 			Entity: "user", ID: user.ID, Expected: expected, Current: current.Revision,
 		}
 	}
-	if current.Role == domain.RoleAdmin && user.Role != domain.RoleAdmin && !m.otherAdminLocked(user.ID) {
-		return UserRecord{}, domain.SyncRevision{}, domain.ErrLastAdmin
+	if err := m.checkRoleRemovalLocked(current, user.Role); err != nil {
+		return UserRecord{}, domain.SyncRevision{}, err
 	}
 	revision := m.nextRevisionLocked(ctx, "user", user.ID, "update", map[string]any{"role": string(user.Role)})
 	current.User.DisplayName = user.DisplayName
@@ -306,8 +320,8 @@ func (m *MemoryStore) DeleteUser(ctx context.Context, id string, expected int64)
 			Entity: "user", ID: id, Expected: expected, Current: current.Revision,
 		}
 	}
-	if current.Role == domain.RoleAdmin && !m.otherAdminLocked(id) {
-		return domain.SyncRevision{}, domain.ErrLastAdmin
+	if err := m.checkRoleRemovalLocked(current, ""); err != nil {
+		return domain.SyncRevision{}, err
 	}
 	revision := m.nextRevisionLocked(ctx, "user", id, "delete", nil)
 	delete(m.users, id)
@@ -332,15 +346,103 @@ func (m *MemoryStore) DeleteUser(ctx context.Context, id string, expected int64)
 	return revision, nil
 }
 
-// otherAdminLocked reports whether any admin other than id exists. The caller
-// must hold m.mu.
-func (m *MemoryStore) otherAdminLocked(id string) bool {
+// checkRoleRemovalLocked applies domain.CheckRoleRemoval to changing current
+// to next ("" for a delete). The caller must hold m.mu.
+func (m *MemoryStore) checkRoleRemovalLocked(current UserRecord, next domain.Role) error {
+	admins, superadmins := 0, 0
 	for otherID, record := range m.users {
-		if otherID != id && record.Role == domain.RoleAdmin {
+		if otherID == current.ID {
+			continue
+		}
+		if record.Role.IsAdmin() {
+			admins++
+		}
+		if record.Role == domain.RoleSuperadmin {
+			superadmins++
+		}
+	}
+	return domain.CheckRoleRemoval(current.Role, next, admins, superadmins)
+}
+
+// BootstrapSuperadmin runs the start-up account step under the store lock,
+// so two concurrent starts decide once: it creates the bootstrap account as
+// superadmin when account.Login is set and no user has that login, then, if
+// still no superadmin exists, promotes the bootstrap account when it is an
+// admin, otherwise the oldest admin (by creation time, then id), with an
+// audit event. Once a superadmin exists it promotes nobody.
+func (m *MemoryStore) BootstrapSuperadmin(ctx context.Context, account domain.User, passwordHash string) (BootstrapResult, error) {
+	login := strings.TrimSpace(account.Login)
+	if login != "" {
+		account.Role = domain.RoleSuperadmin
+		prepared, err := prepareNewUser(account)
+		if err != nil {
+			return BootstrapResult{}, err
+		}
+		account = prepared
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := BootstrapResult{SuperadminExisted: m.hasSuperadminLocked()}
+	var preferred string
+	if login != "" {
+		if id, exists := m.userLogins[strings.ToLower(login)]; exists {
+			preferred = id
+		} else {
+			if _, _, err := m.createUserLocked(ctx, account, passwordHash); err != nil {
+				return BootstrapResult{}, err
+			}
+			result.Created = true
+		}
+	}
+	if m.hasSuperadminLocked() {
+		return result, nil
+	}
+	target, ok := m.promotionTargetLocked(preferred)
+	if !ok {
+		return result, nil
+	}
+	detail := map[string]any{"role": string(domain.RoleSuperadmin), "from": string(domain.RoleAdmin)}
+	revision := m.nextRevisionLocked(ctx, "user", target.ID, "update", detail)
+	target.Role = domain.RoleSuperadmin
+	target.Revision = revisionValue(revision)
+	target.UpdatedAt = revision.At
+	m.users[target.ID] = target
+	m.auditNextID++
+	m.audit = append(m.audit, AuditEvent{
+		ID: m.auditNextID, Actor: actorFromContext(ctx), Action: domain.AuditSuperadminPromoted,
+		EntityKind: auditEntityUser, EntityID: target.ID, Detail: detail, CreatedAt: m.now().UTC(),
+	})
+	result.Promoted = &target
+	return result, nil
+}
+
+func (m *MemoryStore) hasSuperadminLocked() bool {
+	for _, record := range m.users {
+		if record.Role == domain.RoleSuperadmin {
 			return true
 		}
 	}
 	return false
+}
+
+// promotionTargetLocked picks the account to promote: preferred when it is an
+// admin, otherwise the oldest admin. The caller must hold m.mu.
+func (m *MemoryStore) promotionTargetLocked(preferred string) (UserRecord, bool) {
+	if record, ok := m.users[preferred]; ok && record.Role == domain.RoleAdmin {
+		return record, true
+	}
+	var oldest UserRecord
+	found := false
+	for _, record := range m.users {
+		if record.Role != domain.RoleAdmin {
+			continue
+		}
+		if !found || record.CreatedAt.Before(oldest.CreatedAt) ||
+			(record.CreatedAt.Equal(oldest.CreatedAt) && record.ID < oldest.ID) {
+			oldest, found = record, true
+		}
+	}
+	return oldest, found
 }
 
 // UpdateUserPasswordHash replaces the stored hash of a user.

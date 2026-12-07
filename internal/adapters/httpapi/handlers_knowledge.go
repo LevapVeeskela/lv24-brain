@@ -627,7 +627,7 @@ func (a *API) requireOwner(w http.ResponseWriter, r *http.Request, projectID, cr
 	if !ok {
 		return false
 	}
-	if principal.User.Role == domain.RoleAdmin {
+	if principal.User.Role.Can(domain.CapManageProjects) {
 		return true
 	}
 	if access.restricted && access.level >= levelMaintain {

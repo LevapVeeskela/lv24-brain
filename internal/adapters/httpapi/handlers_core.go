@@ -37,6 +37,10 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, domain.NewValidationError("user.role", "unknown role"))
 		return
 	}
+	if !canManageAccount(r.Context(), body.Role) {
+		refuseAccountChange(w, body.Role)
+		return
+	}
 	body.AuthSource = strings.TrimSpace(body.AuthSource)
 	if body.AuthSource == "" {
 		body.AuthSource = "local"
@@ -108,6 +112,9 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	if !a.allowUserUpdate(w, r, record.User, body.Role) {
+		return
+	}
 	user := record.User
 	if body.DisplayName != nil {
 		user.DisplayName = strings.TrimSpace(*body.DisplayName)
@@ -127,7 +134,10 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		user.AuthSource = source
 	}
-	updated, revision, err := a.store.UpdateUser(r.Context(), user, body.Revision)
+	// Without a client revision the write is pinned to the revision the
+	// authorisation was decided on, so a concurrent role change is not
+	// overwritten (409 conflict instead).
+	updated, revision, err := a.store.UpdateUser(r.Context(), user, pinnedRevision(body.Revision, record.Revision))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -136,8 +146,51 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+// pinnedRevision is the expected revision of a user write: the client's when
+// it sent one, otherwise the revision of the row the authorisation read.
+func pinnedRevision(client, read int64) int64 {
+	if client != 0 {
+		return client
+	}
+	return read
+}
+
+// allowUserUpdate applies the account-management rule to a PATCH: changing an
+// admin or superadmin account, or granting either role, needs a superadmin.
+// An admin may still edit their own account as long as the role stays the
+// same. It writes the error and returns false when refused.
+func (a *API) allowUserUpdate(w http.ResponseWriter, r *http.Request, current domain.User, newRole *domain.Role) bool {
+	if newRole != nil && !newRole.Valid() {
+		a.writeError(w, r, domain.NewValidationError("user.role", "unknown role"))
+		return false
+	}
+	principal, _ := principalFrom(r.Context())
+	roleChanges := newRole != nil && *newRole != current.Role
+	self := principal.User.ID == current.ID
+	if !(self && !roleChanges) && !canManageAccount(r.Context(), current.Role) {
+		refuseAccountChange(w, current.Role)
+		return false
+	}
+	if roleChanges && !canManageAccount(r.Context(), *newRole) {
+		refuseAccountChange(w, *newRole)
+		return false
+	}
+	return true
+}
+
 func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
-	revision, err := a.store.DeleteUser(r.Context(), r.PathValue("id"), queryInt64(r, "revision"))
+	target, err := a.store.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	if !canManageAccount(r.Context(), target.Role) {
+		refuseAccountChange(w, target.Role)
+		return
+	}
+	// Pinned like updateUser: an account promoted after the check is not
+	// deleted by a caller who may only manage its former role.
+	revision, err := a.store.DeleteUser(r.Context(), target.ID, pinnedRevision(queryInt64(r, "revision"), target.Revision))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -357,7 +410,7 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 	// API: there is no context-allow.json on a server, so only an admin may
 	// request it, and an unfiltered search excludes it entirely.
 	principal, _ := principalFrom(r.Context())
-	rawAllowed := principal.User.Role == domain.RoleAdmin
+	rawAllowed := principal.User.Role.Can(domain.CapConnectors)
 	if !rawAllowed {
 		if wantsRawSearch(kinds) {
 			a.audit(r, "", SecurityEvent{

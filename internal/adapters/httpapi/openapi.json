@@ -48,7 +48,7 @@
           "id": { "type": "string" },
           "login": { "type": "string" },
           "displayName": { "type": "string" },
-          "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+          "role": { "type": "string", "enum": ["superadmin", "admin", "member", "viewer"] },
           "authSource": { "type": "string" },
           "revision": { "type": "integer", "format": "int64" },
           "createdAt": { "type": "string", "format": "date-time" },
@@ -383,7 +383,7 @@
         "responses": { "200": { "description": "Users" }, "403": { "description": "Forbidden" } }
       },
       "post": {
-        "summary": "Create a user (admin)",
+        "summary": "Create a user (admin; creating an admin or superadmin needs a superadmin)",
         "requestBody": {
           "required": true,
           "content": {
@@ -395,7 +395,7 @@
                   "login": { "type": "string" },
                   "displayName": { "type": "string" },
                   "password": { "type": "string", "format": "password" },
-                  "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+                  "role": { "type": "string", "enum": ["superadmin", "admin", "member", "viewer"] },
                   "authSource": { "type": "string", "enum": ["local", "oidc"] }
                 }
               }
@@ -405,17 +405,17 @@
         "responses": {
           "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
           "400": { "description": "Validation error" },
-          "403": { "description": "Forbidden" }
+          "403": { "description": "Forbidden; only a superadmin can create an admin or superadmin" }
         }
       }
     },
     "/v1/users/{id}/sessions/revoke": {
       "post": {
-        "summary": "Revoke every login session of a user (admin). Their access tokens are rejected immediately; their API tokens are not revoked.",
+        "summary": "Revoke every login session of a user (admin; for an admin or superadmin account a superadmin). Their access tokens are rejected immediately; their API tokens are not revoked.",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "responses": {
           "204": { "description": "All login sessions of the user revoked" },
-          "403": { "description": "Admin role required" },
+          "403": { "description": "Admin role required; superadmin for an admin or superadmin account" },
           "404": { "description": "User not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
@@ -423,11 +423,11 @@
     "/v1/users/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "Get a user (admin)", "responses": { "200": { "description": "User" }, "404": { "description": "Not found" } } },
-      "patch": { "summary": "Update a user (admin)", "responses": { "200": { "description": "Updated" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin)" } } },
+      "patch": { "summary": "Update a user (admin; changing an admin or superadmin account, or granting either role, needs a superadmin; an admin may edit their own account without changing its role)", "responses": { "200": { "description": "Updated" }, "403": { "description": "Forbidden; only a superadmin can change an admin or superadmin" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin) or no superadmin (code last_superadmin)" } } },
       "delete": {
-        "summary": "Delete a user (admin)",
+        "summary": "Delete a user (admin; deleting an admin or superadmin needs a superadmin)",
         "parameters": [{ "name": "revision", "in": "query", "schema": { "type": "integer", "format": "int64" } }],
-        "responses": { "204": { "description": "Deleted" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin)" } }
+        "responses": { "204": { "description": "Deleted" }, "403": { "description": "Forbidden; only a superadmin can remove an admin or superadmin" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin) or no superadmin (code last_superadmin)" } }
       }
     },
     "/v1/tokens": {
@@ -446,11 +446,11 @@
                 "required": ["name"],
                 "properties": {
                   "name": { "type": "string" },
-                  "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+                  "role": { "type": "string", "enum": ["superadmin", "admin", "member", "viewer"] },
                   "userId": { "type": "string" },
                   "expiresInDays": { "type": "integer", "minimum": 1, "maximum": 3650, "description": "Optional lifetime in days from now. Omit both expiry fields for a token that never expires." },
                   "expiresAt": { "type": "string", "format": "date-time", "description": "Optional RFC 3339 expiry instant. Must be in the future and at most 10 years away. Cannot be combined with expiresInDays." },
-                  "scopes": { "type": "array", "items": { "type": "string", "enum": ["read", "write", "admin"] }, "description": "Optional. Omitted means unscoped (the token carries its full role). read: GET only; write: knowledge, state and project writes; admin: admin-only endpoints (requires role admin). write and admin imply read. Scopes are checked before roles and project ACLs." },
+                  "scopes": { "type": "array", "items": { "type": "string", "enum": ["read", "write", "admin", "superadmin"] }, "description": "Optional. Omitted means unscoped (the token carries its full role). read: GET only; write: knowledge, state and project writes; admin: admin-only endpoints (requires role admin or superadmin); superadmin: superadmin-only actions such as managing admins (requires role superadmin). write, admin and superadmin imply read; superadmin implies admin. Scopes are checked before roles and project ACLs. Minting a token for another user needs an admin, and a superadmin when that user is an admin or superadmin." },
                   "projectIds": { "type": "array", "items": { "type": "string" }, "maxItems": 100, "description": "Optional project allow-list; every id must exist. Omitted means all projects the owner can access. Other projects answer 404." }
                 }
               }

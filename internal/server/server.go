@@ -20,7 +20,6 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/serverstore"
 	"github.com/levapveeskela/lv24-brain/internal/auth"
-	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 // Server owns the process HTTP listener and its persistence store.
@@ -64,22 +63,9 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		return nil, err
 	}
 	store, closeStore := backend.store, backend.close
-	if cfg.BootstrapLogin != "" {
-		hash, err := auth.HashPassword(cfg.BootstrapPassword, cfg.PasswordParams)
-		if err != nil {
-			closeStore()
-			return nil, fmt.Errorf("server: hash bootstrap password: %w", err)
-		}
-		_, _, err = store.CreateUser(ctx, domain.User{
-			Login:       cfg.BootstrapLogin,
-			DisplayName: "Bootstrap administrator",
-			Role:        domain.RoleAdmin,
-			AuthSource:  "local",
-		}, hash)
-		if err != nil && !errors.Is(err, domain.ErrConflict) {
-			closeStore()
-			return nil, fmt.Errorf("server: create bootstrap admin: %w", err)
-		}
+	if err := bootstrapAccounts(ctx, cfg, store, logger); err != nil {
+		closeStore()
+		return nil, err
 	}
 
 	var provider auth.OIDCProvider

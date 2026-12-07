@@ -45,7 +45,8 @@ func meStatus(t *testing.T, baseURL, token string) int {
 func TestLastAdminGuardOverHTTPAndStore(t *testing.T) {
 	ts, _, store := newTestServer(t, nil)
 	ctx := context.Background()
-	second, _, err := store.CreateUser(ctx, domain.User{Login: "admin2@example.test", Role: domain.RoleAdmin, AuthSource: "local"}, mustHash(t, "admin-password-2"))
+	// Managing admins needs a superadmin (S4 §4), so the caller is one.
+	second, _, err := store.CreateUser(ctx, domain.User{Login: "admin2@example.test", Role: domain.RoleSuperadmin, AuthSource: "local"}, mustHash(t, "admin-password-2"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,11 +60,12 @@ func TestLastAdminGuardOverHTTPAndStore(t *testing.T) {
 	resp, payload := jsonRequest(t, http.MethodPatch, ts.URL+"/v1/users/"+first.ID, map[string]any{"role": "member"}, session.AccessToken)
 	requireStatus(t, resp, payload, http.StatusOK)
 
-	// The caller is now the last admin: demotion and deletion are refused.
+	// The caller is now the last admin and the last superadmin: demotion and
+	// deletion are refused with the superadmin guard, which wraps ErrLastAdmin.
 	resp, payload = jsonRequest(t, http.MethodPatch, ts.URL+"/v1/users/"+second.ID, map[string]any{"role": "viewer"}, session.AccessToken)
 	requireStatus(t, resp, payload, http.StatusConflict)
-	if code := errorCode(t, payload); code != "last_admin" {
-		t.Fatalf("demote code = %q, want last_admin", code)
+	if code := errorCode(t, payload); code != "last_superadmin" {
+		t.Fatalf("demote code = %q, want last_superadmin", code)
 	}
 	resp, payload = jsonRequest(t, http.MethodDelete, ts.URL+"/v1/users/"+second.ID, nil, session.AccessToken)
 	requireStatus(t, resp, payload, http.StatusConflict)

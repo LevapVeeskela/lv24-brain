@@ -1215,7 +1215,11 @@ exit `2` in server mode.
 |---|---|
 | `viewer` | read projects, state, notes, decisions, attempts, handoffs, search, revisions, own tokens, connector run records |
 | `member` | everything a viewer can, plus create and update projects and project state, create notes, decisions, attempts and handoffs, and update or delete records they own |
-| `admin` | everything a member can, plus manage users, delete projects, read the audit log, run connectors, and revoke other users' tokens |
+| `admin` | everything a member can, plus manage viewer and member accounts (and revoke their sessions and tokens), manage projects and project members, delete projects, read the audit log, and run connectors |
+| `superadmin` | everything an admin can, plus create, change or remove admin and superadmin accounts and their sessions and tokens; later releases add server settings, dataset jobs and user-data deletion |
+
+The role table is defined once in the engine (`internal/domain/capability.go`) and is the same
+table as the S4 design (`docs/superpowers/specs/2026-12-06-s4-corporate-server-design.md` §4).
 
 Ownership rules:
 
@@ -1232,14 +1236,80 @@ Users are managed through the API, not the CLI, and only admins may call these
 endpoints: `GET /v1/users`, `POST /v1/users`, `GET /v1/users/{id}`,
 `PATCH /v1/users/{id}` (display name, role, auth source, with a `revision`),
 and `DELETE /v1/users/{id}?revision=<n>`. Request fields are in
-`GET /openapi.json`.
+`GET /openapi.json`. An admin may create, change and delete only `viewer`
+and `member` accounts (and edit their own account without changing its role);
+creating, changing or deleting an `admin` or `superadmin` account, or granting
+either role, needs a superadmin and otherwise answers `403`. The same rule
+applies to revoking another user's sessions and to minting or revoking another
+user's API tokens.
 
-The first administrator can be created at startup with
+The last superadmin cannot be demoted or deleted (`409 last_superadmin`), and
+the last account with admin rights cannot be removed (`409 last_admin`).
+Promote a second superadmin first. Accounts have no disabled state; demotion
+and deletion are the only ways to remove the role.
+
+#### The first superadmin
+
+The first account can be created at startup with
 `BRAIN_BOOTSTRAP_ADMIN_LOGIN` and `BRAIN_BOOTSTRAP_ADMIN_PASSWORD`. Set both or
-neither; the password must pass the server's password policy. The account is
-created once. On later starts an existing login is ignored, so the password
-variable is not needed after the first successful start. Remove it from the
-environment after that start.
+neither; the password must pass the server's password policy. On a fresh
+server the account is created as `superadmin`. It is created once: on later
+starts an existing login is ignored (its role and password are not changed),
+so the password variable is not needed after the first successful start.
+
+Remove both variables from the environment after that start. While they stay
+set, a deleted bootstrap account is re-created as `superadmin` with the
+environment password on the next restart. The server logs a warning on every
+start where the variables are set and a superadmin already exists.
+
+Upgrading to 0.33 (Postgres schema 12, migration `0012_superadmin_role`):
+
+- The migration only widens the role and scope checks; no existing user, token
+  or scope changes. Existing admins stay `admin`, and existing tokens keep
+  their role and scopes (a token minted with role `admin` keeps admin rights
+  even when its owner becomes a superadmin).
+- On every start, if no superadmin exists, the server promotes one admin to
+  `superadmin` and writes the audit event `user.superadmin_promoted` (actor
+  `system:bootstrap`): the account named by `BRAIN_BOOTSTRAP_ADMIN_LOGIN` when
+  it exists and is an admin, otherwise the oldest admin (by creation time).
+  Check it with `GET /v1/audit?action=user.superadmin_promoted`. Once a
+  superadmin exists the step does nothing, so later starts promote nobody. The
+  creation and the promotion are decided under one database lock, so several
+  processes starting together promote one account. A server without any admin
+  gets no superadmin until a bootstrap login is configured.
+- Narrowly scoped admin tokens lose user-management powers: minting a token
+  for another user, listing another user's tokens or `all=true`, and revoking
+  another user's token now need the `admin` scope on a scoped token (and the
+  route's own scope, `write` for minting and revoking). An admin token scoped
+  only `read` or `write` gets `403 insufficient_scope` there. Login sessions
+  and unscoped tokens are unchanged.
+- Rollback: an older `brain-server` refuses to start on a schema-12 database
+  ("database schema version 12 is newer than this engine supports"), and older engines
+  do not know the `superadmin` role, so its sessions and tokens would not work
+  there anyway. Rolling the binary back after migration `0012` needs the
+  database backup taken before the upgrade
+  (`BRAIN_DATABASE_BACKUP_CONFIRMED`).
+- After the upgrade, other admins can no longer manage admin accounts. Sign in
+  as the promoted superadmin and promote a second superadmin if more than one
+  person must manage admins.
+
+#### Locked out of the superadmin account
+
+If the only superadmin cannot sign in (lost password, departed person), an
+operator with access to the server environment creates a new one:
+
+1. Set `BRAIN_BOOTSTRAP_ADMIN_LOGIN` to a login that does not exist yet (for
+   example `recovery@example.com`) and `BRAIN_BOOTSTRAP_ADMIN_PASSWORD` to a
+   fresh password, then restart `brain-server`. The new account is created as
+   `superadmin` and the creation is audited (`user.create`).
+2. Sign in as that account, demote or delete the old account (no route resets
+   another user's password), and promote the intended person.
+3. Remove both variables and restart. Delete the recovery account when it is
+   no longer needed (another superadmin must exist first).
+
+Reusing an existing login in the bootstrap variables changes nothing while a
+superadmin exists; the login must be new. Editing the `users` table by hand also works but leaves no
+audit row; prefer the bootstrap path.
 
 ### Project members (restricted projects)
 
@@ -1314,7 +1384,8 @@ brain logout --config ~/brain-server.yaml
 API tokens (prefix `brain_`) are created and revoked through the API:
 
 - `POST /v1/tokens` with `name`, `role`, and `userId` (admins may mint for
-  other users). The token role cannot exceed the role of the owner or of the
+  viewer and member accounts; only a superadmin for an admin or superadmin
+  account). The token role cannot exceed the role of the owner or of the
   caller. The plaintext is returned once; only a hash is stored.
 - Set an expiry with `expiresInDays` (1 to 3650) or `expiresAt` (RFC 3339, in
   the future, at most 10 years away); not both. Without either, the token never
@@ -1324,12 +1395,16 @@ API tokens (prefix `brain_`) are created and revoked through the API:
   expiry instant.
 - `GET /v1/tokens` lists the caller's tokens. Admins may pass `userId`, or
   `all=true` to list every token.
-- `DELETE /v1/tokens/{id}` revokes a token. Only the owner or an admin may do it.
-- Scope a token with `scopes` (`read`, `write`, `admin`) and limit it to
+- `DELETE /v1/tokens/{id}` revokes a token. Only the owner or an admin may do it;
+  a token owned by an admin or superadmin is revoked only by its owner or a
+  superadmin.
+- Scope a token with `scopes` (`read`, `write`, `admin`, `superadmin`) and limit it to
   projects with `projectIds`. Omitted means unscoped and all projects, which is
   how every older token keeps working. `read` allows only GET requests, `write`
-  adds knowledge/state/project writes, `admin` (admin-role tokens only) adds
-  admin endpoints. Prefer the narrowest token for automation, for example a
+  adds knowledge/state/project writes, `admin` (admin- or superadmin-role
+  tokens only) adds admin endpoints, `superadmin` (superadmin-role tokens only)
+  adds superadmin actions such as managing admins and implies `admin`. A
+  superadmin's token scoped to `admin` acts as an admin. Prefer the narrowest token for automation, for example a
   read-only token for dashboards:
 
   ```sh
