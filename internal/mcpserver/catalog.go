@@ -15,10 +15,10 @@ import (
 
 // Tool profiles. A profile is a vocabulary, not an add-on: tools/list in a
 // profile never lists two names for the same intent. The native profile serves
-// the 19 tools of 0.29; the migration profiles serve a peer vocabulary whose
+// the 21 tools of 0.32; the migration profiles serve a peer vocabulary whose
 // calls are translated to the native tool that does the work.
 const (
-	// ProfileLV24 is the native 19-tool profile and the default.
+	// ProfileLV24 is the native 21-tool profile and the default.
 	ProfileLV24 = "lv24"
 	// ProfileEngram is the 27-name engram-compatible vocabulary.
 	ProfileEngram = "engram"
@@ -435,12 +435,16 @@ func (s *Server) featureFlags() map[string]any {
 		"prompts":         false,
 		"ideas":           false,
 		"memos":           false,
+		"reflection":      false,
 	}
-	// The idea and memo layers are native-only: a migration vocabulary keeps
-	// its own names and does not silently gain brain_idea or brain_memo.
+	// The idea, memo, session and reflection layers are native-only: a
+	// migration vocabulary keeps its own names and does not silently gain
+	// brain_idea, brain_memo, brain_session or brain_reflect.
 	if s.profile.Name == ProfileLV24 {
 		features["ideas"] = true
 		features["memos"] = true
+		features["sessions"] = true
+		features["reflection"] = true
 	}
 	switch s.profile.Name {
 	case ProfileEngram:

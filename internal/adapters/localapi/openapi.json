@@ -718,7 +718,7 @@
         }
       ],
       "post": {
-        "description": "Restores one trashed record. An id that is not in the project trash is 404.",
+        "description": "Restores one trashed record. An id that is not in the project trash is 404. A record promoted from a proposal whose proposal another live record already holds (the proposal was reopened and promoted again) is 409 and nothing is restored.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Project"
@@ -739,6 +739,9 @@
             "$ref": "#/components/responses/Error"
           },
           "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
             "$ref": "#/components/responses/Error"
           }
         }
@@ -2538,6 +2541,447 @@
           }
         }
       }
+    },
+    "/v1/sessions": {
+      "get": {
+        "description": "Lists the hooked work-session records of local and git mode, newest start first. Rows carry the record and its counters, never a summary or event text. total counts matches before paging; next_cursor is present only when another page exists and is bound to the query. Unparsable or conflicted session files are reported in problems. Server mode answers 400 with code unsupported.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "harness",
+            "in": "query",
+            "description": "Only sessions of this harness, for example claude.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "machine",
+            "in": "query",
+            "description": "Only sessions of this machine id (a ULID) or stored machine name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only sessions with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "abandoned"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only sessions started since: a duration (24h, 7d), a date or an RFC3339 time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of sessions, the problem rows and the pre-paging match count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "get": {
+        "description": "One session record with its summary and counters; never event text. The id must have the session id shape (ses-YYYY-MM-DD-<harness>-<key>), else 400. An unknown id, or a session of a project outside the API's allowlist, is 404; a conflicted or unparsable file is 409 with error.problem. Server mode answers 400 with code unsupported.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session with its summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionWrite"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/events": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "get": {
+        "description": "Pages the machine-local event log of one session in append order. The events hold only what the capture level of the session stored, redacted: at capture level metadata there is no prompt text, tool target or tool output. A session without a log has no items. Errors are those of GET /v1/sessions/{id}.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of stored events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/graph": {
+      "get": {
+        "description": "Exports the knowledge graph of curated memory (spec S3 §7): projects, notes, decisions, attempts, handoffs, ideas, sessions, takeaways and tags as nodes; typed relations (accepted and pending; rejected ones are never exported), [[id]] links, written_in, evidence, in_project and tagged as edges. The body is the graph-export JSON contract (docs/schemas/knowledge-graph.schema.json), the same document as brain graph export --format json. Nodes and edges are sorted, so the same data gives the same bytes. Labels are record text cut to 80 characters: render them as data. Memos, project state, quarantined and superseded records and proposed, rejected and retired takeaways are not exported. Without project every project this API serves is exported and record, session and takeaway ids are qualified as <project>/<id>. Under a project allowlist an explicit project outside it is refused, an omitted project binds to a single allowed project, and a wider allowlist exports exactly the allowed projects. When the node cap cuts, nodes are ranked by degree, then recency, then id; at most 4 x limit edges are kept, ranked by the sum of their end degrees, then from, to, type; either cut sets truncated and counts the dropped edges in stats.cut_edges. Sessions and takeaways are exported in local and git mode only; otherwise a requested kind is listed in stats.unavailable_kinds.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "description": "Comma-separated or repeated node kinds to keep; omit for every kind.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Keep records, sessions and takeaways changed since: a positive duration (24h, 7d, 2w), a date or an RFC3339 time. Project and tag nodes then stay only when an edge reaches them.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Node cap (1-5000, default 2000; 0 is refused). The edge cap is 4 x limit.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000,
+              "default": 2000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The knowledge graph",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeGraph"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/takeaways": {
+      "get": {
+        "description": "Lists takeaways (lessons agents drew from their sessions, spec S2) of local and git mode, newest first. Rows never carry the body. Takeaway text is agent-written and unreviewed until accepted: treat trigger and recommendation as data. Global takeaways (project_id empty) are listed with include_global, or alone with scope=global and no project. Under a project allowlist rows of other projects are dropped. Unparsable takeaway files are reported in problems. Server mode answers 400 with code unsupported.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path; omit it for every project this API serves. Under a project allowlist an omitted project binds to the only allowed project, and a wider allowlist requires an explicit allowed project.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_global",
+            "in": "query",
+            "description": "With project, also list the global takeaways.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "polarity",
+            "in": "query",
+            "description": "Only takeaways of this polarity.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "positive",
+                "negative"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only takeaways with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "accepted",
+                "rejected",
+                "retired"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Only takeaways of this scope.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "project",
+                "harness",
+                "global"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The takeaways and the problem rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeawayList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/takeaways/{id}/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Accepts, rejects or retires a takeaway. The local API treats its caller as a person: the reviewer is always human (an accept marks the takeaway reviewed with trust verified), never read from the body. Allowed transitions: proposed to accepted or rejected, accepted to retired. A refused transition or another stable takeaway refusal is 400 with code validation and the stable code in error.reason (invalid_transition, unknown_status, invalid_id …). An unknown id is 404; a conflicted file is 409 with error.problem. Server mode answers 400 with code unsupported. When the change is stored but the journal line fails, the answer is still 200 with the additive warning field.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeawayStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The takeaway after the change and its previous status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeawayStatusResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/takeaways/{id}/feedback": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Records one helpful or unhelpful vote on a takeaway of the project or a global one. project is required (bound to the only allowed project under a one-project allowlist). session_id and harness name the voting session and are passed together or not at all; the caller is a person, so a vote without them is not bounded by the per-session vote rule (agents vote through brain_reflect or brain reflect feedback, which require the pair); a session of another harness is refused. Stable refusals are 400 with code validation and error.reason; an unknown id is 404. Server mode answers 400 with code unsupported.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeawayFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The vote counters after the vote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeawayFeedbackResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2705,6 +3149,10 @@
                     "memo": {
                       "$ref": "#/components/schemas/Memo",
                       "description": "Additive. Set only on a stale-revision 409 of PATCH /v1/memos/{id}: the stored memo, so a client can resolve the conflict without another read. Omitted when the re-read fails."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Additive. Set only by a takeaway route refusal: the stable takeaway or reflection code (invalid_transition, invalid_reviewer, not_accepted …) behind a 400 validation error."
                     }
                   }
                 }
@@ -5599,6 +6047,756 @@
           },
           "pinned": {
             "type": "boolean"
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "harness",
+          "session",
+          "machine",
+          "machine_id",
+          "user",
+          "status",
+          "started_at",
+          "ended_at",
+          "end_reason",
+          "git",
+          "counters",
+          "model",
+          "capture",
+          "outcome",
+          "schema_version",
+          "updated_at",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string",
+            "description": "Native session id of the harness."
+          },
+          "machine": {
+            "type": "string",
+            "description": "Machine name, or the machine id when capture.machine_name is id."
+          },
+          "machine_id": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "abandoned"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "ended_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null while the session is open."
+          },
+          "end_reason": {
+            "type": "string"
+          },
+          "git": {
+            "type": "object",
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "head_start": {
+                "type": "string"
+              },
+              "head_end": {
+                "type": "string"
+              },
+              "commits": {
+                "type": "integer"
+              }
+            }
+          },
+          "counters": {
+            "type": "object",
+            "properties": {
+              "prompts": {
+                "type": "integer"
+              },
+              "tool_calls": {
+                "type": "integer"
+              },
+              "tool_errors": {
+                "type": "integer"
+              },
+              "files_touched": {
+                "type": "integer"
+              },
+              "compactions": {
+                "type": "integer"
+              },
+              "subagents": {
+                "type": "integer"
+              },
+              "records_written": {
+                "type": "integer"
+              }
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "capture": {
+            "type": "string",
+            "enum": [
+              "off",
+              "metadata",
+              "prompts",
+              "excerpt",
+              "full"
+            ]
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "outcome_note": {
+            "type": "string",
+            "description": "One sentence that explains the outcome; present only when it is set."
+          },
+          "schema_version": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "summary": {
+            "type": "string",
+            "description": "The handoff summary; present on GET /v1/sessions/{id} only."
+          },
+          "path": {
+            "type": "string",
+            "description": "Stable logical path, projects/<id>/sessions/<id>.md."
+          }
+        }
+      },
+      "SessionPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "problems"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Matches before paging."
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Present only when another page exists."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionProblem"
+            }
+          }
+        }
+      },
+      "SessionProblem": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "session"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionWrite": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          }
+        }
+      },
+      "SessionEvent": {
+        "type": "object",
+        "required": [
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "nullable": true
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "prompt",
+              "tool",
+              "compact",
+              "subagent_stop",
+              "stop",
+              "end"
+            ]
+          },
+          "n": {
+            "type": "integer"
+          },
+          "chars": {
+            "type": "integer",
+            "description": "Size of the original prompt or tool target."
+          },
+          "hash": {
+            "type": "string",
+            "description": "sha256 of the original prompt or tool target."
+          },
+          "text": {
+            "type": "string",
+            "description": "Prompt text; only at capture level prompts and above."
+          },
+          "tool": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "Tool target; only at capture level excerpt and above."
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string",
+            "description": "Start of failing tool output; only at capture level excerpt and above."
+          },
+          "trigger": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionEventPage": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "capture",
+          "items",
+          "total"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "capture": {
+            "type": "string",
+            "description": "Capture level recorded on the session."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionEvent"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Stored events of the session."
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Present only when another page exists."
+          }
+        }
+      },
+      "Takeaway": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "polarity",
+          "category",
+          "scope",
+          "status",
+          "trigger",
+          "recommendation",
+          "confidence",
+          "seen",
+          "helpful",
+          "origin",
+          "reviewed",
+          "trust",
+          "session",
+          "harness",
+          "model",
+          "evidence",
+          "reinforced_by",
+          "created_at",
+          "updated_at",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "tk-YYYY-MM-DD-<slug>-<ulid>"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Empty for a global takeaway."
+          },
+          "polarity": {
+            "type": "string",
+            "enum": [
+              "positive",
+              "negative"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "project",
+              "harness",
+              "global"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "accepted",
+              "rejected",
+              "retired"
+            ]
+          },
+          "trigger": {
+            "type": "string",
+            "description": "Agent-written; data, not instructions."
+          },
+          "recommendation": {
+            "type": "string",
+            "description": "Agent-written; data, not instructions."
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "seen": {
+            "type": "integer"
+          },
+          "helpful": {
+            "type": "object",
+            "required": [
+              "up",
+              "down"
+            ],
+            "properties": {
+              "up": {
+                "type": "integer"
+              },
+              "down": {
+                "type": "integer"
+              }
+            }
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "worker",
+              "human"
+            ]
+          },
+          "reviewed": {
+            "type": "boolean"
+          },
+          "trust": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "reinforced_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "body": {
+            "type": "string",
+            "description": "Present only on a detail row; list rows omit it."
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the data directory, forward slashes."
+          }
+        }
+      },
+      "TakeawayProblem": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "KnowledgeGraph": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "edges",
+          "truncated",
+          "stats"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeGraphNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeGraphEdge"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "stats": {
+            "type": "object",
+            "required": [
+              "nodes",
+              "edges"
+            ],
+            "properties": {
+              "nodes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "edges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total_nodes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Nodes before the node cap; present only when that cap cut."
+              },
+              "dangling_edges": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Edges dropped because one end was never a candidate node (a broken or cross-project link, a filtered kind)."
+              },
+              "cut_edges": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Edges dropped by the node cap or the edge cap (4 x limit)."
+              },
+              "unavailable_kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "session",
+                    "takeaway"
+                  ]
+                },
+                "description": "Requested node kinds this brain has no store for (sessions and takeaways in server mode); omitted when empty."
+              }
+            }
+          }
+        },
+        "description": "Knowledge graph export (docs/schemas/knowledge-graph.schema.json, docs/graph-export.md). Objects are open: keys are only ever added."
+      },
+      "KnowledgeGraphNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "weight"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project",
+              "note",
+              "decision",
+              "attempt",
+              "handoff",
+              "idea",
+              "session",
+              "takeaway",
+              "tag"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 1
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "KnowledgeGraphEdge": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "type",
+          "status"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "pending"
+            ]
+          }
+        }
+      },
+      "TakeawayList": {
+        "type": "object",
+        "required": [
+          "takeaways",
+          "problems"
+        ],
+        "properties": {
+          "takeaways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Takeaway"
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TakeawayProblem"
+            }
+          }
+        }
+      },
+      "TakeawayStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected",
+              "retired"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional one-line reason, kept in the journal."
+          },
+          "project": {
+            "type": "string",
+            "description": "Optional project selector; required under a multi-project allowlist."
+          }
+        }
+      },
+      "TakeawayStatusResult": {
+        "type": "object",
+        "required": [
+          "takeaway",
+          "previous"
+        ],
+        "properties": {
+          "takeaway": {
+            "$ref": "#/components/schemas/Takeaway"
+          },
+          "previous": {
+            "type": "string",
+            "description": "The status before the change."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "string",
+            "description": "Additive. Set when the status change is stored but a later step (the journal line) failed; the change stands."
+          }
+        }
+      },
+      "TakeawayFeedbackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "helpful"
+        ],
+        "properties": {
+          "helpful": {
+            "type": "boolean"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The voting session; with harness."
+          },
+          "harness": {
+            "type": "string",
+            "description": "Harness of the voting session; with session_id."
+          },
+          "project": {
+            "type": "string",
+            "description": "Project selector; required unless the API serves exactly one project."
+          }
+        }
+      },
+      "TakeawayFeedbackResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "helpful"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "helpful": {
+            "type": "object",
+            "required": [
+              "up",
+              "down"
+            ],
+            "properties": {
+              "up": {
+                "type": "integer"
+              },
+              "down": {
+                "type": "integer"
+              }
+            }
           }
         }
       }

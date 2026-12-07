@@ -263,7 +263,7 @@ func parseNotesBody(body string, defaultDate time.Time) ([]domain.Note, error) {
 				Tags:           nonNilStrings(metadata.Tags),
 				Pinned:         metadata.Pinned,
 				Permalink:      metadata.Permalink,
-				Source:         metadata.Source,
+				Source:         normalizeSourceOrigins(metadata.Source),
 				Provenance:     provenanceFromFrontmatter(metadata.provenanceFrontmatter),
 				Validity:       validity,
 				MergeInfo:      merge,

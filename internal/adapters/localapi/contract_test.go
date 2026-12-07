@@ -170,6 +170,9 @@ func newContractFixture(t *testing.T) *testFixture {
 	t.Helper()
 	fixture := newFixture(t)
 	fixture.handler.opts.Memory = newFakeMemory()
+	fixture.handler.opts.Sessions = newFakeSessions()
+	fixture.handler.opts.Takeaways = newFakeTakeaways()
+	fixture.handler.opts.Graph = newFakeGraph()
 	if err := fixture.connections.Create(context.Background(), domain.Connection{ID: "demo-1", Provider: "demo"}); err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}
@@ -219,6 +222,14 @@ func contractPath(path string) string {
 		return "/v1/memos/memo-2026-11-28-contract-01abc"
 	case "/v1/memos/{id}/restore":
 		return "/v1/memos/memo-2026-11-28-contract-01abc/restore"
+	case "/v1/sessions/{id}":
+		return "/v1/sessions/" + fakeSessionID
+	case "/v1/sessions/{id}/events":
+		return "/v1/sessions/" + fakeSessionID + "/events"
+	case "/v1/takeaways/{id}/status":
+		return "/v1/takeaways/" + fakeTakeawayID + "/status"
+	case "/v1/takeaways/{id}/feedback":
+		return "/v1/takeaways/" + fakeTakeawayID + "/feedback"
 	case "/v1/quarantine":
 		return "/v1/quarantine?project=brain"
 	case "/v1/quarantine/{id}/review":
@@ -276,6 +287,10 @@ func contractBody(method, path string) string {
 		return `{"body":"smoke"}`
 	case method == http.MethodPatch && path == "/v1/memos/{id}":
 		return `{"expected_updated_at":"2026-11-28T09:00:00Z","body":"smoke"}`
+	case method == http.MethodPost && path == "/v1/takeaways/{id}/status":
+		return `{"status":"accepted"}`
+	case method == http.MethodPost && path == "/v1/takeaways/{id}/feedback":
+		return `{"helpful":true,"project":"brain"}`
 	case method == http.MethodPost && path == "/v1/records/{id}/review":
 		return `{"reviewed":true}`
 	case method == http.MethodPost && path == "/v1/projects/{id}/state/review":

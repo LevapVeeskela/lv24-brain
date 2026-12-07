@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -117,8 +118,25 @@ func TestDoctorIndexGenerationWarnsBeyondOneCommit(t *testing.T) {
 	if got := generationCheck(); got.Status != doctorOK {
 		t.Fatalf("reindexed index = %+v, want ok", got)
 	}
+	// Uncommitted changes at the same HEAD are what brain writes produce; they
+	// update the index or set index/dirty, so they do not make it stale.
 	gitTestWrite(t, dataDir, "uncommitted.txt", "dirty\n")
-	if got := generationCheck(); got.Status != doctorWarn || !strings.Contains(got.Message, "dirty") {
-		t.Fatalf("dirty data dir = %+v, want a warn naming the dirty tree", got)
+	if got := generationCheck(); got.Status != doctorOK {
+		t.Fatalf("dirty data dir = %+v, want ok", got)
+	}
+	// Built from a dirty tree whose changes then vanished without a commit:
+	// files the index never saw may be back.
+	reindex()
+	if err := os.Remove(filepath.Join(dataDir, "uncommitted.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := generationCheck(); got.Status != doctorWarn || !strings.Contains(got.Message, "uncommitted changes are gone") {
+		t.Fatalf("discarded changes = %+v, want a warn naming them", got)
+	}
+	// A pending repair warns even at the same HEAD.
+	reindex()
+	application.markIndexDirty()
+	if got := generationCheck(); got.Status != doctorWarn || !strings.Contains(got.Message, "repair is pending") {
+		t.Fatalf("pending repair = %+v, want a warn", got)
 	}
 }

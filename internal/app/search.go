@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -121,6 +122,11 @@ type SearchOptions struct {
 	Subtype  string
 	Scope    string
 	TopicKey string
+	// Hybrid selects the ranking: the zero value SearchHybridOff is lexical,
+	// SearchHybridConfig follows search.hybrid in brain.yaml (user search
+	// entry points only) and SearchHybridOn forces fusion. Local and git mode
+	// only; server mode refuses SearchHybridOn and ignores the setting.
+	Hybrid SearchHybridMode
 }
 
 // SearchReport is one search response: the ranked page and what the query had
@@ -130,15 +136,22 @@ type SearchReport struct {
 	// Relaxed reports that the strict pass found fewer than
 	// SearchFallbackThreshold hits and the page was widened with an OR pass.
 	Relaxed bool
-	// Notice explains a withheld raw-zone result, empty when nothing was
-	// withheld.
+	// Notice explains a withheld raw-zone result or an index refresh running
+	// in another process (IndexRefreshNotice), empty when neither applies.
 	Notice string
+	// IndexRefreshing reports that the index needed a repair another process
+	// was already running: the page comes from the projection as it was,
+	// which may miss the newest records. Local and git mode only.
+	IndexRefreshing bool
 	// Support says whether the page answers the query or is only lexically
 	// nearby. Tier is one of the Support* constants.
 	Support Support
 	// Excluded lists the records the response withheld and why. A reason is
 	// one of the Excluded* constants.
 	Excluded []ExcludedHit
+	// Hybrid reports whether the search was asked to fuse vector neighbours
+	// and whether it did. Zero for a lexical search.
+	Hybrid HybridReport
 }
 
 // Support tiers of a search response.
@@ -262,9 +275,25 @@ func (a *App) SearchWithReport(ctx context.Context, opts SearchOptions) (SearchR
 		return SearchReport{}, fmt.Errorf("%w: local search index is not available", domain.ErrUnsupported)
 	}
 	// A stale projection is still searchable; a failed repair keeps the
-	// marker and is retried by the next search.
-	_ = a.repairIndexIfDirty(ctx)
-	return a.search(ctx, opts, []string{KindDump, KindItem}, a.deps.Index.Search, true)
+	// marker and is retried by the next search. A search never waits for a
+	// repair another process runs and never starts a second one: it answers
+	// from the current projection and says so.
+	refreshing := errors.Is(a.repairIndexIfDirty(ctx, 0), errIndexRepairBusy)
+	report, err := a.searchLocal(ctx, opts)
+	if err != nil || !refreshing {
+		return report, err
+	}
+	report.IndexRefreshing = true
+	report.Notice = joinNotice(report.Notice, IndexRefreshNotice)
+	return report, nil
+}
+
+// joinNotice appends one notice sentence to another.
+func joinNotice(current, extra string) string {
+	if current == "" {
+		return extra
+	}
+	return current + "; " + extra
 }
 
 // search runs the query; rawKinds are excluded from an unfiltered search
@@ -276,6 +305,13 @@ func (a *App) SearchWithReport(ctx context.Context, opts SearchOptions) (SearchR
 // query leaves MatchMode and Now zero and sends exactly one request, because
 // the server owns its ranking.
 func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string, run func(context.Context, ports.Query) ([]ports.Hit, error), local bool) (SearchReport, error) {
+	return a.searchWithPlan(ctx, opts, rawKinds, run, local, nil)
+}
+
+// searchWithPlan is search; a non-nil plan (local only) fuses the lexical
+// candidates with the nearest vectors before dedup, support gate, preview cut
+// and grants. A nil plan is the lexical search, unchanged.
+func (a *App) searchWithPlan(ctx context.Context, opts SearchOptions, rawKinds []string, run func(context.Context, ports.Query) ([]ports.Hit, error), local bool, plan *hybridPlan) (SearchReport, error) {
 	text := strings.TrimSpace(opts.Text)
 	if text == "" {
 		return SearchReport{}, domain.NewValidationError("search.query", "is required")
@@ -310,9 +346,10 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 		query.ExcludeKinds = rawKinds
 	}
 	if len(query.Kinds) == 0 && local {
-		// Personal kinds (memos) need an explicit kind filter. Local only: the
-		// server has no memos and rejects kinds it does not know.
-		query.ExcludeKinds = append(slices.Clone(query.ExcludeKinds), ports.DefaultSearchExcludedKinds()...)
+		// Personal kinds (memos), sessions and takeaways need an explicit kind
+		// filter. Local only: the server has none of them and rejects kinds
+		// it does not know.
+		query.ExcludeKinds = append(slices.Clone(query.ExcludeKinds), defaultSearchExcludedKinds()...)
 	}
 	for _, kind := range opts.ExcludeKinds {
 		if kind = strings.TrimSpace(kind); kind != "" {
@@ -339,22 +376,50 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 			relaxed = false
 		}
 	}
+	// A hybrid search reads a wider lexical candidate list with the signal
+	// contributions, and applies the score floor to the fused score.
+	candidates := limit
+	if plan != nil {
+		candidates = hybridCandidateLimit(limit)
+		query.Limit, query.Explain, query.MinScore = candidates, true, 0
+	}
 	hits, err := run(ctx, query)
 	if err != nil {
 		return SearchReport{}, err
 	}
 	report := SearchReport{}
 	strict := hits
-	if relaxed && searchTermCount(text) > 1 && len(hits) < SearchFallbackThreshold {
+	// A hybrid search reads more candidates than the page; the fallback
+	// decision counts the strict hits a lexical page would hold, so both
+	// modes take the same passes.
+	if relaxed && searchTermCount(text) > 1 && min(len(hits), limit) < SearchFallbackThreshold {
 		relaxedQuery := query
 		relaxedQuery.MatchMode = ports.MatchModeAny
 		relaxedHits, runErr := run(ctx, relaxedQuery)
 		if runErr != nil {
 			return SearchReport{}, runErr
 		}
-		if merged, used := mergeRelaxedHits(hits, relaxedHits, limit); used {
+		if merged, used := mergeRelaxedHits(hits, relaxedHits, candidates); used {
 			hits = merged
 			report.Relaxed = true
+		}
+	}
+	// Only an AND pass is a strict pass. Under MatchModeAny the first page is
+	// the OR page, so nothing may be promoted to supported just because it
+	// matched.
+	var strictSet map[string]bool
+	if local && query.MatchMode == ports.MatchModeAll {
+		strictSet = hitKeys(strict)
+	}
+	var vectorOnly map[string]bool
+	var lexicalPage []ports.Hit
+	if plan != nil {
+		// The page a lexical search would return: the hybrid answer never
+		// ranks below it (hybridSupportGate).
+		lexicalPage, _ = collapseDuplicateHits(slices.Clone(hits[:min(len(hits), limit)]))
+		hits, vectorOnly, err = a.fuseHybrid(ctx, plan, query, hits, opts, strictSet)
+		if err != nil {
+			return SearchReport{}, err
 		}
 	}
 	// The same record written on two machines is one answer, not two: the
@@ -364,14 +429,11 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 	report.Excluded = append(report.Excluded, duplicates...)
 	if local {
 		var withheld []ExcludedHit
-		// Only an AND pass is a strict pass. Under MatchModeAny the first
-		// page is the OR page, so nothing may be promoted to supported just
-		// because it matched.
-		var strictSet map[string]bool
-		if query.MatchMode == ports.MatchModeAll {
-			strictSet = hitKeys(strict)
+		if plan != nil {
+			report.Support, hits, withheld = a.hybridSupportGate(ctx, opts, hits, lexicalPage, strictSet, vectorOnly, limit)
+		} else {
+			report.Support, hits, withheld = a.supportGate(ctx, opts, hits, strictSet)
 		}
-		report.Support, hits, withheld = a.supportGate(ctx, opts, hits, strictSet)
 		report.Excluded = append(report.Excluded, withheld...)
 	}
 	// The preview stays a preview: --full adds the body next to it instead of
@@ -441,6 +503,8 @@ func localOnlySearchOption(opts SearchOptions) string {
 		return "the scope filter"
 	case opts.TopicKey != "":
 		return "the topic filter"
+	case opts.Hybrid == SearchHybridOn:
+		return "hybrid search"
 	default:
 		return ""
 	}

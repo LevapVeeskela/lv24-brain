@@ -66,6 +66,9 @@ func TestAppendToolsReportSimilarRecords(t *testing.T) {
 					t.Fatalf("score = %v, want > 0", entry["score"])
 				}
 			}
+			if !backend.search.Lexical {
+				t.Fatalf("write hint search = %+v; it must be lexical so a write never reaches the embedder", backend.search)
+			}
 			if backend.search.ProjectID != "alpha" || backend.search.Limit != similarSearchLimit {
 				t.Fatalf("search = %+v, want alpha with limit %d", backend.search, similarSearchLimit)
 			}

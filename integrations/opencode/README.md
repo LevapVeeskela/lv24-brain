@@ -1,6 +1,6 @@
 # OpenCode brain hook
 
-`brain-handoff.js` is an OpenCode plugin template with two parts.
+`brain-handoff.js` is an OpenCode plugin template with three parts.
 
 **Session start (context injection).** The first `context` call of each
 OpenCode session runs `brain session start --hook opencode --cwd <dir>` once
@@ -20,6 +20,27 @@ the final assistant message become proposed decisions. The engine writes an
 `[auto]` handoff summarizing what was recorded since the latest handoff, and
 skips it when nothing was recorded or a handoff is less than 30 minutes old. A
 `session.deleted` event also drops that session's cached start context.
+
+**Session events (engine 0.32).** A user prompt, a finished tool call and a
+compaction run `brain session event --hook opencode --event prompt|tool|compact
+--cwd <dir>` with a hook JSON built from the Claude Code field names
+(`session_id`, `cwd`, `prompt`, `tool_name`, `tool_input` with `command` or
+`file_path`, `error`). The calls are fire-and-forget, so a turn never waits for
+them. V2 uses `ctx.session.hook("prompt")`, `ctx.tool.hook("execute.after")` and
+`ctx.session.hook("compaction")`; V1 uses the `"tool.execute.after"` hook and the
+`session.compacted` event and sends no prompt events (V1 documents no prompt
+hook). `session.idle` keeps running `session end`. What is stored depends on
+`capture.level`; see [docs/hooks.md](../../docs/hooks.md).
+
+`brain agents sync --hooks-events <list>` renders the enabled events into the
+plugin (`const BRAIN_HOOK_EVENTS = "start,end,compact,prompt,tool";`); the
+Windows installer writes the full list. An unreplaced `__BRAIN_HOOK_EVENTS__`
+placeholder (a copy made by an older installer) enables every event, and
+`brain hooks status --agents` reads it the same way.
+
+A prompt is cut to 60 KiB of UTF-8 (counted in bytes after JSON encoding),
+and at most 8 event processes run at once; further events are dropped and
+only counted. The V2 prompt hook never edits the prompt draft.
 
 Every hook invocation appends one JSON line to `<data_dir>/index/hooks.log`
 (host, event, duration, exit, first stderr line). The log is local to the
@@ -52,6 +73,7 @@ placeholders:
 |---|---|
 | `__BRAIN_BIN__` | absolute path to `brain.exe`, or `brain` on PATH |
 | `__BRAIN_CONFIG__` | absolute path to `brain.yaml` |
+| `__BRAIN_HOOK_EVENTS__` | optional comma list of `start,end,compact,prompt,tool`; leave it to enable all |
 
 Environment overrides take precedence: `BRAIN_BIN`, `BRAIN_CONFIG`.
 

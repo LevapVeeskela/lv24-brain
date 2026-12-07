@@ -19,6 +19,14 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/jira"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/linear"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/mcpsource"
+	memorychroma "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/chroma"
+	memoryclaude "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/claudememory"
+	memoryengram "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/engram"
+	memoryjsonl "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/jsonl"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/mem0"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/pgvector"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/qdrant"
+	memorysqlitevec "github.com/levapveeskela/lv24-brain/internal/adapters/memsource/sqlitevec"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/notion"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/sentry"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/slack"
@@ -112,13 +120,25 @@ func Builtin() *Registry {
 		{Descriptor: feeds.RSSDescriptor(), Factory: newNativeRSS},
 		{Descriptor: feeds.WebDescriptor(), Factory: newNativeWeb},
 		{Descriptor: mcpsource.Descriptor(), Factory: newNativeMCP},
+		{Descriptor: memoryjsonl.Descriptor(), Factory: newNativeMemoryJSONL, ItemKinds: memoryItemKinds},
+		{Descriptor: memorychroma.Descriptor(), Factory: newNativeMemoryChroma, ItemKinds: memoryItemKinds},
+		{Descriptor: memorysqlitevec.Descriptor(), Factory: newNativeMemorySQLiteVec, ItemKinds: memoryItemKinds},
+		{Descriptor: memoryclaude.Descriptor(), Factory: newNativeMemoryClaude, ItemKinds: memoryItemKinds},
+		{Descriptor: memoryengram.Descriptor(), Factory: newNativeMemoryEngram, ItemKinds: memoryItemKinds},
+		{Descriptor: qdrant.Descriptor(), Factory: newNativeQdrant, ItemKinds: memoryItemKinds},
+		{Descriptor: pgvector.Descriptor(), Factory: newNativePgvector, ItemKinds: memoryItemKinds},
+		{Descriptor: mem0.Descriptor(), Factory: newNativeMem0, ItemKinds: memoryItemKinds},
 	} {
-		if err := registry.Register(entry.Descriptor, entry.Factory); err != nil {
+		if err := registry.RegisterEntry(entry); err != nil {
 			panic("connectorbuild: invalid built-in provider: " + err.Error())
 		}
 	}
 	return registry
 }
+
+// memoryItemKinds is declared by the memory family (spec S3 §4.1): their
+// sources emit items of kind memory, which `brain unify report` covers.
+var memoryItemKinds = []domain.ItemKind{domain.ItemMemory}
 
 // GitHubDescriptor describes the native GitHub provider.
 func GitHubDescriptor() domain.SourceDescriptor { return github.Descriptor() }
@@ -187,6 +207,38 @@ func newNativeWeb(conn domain.Connection, deps Deps) (ports.Source, error) {
 
 func newNativeMCP(conn domain.Connection, deps Deps) (ports.Source, error) {
 	return mcpsource.NewSource(conn, deps.Credentials, deps.Now)
+}
+
+func newNativeMemoryJSONL(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memoryjsonl.NewSource(conn, deps.Now)
+}
+
+func newNativeMemoryChroma(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memorychroma.NewSource(conn, deps.Now)
+}
+
+func newNativeMemorySQLiteVec(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memorysqlitevec.NewSource(conn, deps.Now)
+}
+
+func newNativeMemoryClaude(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memoryclaude.NewSource(conn, deps.Now)
+}
+
+func newNativeMemoryEngram(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return memoryengram.NewSource(conn, deps.Now)
+}
+
+func newNativeQdrant(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return qdrant.NewSource(conn, deps.Credentials, httpClient(deps))
+}
+
+func newNativePgvector(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return pgvector.NewSource(conn, deps.Credentials)
+}
+
+func newNativeMem0(conn domain.Connection, deps Deps) (ports.Source, error) {
+	return mem0.NewSource(conn, deps.Credentials, httpClient(deps))
 }
 
 func imapAddress(baseURL string) (string, error) {

@@ -23,8 +23,26 @@ import (
 // modification of an existing agent config file.
 const agentHookBackupSuffix = ".pre-brain-hooks"
 
-// agentHookTimeout is the timeout in seconds written for every brain hook.
-const agentHookTimeout = 10
+// agentHookTimeout is the timeout in seconds of the slow-path hooks (start,
+// end, compact, stop); agentHookFastTimeout is the timeout of the fast-path
+// events (prompt, tool, subagent_stop), which never need more than a process
+// start and one appended line.
+const (
+	agentHookTimeout     = 10
+	agentHookFastTimeout = 3
+)
+
+// timeout is the hook timeout brain writes for spec, in seconds.
+func (s agentHookSpec) timeout() int {
+	if s.subcmd != "event" {
+		return agentHookTimeout
+	}
+	switch s.internal {
+	case hookEventPrompt, hookEventTool, hookEventSubagentStop:
+		return agentHookFastTimeout
+	}
+	return agentHookTimeout
+}
 
 // codexHooksNote tells the owner that Codex keeps new hooks disabled until
 // they are trusted. The command never edits the Codex trust store.
@@ -63,6 +81,45 @@ type agentHookSyncOptions struct {
 	// hosts limits the targets and installs a host even when its config
 	// directory is absent (an explicit selection).
 	hosts []string
+	// events are the internal hook events given with --hooks-events; nil
+	// when the flag is absent. Brain hooks of other events are removed.
+	events []string
+	// defaultEvents is the set of the capture level (nil: every event). A
+	// host takes it when --hooks-events is absent and its last sync recorded
+	// no deliberate subset, or when resetEvents is set.
+	defaultEvents []string
+	// resetEvents is --hooks-events default: drop a recorded subset and
+	// install defaultEvents.
+	resetEvents bool
+}
+
+// agentHookEventChoice is the event set one host gets in a sync.
+type agentHookEventChoice struct {
+	events []string
+	// explicit marks a set chosen with --hooks-events (now or in an earlier
+	// sync); kept marks a recorded subset reused because the flag is absent.
+	explicit bool
+	kept     bool
+}
+
+// chooseHostHookEvents picks the events of one host: the --hooks-events list,
+// else the subset an earlier --hooks-events sync recorded (so a plain
+// "--hooks" refresh never undoes a deliberate choice), else the default.
+func chooseHostHookEvents(opts agentHookSyncOptions, rec agentHookTrustRecord) agentHookEventChoice {
+	defaults := opts.defaultEvents
+	if defaults == nil {
+		defaults = agentHookEventNames
+	}
+	switch {
+	case opts.events != nil:
+		return agentHookEventChoice{events: opts.events, explicit: true}
+	case opts.resetEvents:
+		return agentHookEventChoice{events: defaults}
+	case rec.Explicit && rec.Events != nil:
+		return agentHookEventChoice{events: rec.Events, explicit: true, kept: true}
+	default:
+		return agentHookEventChoice{events: defaults}
+	}
 }
 
 // agentHookBuildFunc returns the new file content for orig (nil when the file is
@@ -70,12 +127,14 @@ type agentHookSyncOptions struct {
 // must not return data.
 type agentHookBuildFunc func(orig []byte) (data []byte, changed bool, err error)
 
-// agentHookSpec is one brain hook: an event key and the "session <subcmd> --hook
-// <agent>" command that runs under it.
+// agentHookSpec is one brain hook: a harness event key, the "session <subcmd>
+// --hook <agent>" command that runs under it and the internal event
+// (--hooks-events name) it belongs to.
 type agentHookSpec struct {
-	event  string
-	subcmd string
-	agent  string
+	event    string
+	subcmd   string
+	agent    string
+	internal string
 }
 
 // agentHookTarget is one agent config file that receives brain hooks.
@@ -88,9 +147,14 @@ type agentHookTarget struct {
 	// createIfMissing creates path when it is absent; otherwise a missing file is skipped.
 	createIfMissing bool
 	missingReason   string
-	// specs are the JSON hook hosts (Claude Code, Codex); OpenCode uses build only.
-	specs []agentHookSpec
-	build agentHookBuildFunc
+	// specs are the selected hooks of the JSON hook hosts (Claude Code,
+	// Codex); allSpecs are every hook brain manages there. OpenCode uses
+	// build only.
+	specs    []agentHookSpec
+	allSpecs []agentHookSpec
+	// events are the selected internal events this host can install.
+	events []string
+	build  agentHookBuildFunc
 	// note is printed after a successful write.
 	note string
 }
@@ -105,22 +169,75 @@ type agentHookOutcome struct {
 	orig    []byte
 }
 
+// claudeHookSpecs is every Claude Code hook brain manages (sources and
+// verification dates in docs/hooks.md). SessionStart and SessionEnd keep
+// their `session start|end` commands so older installs do not churn; every
+// other event runs `session event`, which reads the event name from stdin.
+func claudeHookSpecs() []agentHookSpec {
+	return []agentHookSpec{
+		{event: "SessionStart", subcmd: "start", agent: "claude", internal: hookEventStart},
+		{event: "SessionEnd", subcmd: "end", agent: "claude", internal: hookEventEnd},
+		{event: "PreCompact", subcmd: "event", agent: "claude", internal: hookEventCompact},
+		{event: "Stop", subcmd: "event", agent: "claude", internal: hookEventStop},
+		{event: "UserPromptSubmit", subcmd: "event", agent: "claude", internal: hookEventPrompt},
+		{event: "PostToolUse", subcmd: "event", agent: "claude", internal: hookEventTool},
+		{event: "PostToolUseFailure", subcmd: "event", agent: "claude", internal: hookEventTool},
+		{event: "SubagentStop", subcmd: "event", agent: "claude", internal: hookEventSubagentStop},
+	}
+}
+
+// codexHookSpecs is every Codex hook brain manages. Codex Stop keeps running
+// `session end` (it stores the last-message checkpoint that SessionEnd
+// turns into a handoff), so it belongs to the end event and Codex has no
+// separate stop event. Codex documents no PostToolUseFailure: PostToolUse
+// also fires after a failing Bash command.
+func codexHookSpecs() []agentHookSpec {
+	return []agentHookSpec{
+		{event: "SessionStart", subcmd: "start", agent: "codex", internal: hookEventStart},
+		{event: "Stop", subcmd: "end", agent: "codex", internal: hookEventEnd},
+		{event: "SessionEnd", subcmd: "end", agent: "codex", internal: hookEventEnd},
+		{event: "PreCompact", subcmd: "event", agent: "codex", internal: hookEventCompact},
+		{event: "UserPromptSubmit", subcmd: "event", agent: "codex", internal: hookEventPrompt},
+		{event: "PostToolUse", subcmd: "event", agent: "codex", internal: hookEventTool},
+		{event: "SubagentStop", subcmd: "event", agent: "codex", internal: hookEventSubagentStop},
+	}
+}
+
 // agentHookTargets lists the Claude Code, Codex and OpenCode files for a home
-// directory. exe and cfg must be absolute paths.
+// directory with every event selected. exe and cfg must be absolute paths.
 func agentHookTargets(home, exe, cfg string) []agentHookTarget {
+	return agentHookTargetsFor(home, exe, cfg, agentHookEventNames)
+}
+
+// agentHookTargetsFor lists the hook targets that install the given internal
+// events and remove brain's hooks of every other event.
+func agentHookTargetsFor(home, exe, cfg string, events []string) []agentHookTarget {
+	targets := agentHookBaseTargets(home)
+	for i := range targets {
+		targets[i] = withHookEvents(targets[i], exe, cfg, events)
+	}
+	return targets
+}
+
+// withHookEvents sets the events a target installs and its build function.
+func withHookEvents(t agentHookTarget, exe, cfg string, events []string) agentHookTarget {
+	t.events = hostHookEvents(t, events)
+	if t.host == "opencode" {
+		t.build = openCodePluginBuild(exe, cfg, t.events)
+		return t
+	}
+	t.specs = specsForHookEvents(t.allSpecs, t.events)
+	t.build = jsonHookBuild(exe, cfg, t.specs, t.allSpecs)
+	return t
+}
+
+// agentHookBaseTargets lists the Claude Code, Codex and OpenCode files of a
+// home directory without an event selection.
+func agentHookBaseTargets(home string) []agentHookTarget {
 	claudeDir := filepath.Join(home, ".claude")
 	codexDir := filepath.Join(home, ".codex")
 	opencodeDir := filepath.Join(home, ".config", "opencode")
-	claudeSpecs := []agentHookSpec{
-		{event: "SessionStart", subcmd: "start", agent: "claude"},
-		{event: "SessionEnd", subcmd: "end", agent: "claude"},
-	}
-	codexSpecs := []agentHookSpec{
-		{event: "SessionStart", subcmd: "start", agent: "codex"},
-		{event: "Stop", subcmd: "end", agent: "codex"},
-		{event: "SessionEnd", subcmd: "end", agent: "codex"},
-	}
-	return []agentHookTarget{
+	targets := []agentHookTarget{
 		{
 			host:            "claude",
 			path:            filepath.Join(claudeDir, "settings.json"),
@@ -128,8 +245,7 @@ func agentHookTargets(home, exe, cfg string) []agentHookTarget {
 			dirReason:       "Claude Code not installed",
 			createIfMissing: true,
 			missingReason:   "Claude Code not installed: settings.json not found",
-			specs:           claudeSpecs,
-			build:           jsonHookBuild(exe, cfg, claudeSpecs),
+			allSpecs:        claudeHookSpecs(),
 		},
 		{
 			host:            "codex",
@@ -138,8 +254,7 @@ func agentHookTargets(home, exe, cfg string) []agentHookTarget {
 			dirReason:       "Codex not installed",
 			createIfMissing: true,
 			missingReason:   "Codex not installed: hooks.json not found",
-			specs:           codexSpecs,
-			build:           jsonHookBuild(exe, cfg, codexSpecs),
+			allSpecs:        codexHookSpecs(),
 			note:            codexHooksNote,
 		},
 		{
@@ -149,9 +264,9 @@ func agentHookTargets(home, exe, cfg string) []agentHookTarget {
 			dirReason:       "OpenCode not installed",
 			createIfMissing: true,
 			missingReason:   "OpenCode not installed: plugin not found",
-			build:           openCodePluginBuild(exe, cfg),
 		},
 	}
+	return targets
 }
 
 // syncAgentHooks installs or refreshes the brain hooks. It returns 1 when a
@@ -163,7 +278,10 @@ func syncAgentHooks(opts agentHookSyncOptions, stdout, stderr io.Writer) int {
 	}
 	trust := loadAgentHookTrust(opts.dataDir)
 	trustChanged := false
-	for _, target := range agentHookTargets(opts.home, opts.exe, opts.cfg) {
+	for _, base := range agentHookBaseTargets(opts.home) {
+		choice := chooseHostHookEvents(opts, trust.Hosts[base.host])
+		target := withHookEvents(base, opts.exe, opts.cfg, choice.events)
+		events := choice.events
 		if !selected(target.host) {
 			fmt.Fprintf(stdout, "skipped (not selected: %s) %s\n", target.host, target.path)
 			continue
@@ -189,10 +307,12 @@ func syncAgentHooks(opts agentHookSyncOptions, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, "%s %s\n", agentsUnchanged, target.path)
 			}
 		}
+		report := planHookEventReport(target, readFileOrNil(target.path), opts.exe, opts.cfg, events)
+		report.kept = choice.kept
 
 		desired := agentHookTrustHash(target, opts.exe, opts.cfg)
 		if target.host == "codex" {
-			for _, warning := range codexTrustWarnings(target.path, desired, trust) {
+			for _, warning := range codexTrustWarnings(target.path, desired, target.events, trust) {
 				fmt.Fprintln(stderr, "brain agents: "+warning)
 			}
 		}
@@ -204,6 +324,7 @@ func syncAgentHooks(opts agentHookSyncOptions, stdout, stderr io.Writer) int {
 					verb = "create"
 				}
 				fmt.Fprintf(stdout, "would %s %s\n", verb, target.path)
+				writeHookEventReport(stdout, target.host, report, true)
 				continue
 			}
 			if err := writeAgentHook(target.path, out); err != nil {
@@ -212,19 +333,27 @@ func syncAgentHooks(opts agentHookSyncOptions, stdout, stderr io.Writer) int {
 				continue
 			}
 			fmt.Fprintf(stdout, "%s %s\n", agentsUpdated, target.path)
+			writeHookEventReport(stdout, target.host, report, false)
 			if target.note != "" {
 				fmt.Fprintln(stdout, target.note)
 			}
+		} else {
+			writeHookEventReport(stdout, target.host, report, false)
 		}
-		if opts.check || opts.dataDir == "" || target.host == "opencode" || desired == "" {
+		if opts.check || opts.dataDir == "" {
 			continue
 		}
-		if trust.Hosts[target.host].Hash != desired {
-			trustChanged = true
+		previous := trust.Hosts[target.host]
+		if previous.Hash == desired && !agentHookEventsChanged(previous, target.events) &&
+			previous.Explicit == choice.explicit {
+			continue
 		}
+		trustChanged = true
 		trust.Hosts[target.host] = agentHookTrustRecord{
 			Path:      target.path,
 			Hash:      desired,
+			Events:    target.events,
+			Explicit:  choice.explicit,
 			UpdatedAt: time.Now().UTC(),
 		}
 	}
@@ -232,6 +361,15 @@ func syncAgentHooks(opts agentHookSyncOptions, stdout, stderr io.Writer) int {
 		_ = saveAgentHookTrust(opts.dataDir, trust)
 	}
 	return exit
+}
+
+// readFileOrNil returns a file's bytes, or nil when it cannot be read.
+func readFileOrNil(path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 // planAgentHook computes the result for one target without writing anything.
@@ -309,17 +447,22 @@ func backupAgentHookOnce(path string, orig []byte, perm os.FileMode) error {
 	}
 }
 
-// jsonHookBuild returns a build function that ensures every spec has a brain
-// command, keeping all other content and key order.
-func jsonHookBuild(exe, cfg string, specs []agentHookSpec) agentHookBuildFunc {
+// jsonHookBuild returns a build function that ensures every selected spec has
+// a brain command and removes brain's hooks of the other managed specs,
+// keeping all other content and key order.
+func jsonHookBuild(exe, cfg string, specs, all []agentHookSpec) agentHookBuildFunc {
 	return func(orig []byte) ([]byte, bool, error) {
 		root, err := parseJSONObject(orig)
 		if err != nil {
 			return nil, false, err
 		}
 		changed := false
-		for _, spec := range specs {
-			ok, err := upsertBrainHook(root, spec, brainHookCommand(exe, cfg, spec))
+		for _, spec := range all {
+			if !containsSpec(specs, spec) {
+				changed = removeBrainHook(root, spec) || changed
+				continue
+			}
+			ok, err := upsertBrainHook(root, spec, brainHookCommand(exe, cfg, spec), spec.timeout())
 			if err != nil {
 				return nil, false, err
 			}
@@ -330,6 +473,15 @@ func jsonHookBuild(exe, cfg string, specs []agentHookSpec) agentHookBuildFunc {
 		}
 		return encodeJSONObject(root), true, nil
 	}
+}
+
+func containsSpec(specs []agentHookSpec, spec agentHookSpec) bool {
+	for _, s := range specs {
+		if s == spec {
+			return true
+		}
+	}
+	return false
 }
 
 // brainHookCommand builds the hook command. The exe is always double-quoted;
@@ -348,9 +500,11 @@ func agentHookMarker(spec agentHookSpec) string {
 	return " session " + spec.subcmd + " --hook " + spec.agent
 }
 
-// upsertBrainHook updates the brain command in place when one exists under
-// the event, or appends a new brain group. It reports whether anything changed.
-func upsertBrainHook(root *jObj, spec agentHookSpec, command string) (bool, error) {
+// upsertBrainHook updates the brain command and timeout in place when a brain
+// hook exists under the event, or appends a new brain group. It reports
+// whether anything changed, so an entry with an old timeout counts as one
+// change and the next sync finds it unchanged.
+func upsertBrainHook(root *jObj, spec agentHookSpec, command string, timeout int) (bool, error) {
 	hooks, err := jsonObjectMember(root, "hooks")
 	if err != nil {
 		return false, err
@@ -359,7 +513,7 @@ func upsertBrainHook(root *jObj, spec agentHookSpec, command string) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	marker := agentHookMarker(spec)
+	wantTimeout := jRaw(strconv.Itoa(timeout))
 	for _, g := range groups {
 		group, ok := g.(*jObj)
 		if !ok {
@@ -375,25 +529,30 @@ func upsertBrainHook(root *jObj, spec agentHookSpec, command string) (bool, erro
 				continue
 			}
 			cur, ok := hook.vals["command"].(jStr)
-			if !ok || !strings.Contains(string(cur), marker) {
+			if !ok || !isBrainHookCommand(string(cur), spec) {
 				continue
 			}
-			if string(cur) == command {
-				return false, nil
+			changed := false
+			if string(cur) != command {
+				hook.set("command", jStr(command))
+				changed = true
 			}
-			hook.set("command", jStr(command))
-			return true, nil
+			if t, ok := hook.vals["timeout"].(jRaw); !ok || t != wantTimeout {
+				hook.set("timeout", wantTimeout)
+				changed = true
+			}
+			return changed, nil
 		}
 	}
-	hooks.set(spec.event, append(groups, newBrainHookGroup(command)))
+	hooks.set(spec.event, append(groups, newBrainHookGroup(command, timeout)))
 	return true, nil
 }
 
-func newBrainHookGroup(command string) *jObj {
+func newBrainHookGroup(command string, timeout int) *jObj {
 	hook := newJObj()
 	hook.set("type", jStr("command"))
 	hook.set("command", jStr(command))
-	hook.set("timeout", jRaw(strconv.Itoa(agentHookTimeout)))
+	hook.set("timeout", jRaw(strconv.Itoa(timeout)))
 	group := newJObj()
 	group.set("hooks", jArr{hook})
 	return group
@@ -409,22 +568,28 @@ func openCodePluginPath(opencodeDir string) string {
 	return filepath.Join(opencodeDir, "plugins", "brain-handoff.js")
 }
 
-func openCodePluginBuild(exe, cfg string) agentHookBuildFunc {
-	rendered := renderOpenCodePlugin(integrations.BrainHandoffPlugin,
-		forwardSlashes(exe), forwardSlashes(cfg))
+func openCodePluginBuild(exe, cfg string, events []string) agentHookBuildFunc {
+	rendered := openCodePluginRendered(exe, cfg, events)
 	return func(orig []byte) ([]byte, bool, error) {
-		data := []byte(rendered)
-		return data, !bytes.Equal(orig, data), nil
+		return rendered, !bytes.Equal(orig, rendered), nil
 	}
 }
 
+// openCodePluginRendered is the plugin for this binary, config and event set.
+func openCodePluginRendered(exe, cfg string, events []string) []byte {
+	return []byte(renderOpenCodePlugin(integrations.BrainHandoffPlugin,
+		forwardSlashes(exe), forwardSlashes(cfg), events))
+}
+
 // renderOpenCodePlugin substitutes the placeholders with values escaped for a
-// JavaScript double-quoted string.
-func renderOpenCodePlugin(tmpl, bin, cfg string) string {
+// JavaScript double-quoted string. events become the comma list the plugin
+// reads to decide which hooks it runs.
+func renderOpenCodePlugin(tmpl, bin, cfg string, events []string) string {
 	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	return strings.NewReplacer(
 		"__BRAIN_BIN__", esc.Replace(bin),
 		"__BRAIN_CONFIG__", esc.Replace(cfg),
+		"__BRAIN_HOOK_EVENTS__", strings.Join(events, ","),
 	).Replace(tmpl)
 }
 
@@ -459,6 +624,20 @@ func (o *jObj) set(key string, v any) {
 		o.keys = append(o.keys, key)
 	}
 	o.vals[key] = v
+}
+
+// remove deletes a key and keeps the order of the others.
+func (o *jObj) remove(key string) {
+	if _, ok := o.vals[key]; !ok {
+		return
+	}
+	delete(o.vals, key)
+	for i, k := range o.keys {
+		if k == key {
+			o.keys = append(o.keys[:i], o.keys[i+1:]...)
+			return
+		}
+	}
 }
 
 func jsonObjectMember(obj *jObj, key string) (*jObj, error) {
@@ -680,10 +859,12 @@ func shortTrustHash(hash string) string {
 }
 
 // codexTrustWarnings reports approval drift for the Codex hook file: a hook
-// file edited outside brain, or a new brain command (moved executable or
-// config) that Codex has not approved yet.
-func codexTrustWarnings(path, desired string, trust agentHookTrustState) []string {
-	previous := trust.Hosts["codex"].Hash
+// file edited outside brain, a changed event set (new hooks are untrusted
+// until approved) or a new brain command (moved executable or config) that
+// Codex has not approved yet.
+func codexTrustWarnings(path, desired string, events []string, trust agentHookTrustState) []string {
+	record := trust.Hosts["codex"]
+	previous := record.Hash
 	if previous == "" {
 		return nil
 	}
@@ -692,6 +873,11 @@ func codexTrustWarnings(path, desired string, trust agentHookTrustState) []strin
 		return []string{fmt.Sprintf(
 			"codex: %s changed outside brain (trust hash %s -> %s); %s",
 			filepath.Base(path), shortTrustHash(previous), shortTrustHash(onDisk), codexReapproveNote)}
+	}
+	if desired != previous && agentHookEventsChanged(record, events) {
+		return []string{fmt.Sprintf(
+			"codex: the brain hook events change to %s, so Codex treats the new hooks as untrusted and skips them (trust hash %s -> %s); %s",
+			strings.Join(events, ","), shortTrustHash(previous), shortTrustHash(desired), codexReapproveNote)}
 	}
 	if desired != "" && desired != previous {
 		return []string{fmt.Sprintf(
@@ -721,43 +907,36 @@ func agentHookCommandLinesInFile(path, host string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := parseJSONObject(data)
+	body, _ := stripUTF8BOM(data)
+	root, err := parseJSONObject(body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errHookFileInvalid, err)
 	}
-	hooks, ok := root.vals["hooks"].(*jObj)
-	if !ok {
-		return nil, nil
+	return brainHookLines(root, host), nil
+}
+
+// errHookFileInvalid marks a hook file that was read but does not parse.
+var errHookFileInvalid = errors.New("invalid JSON")
+
+// hookFileErrorKind names the kind of a hook file error without its text,
+// which may carry an absolute path under the home directory.
+func hookFileErrorKind(err error) string {
+	switch {
+	case errors.Is(err, errHookFileInvalid):
+		return "invalid JSON"
+	case errors.Is(err, os.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, os.ErrNotExist):
+		return "not found"
+	default:
+		return "read error"
 	}
-	var lines []string
-	for _, event := range hooks.keys {
-		groups, ok := hooks.vals[event].(jArr)
-		if !ok {
-			continue
-		}
-		for _, g := range groups {
-			group, ok := g.(*jObj)
-			if !ok {
-				continue
-			}
-			inner, ok := group.vals["hooks"].(jArr)
-			if !ok {
-				continue
-			}
-			for _, h := range inner {
-				hook, ok := h.(*jObj)
-				if !ok {
-					continue
-				}
-				command, ok := hook.vals["command"].(jStr)
-				if !ok || !strings.Contains(string(command), " --hook "+host) {
-					continue
-				}
-				lines = append(lines, event+"\x00"+string(command))
-			}
-		}
-	}
-	return lines, nil
+}
+
+// unreadableHookDetail is the status detail of a hook file that cannot be
+// used: its base name and the error kind, never the home path.
+func unreadableHookDetail(path string, err error) string {
+	return "unreadable: " + filepath.Base(path) + " (" + hookFileErrorKind(err) + ")"
 }
 
 // agentHookStateVersion is the schema of index/agent-hooks.json.
@@ -765,8 +944,15 @@ const agentHookStateVersion = 1
 
 // agentHookTrustRecord is the last command set brain wrote for one host.
 type agentHookTrustRecord struct {
-	Path      string    `json:"path"`
-	Hash      string    `json:"hash"`
+	Path string `json:"path"`
+	Hash string `json:"hash"`
+	// Events is the internal event set the last sync installed for the host
+	// (always written, possibly empty). nil means the record predates
+	// --hooks-events: status then compares against the capture default.
+	Events []string `json:"events"`
+	// Explicit marks a set chosen with --hooks-events. A later sync without
+	// the flag keeps it; --hooks-events default clears it.
+	Explicit  bool      `json:"explicit,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -829,6 +1015,9 @@ type agentHookStatusOptions struct {
 	cfg     string
 	dataDir string
 	asJSON  bool
+	// defaultEvents is the event set of the capture level, compared with
+	// hosts whose last sync recorded no event set.
+	defaultEvents []string
 }
 
 // agentHooksStatusReport is the payload of "brain hooks status --agents --json".
@@ -840,18 +1029,29 @@ type agentHooksStatusReport struct {
 
 // agentHookHostStatus is one agent host as reported by hooks status.
 type agentHookHostStatus struct {
-	Host       string  `json:"host"`
-	Path       string  `json:"path"`
-	Installed  bool    `json:"installed"`
-	Detail     string  `json:"detail"`
-	Trusted    *bool   `json:"trusted"`
-	Trust      string  `json:"trust,omitempty"`
-	TrustHash  string  `json:"trust_hash,omitempty"`
-	TrustDrift bool    `json:"trust_drift,omitempty"`
-	Approve    string  `json:"approve,omitempty"`
-	LastRun    *string `json:"last_run"`
-	LastEvent  string  `json:"last_event,omitempty"`
-	LastError  string  `json:"last_error,omitempty"`
+	Host       string `json:"host"`
+	Path       string `json:"path"`
+	Installed  bool   `json:"installed"`
+	Detail     string `json:"detail"`
+	Trusted    *bool  `json:"trusted"`
+	Trust      string `json:"trust,omitempty"`
+	TrustHash  string `json:"trust_hash,omitempty"`
+	TrustDrift bool   `json:"trust_drift,omitempty"`
+	// Events are the internal events brain hooks cover on this host.
+	Events []string `json:"events"`
+	// Outdated marks an install that predates the session hook events.
+	Outdated bool   `json:"outdated,omitempty"`
+	Refresh  string `json:"refresh,omitempty"`
+	// Problem classifies a detail other than ok: outdated, incomplete,
+	// stale or unreadable (doctor codes agent-hooks-<problem>).
+	Problem string `json:"problem,omitempty"`
+	// Note is informational and never a problem: events the capture level
+	// would collect that the recorded set leaves out.
+	Note      string  `json:"note,omitempty"`
+	Approve   string  `json:"approve,omitempty"`
+	LastRun   *string `json:"last_run"`
+	LastEvent string  `json:"last_event,omitempty"`
+	LastError string  `json:"last_error,omitempty"`
 }
 
 // runHooksStatusAgents resolves the config and home, then reports the agent
@@ -885,18 +1085,36 @@ func runHooksStatusAgents(home, cfgPath string, asJSON bool, stdout, stderr io.W
 		return reportError(stderr, "hooks status", err)
 	}
 	return runAgentHooksStatus(agentHookStatusOptions{
-		home:    home,
-		exe:     exe,
-		cfg:     cfgAbs,
-		dataDir: dataDir,
-		asJSON:  asJSON,
+		home:          home,
+		exe:           exe,
+		cfg:           cfgAbs,
+		dataDir:       dataDir,
+		asJSON:        asJSON,
+		defaultEvents: defaultAgentHookEvents(cfg.EffectiveCapture().Level),
 	}, stdout, stderr)
 }
 
 // runAgentHooksStatus reports installed, trusted and last-run state per host.
 func runAgentHooksStatus(opts agentHookStatusOptions, stdout, stderr io.Writer) int {
+	report := collectAgentHooksStatus(opts)
+	if opts.asJSON {
+		if err := writeJSON(stdout, report); err != nil {
+			return reportError(stderr, "hooks status", err)
+		}
+		return 0
+	}
+	writeAgentHooksStatusText(stdout, report)
+	return 0
+}
+
+// collectAgentHooksStatus builds the per-host report of hooks status and doctor.
+func collectAgentHooksStatus(opts agentHookStatusOptions) agentHooksStatusReport {
 	trust := loadAgentHookTrust(opts.dataDir)
 	runs := readHookLog(opts.dataDir)
+	defaults := opts.defaultEvents
+	if defaults == nil {
+		defaults = agentHookEventNames
+	}
 	report := agentHooksStatusReport{
 		DataDir: opts.dataDir,
 		Log:     hookLogPath(opts.dataDir),
@@ -904,7 +1122,21 @@ func runAgentHooksStatus(opts agentHookStatusOptions, stdout, stderr io.Writer) 
 	}
 	for _, target := range agentHookTargets(opts.home, opts.exe, opts.cfg) {
 		status := agentHookHostStatus{Host: target.host, Path: target.path}
-		status.Installed, status.Detail = agentHookInstallState(target, opts.exe, opts.cfg)
+		record := trust.Hosts[target.host]
+		state := agentHookInstallState(target, opts.exe, opts.cfg, record, defaults)
+		status.Installed, status.Detail, status.Events = state.installed, state.detail, state.events
+		status.Outdated, status.Problem = state.problem == hookProblemOutdated, state.problem
+		if state.problem == hookProblemUnreadable && record.Path == "" {
+			// brain never wrote this file: an unreadable foreign config is
+			// not a brain hook problem (the detail still says why).
+			status.Problem = ""
+		}
+		if state.problem != "" && state.problem != hookProblemUnreadable {
+			status.Refresh = agentHookRefreshCommand(target.host)
+		}
+		if state.installed {
+			status.Note = notCapturedNote(target, record, defaults)
+		}
 		if target.host == "codex" {
 			status.TrustHash, _ = agentHookFileHash(target.path, "codex")
 			status.Trusted, status.Trust = agentHookTrustStatus(status.TrustHash, trust)
@@ -921,15 +1153,7 @@ func runAgentHooksStatus(opts agentHookStatusOptions, stdout, stderr io.Writer) 
 		}
 		report.Hosts = append(report.Hosts, status)
 	}
-
-	if opts.asJSON {
-		if err := writeJSON(stdout, report); err != nil {
-			return reportError(stderr, "hooks status", err)
-		}
-		return 0
-	}
-	writeAgentHooksStatusText(stdout, report)
-	return 0
+	return report
 }
 
 // agentHookTrustStatus maps the stored baseline and the on-disk hash to the
@@ -948,54 +1172,93 @@ func agentHookTrustStatus(onDisk string, trust agentHookTrustState) (*bool, stri
 	}
 }
 
-// agentHookInstallState reports whether a host carries the brain hooks and
-// whether their commands still match this binary and config.
-func agentHookInstallState(t agentHookTarget, exe, cfg string) (bool, string) {
+// Problems an installed or unreadable host can have; "" is ok.
+const (
+	hookProblemOutdated   = "outdated"
+	hookProblemIncomplete = "incomplete"
+	hookProblemStale      = "stale"
+	hookProblemUnreadable = "unreadable"
+)
+
+// agentHookInstall is the install state of one host.
+type agentHookInstall struct {
+	installed bool
+	detail    string
+	events    []string
+	problem   string
+}
+
+// agentHookInstallState reports whether a host carries the brain hooks,
+// whether their commands still match this binary and config, and whether
+// they cover the expected events: the set the last sync recorded, else the
+// default of the capture level.
+func agentHookInstallState(t agentHookTarget, exe, cfg string, rec agentHookTrustRecord, defaults []string) agentHookInstall {
 	if t.host == "opencode" {
-		return openCodePluginInstallState(t.path)
+		return openCodePluginInstallState(t, exe, cfg, rec, defaults)
 	}
 	lines, err := agentHookCommandLinesInFile(t.path, t.host)
 	if err != nil {
-		return false, "unreadable: " + err.Error()
+		return agentHookInstall{detail: unreadableHookDetail(t.path, err), events: []string{}, problem: hookProblemUnreadable}
 	}
 	if len(lines) == 0 {
-		return false, "no brain hooks in " + filepath.Base(t.path)
+		return agentHookInstall{detail: "no brain hooks in " + filepath.Base(t.path), events: []string{}}
 	}
-	for _, spec := range t.specs {
-		found := false
-		for _, line := range lines {
-			event, command, _ := strings.Cut(line, "\x00")
-			if event != spec.event {
-				continue
-			}
-			found = true
-			if command != brainHookCommand(exe, cfg, spec) {
-				return true, "stale command (binary or config moved); run brain agents sync --hooks"
-			}
-		}
-		if !found {
-			return true, "incomplete (missing " + spec.event + "); run brain agents sync --hooks"
+	state := agentHookInstall{installed: true, detail: "ok", events: installedHookEvents(t.allSpecs, lines)}
+	expected, recorded := expectedHookEvents(rec, defaults)
+	var missing []string
+	for _, spec := range specsForHookEvents(t.allSpecs, expected) {
+		found, exact := specInstalled(lines, spec, brainHookCommand(exe, cfg, spec))
+		switch {
+		case found && !exact:
+			state.detail = "stale command (binary or config moved); run " + agentHookRefreshCommand(t.host)
+			state.problem = hookProblemStale
+			return state
+		case !found && !containsString(missing, spec.internal):
+			missing = append(missing, spec.internal)
 		}
 	}
-	return true, "ok"
+	if len(missing) > 0 {
+		state.detail, state.problem = hookEventsOutdatedDetail(t.host, recorded, canonicalHookEvents(func(n string) bool {
+			return containsString(missing, n)
+		}))
+	}
+	return state
 }
 
-func openCodePluginInstallState(path string) (bool, string) {
-	data, err := os.ReadFile(path)
+func openCodePluginInstallState(t agentHookTarget, exe, cfg string, rec agentHookTrustRecord, defaults []string) agentHookInstall {
+	data, err := os.ReadFile(t.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, "plugin not found"
+		return agentHookInstall{detail: "plugin not found", events: []string{}}
 	}
 	if err != nil {
-		return false, "unreadable: " + err.Error()
+		return agentHookInstall{detail: unreadableHookDetail(t.path, err), events: []string{}, problem: hookProblemUnreadable}
 	}
 	text := string(data)
 	if !strings.Contains(text, "brain") {
-		return false, "not a brain plugin"
+		return agentHookInstall{detail: "not a brain plugin", events: []string{}}
 	}
 	if !strings.Contains(text, `"end"`) || !strings.Contains(text, "session") {
-		return false, "plugin has no session end hook"
+		return agentHookInstall{detail: "plugin has no session end hook", events: []string{}}
 	}
-	return true, "ok"
+	body, _ := stripUTF8BOM(data)
+	state := agentHookInstall{installed: true, detail: "ok", events: openCodePluginEvents(body)}
+	expected, recorded := expectedHookEvents(rec, defaults)
+	expected = hostHookEvents(t, expected)
+	var missing []string
+	for _, name := range expected {
+		if !containsString(state.events, name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		state.detail, state.problem = hookEventsOutdatedDetail(t.host, recorded, missing)
+		return state
+	}
+	if !bytes.Equal(normalizeOpenCodePlugin(body), openCodePluginRendered(exe, cfg, state.events)) {
+		state.detail = "stale plugin (binary, config or template changed); run " + agentHookRefreshCommand(t.host)
+		state.problem = hookProblemStale
+	}
+	return state
 }
 
 // writeAgentHooksStatusText prints one line per host, then the approval hint.
@@ -1036,6 +1299,9 @@ func writeAgentHooksStatusText(w io.Writer, report agentHooksStatusReport) {
 		}
 		if host.LastError != "" {
 			fields = append(fields, "last error: "+host.LastError)
+		}
+		if host.Note != "" {
+			fields = append(fields, "note: "+host.Note)
 		}
 		fields = append(fields, host.Path)
 		fmt.Fprintln(w, strings.Join(fields, "  "))

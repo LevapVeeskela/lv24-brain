@@ -163,6 +163,8 @@ func runCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDiscover(rest, stdout, stderr)
 	case "graphs":
 		return runGraphs(rest, stdout, stderr)
+	case "graph":
+		return runGraph(rest, stdout, stderr)
 	case "code":
 		return runCode(rest, stdout, stderr)
 	case "agents":
@@ -185,8 +187,14 @@ func runCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runCatchup(rest, stdout, stderr)
 	case "digest":
 		return runDigest(rest, stdout, stderr)
+	case "unify":
+		return runUnify(rest, stdout, stderr)
 	case "session":
 		return runSession(rest, stdin, stdout, stderr)
+	case "reflect":
+		return runReflect(rest, stdin, stdout, stderr)
+	case "takeaway":
+		return runTakeaway(rest, stdout, stderr)
 	case "mcp":
 		return runMCP(rest, stdin, stdout, stderr)
 	case "connector":
@@ -257,7 +265,7 @@ Commands:
   consolidate Proposal-only dedup job: merge exact duplicates, archive superseded (--plan|--apply, --rollback)
   promote    Promote or dismiss a proposal candidate
   sync       Pull, commit, and push brain data (exit 3 on conflict)
-  index      Rebuild or refresh the local search index
+  index      Rebuild or refresh the local search index (--vectors: embedding sidecar)
   search     Search notes, decisions, attempts and handoffs (--dumps adds connector dumps)
   get        Print one record's text under a token budget (--max-tokens)
   timeline   Show the records around one record, oldest first
@@ -268,18 +276,22 @@ Commands:
   config     Set or show the default brain.yaml (config use <path> | show | clear)
   discover   Find git checkouts under --root and register new projects (--apply)
   graphs     Refresh graphify/codegraph indexes of registered projects
+  graph      Export the knowledge graph of curated memory (graph export --format json|graphml|dot|mermaid)
   code       Query a code graph (status, search, node, explore, impact)
   agents     Sync the shared agent instructions (agents sync [--check])
   state      Get or set a project's goal, next action, blockers and questions
   catchup    what changed since the latest handoff
   digest     Morning summary across projects: changes, and what needs you (--write saves it); --source <conn> previews proposals
+  unify      Memory imported from other stores: report, verify an import, import relations (unify report|verify|relations)
   record     List, show, change status, merge, trash and restore records
   idea       Capture and manage ideas (add, list, done, brief, ical)
   memo       Capture and manage personal memos (add, list, show, edit, pin, rm)
   prompt     Save or list local-only prompts (opt-in, never committed or indexed)
   relation   List, show and judge typed relations between records
   links      [[id]] links and backlinks of a record; --broken lists dangling links
-  session    start|end handlers for agent session hooks
+  session    Agent session hooks and records (start, end, event, list, show, prune)
+  reflect    Reflect on a session: prepare the pack, submit takeaways, give feedback, run the worker
+  takeaway   Review takeaways: list, show, accept, reject, retire, promote
   mcp        Serve the brain as an MCP server over stdio (for coding agents)
   connector  Run a read-only connector (see connector --help for providers)
   connection Manage local/git connections, credentials and provider descriptors
@@ -480,6 +492,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "doctor", err)
 	}
+	// Without a home directory there are no agent hooks to inspect.
+	home, _ := agentHooksHomeDir()
+	report.Checks = append(report.Checks, agentHooksDoctorChecks(*cfgPath, cfg, home)...)
 	failed := false
 	payload := jsonDoctor{Checks: make([]jsonDoctorCheck, 0, len(report.Checks))}
 	for _, check := range report.Checks {
@@ -727,6 +742,12 @@ func indexLine(status app.IndexStatus, err error, mode string) string {
 		return "n/a"
 	}
 	if status.Stale {
+		if status.OnlyRepairPending() {
+			if status.IndexedFrom == "" {
+				return "repair pending (the next search or brain index completes it)"
+			}
+			return "repair pending at " + status.IndexedFrom + " (the next search or brain index completes it)"
+		}
 		if status.IndexedFrom == "" {
 			if status.Head == "" {
 				return "stale (never indexed)"
@@ -1268,10 +1289,13 @@ func similarRecords(application *app.App, projectID, query, newID string) ([]sim
 	if query == "" {
 		return nil, nil
 	}
+	// Lexical on purpose: a write hint never sends the new record's text to
+	// the embedder, whatever search.hybrid says.
 	hits, err := application.SearchWith(context.Background(), app.SearchOptions{
 		Text:      query,
 		ProjectID: projectID,
 		Limit:     similarSearchLimit,
+		Hybrid:    app.SearchHybridOff,
 	})
 	if err != nil {
 		return nil, err
@@ -1927,6 +1951,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	autostash := fs.Bool("autostash", true, "stash and restore uncommitted changes around the pull (--autostash=false disables)")
 	watch := fs.Bool("watch", false, "run forever, syncing every --interval (for a service manager or terminal)")
 	interval := fs.Duration("interval", 5*time.Minute, "with --watch, delay between runs (minimum 30s)")
+	outbox := fs.Bool("outbox", false, "send the writes queued in the server-mode outbox and report sent/left/rejected (the only sync in server mode)")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1934,6 +1959,13 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "brain sync: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
+	}
+	if *outbox {
+		if *statusOnly || *push || *watch {
+			fmt.Fprintln(stderr, "brain sync: --outbox cannot be combined with --status, --push or --watch")
+			return 2
+		}
+		return runSyncOutbox(*cfgPath, *asJSON, stdout, stderr)
 	}
 	if *watch {
 		switch {
@@ -2066,12 +2098,25 @@ func syncErrorCode(stderr io.Writer, err error) int {
 func runIndex(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("index", stderr)
 	rebuild := fs.Bool("rebuild", false, "delete and rebuild the local index from Markdown")
+	vectors := fs.Bool("vectors", false, "embed pending records into the sidecar index/vectors.db (needs embeddings.enabled)")
+	vectorLimit := fs.Int("limit", 0, "with --vectors: maximum records to process in this run (0 = all pending)")
+	vectorDryRun := fs.Bool("dry-run", false, "with --vectors: count pending records without sending or writing anything")
+	vectorJSON := fs.Bool("json", false, "with --vectors: print the summary as JSON")
+	vectorRetry := fs.Bool("retry-failed", false, "with --vectors: retry records whose text failed before, ignoring the back-off")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "brain index: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if !*vectors && (*vectorLimit != 0 || *vectorDryRun || *vectorJSON || *vectorRetry) {
+		fmt.Fprintln(stderr, "brain index: --limit, --dry-run, --json and --retry-failed need --vectors")
+		return 2
+	}
+	if *rebuild && (*vectorDryRun || *vectorJSON) {
+		fmt.Fprintln(stderr, "brain index: --dry-run and --json cannot be combined with --rebuild")
 		return 2
 	}
 	cfg, err := loadRequiredConfig(*cfgPath)
@@ -2088,6 +2133,9 @@ func runIndex(args []string, stdout, stderr io.Writer) int {
 		return reportError(stderr, "index", err)
 	}
 	defer func() { _ = runtime.Close() }()
+	if *vectors && !*rebuild {
+		return runIndexVectorsInterruptible(cfg, runtime.App, *vectorLimit, *vectorDryRun, *vectorRetry, *vectorJSON, stdout, stderr)
+	}
 	result, err := runtime.App.Reindex(context.Background(), app.IndexOptions{Rebuild: *rebuild})
 	if err != nil {
 		return reportError(stderr, "index", err)
@@ -2098,11 +2146,17 @@ func runIndex(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "decisions: %d\n", result.Decisions)
 	fmt.Fprintf(stdout, "attempts: %d\n", result.Attempts)
 	fmt.Fprintf(stdout, "handoffs: %d\n", result.Handoffs)
+	fmt.Fprintf(stdout, "sessions: %d\n", result.Sessions)
+	fmt.Fprintf(stdout, "takeaways: %d\n", result.Takeaways)
 	fmt.Fprintf(stdout, "dumps: %d\n", result.Dumps)
 	fmt.Fprintf(stdout, "items: %d\n", result.Items)
 	fmt.Fprintf(stdout, "documents: %d\n", result.Documents)
 	fmt.Fprintf(stdout, "pruned: %d\n", result.Pruned)
 	fmt.Fprintf(stdout, "rebuilt: %t\n", result.Rebuild)
+	if *vectors {
+		// --rebuild --vectors: the lexical index first, then the sidecar.
+		return runIndexVectorsInterruptible(cfg, runtime.App, *vectorLimit, false, *vectorRetry, false, stdout, stderr)
+	}
 	return 0
 }
 
@@ -2122,6 +2176,8 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	minScore := fs.Float64("min-score", 0, "drop hits with a composite relevance below this value (0..1)")
 	relaxed := fs.Bool("relaxed", false, "with --match-mode all, retry the terms joined with OR when the strict pass finds nothing")
 	explain := fs.Bool("explain", false, "show the weighted contribution of every ranking signal")
+	hybrid := fs.Bool("hybrid", false, "fuse the lexical ranking with the nearest vectors of the embedding sidecar for this call (overrides search.hybrid)")
+	lexical := fs.Bool("lexical", false, "use the lexical ranking only for this call (overrides search.hybrid)")
 	full := fs.Bool("full", false, "print the whole record body instead of a preview")
 	pageSize := fs.Int("page-size", 0, "hits per page with --cursor; 0 uses --limit")
 	cursor := fs.String("cursor", "", "page cursor from a previous search; cursors are bound to their query")
@@ -2182,6 +2238,10 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "brain search: --min-score must be between 0 and 1")
 		return 2
 	}
+	if *hybrid && *lexical {
+		fmt.Fprintln(stderr, "brain search: --hybrid and --lexical cannot be combined")
+		return 2
+	}
 	sinceTime, err := domain.ParseSince(*since, time.Now())
 	if err != nil {
 		fmt.Fprintf(stderr, "brain search: --%v\n", err)
@@ -2224,7 +2284,14 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	filter := searchFilterFingerprint(query, projectID, strings.ToLower(strings.TrimSpace(*matchMode)),
 		fmt.Sprint(*minScore), fmt.Sprint(*dumps), *kinds, *since, asOf.Format(time.RFC3339Nano), fmt.Sprint(includeSuperseded),
 		strings.TrimSpace(*subtype), strings.TrimSpace(*scope), strings.TrimSpace(*topic), fmt.Sprint(*includeStubs))
-	offset, err := decodeSearchCursor(*cursor, filter)
+	hybridMode := searchHybridMode(*hybrid, *lexical)
+	hybridRequested := runtime.App.HybridRequested(hybridMode)
+	if hybridRequested {
+		// The resolved mode (flag or search.hybrid) binds the cursor; a
+		// lexical search keeps the cursors it always produced.
+		filter = searchFilterFingerprint(filter, "hybrid", "true")
+	}
+	offset, cursorRanking, err := decodeSearchCursorRanked(*cursor, filter)
 	if err != nil {
 		fmt.Fprintf(stderr, "brain search: --cursor: %v\n", err)
 		return 2
@@ -2248,6 +2315,7 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 		Subtype:           *subtype,
 		Scope:             *scope,
 		TopicKey:          *topic,
+		Hybrid:            hybridMode,
 	}
 	if searchOptionsHook != nil {
 		searchOptionsHook(options)
@@ -2259,7 +2327,12 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	if report.Notice != "" {
 		fmt.Fprintf(stderr, "brain search: %s\n", report.Notice)
 	}
-	pageHits, page := pageSearchHits(report.Hits, offset, size, requested, filter)
+	ranking := searchPageRanking(report.Hybrid)
+	if err := checkSearchRanking(offset, cursorRanking, ranking); err != nil {
+		fmt.Fprintf(stderr, "brain search: --cursor: %v\n", err)
+		return 2
+	}
+	pageHits, page := pageSearchHitsRanked(report.Hits, offset, size, requested, filter, ranking)
 	if *asJSON {
 		return writeJSONReport(stdout, stderr, "search", jsonSearch{
 			Query:      query,
@@ -2271,6 +2344,7 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 			Hits:       toJSONHits(pageHits),
 			Support:    toJSONSupport(report.Support),
 			Excluded:   toJSONExcluded(report.Excluded),
+			Hybrid:     toJSONHybrid(report.Hybrid),
 		})
 	}
 	if report.Relaxed {
@@ -2323,10 +2397,50 @@ func explainLine(hit ports.Hit) string {
 	}
 	shares := explainShares(hit)
 	const signals = "bm25 %.3f  recency %.3f  importance %.3f  pin %.3f  link %.3f"
-	return "reasons: " + reasons +
+	line := "reasons: " + reasons +
 		"\n  contribution  " + fmt.Sprintf(signals,
 		hit.Explain.BM25, hit.Explain.Recency, hit.Explain.Importance, hit.Explain.Pin, hit.Explain.Link) +
 		"\n  share         " + fmt.Sprintf(signals, shares[0], shares[1], shares[2], shares[3], shares[4])
+	if fused := hit.Explain.Hybrid; fused != nil {
+		line += fmt.Sprintf("\n  hybrid        fusion %.3f (share %.3f)  lexical_rank %d  vector_rank %d  cosine %.3f",
+			fused.Fusion, fusionShare(hit), fused.LexicalRank, fused.VectorRank, fused.Cosine)
+	}
+	return line
+}
+
+// searchHybridMode maps --hybrid and --lexical; neither follows search.hybrid
+// in brain.yaml.
+func searchHybridMode(hybrid, lexical bool) app.SearchHybridMode {
+	switch {
+	case hybrid:
+		return app.SearchHybridOn
+	case lexical:
+		return app.SearchHybridOff
+	default:
+		return app.SearchHybridConfig
+	}
+}
+
+// searchPageRanking is the cursor ranking of one page: empty for a lexical
+// search, fused or lexical (a fallback) for a hybrid-requested one.
+func searchPageRanking(report app.HybridReport) string {
+	switch {
+	case !report.Requested:
+		return ""
+	case report.Used:
+		return searchRankingFused
+	default:
+		return searchRankingLexical
+	}
+}
+
+// fusionShare is the fused relevance contribution over the score; zero for a
+// lexical hit or a zero score.
+func fusionShare(hit ports.Hit) float64 {
+	if hit.Explain == nil || hit.Explain.Hybrid == nil || hit.Score <= 0 {
+		return 0
+	}
+	return hit.Explain.Hybrid.Fusion / hit.Score
 }
 
 // explainShares returns each signal's contribution over the score, in the
@@ -3677,6 +3791,11 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 		return reportError(stderr, "update", err)
 	}
 	defer func() { _ = useCase.Close() }()
+	if *rollback {
+		// The previous binary may predate `session event`: reduce the agent
+		// hooks to start/end first. Never changes the exit code.
+		prepareAgentHooksForRollback(cfg, stdout, stderr)
+	}
 	result, err := useCase.App.Update(context.Background(), app.UpdateOptions{
 		Check:    *check,
 		Yes:      *yes,

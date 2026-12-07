@@ -100,4 +100,19 @@ type TrashedRecord struct {
 	Kind  string
 	ID    string
 	Title string
+	// ProposalID is the record's source.proposal_id when it was promoted from
+	// a proposal, otherwise empty. Restore uses it to refuse a second live
+	// record for the same proposal.
+	ProposalID string
+	// MergedInto is the survivor a merge absorbed this record into (its
+	// merged_into marker), otherwise empty.
+	MergedInto string
+}
+
+// RecordLocator is implemented by stores that can tell whether one record is
+// live from its kind and id without listing the project. It is optional;
+// bulk reopen uses it for its per-proposal check under the proposal lock.
+type RecordLocator interface {
+	// RecordLive reports whether a live (not trashed) record of kind has id.
+	RecordLive(ctx context.Context, projectID, kind, id string) (bool, error)
 }

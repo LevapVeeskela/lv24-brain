@@ -286,6 +286,8 @@ func recordDir(kind string) string {
 		return "ideas"
 	case ports.RecordMemo:
 		return "memos"
+	case ports.RecordSession:
+		return "sessions"
 	default:
 		return "records"
 	}

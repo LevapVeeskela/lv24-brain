@@ -71,6 +71,23 @@ type ProposalSnoozer interface {
 	SetSnooze(ctx context.Context, projectID, proposalID string, until time.Time) (domain.Proposal, error)
 }
 
+// ProposalReopener puts a promoted proposal back into the review queue after
+// its record left the live records (trashed or deleted). It is optional, like
+// ProposalSnoozer: a store without it reports the reopen use case as
+// unsupported. It is the only transition out of the promoted status; SetStatus
+// keeps promoted and dismissed frozen for every other caller.
+type ProposalReopener interface {
+	// ReopenProposal moves a promoted proposal back to pending and clears
+	// promoted_record_id and promoted_at, so the stored file is an ordinary
+	// pending proposal. recordID must equal the stored promoted_record_id
+	// (a compare-and-swap on the record the caller found not live); a
+	// mismatch is domain.ErrConflict. A pending or stale proposal is returned
+	// unchanged without a write; a dismissed proposal is domain.ErrConflict.
+	// The store never checks the record itself: deciding that it is not live
+	// is the caller's job, under the proposal lock.
+	ReopenProposal(ctx context.Context, projectID, id, recordID string) (domain.Proposal, error)
+}
+
 // ProposalLocker serializes the read-decide-write window of one proposal
 // between processes and goroutines. It is optional: a store without it keeps
 // the plain use-case behavior, which is safe for a single writer but lets two

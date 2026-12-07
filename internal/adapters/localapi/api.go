@@ -421,6 +421,17 @@ type Options struct {
 	// a build without the memo use cases reports the memo routes as
 	// unavailable.
 	Memos MemoService
+	// Sessions is the read-only work-session surface. It is optional: a
+	// build without the session use cases reports the session routes as
+	// unavailable.
+	Sessions SessionService
+	// Takeaways is the takeaway review surface: list, status changes as a
+	// person, and feedback votes. It is optional: a build without the
+	// takeaway use cases reports the takeaway routes as unavailable.
+	Takeaways TakeawayService
+	// Graph is the knowledge graph export (GET /v1/graph). It is optional: a
+	// build without the use case reports the route as unavailable.
+	Graph GraphService
 	// DataDir is the brain data directory. Problem-row paths are rendered
 	// relative to it when it is set; an absolute path is returned otherwise.
 	DataDir string

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ type ProposalDigestOptions struct {
 	All bool
 	// Limit caps scanned items; zero selects DefaultProposalDigestLimit.
 	Limit int
+	// Unbounded scans every stored item of the connection; it needs All and
+	// excludes a positive Limit. A caller that caps the scan leaves it false.
+	Unbounded bool
 	// Rules restricts which deterministic rules run; empty enables all.
 	Rules []string
 	// Write persists pending proposals. The default is a read-only preview.
@@ -56,14 +60,23 @@ type ProposalDigestOptions struct {
 }
 
 // ProposalDigestCounts summarizes one digest run. Created and Updated count
-// what was written, or what a preview would write.
+// what was written, or what a preview would write. Duplicates, NearDuplicates
+// and TooShort are counted for memory items only: a duplicate (same text, or
+// an external id a curated record already carries) or too short item is not
+// proposed (and not counted as Skipped); a near duplicate is proposed and
+// also counted as Created, Updated or Unchanged. VectorNearDuplicates is the
+// part of NearDuplicates found by the cosine signal.
 type ProposalDigestCounts struct {
-	Scanned   int  `json:"scanned"`
-	Created   int  `json:"created"`
-	Updated   int  `json:"updated"`
-	Unchanged int  `json:"unchanged"`
-	Skipped   int  `json:"skipped"`
-	Truncated bool `json:"truncated"`
+	Scanned              int  `json:"scanned"`
+	Created              int  `json:"created"`
+	Updated              int  `json:"updated"`
+	Unchanged            int  `json:"unchanged"`
+	Skipped              int  `json:"skipped"`
+	Truncated            bool `json:"truncated"`
+	Duplicates           int  `json:"duplicates"`
+	NearDuplicates       int  `json:"nearDuplicates"`
+	VectorNearDuplicates int  `json:"vectorNearDuplicates"`
+	TooShort             int  `json:"tooShort"`
 }
 
 // ProposalDigestEntry is one candidate that matched a rule. Action is created,
@@ -84,6 +97,9 @@ type ProposalDigest struct {
 	Write   bool
 	Counts  ProposalDigestCounts
 	Entries []ProposalDigestEntry
+	// VectorSignal says whether the cosine dedup signal ran; nil when no
+	// memory item of the project was scanned.
+	VectorSignal *MemoryVectorSignal
 }
 
 // Written is the number of proposals created or refreshed by --write; a
@@ -100,6 +116,12 @@ func (d ProposalDigest) Written() int {
 // is idempotent: proposal ids are deterministic, an unchanged payload is
 // counted once, and terminal proposals are never overwritten.
 func (a *App) ProposalDigest(ctx context.Context, opts ProposalDigestOptions) (ProposalDigest, error) {
+	return a.proposalDigest(ctx, opts, nil)
+}
+
+// proposalDigest is ProposalDigest; knownSpace, when set, is the source space
+// the caller already read for the connection (the vector signal reuses it).
+func (a *App) proposalDigest(ctx context.Context, opts ProposalDigestOptions, knownSpace *SourceSpaceReading) (ProposalDigest, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -112,7 +134,14 @@ func (a *App) ProposalDigest(ctx context.Context, opts ProposalDigestOptions) (P
 	if opts.Limit < 0 {
 		return ProposalDigest{}, domain.NewValidationError("limit", "must not be negative")
 	}
-	if opts.Limit == 0 {
+	switch {
+	case opts.Unbounded && !opts.All:
+		return ProposalDigest{}, domain.NewValidationError("digest", "an unbounded scan needs the whole stored set (All), not a time window")
+	case opts.Unbounded && opts.Limit > 0:
+		return ProposalDigest{}, domain.NewValidationError("limit", "cannot be combined with an unbounded scan")
+	case opts.Unbounded:
+		opts.Limit = math.MaxInt
+	case opts.Limit == 0:
 		opts.Limit = DefaultProposalDigestLimit
 	}
 	if a.deps.Connections == nil {
@@ -167,11 +196,17 @@ func (a *App) ProposalDigest(ctx context.Context, opts ProposalDigestOptions) (P
 		existingByID[proposal.ID] = proposal
 	}
 
-	scanned, truncated, err := a.scanProposalItems(ctx, connection.ID, opts.Limit, func(item domain.Item) error {
-		return a.digestProposalItem(ctx, connection, item, projectID, result.Since, filter, existingByID, opts.Write, &result)
+	dedup := &memoryDedup{app: a, projectID: projectID, connection: connection.ID, knownSpace: knownSpace}
+	var onPage func([]domain.Item) error
+	if proposalRuleEnabled(filter, ProposalRuleMemory) {
+		onPage = func(items []domain.Item) error { return dedup.prefetchPage(ctx, items) }
+	}
+	scanned, truncated, err := a.scanProposalPages(ctx, connection.ID, opts.Limit, onPage, func(item domain.Item) error {
+		return a.digestProposalItem(ctx, connection, item, projectID, result.Since, filter, existingByID, dedup, opts.Write, &result)
 	})
 	result.Counts.Scanned = scanned
 	result.Counts.Truncated = truncated
+	result.VectorSignal = dedup.signal()
 	if err != nil {
 		return result, err
 	}
@@ -187,6 +222,7 @@ func (a *App) digestProposalItem(
 	since *time.Time,
 	filter map[string]struct{},
 	existing map[string]domain.Proposal,
+	dedup *memoryDedup,
 	write bool,
 	result *ProposalDigest,
 ) error {
@@ -196,6 +232,10 @@ func (a *App) digestProposalItem(
 	}
 	if since != nil && itemOutsideWindow(item, *since) {
 		result.Counts.Skipped++
+		return nil
+	}
+	if item.Kind == domain.ItemMemory && proposalRuleEnabled(filter, ProposalRuleMemory) && memoryTooShort(item) {
+		result.Counts.TooShort++
 		return nil
 	}
 	match, ok := matchProposalRuleWithFilter(connection, item, filter)
@@ -214,9 +254,18 @@ func (a *App) digestProposalItem(
 		result.Counts.Skipped++
 		return nil
 	}
+	if match.rule == ProposalRuleMemory {
+		var propose bool
+		proposal, propose, err = dedup.apply(ctx, proposal, &result.Counts)
+		if err != nil || !propose {
+			return err
+		}
+	}
 	action := ProposalActionCreated
 	switch {
-	case exists && current.PayloadHash == proposal.PayloadHash:
+	case exists && current.PayloadHash == proposal.PayloadHash && current.NearDuplicateOf == proposal.NearDuplicateOf:
+		// The marker is outside PayloadHash, so a marker that appeared or
+		// went away is compared on its own.
 		action = ProposalActionUnchanged
 	case exists:
 		action = ProposalActionUpdated
@@ -300,6 +349,13 @@ func (a *App) resolveProposalProject(ctx context.Context, connection domain.Conn
 // scanProposalItems pages stored items in key order and calls fn for each one
 // until limit is reached. It reports whether more live items remained.
 func (a *App) scanProposalItems(ctx context.Context, connectionID string, limit int, fn func(domain.Item) error) (int, bool, error) {
+	return a.scanProposalPages(ctx, connectionID, limit, nil, fn)
+}
+
+// scanProposalPages is scanProposalItems with onPage (optional) called with
+// each page before its items.
+func (a *App) scanProposalPages(ctx context.Context, connectionID string, limit int, onPage func([]domain.Item) error,
+	fn func(domain.Item) error) (int, bool, error) {
 	if limit <= 0 {
 		return 0, false, nil
 	}
@@ -316,6 +372,11 @@ func (a *App) scanProposalItems(ctx context.Context, connectionID string, limit 
 		}
 		if len(page.Items) == 0 {
 			return scanned, page.NextCursor != "", nil
+		}
+		if onPage != nil {
+			if err := onPage(page.Items); err != nil {
+				return scanned, false, err
+			}
 		}
 		for index, item := range page.Items {
 			if err := fn(item); err != nil {

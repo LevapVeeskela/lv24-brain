@@ -37,7 +37,22 @@ type searchCursorPayload struct {
 	Tool    string `json:"tool"`
 	Offset  int    `json:"offset"`
 	Filter  string `json:"filter"`
+	// Ranking records how a hybrid-requested page was ranked: fused or
+	// lexical (a fallback). It is empty for a lexical search, so cursors of
+	// lexical searches keep their historical shape.
+	Ranking string `json:"ranking,omitempty"`
 }
+
+// Rankings a hybrid-requested page can carry in its cursor.
+const (
+	searchRankingFused   = "fused"
+	searchRankingLexical = "lexical"
+)
+
+// errSearchRankingChanged marks a continuation page that ranked differently
+// from the page its cursor came from (fused page 1, fallback page 2 or the
+// reverse): its offset would skip or repeat hits.
+var errSearchRankingChanged = errors.New("the ranking changed since the previous page")
 
 // searchPage is the pagination envelope of `brain search`.
 type searchPage struct {
@@ -55,8 +70,13 @@ func searchFilterFingerprint(parts ...string) string {
 
 // encodeSearchCursor renders the cursor of the page that starts at offset.
 func encodeSearchCursor(offset int, filter string) string {
+	return encodeSearchCursorRanked(offset, filter, "")
+}
+
+// encodeSearchCursorRanked is encodeSearchCursor plus the ranking of the page.
+func encodeSearchCursorRanked(offset int, filter, ranking string) string {
 	payload, err := json.Marshal(searchCursorPayload{
-		Version: searchCursorVersion, Tool: searchCursorTool, Offset: offset, Filter: filter,
+		Version: searchCursorVersion, Tool: searchCursorTool, Offset: offset, Filter: filter, Ranking: ranking,
 	})
 	if err != nil {
 		return ""
@@ -67,28 +87,60 @@ func encodeSearchCursor(offset int, filter string) string {
 // decodeSearchCursor parses a cursor and checks it belongs to this query. An
 // empty cursor decodes to offset zero.
 func decodeSearchCursor(cursor, filter string) (int, error) {
+	offset, _, err := decodeSearchCursorRanked(cursor, filter)
+	return offset, err
+}
+
+// decodeSearchCursorRanked is decodeSearchCursor plus the ranking the cursor
+// recorded (empty for a lexical search or no cursor).
+func decodeSearchCursorRanked(cursor, filter string) (int, string, error) {
+	payload, err := parseSearchCursor(cursor, filter)
+	return payload.Offset, payload.Ranking, err
+}
+
+// checkSearchRanking refuses a continuation page whose ranking differs from
+// the ranking recorded in its cursor. A first page has nothing to compare.
+func checkSearchRanking(offset int, recorded, current string) error {
+	if offset == 0 || recorded == current {
+		return nil
+	}
+	return fmt.Errorf("%w: %w: page 1 was %s, this page is %s; search again without --cursor",
+		errInvalidSearchCursor, errSearchRankingChanged, rankingLabel(recorded), rankingLabel(current))
+}
+
+// rankingLabel names a cursor ranking in an error.
+func rankingLabel(ranking string) string {
+	if ranking == "" {
+		return "not hybrid"
+	}
+	return ranking
+}
+
+// parseSearchCursor decodes and validates one cursor. An empty cursor is the
+// zero payload.
+func parseSearchCursor(cursor, filter string) (searchCursorPayload, error) {
 	cursor = strings.TrimSpace(cursor)
 	if cursor == "" {
-		return 0, nil
+		return searchCursorPayload{}, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", errInvalidSearchCursor, err)
+		return searchCursorPayload{}, fmt.Errorf("%w: %v", errInvalidSearchCursor, err)
 	}
 	var payload searchCursorPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return 0, fmt.Errorf("%w: %v", errInvalidSearchCursor, err)
+		return searchCursorPayload{}, fmt.Errorf("%w: %v", errInvalidSearchCursor, err)
 	}
 	if payload.Version != searchCursorVersion || payload.Tool != searchCursorTool {
-		return 0, fmt.Errorf("%w: not issued by brain search", errInvalidSearchCursor)
+		return searchCursorPayload{}, fmt.Errorf("%w: not issued by brain search", errInvalidSearchCursor)
 	}
 	if payload.Filter != filter {
-		return 0, fmt.Errorf("%w: it belongs to another query", errInvalidSearchCursor)
+		return searchCursorPayload{}, fmt.Errorf("%w: it belongs to another query", errInvalidSearchCursor)
 	}
 	if payload.Offset < 0 || payload.Offset >= searchMaxWindow {
-		return 0, fmt.Errorf("%w: it starts past the %d-result window; narrow the query and search again", errInvalidSearchCursor, searchMaxWindow)
+		return searchCursorPayload{}, fmt.Errorf("%w: it starts past the %d-result window; narrow the query and search again", errInvalidSearchCursor, searchMaxWindow)
 	}
-	return payload.Offset, nil
+	return payload, nil
 }
 
 // searchFetchLimit is how many rows to request for one page: the rows before
@@ -105,6 +157,11 @@ func searchFetchLimit(offset, size int) int {
 // pageSearchHits slices one fetched window into a page and builds its envelope.
 // hits must be the first requested rows of the ranked result set.
 func pageSearchHits(hits []ports.Hit, offset, size, requested int, filter string) ([]ports.Hit, searchPage) {
+	return pageSearchHitsRanked(hits, offset, size, requested, filter, "")
+}
+
+// pageSearchHitsRanked is pageSearchHits whose next cursor records ranking.
+func pageSearchHitsRanked(hits []ports.Hit, offset, size, requested int, filter, ranking string) ([]ports.Hit, searchPage) {
 	returned := len(hits)
 	page := searchPage{Page: offset/size + 1, PageSize: size}
 	var items []ports.Hit
@@ -126,7 +183,7 @@ func pageSearchHits(hits []ports.Hit, offset, size, requested int, filter string
 		page.HasMore = true
 	}
 	if page.HasMore {
-		page.NextCursor = encodeSearchCursor(offset+len(items), filter)
+		page.NextCursor = encodeSearchCursorRanked(offset+len(items), filter, ranking)
 		if page.NextCursor == "" {
 			page.HasMore = false
 		}

@@ -55,9 +55,21 @@ type BrainConfig struct {
 	// Prompts configures the opt-in, machine-local prompt zone. The zero
 	// value keeps it disabled.
 	Prompts PromptsConfig `yaml:"prompts,omitempty"`
+	// Capture sets how much a hooked session records. An omitted block keeps
+	// the metadata level and the other documented defaults.
+	Capture CaptureConfig `yaml:"capture,omitempty"`
+	// Reflection sets how a finished session becomes takeaways. An omitted
+	// block keeps the agent-side defaults and no provider.
+	Reflection ReflectionConfig `yaml:"reflection,omitempty"`
 	// Graph selects the code-graph engine behind `brain code`. The zero value
 	// keeps it off.
 	Graph GraphConfig `yaml:"graph,omitempty"`
+	// Embeddings enables the embedding sidecar index/vectors.db. The zero
+	// value keeps it off.
+	Embeddings EmbeddingsConfig `yaml:"embeddings,omitempty"`
+	// Search selects lexical or hybrid ranking. The zero value keeps search
+	// lexical.
+	Search SearchConfig `yaml:"search,omitempty"`
 	// RetiredPaths lists retired checkouts of this workspace. The engine ships
 	// no defaults: selection redirects to ReplacedBy and registration is
 	// refused, but nothing on disk is touched.
@@ -547,7 +559,19 @@ func (c BrainConfig) Validate() error {
 	if err := c.Prompts.Validate(); err != nil {
 		return err
 	}
+	if err := c.Capture.Validate(); err != nil {
+		return err
+	}
+	if err := c.Reflection.Validate(); err != nil {
+		return err
+	}
 	if err := c.Graph.Validate(); err != nil {
+		return err
+	}
+	if err := c.Embeddings.Validate(); err != nil {
+		return err
+	}
+	if err := c.Search.Validate(); err != nil {
 		return err
 	}
 	for _, entry := range c.RetiredPaths {

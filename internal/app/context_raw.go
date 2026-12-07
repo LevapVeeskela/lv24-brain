@@ -54,7 +54,7 @@ func (a *App) contextExcerpts(ctx context.Context, project domain.Project, query
 
 	hits, err := a.SearchWith(ctx, SearchOptions{
 		Text: query, ProjectID: project.ID, Limit: contextSearchLimit,
-		Kinds: []string{KindItem}, Since: since,
+		Kinds: []string{KindItem}, Since: since, Hybrid: SearchHybridOff,
 	})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

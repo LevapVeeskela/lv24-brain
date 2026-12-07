@@ -257,6 +257,11 @@ projects/*/notes/*.md merge=lv24-notes
 # host observation time and keep both sides if they genuinely diverge.
 connectors/*/items/*.md merge=lv24-items
 
+# Takeaways can be reinforced on several machines: unite sessions and evidence,
+# add the helpful votes and record a status both sides changed differently.
+projects/*/takeaways/*.md merge=lv24-takeaways
+global/takeaways/*.md merge=lv24-takeaways
+
 # Checkpoints hold host-specific cursors; they are gitignored and must never be
 # merged or end up in a conflict even if an older checkout tracked them.
 connectors/*/checkpoints/*.json -merge -text

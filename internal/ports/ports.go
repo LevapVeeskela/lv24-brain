@@ -176,7 +176,65 @@ type Document struct {
 	// derived copy for listings and backlinks; frontmatter stays the source of
 	// truth.
 	Relations []RelationLink
+	// Machine, StartedAt and EndedAt are the session projection: the machine
+	// label of the session record and its time range. Other kinds leave them
+	// empty; a zero time is stored as NULL. Status carries the session status
+	// (open, closed, abandoned).
+	Machine   string
+	StartedAt time.Time
+	EndedAt   time.Time
+	// Polarity, HelpfulUp and HelpfulDown are the takeaway projection: the
+	// polarity (positive, negative) and the feedback counters. Other kinds
+	// leave them empty and zero. A takeaway also reuses the generic columns:
+	// Status (review state), Scope (project, harness, global), Subtype (the
+	// category), Occurrences (seen), Confidence, Origin and Trust.
+	Polarity    string
+	HelpfulUp   int
+	HelpfulDown int
+	// ExternalIDs are the external origins of the record
+	// (domain.SourceRef.Origins: the primary origin first). The index stores a
+	// derived copy for identity lookups; frontmatter stays the source of truth.
+	ExternalIDs []domain.ExternalOrigin
 }
+
+// MaxExternalIDMatches bounds one external id lookup.
+const MaxExternalIDMatches = 100
+
+// ExternalIDMatch is one indexed record known under an external origin.
+type ExternalIDMatch struct {
+	// Key is the project-scoped document key ("<project>/<record>").
+	Key        string
+	ProjectID  string
+	Kind       string
+	RecordID   string
+	System     string
+	ExternalID string
+	// FirstSeen is zero when the origin's first sighting is unknown.
+	FirstSeen time.Time
+}
+
+// ExternalIDIndex is implemented by search indexes that project the external
+// origins of every document (the identity map). It is optional like
+// RelationIndex: an index without it has no identity map, and callers report
+// an empty lookup.
+type ExternalIDIndex interface {
+	// FindByExternalID returns the records known under externalID, ordered
+	// by project and document key, at most MaxExternalIDMatches. An empty
+	// system matches every system.
+	FindByExternalID(ctx context.Context, system, externalID string) ([]ExternalIDMatch, error)
+}
+
+// Search orders. The zero value keeps the composite score order.
+const (
+	// SearchOrderScore orders hits by composite score, then lexical
+	// relevance, recency and id (the default).
+	SearchOrderScore = ""
+	// SearchOrderLessons orders hits for a lessons listing: negative polarity
+	// first, then occurrences (a takeaway's seen counter) descending, net
+	// helpfulness (up minus down) descending, recency, score and id. MinScore
+	// and Limit still apply.
+	SearchOrderLessons = "lessons"
+)
 
 // Match modes of a query. The zero value keeps the historical behaviour: the
 // strict AND pass first, then the same terms joined with OR when it finds
@@ -204,6 +262,33 @@ type Explain struct {
 	Importance float64
 	Pin        float64
 	Link       float64
+	// Hybrid is set only in a hybrid search result. BM25 is then 0 and
+	// Hybrid.Fusion holds the relevance contribution that replaced it, so the
+	// contributions still sum to Score. Nil in a lexical result.
+	Hybrid *HybridExplain
+}
+
+// HybridExplain is the fused relevance of one hybrid search hit.
+type HybridExplain struct {
+	// Fusion is the weighted reciprocal-rank relevance contribution.
+	Fusion float64
+	// LexicalRank and VectorRank are 1-based ranks in the lexical and the
+	// nearest-vector candidate lists; 0 when the hit was not in that list.
+	LexicalRank int
+	VectorRank  int
+	// Cosine is the similarity of the record vector to the query vector; 0
+	// when the hit was not among the nearest vectors.
+	Cosine float64
+}
+
+// KeyedHitLoader is implemented by a local index that can load documents by
+// their index key under the filters of a Query (validity, stubs, kinds,
+// project, scope, since, classification) with a zero lexical term. Hybrid
+// search uses it for documents that only the vector side found: a document
+// the filters refuse is not returned. Text, MatchMode and Limit of the query
+// are ignored; MinScore applies to the score without a lexical term.
+type KeyedHitLoader interface {
+	HitsByKeys(ctx context.Context, keys []string, query Query) ([]Hit, error)
 }
 
 // Query narrows a full-text search.
@@ -249,6 +334,30 @@ type Query struct {
 	Subtype  string
 	Scope    string
 	TopicKey string
+	// Status keeps only documents with exactly this indexed status (a
+	// decision, idea or session status). Machine keeps only documents with
+	// this machine label (sessions). StartedFrom (inclusive) and
+	// StartedBefore (exclusive) bound the start instant; a document without
+	// one (every kind but session) never passes a non-zero bound. Empty and
+	// zero values keep every document. The local index applies them; a
+	// server-side search ignores them (server mode has no sessions).
+	Status        string
+	Machine       string
+	StartedFrom   time.Time
+	StartedBefore time.Time
+	// AlsoProjectIDs widens the project filter: a document passes when its
+	// project is ProjectID or one of these (a takeaway search uses it to add
+	// the global takeaways to a project's). With an empty ProjectID only
+	// these projects pass; empty keeps the ProjectID filter unchanged.
+	AlsoProjectIDs []string
+	// Polarity keeps only documents with exactly this indexed polarity
+	// (takeaways). Empty keeps every document.
+	Polarity string
+	// Order is SearchOrderScore (empty) or SearchOrderLessons; any other
+	// value is a validation error of the local index. A server-side search
+	// ignores AlsoProjectIDs, Polarity and Order (server mode has no
+	// takeaways).
+	Order string
 }
 
 // AllowsSince reports whether a document whose content changed at updatedAt
@@ -308,6 +417,13 @@ type Hit struct {
 	Scope       string
 	TopicKey    string
 	Occurrences int
+	// Polarity, HelpfulUp and HelpfulDown mirror the takeaway projection;
+	// other kinds leave them empty and zero. UpdatedAt is the indexed
+	// revision instant, so a caller can re-rank hits by recency.
+	Polarity    string
+	HelpfulUp   int
+	HelpfulDown int
+	UpdatedAt   time.Time
 	// Body is the full document text; it is set only when the query asked
 	// for it (Query.IncludeBody).
 	Body string

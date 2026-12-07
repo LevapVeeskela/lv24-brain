@@ -277,7 +277,13 @@ func planImport(ctx context.Context, dst Source, opts ImportOptions, stagedDir s
 			actions = append(actions, importAction{kind: "record", status: "create", record: re})
 			continue
 		}
-		existing, err := findExistingRecord(ctx, dst, re.ProjectID, re.Kind, re.ID)
+		var existing *RecordEntry
+		var err error
+		if re.Kind == ports.RecordSession {
+			existing, err = findExistingSession(ctx, dst, re)
+		} else {
+			existing, err = findExistingRecord(ctx, dst, re.ProjectID, re.Kind, re.ID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -556,6 +562,8 @@ func createRecord(ctx context.Context, dst Source, re RecordEntry) error {
 		}
 		_, err := store.AppendMemo(ctx, entryToMemo(re))
 		return err
+	case ports.RecordSession:
+		return createSession(ctx, dst, re)
 	}
 	return fmt.Errorf("unknown kind %s", re.Kind)
 }

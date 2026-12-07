@@ -630,17 +630,23 @@ func (a *App) RestoreRecord(ctx context.Context, projectID, id string) (Record, 
 	if domain.IsRecordID(ports.RecordIdea, id) {
 		return Record{}, ideaLifecycleError("restore")
 	}
-	kind := ""
+	kind, proposalID := "", ""
 	for _, item := range trashed {
 		if item.ID == id {
-			kind = item.Kind
+			kind, proposalID = item.Kind, item.ProposalID
 			break
 		}
 	}
 	if kind == "" {
 		return Record{}, fmt.Errorf("trashed record %q in project %s: %w", id, project.ID, domain.ErrNotFound)
 	}
-	if err := editor.RestoreRecord(ctx, project.ID, kind, id); err != nil {
+	restore := func() error {
+		if err := a.checkRestoreProposal(ctx, project.ID, kind, id, proposalID); err != nil {
+			return err
+		}
+		return editor.RestoreRecord(ctx, project.ID, kind, id)
+	}
+	if err := a.withRestoreProposalLock(ctx, project.ID, proposalID, restore); err != nil {
 		return Record{}, err
 	}
 	record, err := a.GetRecord(ctx, project.ID, id)
@@ -656,6 +662,42 @@ func (a *App) RestoreRecord(ctx context.Context, projectID, id string) (Record, 
 		return record, fmt.Errorf("%s %s was restored but the journal append failed: %w", kind, id, journalErr)
 	}
 	return record, nil
+}
+
+// withRestoreProposalLock runs fn under the proposal lock of proposalID when
+// the record was promoted from a proposal and the proposal store offers the
+// lock, so the restore check and the restore cannot interleave with a reopen
+// or a promotion of the same proposal. Otherwise fn runs as is.
+func (a *App) withRestoreProposalLock(ctx context.Context, projectID, proposalID string, fn func() error) error {
+	if proposalID == "" || a.deps.Proposals == nil {
+		return fn()
+	}
+	locker, ok := a.deps.Proposals.(ports.ProposalLocker)
+	if !ok {
+		return fn()
+	}
+	return locker.WithProposalLock(ctx, projectID, proposalID, fn)
+}
+
+// checkRestoreProposal refuses to restore a record promoted from a proposal
+// while another live record holds the same source.proposal_id: that happens
+// after the proposal was reopened and promoted again, and a restore would
+// leave two records for one proposal. A record without a proposal id is
+// never refused here.
+func (a *App) checkRestoreProposal(ctx context.Context, projectID, kind, id, proposalID string) error {
+	if proposalID == "" {
+		return nil
+	}
+	holder, found, err := a.findPromotedRecord(ctx, projectID, proposalID)
+	if err != nil {
+		return fmt.Errorf("check proposal %s before restoring %s %s: %w", proposalID, kind, id, err)
+	}
+	if !found || holder.ID == id {
+		return nil
+	}
+	return fmt.Errorf("%w: %s %s already holds proposal %s (it was promoted again after %s %s was trashed); "+
+		"trash one of them first (brain record trash %s --project %s --yes)",
+		domain.ErrConflict, holder.Kind, holder.ID, proposalID, kind, id, holder.ID, projectID)
 }
 
 // ListTrash lists a project's trashed records.

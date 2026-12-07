@@ -277,7 +277,7 @@ func TestReindexIndexesOrphanProjectIdeas(t *testing.T) {
 }
 
 // Ideas feed the reindex generation watermark: a reindex records a generation,
-// a new idea file changes it, and the index reports schema 11.
+// a new idea file changes it, and the index reports schema 14.
 func TestIdeaIndexGenerationIncludesIdeas(t *testing.T) {
 	ctx := context.Background()
 	fixture := newIdeaIndexFixture(t)
@@ -287,7 +287,7 @@ func TestIdeaIndexGenerationIncludesIdeas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Generation == "" || first.Stale || first.SchemaVersion != "11" {
+	if first.Generation == "" || first.Stale || first.SchemaVersion != "14" {
 		t.Fatalf("status after reindex = %+v", first)
 	}
 
@@ -512,8 +512,8 @@ func TestDoctorReportsIdeasAndIndexSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexCheck, ideasCheck := doctorCheck(t, report, "index"), doctorCheck(t, report, "ideas")
-	if indexCheck.Status != "ok" || !strings.Contains(indexCheck.Message, "schema 11") {
-		t.Fatalf("index check = %+v, want schema 11", indexCheck)
+	if indexCheck.Status != "ok" || !strings.Contains(indexCheck.Message, "schema 14") {
+		t.Fatalf("index check = %+v, want schema 14", indexCheck)
 	}
 	if ideasCheck.Status != "ok" || !strings.Contains(ideasCheck.Message, "kind idea") || !strings.Contains(ideasCheck.Message, "1 idea (1 open)") {
 		t.Fatalf("ideas check = %+v, want the kind and the singular count", ideasCheck)
@@ -543,7 +543,7 @@ func TestDoctorReportsIdeasAndIndexSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexCheck = doctorCheck(t, report, "index")
-	if indexCheck.Status != "warn" || !strings.Contains(indexCheck.Message, "schema 11") {
+	if indexCheck.Status != "warn" || !strings.Contains(indexCheck.Message, "schema 14") {
 		t.Fatalf("dirty index check = %+v, want a warning that keeps the schema", indexCheck)
 	}
 }

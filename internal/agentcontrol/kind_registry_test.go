@@ -8,8 +8,8 @@ import (
 
 // TestValidateSearchKindsCoversEveryRecordKind is the kind-registry guard of
 // the local API search filter. Every kind in ports.RecordKinds must have an
-// explicit decision here: idea and memo are intentionally not accepted by
-// this curated-kinds filter. A new kind fails this test until someone decides.
+// explicit decision here: idea, memo and session are intentionally not
+// accepted by this curated-kinds filter. A new kind fails this test until someone decides.
 func TestValidateSearchKindsCoversEveryRecordKind(t *testing.T) {
 	accepted := map[string]bool{
 		ports.RecordState:    true,
@@ -19,6 +19,8 @@ func TestValidateSearchKindsCoversEveryRecordKind(t *testing.T) {
 		ports.RecordHandoff:  true,
 		ports.RecordIdea:     false,
 		ports.RecordMemo:     false,
+		ports.RecordSession:  false,
+		ports.RecordTakeaway: false,
 	}
 	for _, kind := range ports.RecordKinds() {
 		want, decided := accepted[kind]

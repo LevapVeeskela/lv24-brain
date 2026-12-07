@@ -1,0 +1,39 @@
+fixtures: 52 records, 63 tasks (63 run, top-5)
+  recall@5          0.968
+  precision@5       0.194
+  MRR                0.948
+  superseded leak    0.000 (0/13 tasks)
+  tokens/answer      120.8
+  p95 latency        3.82 ms (p50 2.61 ms)
+
+category    tasks  recall@5  MRR    leak   tokens
+as_of       3      1.000     1.000  0.000  87.3
+identifier  15     1.000     1.000  0.000  113.0
+morphology  6      1.000     1.000  0.000  85.3
+natural     3      1.000     1.000  0.000  154.0
+paraphrase  17     0.882     0.809  0.000  136.9
+paths       4      1.000     1.000  0.000  69.2
+staleness   10     1.000     1.000  0.000  140.5
+temporal    5      1.000     1.000  0.000  133.4
+
+hybrid: hash-v1, not a gate measurement: hash-v1 is a deterministic hashing embedder, not a language model (384 dimensions, 52 records embedded)
+metric           lexical  hybrid
+recall@5         0.968    0.968
+precision@5      0.194    0.194
+MRR              0.948    0.948
+superseded leak  0/13     0/13
+tokens/answer    120.8    120.8
+p95 latency ms   3.82     4.46
+  embed p95 ms   -        0.00
+  search p95 ms  -        4.46
+fallback tasks   -        0
+
+gate: PASS (1 check not exercised) (not a gate measurement)
+check                  lexical  hybrid  rule                               status
+recall_at_5            0.968    0.968   hybrid >= lexical                  ok
+mrr                    0.948    0.948   hybrid >= lexical                  ok
+superseded_leak_tasks  0.000    0.000   hybrid = 0                         ok
+none_without_expected  0.000    0.000   hybrid >= lexical                  not exercised (0 tasks)
+fallback_tasks         0.000    0.000   hybrid = 0                         ok
+search_p95_ms          3.819    4.465   hybrid < 100 (embedding excluded)  ok
+note: fixture corpus only; p95 at 10,000 records is the BRAIN_HYBRID_BENCH test, the real-query set needs the owner's corpus

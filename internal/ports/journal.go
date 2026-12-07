@@ -21,14 +21,26 @@ type JournalEntry struct {
 	Fields map[string]string
 }
 
-// JournalQuery filters a journal read. Zero values match everything; Limit
-// <= 0 uses the adapter default.
+// JournalMaxLimit is the largest page a journal read returns. Every
+// implementation honours any Limit up to it.
+const JournalMaxLimit = 1000
+
+// JournalQuery filters a journal read. Zero values match everything.
 type JournalQuery struct {
 	User    string
 	Project string
 	Event   string
 	Since   time.Time
-	Limit   int
+	// Until, when set, keeps only entries at or before this instant
+	// (inclusive); the zero value means no upper bound. A reader that pages
+	// backward sets it from the oldest entry of the previous page.
+	Until time.Time
+	// Limit bounds the entries returned. For any Limit from 1 to
+	// JournalMaxLimit an implementation returns up to Limit matching entries,
+	// newest first, so a page shorter than Limit is the last one; a larger
+	// Limit is capped at JournalMaxLimit, and Limit <= 0 uses the adapter
+	// default.
+	Limit int
 }
 
 // Journal appends and reads per-user activity journals.

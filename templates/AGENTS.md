@@ -15,6 +15,16 @@ brain data repository; secrets never do.
   without them is human, legacy, imported, a manual hook run without a session
   id, or a `brain_state` write (outside this pair); `brain_idea`/`brain_memo`
   writes accept it optionally.
+- Before the final message, reflect once: call `brain_reflect` with action
+  `prepare`, then `submit`, passing `session_id` and `harness` (CLI:
+  `brain reflect prepare --session "<id>" --harness "<h>"`, then
+  `brain reflect submit --file - --session "<id>" --harness "<h>"`); zero
+  takeaways is a valid answer.
+- When a lesson from the `## Lessons` block helped or misled you, report it with
+  `brain_reflect` action `feedback` (CLI: `brain reflect feedback <takeaway-id>
+  --helpful|--unhelpful --session "<id>" --harness "<h>"`).
+- Never accept, reject, retire or promote takeaways yourself; a person reviews
+  them.
 - Run `brain doctor` before editing data after an engine update.
 - Never write tokens, passwords, mail bodies, or machine-local paths into the
   brain data repository.

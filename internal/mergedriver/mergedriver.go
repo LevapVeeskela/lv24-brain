@@ -124,7 +124,9 @@ func MergeState(base, ours, theirs []byte, opts Options) (Result, error) {
 // MergeNotes merges a dated notes file as an ordered union of entries. An entry
 // is a brain:note marker block, or a level-2 heading block in a legacy file.
 // Entries are deduplicated by heading plus body hash and ordered by their
-// marker created_at time.
+// marker created_at time. An entry both sides kept gets the union of both
+// sides' external origins; a union over the origin limit keeps ours and is
+// reported in Conflicts with the origins that were not added.
 func MergeNotes(base, ours, theirs []byte, opts Options) (Result, error) {
 	if err := checkInputs(base, ours, theirs); err != nil {
 		return Result{}, err
@@ -146,7 +148,7 @@ func MergeNotes(base, ours, theirs []byte, opts Options) (Result, error) {
 		return Result{}, fmt.Errorf("mergedriver: parse incoming notes: %w", err)
 	}
 
-	entries := mergeNoteEntries(baseDoc.entries, oursDoc.entries, theirsDoc.entries)
+	entries, conflicts := mergeNoteEntries(baseDoc.entries, oursDoc.entries, theirsDoc.entries, opts)
 	frontmatter := oursDoc.frontmatter
 	if frontmatter == nil {
 		frontmatter = map[string]any{}
@@ -159,7 +161,7 @@ func MergeNotes(base, ours, theirs []byte, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Merged: raw}, nil
+	return Result{Merged: raw, Conflicts: conflicts}, nil
 }
 
 // MergeRegistry merges registry.json as a keyed union of projects. Both sides'

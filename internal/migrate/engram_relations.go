@@ -34,7 +34,7 @@ func mapEngramRelation(value string) (domain.RelationKind, bool) {
 // applyEngramRelations attaches judged, in-scope relations to their source
 // records. Pending, orphaned, superseded, cross-project and dangling relations
 // are skipped and counted: an import may report a conflict, never invent one.
-func applyEngramRelations(relations []engramRelation, byExternal map[string]*engramRecord, result *Result) {
+func applyEngramRelations(relations []EngramRelationRow, byExternal map[string]*engramRecord, result *Result) {
 	byTarget := make(map[*engramRecord]map[string]domain.Relation)
 	for _, relation := range relations {
 		if strings.TrimSpace(relation.SupersededAt) != "" {

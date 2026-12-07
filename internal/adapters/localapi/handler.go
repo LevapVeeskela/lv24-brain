@@ -38,6 +38,10 @@ type apiError struct {
 	// Memo is set only by a refused memo compare-and-swap: the stored memo,
 	// so a client can resolve the conflict without another read.
 	Memo *memosview.Row `json:"memo,omitempty"`
+	// Reason is set only by a takeaway route refusal: the stable takeaway or
+	// reflection code (invalid_transition, invalid_reviewer …) behind a
+	// validation error.
+	Reason string `json:"reason,omitempty"`
 }
 
 // apiProblem is the additive detail of a problem-file 409: the path relative
@@ -176,6 +180,16 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.memos(w, r)
 	case strings.HasPrefix(path, "/v1/memos/"):
 		h.memoRoute(w, r, strings.TrimPrefix(path, "/v1/memos/"))
+	case path == "/v1/sessions":
+		h.sessions(w, r)
+	case strings.HasPrefix(path, "/v1/sessions/"):
+		h.sessionRoute(w, r, strings.TrimPrefix(path, "/v1/sessions/"))
+	case path == "/v1/takeaways":
+		h.takeaways(w, r)
+	case path == "/v1/graph":
+		h.graph(w, r)
+	case strings.HasPrefix(path, "/v1/takeaways/"):
+		h.takeawayRoute(w, r, strings.TrimPrefix(path, "/v1/takeaways/"))
 	case path == "/v1/records":
 		h.records(w, r)
 	case strings.HasPrefix(path, "/v1/records/"):

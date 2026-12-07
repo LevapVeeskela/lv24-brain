@@ -20,6 +20,7 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print JSON")
 	includeMemos := fs.Bool("include-memos", false, "also export memos (personal notes; off by default)")
 	includeIdeas := fs.Bool("include-ideas", false, "also export ideas (off by default)")
+	includeSessions := fs.Bool("include-sessions", false, "also export session records, never event logs (off by default)")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -51,12 +52,13 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	manifest, err := exchange.Export(ctx, src, exchange.ExportOptions{
-		Out:          *out,
-		Project:      *project,
-		Since:        sinceTime,
-		JSON:         *asJSON,
-		IncludeMemos: *includeMemos,
-		IncludeIdeas: *includeIdeas,
+		Out:             *out,
+		Project:         *project,
+		Since:           sinceTime,
+		JSON:            *asJSON,
+		IncludeMemos:    *includeMemos,
+		IncludeIdeas:    *includeIdeas,
+		IncludeSessions: *includeSessions,
 	})
 	if err != nil {
 		return reportError(stderr, "export", err)

@@ -5,6 +5,7 @@ DELETE /v1/proposals/{project}/{id}/snooze
 GET /v1/catchup
 GET /v1/connections
 GET /v1/connections/{id}
+GET /v1/graph
 GET /v1/health
 GET /v1/hooks
 GET /v1/ideas
@@ -28,8 +29,12 @@ GET /v1/runs/{id}
 GET /v1/runs/{id}/log
 GET /v1/schedules
 GET /v1/search
+GET /v1/sessions
+GET /v1/sessions/{id}
+GET /v1/sessions/{id}/events
 GET /v1/settings
 GET /v1/sync
+GET /v1/takeaways
 PATCH /v1/connections/{id}
 PATCH /v1/ideas/{id}
 PATCH /v1/memos/{id}
@@ -62,6 +67,8 @@ POST /v1/review/fix
 POST /v1/runs/{id}/cancel
 POST /v1/shutdown
 POST /v1/sync
+POST /v1/takeaways/{id}/feedback
+POST /v1/takeaways/{id}/status
 PUT /v1/projects/{id}/state
 PUT /v1/schedules/{connectionId}
 PUT /v1/settings

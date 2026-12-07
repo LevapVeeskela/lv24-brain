@@ -71,6 +71,8 @@ func TestSyncPreflightSelfHealsAttributesAndDrivers(t *testing.T) {
 		"registry.json merge=lv24-registry",
 		"projects/*/notes/*.md merge=lv24-notes",
 		"connectors/*/items/*.md merge=lv24-items",
+		"projects/*/takeaways/*.md merge=lv24-takeaways",
+		"global/takeaways/*.md merge=lv24-takeaways",
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf(".gitattributes misses %q:\n%s", want, raw)

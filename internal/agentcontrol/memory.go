@@ -3,6 +3,7 @@ package agentcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -286,9 +287,7 @@ func (s *memoryService) Search(ctx context.Context, query localapi.SearchQuery) 
 			return localapi.SearchResult{}, err
 		}
 		merged.Relaxed = merged.Relaxed || part.Relaxed
-		if merged.Notice == "" {
-			merged.Notice = part.Notice
-		}
+		merged.Notice = joinDistinctNotice(merged.Notice, part.Notice)
 		merged.Hits = append(merged.Hits, part.Hits...)
 	}
 	sort.SliceStable(merged.Hits, func(i, j int) bool {
@@ -306,12 +305,30 @@ func (s *memoryService) Search(ctx context.Context, query localapi.SearchQuery) 
 	return merged, nil
 }
 
+// joinDistinctNotice appends the parts of extra that current does not hold
+// yet, so the notices of per-project searches are all reported once.
+func joinDistinctNotice(current, extra string) string {
+	parts := strings.Split(current, "; ")
+	if current == "" {
+		parts = nil
+	}
+	for _, part := range strings.Split(extra, "; ") {
+		if part = strings.TrimSpace(part); part != "" && !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
 // searchOne runs one curated search in one project (empty means every project
 // the index serves).
 func (s *memoryService) searchOne(ctx context.Context, query localapi.SearchQuery, projectID string) (localapi.SearchResult, error) {
 	report, err := s.app.SearchWithReport(ctx, app.SearchOptions{
 		Text: query.Text, ProjectID: projectID, Kinds: query.Kinds,
 		Limit: query.Limit, MatchMode: query.Mode, MinScore: query.MinScore, Explain: query.Explain,
+		// GET /v1/search is a user search entry point: it follows
+		// search.hybrid.
+		Hybrid: app.SearchHybridConfig,
 	})
 	if err != nil {
 		return localapi.SearchResult{}, err

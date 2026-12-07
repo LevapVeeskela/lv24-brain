@@ -1047,7 +1047,7 @@ with code `unsupported` for every ideas route.
 
 ## 12. Index and search
 
-Index schema **11** (local, gitignored, derived; a mismatch drops and rebuilds).
+Index schema **11**, now **12** with the session columns (local, gitignored, derived; a mismatch drops and rebuilds).
 `documents` gains:
 
 | Column | Type | Value |

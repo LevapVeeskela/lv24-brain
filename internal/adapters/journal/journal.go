@@ -28,8 +28,8 @@ const (
 	Dir = "journal"
 	// DefaultLimit bounds a read without an explicit limit.
 	DefaultLimit = 50
-	// MaxLimit bounds any read.
-	MaxLimit = 1000
+	// MaxLimit bounds any read; it is the port's JournalMaxLimit.
+	MaxLimit = ports.JournalMaxLimit
 	// maxLineBytes bounds one appended line; longer values are truncated so
 	// a line stays a single small append.
 	maxLineBytes = 4 << 10
@@ -324,6 +324,8 @@ func matches(entry ports.JournalEntry, query ports.JournalQuery) bool {
 	case query.Event != "" && entry.Event != query.Event:
 		return false
 	case !query.Since.IsZero() && entry.Time.Before(query.Since):
+		return false
+	case !query.Until.IsZero() && entry.Time.After(query.Until):
 		return false
 	}
 	return true

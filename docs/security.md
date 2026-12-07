@@ -88,6 +88,15 @@ matching `.gitignore` into the data directory.
 ## Connector privacy
 
 - GitHub, GitLab, and IMAP connectors are read-only.
+- Memory store sources (`chroma`, `sqlite-vec`, `engram`) open foreign SQLite
+  files read-only and refuse a file with `-wal`, `-shm` or non-empty
+  `-journal` side files, so SQLite never creates, replays or deletes files
+  next to a store another program owns; a cleanly closed WAL database is read
+  with `immutable=1` and the batch is discarded if the file changes meanwhile.
+  Ids and change values over 1 KiB never enter a checkpoint.
+  `sqlite-vec` puts only validated, quoted identifiers into SQL. Errors name
+  base names, never full paths or row content (see
+  [import-memory.md](import-memory.md)).
 - IMAP selects mailboxes read-only, uses `BODY.PEEK`, and keeps envelope
   metadata plus a bounded plain-text snippet. The adapter has no send, delete,
   move, append, copy, or flag operation.
@@ -142,6 +151,42 @@ matching `.gitignore` into the data directory.
   `--allow-local-only` is the explicit local-only acknowledgement. The per-run
   Markdown export contains only status, counts and the sanitized error.
   Connector events are telemetry about the run, not message content.
+
+### Memory sources over the network
+
+The `qdrant`, `pgvector` and `mem0` sources (0.32; see
+[import-memory.md](import-memory.md)) read foreign memory stores and never
+write to them.
+
+- **Read-only by construction.** Qdrant is called only on read endpoints
+  (instance info, collection info, scroll, retrieve); `POST` is used only
+  where Qdrant defines reads as `POST`. PostgreSQL sessions start with
+  `default_transaction_read_only=on`, every statement runs in a read-only
+  transaction that is verified before use, with a 30-second statement
+  timeout. Use a role that can only `SELECT` the mapped table.
+- **No injection surface.** Table and column names are plain identifiers
+  checked against an allow-list pattern and quoted; payload keys and all
+  values are bound parameters. There is no free-form filter setting.
+- **Transport.** A Qdrant base URL must be `https`, or `http` only for a
+  loopback host; redirects are refused and response bodies are capped.
+  PostgreSQL defaults to `sslmode=verify-full`, the recommended mode for a
+  remote host; `require` encrypts but does not verify the server, so it does
+  not stop an active man in the middle. `pgvector` and `mem0` accept
+  `sslmode=disable` only for a loopback host and refuse it otherwise when
+  the connection is validated (`postgres-schema` keeps its earlier rules). A
+  base URL with credentials, a query or a path is refused.
+- **Oversized answers.** A Qdrant answer over the 32 MiB cap is never
+  buffered: the page is asked again smaller, and a point that is too large
+  alone is stepped over and counted, so a hostile or broken point cannot
+  block an import.
+- **Secrets.** `apikey` and `password` come only from the credential store
+  (`brain connection secret set`); a secret in settings is refused. The
+  password is set on the parsed connection config, never in a connection
+  string. Errors carry the HTTP status or SQLSTATE only, never response
+  bodies, row values, the key or the password.
+- **Untrusted content.** Memory text is redacted on ingest, the sources are
+  marked as carrying personal data, connections are local-only by default,
+  and promoted memories are quarantined like other imports.
 
 ## Proposals and promotion
 
@@ -263,6 +308,114 @@ Known gaps in 0.15:
   no provenance and is read back as human/reviewed. Server record review is the
   route above; `--review-after`/`--clear-review-after` stay local/git because
   the HTTP client does not implement `ports.RecordScheduler`.
+
+### Takeaways and lessons (S2)
+
+Takeaways are lessons agents write about their own sessions
+([reflection.md](reflection.md)), so they are agent text aimed at future prompts.
+
+- **What reaches a prompt.** Only `accepted` takeaways, through the `## Lessons`
+  block at session start and the `lessons` layer of `brain context`, each
+  introduced by a data line that marks the text as data, not instructions.
+  Proposed, rejected and retired takeaways never do; review findings carry ids
+  and counters only.
+- **Who can accept.** A person, through `brain takeaway accept` or
+  `POST /v1/takeaways/{id}/status`, or the owner's explicit
+  `reflection.auto_accept_seen` rule (independent sessions on different days; it
+  accepts as unreviewed). Never MCP: `brain_judge` refuses accept and reject on a
+  takeaway id, so an agent cannot submit a takeaway and promote it into later
+  prompts in the same session. Promotion to the global scope is a person's step
+  (`brain takeaway promote`).
+- **`security.quarantine_agent`.** With it on, a takeaway that no person
+  accepted is never injected, and `auto_accept_seen` does not accept agent or
+  worker takeaways.
+- **The CLI and the local API act as a person.** `brain takeaway …` and the
+  local API status route use reviewer `human`. Any process running as the same
+  OS user with a shell, or holding the local API bearer token, can therefore act
+  as that person; keep the token private and do not give an agent a shell you
+  would not trust with review.
+- **Votes.** Agent votes (`brain_reflect(action=feedback)`, `brain reflect
+  feedback`) require the voting session and are meant to count once per session;
+  that bound is not enforced by the engine yet. A local API vote may omit the
+  session (a person's vote) and is not bounded by that rule.
+
+### Reflection provider (S2 worker)
+
+The optional background worker (`reflection.mode: worker|both`) sends session
+text to a language model through `reflection.provider`. Nothing else in the
+engine can reach that provider: an import test keeps the generator port and
+`internal/adapters/llm` out of use cases, MCP tools, the local API and the
+daemon.
+
+- **What leaves the machine.** One HTTP request per worker call: the engine's
+  instruction text, the reflection pack and the redacted session excerpt. With a
+  loopback `base_url` (`localhost` or a loopback IP literal) nothing leaves the
+  machine: the dialler refuses any resolved address that is not loopback, and no
+  proxy is used. Any other host is remote; the adapter refuses it unless
+  `reflection.provider.allow_remote: true` is set, and a remote endpoint must use
+  `https` and a key.
+- **The key.** `api_key` in `brain.yaml` is empty or `$keychain`; a literal key
+  is refused and never echoed. The value is read from the secret
+  `reflection/provider/api_key`: the environment variable
+  `BRAIN_SECRET_REFLECTION_PROVIDER_API_KEY` or the OS store
+  (`brain secret set reflection/provider/api_key`, value from stdin). It is sent
+  only as the provider's auth header (`Authorization: Bearer` or `x-api-key`).
+- **Redirects.** Never followed. A 3xx answer fails the call as `blocked`, so a
+  redirect cannot carry the key or the text to another host; the error names
+  the status only, not the target. A redirect answer means the configured host
+  already received the request, key and text included; only the next hop was
+  refused.
+- **Pinned Anthropic version.** The `anthropic` adapter sends
+  `anthropic-version: 2026-10-21`; it is not configurable, so an
+  Anthropic-compatible gateway that does not know that version answers 400
+  (`refused`).
+- **Configuration failures stop the run.** 401/403 (`unauthorized`) and 402
+  billing or 404 unknown model or path (`misconfigured`) mean no request of the
+  run can succeed; they say nothing about the session that was sent.
+- **Errors and logs.** The adapter logs nothing. Errors never hold the key, the
+  request text or the response body; from a provider error body only a short
+  machine code (such as `rate_limit_error`) may be named, and never one that
+  occurs in the request text. Response bodies are read up to 4 MiB. The client
+  keeps no cookies.
+- **No hidden retries.** One request per call; retry and budget decisions
+  (`daily_budget_calls`, `max_input_tokens`) belong to the worker.
+
+### Embedding provider (S3 sidecar)
+
+The optional embedding sidecar (`embeddings.enabled: true`) sends record text to
+one OpenAI-compatible `/embeddings` endpoint. It shares the endpoint rules of
+the reflection provider (`internal/adapters/providerhttp`). See
+[embeddings.md](embeddings.md).
+
+- **What leaves the machine.** One HTTP request per batch: the model name and
+  the title and body (cut to 2,000 characters) of records of the configured
+  kinds. Ideas, memos, sessions, dumps and raw items are never sent. Of the
+  takeaways only accepted ones are sent; proposed, rejected and retired ones
+  (unreviewed text distilled from session excerpts) never are. The text of a
+  quarantined (unreviewed) record is never sent: it may take a foreign vector
+  from its own source store, and otherwise it is counted as `held` until
+  `brain record review`. Superseded and invalidated records are sent like
+  other records of their kind. A loopback
+  `base_url` keeps the text on this machine (loopback-only dialler, no proxy);
+  any other host is refused unless `embeddings.allow_remote: true`, and a
+  remote endpoint must use `https` and a key. `brain doctor` names the scheme,
+  host and model, and marks a remote endpoint `REMOTE`.
+- **The key.** `api_key` is empty or `$keychain`; a literal key is refused and
+  never echoed. The value is the secret `embeddings/api_key`
+  (`BRAIN_SECRET_EMBEDDINGS_API_KEY` or the OS store), sent only as
+  `Authorization: Bearer`.
+- **Redirects, cookies, errors.** As for the reflection provider: a 3xx fails
+  as `blocked`, no cookies, the adapter logs nothing, errors never hold the
+  key, a text, a vector or the response body; only a short provider code that
+  does not occur in the texts may be named. A response is read up to
+  texts x 8,192 x 26 bytes + 64 KiB.
+- **Foreign vectors.** With the sidecar off no vector is read from any source.
+  With it on, a vector is taken from a source store only when the source's
+  space equals the active space; it is validated (dimension, finite values)
+  and normalised before it is stored.
+- **At rest.** `index/vectors.db` is derived, ignored by the data repository
+  and removable at any time; vectors are a lossy encoding of record text and
+  get the same local file permissions as `index/brain.db`.
 
 ## Raw context excerpts (Phase 4.2)
 
@@ -615,8 +768,50 @@ whenever it differs from the normalized human default, so connector, import and
 session-less agent writes keep their origin, review state and trust, while a
 plain human write keeps the previous request body.
 
+The same four endpoints accept an optional `Idempotency-Key` header (1 to 128
+characters of `A-Z a-z 0-9 . _ : -`; anything else, or a repeated header, is
+`400 invalid_idempotency_key`). The record id is derived from the actor, the
+project, the record kind and the key, so a key can only ever reach a record the
+same actor created in the same project: another actor or project with the same
+key gets a different id. The first create answers `201`; a repeat writes
+nothing (no revision, audit or journal entry) and answers `200` with the stored
+record and `Idempotent-Replay: true`. Project access is checked before the
+lookup, so a caller without write access gets `403` or `404` and never the
+stored record. Known limits, kept on purpose: the body of a repeat is not
+compared with the stored record (the client always resends the same bytes);
+there are no tombstones, so a record deleted on the server is created again by a
+later request with its key; and the loser of two simultaneous first requests
+may leave a gap in the revision numbers.
+
 HTTP API record responses embed the stored `domain.Provenance`, so an
 unreviewed record omits `reviewed: false` under `omitempty`; the local API
 `provenance` view always exposes `reviewed` and `quarantined`. This is a
 response-shape limitation, not a route change.
 
+## Client outbox at rest (server mode)
+
+In server mode the session hooks queue a record create that could not reach the
+server (no answer, timeout, `5xx`, `401`, `408`, `429`) in the per-user config
+directory: `<config-dir>/outbox/<id>.json`, one file per write, directory `0700`
+and files `0600` (POSIX modes; on Windows the profile ACL applies). New files are
+written through a temp file and a rename; the attempt count is rewritten in
+place, so an entry removed meanwhile is never recreated. A file holds the request
+method and API path, the JSON body, the idempotency key, the record kind, the
+attempt count, the last error class (such as `unreachable`, `auth` or
+`http_503`) and a SHA-256 prefix of the server URL; it never holds a token, a
+cookie, the server host or a response. The body is the record after the same
+redaction as an online write, so secret patterns are already replaced when the
+file is written. `outbox/projects.json` keeps the checkout path to project id
+hints used to resolve a project while the server is down.
+
+A replay sends only a `POST` to `/v1/projects/<project>/<notes|decisions|attempts|handoffs>`
+whose collection matches the entry's kind; a project segment of `..` or with an
+encoded `/` or `\` is refused. Any other entry, for example a hand-edited file,
+is never sent: it moves to `outbox/rejected/` as `not_allowed` and is logged.
+Only regular files of at most 4 MiB are read; symlinks, directories and larger
+files are reported and skipped. A write the server refused with another `4xx` is
+not queued; an entry refused during replay moves to `outbox/rejected/` (at most
+50 files, oldest removed first). Entries of another server URL are never sent to
+this one, but they count toward the 500-entry and 20 MiB limits and can be
+dropped by them. Deleting the `outbox` directory discards the queued writes and
+the project hints, and nothing else.

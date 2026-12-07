@@ -72,7 +72,7 @@ data on restart.
 | `internal/adapters/*` | `fsstore`, `gitstore`, `sqliteindex`, `httpclient`, `httpapi`, `postgres`, `serverstore`, `oidc`, `secrets`, connectors, `localapi` |
 | `internal/mcpserver` | MCP server over stdio: protocol 2026-07-28 and 2025-06-18 |
 | `internal/daemon`, `agentcontrol` | Background connection agent and loopback control API wiring |
-| `internal/mergedriver` | Deterministic git merge drivers for state, registry, notes and raw items |
+| `internal/mergedriver` | Deterministic git merge drivers for state, registry, notes, raw items and takeaways |
 | `internal/server` | Server configuration, migrations, retention, auth and process lifecycle |
 
 The dependency rule is non-negotiable:
@@ -126,6 +126,9 @@ projects/<id>/ideas/idea-YYYY-MM-DD-<slug>-<ULID>.md
 projects/<id>/trash/ideas/<file>        reversible idea delete
 projects/<id>/memos/memo-YYYY-MM-DD-<slug>-<ULID>.md   personal scratch memo (0.29)
 projects/<id>/trash/memos/<file>        reversible memo delete (no purge)
+projects/<id>/sessions/ses-YYYY-MM-DD-<harness>-<key>.md   one hooked work session per file, written by its machine (0.32)
+projects/<id>/takeaways/tk-YYYY-MM-DD-<slug>-<ULID>.md   lesson from a session; merged by lv24-takeaways (S2)
+global/takeaways/tk-YYYY-MM-DD-<slug>-<ULID>.md          takeaway of scope global
 proposals/<project>/<proposal-id>.md    machine-local candidates (git-ignored)
 connectors/runs/<UTC>-<source>-<run-id>.md
 index/brain.db                         derived SQLite FTS5 index
@@ -181,7 +184,8 @@ The data revision (`CurrentRevision`) covers `brain.yaml`, `registry.json`, `glo
 
 `index/brain.db` is local and git-ignored. It uses modernc SQLite with FTS5, stores the same
 validity and provenance projection as records, and matches English and Russian word forms as
-prefixes (`decisions` → `decision`, `решений` → `решение`). Local index schema is **11**. Raw
+prefixes (`decisions` → `decision`, `решений` → `решение`). Local index schema is **13** (adds the takeaway projection: polarity and helpful counters; one
+automatic rebuild on first open). Raw
 items, dumps and proposals are excluded from default search; `--kind item` (or `--dumps`) opts in.
 
 ### 6.3 Postgres (server mode)
@@ -231,10 +235,11 @@ binary, so a moved `brain` executable cannot silently fall back to content confl
 | `lv24-notes` | `projects/*/notes/*.md` | Union entries by heading and body hash; respect intentional deletion |
 | `lv24-registry` | `registry.json` | Union projects and paths; keep the later `updated_at`; report alias/path claims |
 | `lv24-items` | `connectors/*/items/*.md` | Normalize `observed_at`; keep a diverged copy as `*-<hash>.md` |
+| `lv24-takeaways` | `projects/*/takeaways/*.md`, `global/takeaways/*.md` | Union sessions and evidence; add both sides' helpful votes; three-way status, a status both sides changed differently keeps the more restrictive one and records both versions |
 
 Driver-generated artifacts are committed in the same sync: `state-conflicts/` for a scalar both
-sides changed, `registry-conflicts/` for a conflicting alias or path, and `notes/merge-conflicts/`
-(or the `merges/` manifest) for records. `Status.ConflictRecords`, `sync --status --json` and
+sides changed, `registry-conflicts/` for a conflicting alias or path, `notes/merge-conflicts/`
+(or the `merges/` manifest) for records, and `takeaways/merge-conflicts/` for a takeaway status. `Status.ConflictRecords`, `sync --status --json` and
 `brain doctor` report them; `unmerged` stays false so a preserved value is never reported as a
 blocked sync. A clone without drivers falls back to a normal content conflict, which is safe.
 
@@ -269,7 +274,7 @@ it; the contract exists so the app can be replaced without changing the engine.
 
 ## 9. MCP server
 
-`brain mcp` serves the brain over stdio. The default and only profile is `lv24`: **19 tools** plus
+`brain mcp` serves the brain over stdio. The default and only profile is `lv24`: **21 tools** plus
 read-only `memory://` resources.
 
 | Class | Tools |

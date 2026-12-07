@@ -134,8 +134,9 @@ All user-facing Markdown uses YAML frontmatter with `project_id`, `kind`,
   handoffs, connector runs, revisions, and audit events.
 - SSE endpoint pushes revision/change notifications; no CRDT in v1.
 - Optimistic concurrency by `revision`; conflicts return `409` with current
-  revision and a merge hint.
-- Markdown export/import is available for backup and migration.
+revision and a merge hint. - Markdown export/import is available for backup and
+migration in local and git modes. In server mode the CLI covers notes,
+decisions, attempts and handoffs only.
 - `brain-server` runs migrations on startup only after a backup/health gate;
   update path blocks while migrations or active jobs are running.
 

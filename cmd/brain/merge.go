@@ -117,6 +117,7 @@ func printMergePlan(w io.Writer, result app.MergeResult) {
 	if len(plan.MergedFrom) > 0 {
 		fmt.Fprintf(w, "merged_from: %s\n", strings.Join(plan.MergedFrom, ", "))
 	}
+	printOrigins(w, plan.Origins, plan.OriginsPrimary)
 	if len(plan.Links) > 0 {
 		fmt.Fprintln(w, "rewrites:")
 		for _, link := range plan.Links {
@@ -164,6 +165,9 @@ type jsonMergeResult struct {
 	Applied       bool              `json:"applied"`
 	Manifest      string            `json:"manifest,omitempty"`
 	Files         []jsonMergeFile   `json:"files"`
+	// Origins are the external origins the survivor carries after the
+	// merge, omitted when no merged record has one.
+	Origins []jsonOrigin `json:"origins,omitempty"`
 }
 
 // jsonMergeFile is one file a merge touched.
@@ -178,6 +182,7 @@ func toJSONMergeResult(result app.MergeResult) jsonMergeResult {
 		ProjectID: plan.ProjectID, Kind: plan.Kind, Survivor: toJSONMergeRecord(plan.Survivor),
 		Duplicates: toJSONMergeRecords(plan.Duplicates), AlreadyMerged: toJSONMergeRecords(plan.AlreadyMerged),
 		Links: toJSONMergeLinks(plan.Links), MergedFrom: nonNilStrings(plan.MergedFrom),
+		Origins:   toJSONOrigins(plan.Origins, plan.OriginsPrimary),
 		Conflicts: nonNilStrings(plan.Conflicts), Fingerprint: plan.Fingerprint,
 		Changed: plan.Changed, Applied: result.Applied, Manifest: result.Manifest,
 		Files: toJSONMergeFiles(result.Files),

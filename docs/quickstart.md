@@ -700,6 +700,11 @@ printf '%s\n' '<read-only-password>' | ./bin/brain connection secret set app-sch
   --setting maxpages=50 --config ~/brain/brain.yaml
 ./bin/brain connection run docs-site --config ~/brain/brain.yaml
 
+# Foreign memory dumped as JSON Lines (no credentials; see docs/import-memory.md)
+./bin/brain connection add memory-jsonl --id old-memory \
+  --setting paths='/absolute/path/memories.jsonl' --project demo --config ~/brain/brain.yaml
+./bin/brain connection run old-memory --config ~/brain/brain.yaml
+
 # MCP server (Phase 3; stdio command or streamable HTTP URL)
 ./bin/brain connection add mcp --id mcp-docs \
   --setting transport=http --setting url=https://mcp.example.test/mcp \
@@ -992,8 +997,8 @@ also accepts `--config <path>`.
 | `brain record` | `list` accepts `--kind`, `--since` (content change time), `--status`, `--limit`, `--as-of`, `--include-superseded`/`--all-time`; `show <id>` accepts `--history` and `--as-of`; `edit <id>` accepts `--title`, `--body-file` (`-` for stdin), `--tags`, `--expected-updated-at`, `--allow-duplicate`, `--dry-run`; `supersede <old> --by <new>`, `supersede-review <old> --accept|--reject|--rollback`, `invalidate <id> --reason`, `archive [--json]`, `status`, `review`, `trash`, `restore`, `trash-list` as in the runbook. JSON includes a `validity` object (`valid_from`, `valid_to`, `superseded_by`, `supersedes`, `confidence`) and `contentUpdatedAt`. |
 | `brain links <id>` | `--project <id>`, `--json`; `--broken` lists `[[id]]` references to missing records. Write `[[<id>]]`, `[[<id>\|text]]` or `[[<project>/<id>]]` in record text; `brain record show` lists Links and Backlinks. |
 | `brain review` | `--project <id>`, `--since <7d>`, `--fix`, `--fix-kind <kinds>`, `--json`. Lists pending proposals (at most 20) and findings; `broken-link`, `near-duplicate`, `supersession-gap`, `stale-superseded`, `proposal-stale`, `proposal-orphan`, `proposal-contradicted` are report-only. Proposal findings are local/git only, and `--fix` never touches proposals. |
-| `brain digest` | `--since <90m\|24h\|7d>` (default `24h`; with `--source` the default is `30d`), `--project <id>`, `--json`, `--write` (saves `<data_dir>/digests/YYYY-MM-DD.md`). With `--source <connection>`: `--all`, `--limit <n>` (default 500), `--rule <names>`, `--dry-run` (default; conflicts with `--write`), `--write` (persists proposals). `--source` is local/git only. |
-| `brain promote <id>` | `--project <id>`, `--as decision\|attempt\|note`, `--status proposed\|accepted` (decision only), `--title <text>`, `--dismiss`, `--force` (stale/orphan), `--yes` (local-only source), `--dry-run`, `--json`. Local/git only. |
+| `brain digest` | `--since <90m\|24h\|7d>` (default `24h`; with `--source` the default is `30d`), `--project <id>`, `--json`, `--write` (saves `<data_dir>/digests/YYYY-MM-DD.md`). With `--source <connection>`: `--all` (every stored item unless `--limit` is given), `--limit <n>` (default 500 without `--all`), `--rule <names>`, `--dry-run` (default; conflicts with `--write`), `--write` (persists proposals). `--source` is local/git only. |
+| `brain promote <id>` | `--project <id>`, `--as decision\|attempt\|note`, `--status proposed\|accepted` (decision only), `--title <text>`, `--dismiss`, `--force` (stale/orphan), `--yes` (local-only source), `--reopen` (a promoted proposal whose record is not live goes back to pending), `--dry-run`, `--json`. Local/git only. |
 | `brain context <task>` | `--project <id>`, `--budget <tokens>` (default 6000, maximum 32000), `--explain` (per-layer table), `--kind decision\|attempt\|note` (repeatable), `--since <24h\|7d\|2w\|date>` (content change time), `--as-of <time\|date>`, `--include-superseded`/`--all-time`, `--json`, `--raw` (off by default; local/git only; appends at most five excerpts allowed by `<data-dir>/context-allow.json` when the curated context is thin). State, review findings, latest handoff, best-matching records and failed attempts for the task; layer caps are budget shares and every layer reports `- … N more dropped (over-budget, lower-rank)` plus `- … N lower-ranked omitted` for the query layer. JSON adds `total_truncated`, `excluded[]`, `excluded_total`, `near_misses[]` and `state_as_of`. MCP: `brain_context`. |
 | `brain sync` | `--status` (read-only branch, ahead/behind, dirty, unmerged paths, last synced revision), `--json`, `--push` (push after committing), `--autostash` (default on; `--autostash=false` disables the stash around the rebase), `--watch` (run immediately and then every `--interval`, default `5m`, minimum `30s`; retries after a logged conflict/failure). Exit 3 means an unmerged conflict. |
 | `brain doctor` | `--json`, `--fix` (register the git merge drivers and add their `.gitattributes` lines). The `index-generation` check reports the index state and warns only when the data directory is dirty or the index is more than one commit behind. |
@@ -1089,7 +1094,8 @@ by `brain config use` (stored under the OS user config directory).
   or read `excluded[]` to see the reason.
 - `sync in server mode: not implemented` вЂ” server mode does not use Git sync;
   reads and writes go through the HTTP API.
-- The first command after an engine upgrade reindexes once (index schema 11);
+- The first command after an engine upgrade reindexes once (index schema 13, which adds the
+  takeaway projection: polarity and helpful counters);
   `brain index` makes that visible instead of paying it inside the first command.
 - `connection "вЂ¦" stores its account in the secret store вЂ¦ but the secret is
   missing` вЂ” the catalogue has an identity marker and this machine has no

@@ -15,7 +15,7 @@ import (
 // under that id is a conflict, and nothing is overwritten.
 
 func isOptInKind(kind string) bool {
-	return kind == ports.RecordIdea || kind == ports.RecordMemo
+	return kind == ports.RecordIdea || kind == ports.RecordMemo || kind == ports.RecordSession
 }
 
 // optInImportable reports whether dst can store the line and the line is a
@@ -36,6 +36,8 @@ func optInImportable(dst Source, re RecordEntry) bool {
 		}
 		memo := entryToMemo(re)
 		return domain.IsRecordID(ports.RecordMemo, memo.ID) && memo.Validate() == nil
+	case ports.RecordSession:
+		return sessionImportable(dst, re)
 	}
 	return false
 }

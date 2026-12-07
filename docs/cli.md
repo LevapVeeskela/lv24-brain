@@ -25,8 +25,9 @@ brain status
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
 | Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
-| Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `record`, `prompt` |
-| Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `journal`, `status` |
+| Reflection | `reflect` (`prepare`, `submit`, `feedback`, `worker`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
+| Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `unify` (`report`, `verify`, `relations`), `record`, `prompt` |
+| Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `graph` (`export`), `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
 | Connectors | `connection`, `connector`, `agent`, `secret` |
 | Server mode | `login`, `logout`, `password`, `token`, `serve` |
@@ -39,14 +40,160 @@ brain status
 brain open                                  # session-start brief for the current project
 brain context "add retry to sync push"      # task-shaped context pack
 brain search "checkpoint" --since 7d         # full-text search
+brain search "checkpoint" --hybrid --explain # one hybrid search (embeddings needed), see search.md
+brain eval --hybrid [--config brain.yaml]   # lexical and hybrid columns and the hybrid gate, see eval.md
+brain eval --corpus <copy> --tasks q.json   # a question set against a real data directory, read-only; parity verdict, see eval.md
 brain review                                # stale knowledge and pending proposals
 brain idea brief                            # today's ideas for the session block
 brain idea review [--stale-days 14]         # weekly review: overdue, stale, undated, old someday (read-only)
 brain memo add "call the bank" --pin       # personal scratch note
 brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push
+brain sync --outbox [--json]                # server mode: replay queued hook writes
 brain record list --as-of 2026-11-01         # historical view
+brain record show <id> [--json]             # one record; prints its external origins when it has any
+brain graph export --format json --project P # knowledge graph (json|graphml|dot|mermaid), see graph-export.md
 ```
+
+`brain record show` prints an `origins:` block (one `system  id  first_seen` line per origin, the
+primary origin marked `(primary)`, `-` for an unknown first sighting) and `--json` adds an `origins`
+array of `{system, id, first_seen, primary}`; both are omitted for a record without external ids.
+`brain record merge` shows the survivor's resulting origins the same way (`origins` in `--json`).
+See [schema-compat.md](schema-compat.md#identity-map).
+
+`brain digest --source <memory-connection> [--rule memory] [--all]` turns imported memory items
+into proposals: an item under 40 runes is counted as `too_short`; an exact duplicate of a curated
+record, or an item a record already carries as its external id (identity map), is not proposed
+(`duplicates`); a near duplicate by text (simhash) or, with embeddings enabled, by the stored
+foreign vector (cosine at least 0.92) is proposed with "near duplicate of <id>"
+(`near_duplicates`, of them `vector_near_duplicates`; `near_duplicate_of` in `--json`). The
+output says whether the vector signal was on (`vector signal: on|off (reason)`, `vector_signal`
+in `--json`); it is bounded per run (2,000 lookups, 20 s, then `off (budget exceeded)`), and
+Ctrl-C stops the digest. Scanned = duplicates + too short + skipped + created + updated +
+unchanged; near duplicates are part of the last three. A promoted memory is `origin: import`, `reviewed: false`, and stays out of agent
+context until `brain record review <id>`. The digest window uses the memory's own dates, so an
+old store needs `--all`. `--all` without `--limit` scans every stored item; without `--all` a run
+scans at most 500, and `--limit N` caps it at N. A capped run starts again from the first item
+when rerun, so a truncated `--write` run prints on stderr that only a larger `--limit`, or `--all`
+without `--limit`, reaches the rest (exit 0). An uncapped `--all` run prints one line per proposal,
+and the vector lookup budget (2,000 lookups or 20 s) covers the whole run, so near-duplicate marking
+by vector can stop partway on a large store (`vector signal: off (budget exceeded)`). See
+[import-memory.md](import-memory.md).
+
+`brain promote --source <connection> [--project <id>] [--kind note|decision|attempt]
+[--min-confidence 0..1] [--limit N] [--include-near-duplicates] [--dry-run] [--allow-protected] --yes
+[--json]` promotes the pending proposals of one memory connection in proposal id order, each
+through the same steps as `brain promote <id>`; the records stay quarantined. It is for memory
+connections only. Each proposal is checked as read again under its lock, first match wins: gone
+(`skipped_gone`), finished by another writer (`skipped_locked`), another digest rule
+(`skipped_rule`), other kind, low confidence, snoozed, stale, near duplicate, then at write time an
+exact duplicate (`skipped_duplicate`); another failure is counted as `failed` with a reason class
+and the run goes on. `--json` adds `interrupted`, `record_ids`, `record_ids_truncated`, `failures`
+and `failures_truncated`. `--yes` is required unless `--dry-run`, which writes nothing and predicts
+the skips, the write-time refusals and the duplicates. A proposal id, `--dismiss`, `--force`,
+`--allow-duplicate`, `--title`, `--as`, `--status`, `--snooze` or `--unsnooze` with `--source`, a
+blank `--source`, an unknown or non-memory connection, an unknown or protected project, or server
+mode exits 2; any failed proposal exits 1; Ctrl-C prints the summary and exits 130, and a rerun
+continues. Time per record grows with the number of records in the project (2,000 proposals took
+5 min 50 s on the test machine).
+`brain promote <proposal-id> --reopen [--project <id>] [--dry-run] [--json]` puts a promoted
+proposal back to pending when its record is not live (trashed or deleted); it writes no record and
+deletes nothing, and the next `brain promote <id>` creates a new record id. A live record is
+refused (exit 1, trash it first), a pending or stale proposal is an idempotent `already pending`
+(exit 0), and a dismissed proposal or an idea proposal is a conflict (exit 1). When the record was
+absorbed by a merge or archived by consolidation, the reopen still runs and adds a `note:` line
+naming the survivor or the consolidation manifest (`merged_into` and `archived_by` in `--json`).
+`--yes` is accepted and ignored here. `--reopen` with `--dismiss`, `--as`, `--status`, `--title`,
+`--force`, `--snooze`, `--unsnooze`, `--allow-duplicate` or `--allow-protected` exits 2.
+`brain promote --source <connection> --reopen [--project <id>] [--kind note|decision|attempt]
+[--trashed-since <duration|date|time>] [--limit N] [--dry-run] --yes [--json]` does the same for
+every promoted proposal of one memory connection in proposal id order. Without `--trashed-since`
+it brings back every proposal whose record is no longer live, including records trashed on
+purpose: run `--dry-run` first, read the `would reopen: <proposal-id> (old record <record-id>)`
+lines, and pass the time of the rollback. `--trashed-since` takes a duration (`2h`, `7d`), a date
+(local midnight) or an RFC3339 time; a time in the future exits 2. It keeps only records with a
+trash copy whose `trash` event in the journal is at or after that time: the trash times come from
+the journal, written with the clock of the machine that trashed the record, so a record trashed
+without a journal entry is not selected.
+Bulk reopen skips (`skipped_consolidated`) records a merge absorbed (marked on the trash copy) and
+records that an applied consolidation manifest on this machine lists. `backups/` is not synced, so a
+consolidation run on another machine, or one whose manifest was lost, is not recognised: one more
+reason to pass `--trashed-since`. A consolidation manifest that cannot be read stops the bulk run
+before any write (fix or remove the file, or reopen single proposals by id); a single `--reopen`
+still runs and prints one `brain promote: warning:` line on stderr (`history_warning` in `--json`)
+when that history cannot be read. Known limit: a record a consolidation archived, that you restored
+by hand and later trashed again, still counts as `skipped_consolidated`; reopen it by id.
+Counters: `selected`, `reopened`, `skipped_live` (the record is live, also when restored or
+promoted again after the listing), `skipped_consolidated`, `skipped_not_trashed_since`,
+`skipped_locked` (another writer reopened it, or promoted it to a record that is not live,
+meanwhile), `skipped_gone` (the proposal was deleted),
+`failed` and `remaining`; `--json` adds `project`, `connection`, `dry_run`, `interrupted`,
+`proposal_ids` and `record_ids` (index by index, at most 1,000 each, with `proposal_ids_truncated`
+and `record_ids_truncated`), and `failures` with `failures_truncated`. Exit codes as for bulk
+promotion; `--trashed-since` without `--reopen` exits 2. A connection promoted into two projects
+needs `--project`. Without `--reopen`, `brain promote <id>` on a promoted proposal whose record is
+gone still exits 0 with `already promoted`, says the record is not among the live records and names
+`brain record restore <record-id>` and `brain promote <id> --reopen`; `--json` adds
+`record_missing`. `brain record restore <id>` refuses (exit 1) a record whose `source.proposal_id`
+another live record already holds, naming that record, and `brain record merge --rollback` refuses
+the whole rollback before any write when it would restore such a record; both hold the lock of each
+affected proposal while they check and write. Proposals are
+machine-local, so reopen on the machine that promoted.
+`brain record review --source <connection> [--project <id>] [--limit N] [--dry-run] --yes [--json]`
+marks reviewed every unreviewed record whose primary origin is that connection, like
+`brain record review <id>`; other origins are never touched, a malformed origin is counted as
+`skipped_malformed`. An unknown connection or server mode exits 2, Ctrl-C exits 130. Neither is an
+MCP tool. See [import-memory.md](import-memory.md#bulk-promotion-and-review).
+
+`brain unify report [--source <connection>] [--project <id>] [--json]` is a read-only report per
+memory connection: raw items (live, tombstoned) and the last run; a dry run of the memory digest
+(duplicates, too short, skipped, would propose, and the near duplicates among the would-be proposals
+with those found by vector; read = duplicates + too short + skipped + would propose); stored
+proposals by status (pending, promoted, dismissed, stale); and, with embeddings enabled, the vectors of the
+connection's records (reused from the store, re-embedded, not embedded yet) with the source's space
+compared with the active one. Embeddings off: the vector columns say `off` and no sidecar is
+created. An unknown or non-memory `--source` or an unknown `--project` exits 2; server mode exits 2 (the raw zone lives in a
+local or git data directory). `--json` uses snake_case keys. See
+[import-memory.md](import-memory.md#the-unify-report).
+
+`brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N] [--fingerprint |
+--expect-fingerprint <hex>] [--expect-stage proposed|promoted] [--json]` checks one memory
+connection, read-only: the digest dry run accounts for every item (`digest_reconciles`, which also
+reports `not_proposed`, memories without a proposal, and `pending`, proposals not promoted or
+dismissed yet); the store's own count minus the raw zone equals
+exactly what the source and the host skipped (`source_count`: host skips of every run for an
+incremental source, of the newest run for one that rereads the whole store; not applicable when
+the source cannot count; a store file a run skips whole fails); the newest run finished ok and
+changed nothing (`last_run_clean`); with `--sample N`, N promoted records chosen by `--seed`
+(default 1) hold the text promote derives from their memory for their kind (`sample_matches`); with `--expect-fingerprint`, the store's SHA-256 file fingerprint is unchanged
+(`fingerprint`); with `--expect-stage proposed`, every memory to propose has a proposal, and with
+`--expect-stage promoted`, also none is pending (`stage`). Without `--expect-stage` the text output
+adds a `not finished: not_proposed=N pending=M` line when either is above 0, and the result is
+unchanged. `--fingerprint` only prints the fingerprint. Exit 0 when every check passes or
+does not apply, 1 when one fails, 2 on a usage error (unknown connection or project, not a memory
+source, a fingerprint of a network store, server mode); `--fingerprint` on a store in use exits 1. See
+[import-memory.md](import-memory.md#verifying-an-import).
+
+`brain unify relations --source <connection> [--project <id>] [--dry-run] [--allow-protected] --yes
+[--json]` copies the relations a memory store keeps between its memories (Engram's
+`memory_relations`) onto the records already promoted from them: both ends are resolved through
+the records' identity map and the relation is written on the source record through the same path
+as `brain relation judge`. A judged relation becomes accepted with `verdict_by` `human` or `agent`
+from Engram's `marked_by_kind`, except `supersedes`, which stays pending for a person to judge;
+unjudged, orphaned, superseded and unknown verbs are counted, not written. A relation judged in the
+brain is never overwritten (`kept_existing`, `already`); an accepted import replaces only an
+unjudged `relates_to` candidate on the pair, and for symmetric verbs the reverse candidate too
+(`replaced_pending`). Imported relations carry no import marker. A second run writes 0. `--yes`
+is required unless `--dry-run`. Exit 0, 1 when a record write failed, 2 on a usage error (unknown
+connection or project, a source type that cannot read relations, a protected project without
+`--allow-protected`, missing `--yes`, server mode), 130 on Ctrl-C. Not an MCP tool. See
+[import-memory.md](import-memory.md#relations-between-memories).
+
+`brain index --vectors [--limit N] [--dry-run] [--retry-failed] [--json]` embeds records without
+a current vector into the sidecar `index/vectors.db` (needs `embeddings.enabled: true`;
+`--rebuild --vectors` first rebuilds the lexical index; `--retry-failed` ignores the back-off of
+records the provider refused before). Progress goes to stderr; Ctrl-C stops between batches; exit
+1 when the provider stops the run, 2 on a usage error. See [embeddings.md](embeddings.md).
 
 ## Ideas
 
@@ -115,6 +262,65 @@ brain memo rm <id>    /   brain memo restore <id>
 - `add` and `edit` read a `--body-file` or stdin up to just above 64 KiB and stop there; a
   memo body is at most 65536 bytes.
 
+## Reflection and takeaways
+
+`brain reflect` is the shell equivalent of the MCP tool `brain_reflect` for agents without MCP;
+`brain takeaway` is the review surface for a person. The full guide is
+[reflection.md](reflection.md).
+
+```sh
+brain reflect prepare --session <id> --harness claude [--project p] [--json]
+brain reflect submit --file takeaways.json [--session <id> --harness claude] [--outcome success]
+                     [--note "one line"] [--model m] [--project p] [--json]
+cat takeaways.json | brain reflect submit --file - --session <id> --harness claude
+brain reflect feedback <tk-id> --helpful|--unhelpful --session <id> --harness claude [--project p] [--json]
+brain reflect worker [--limit N] [--dry-run] [--retry-failed] [--json] [--config PATH]
+
+brain takeaway list [--project p] [--global] [--polarity positive|negative]
+                    [--status proposed|accepted|rejected|retired] [--scope project|harness|global]
+                    [--limit 50] [--json]
+brain takeaway show <tk-id> [--project p] [--json]
+brain takeaway accept|reject|retire <tk-id> [--reason "one line"] [--project p] [--json]
+brain takeaway promote <tk-id> --global [--json]
+```
+
+- The submit file is one JSON object: `session_id`, `harness`, `outcome`, `note`, `model` and
+  `takeaways` (the drafts of the `prepare` schema). Flags override the file values. Unknown fields
+  are refused with exit 2 before anything is written, so `origin`, `reviewer`, `status`, `seen` or
+  `trust` cannot be set; `reflect submit` always writes `origin: agent`. The file (or stdin with
+  `--file -`) is capped at 1 MiB.
+- `reflect submit` prints one line per takeaway: `created <id>`, `reinforced <id>`,
+  `refused <code>: <message>` or `created <id> contradicts <other>`, then the outcome line.
+- `reflect feedback` requires `--session` and `--harness` (exit 2 otherwise): an agent votes as its
+  session.
+- `reflect worker` runs one pass of the background reflection worker (see
+  [reflection.md](reflection.md#background-worker)): `--limit` caps the sessions (default 5,
+  at least 1), `--dry-run` lists the candidates, today's budget and a running refusal backoff
+  without a call or a write, `--retry-failed` also picks sessions marked `reflection_failed` or
+  settled or put off in the worker's state and ignores the run-level refusal backoff (sessions
+  that ended more than 14 days ago are never picked). The report counts reflected, failed,
+  skipped, error, refused (put off) and settled-without-a-call sessions; per-session errors carry
+  a code only and never stop the pass. Exit `2` when reflection is not
+  in `worker` or `both` mode, has no provider, or runs in server mode; `1` when the pass stopped on
+  a provider error (`provider_unavailable`, `provider_unauthorized`, `provider_blocked`,
+  `provider_misconfigured` — also for a `max_input_tokens` below 4000 that is too small for a
+  session — `provider_refusing`, also while its backoff runs, with `next call after: <time>`), a
+  store-wide error (the state file, the lock, listing sessions) or another running pass; `0`
+  otherwise, also when the daily budget ran out (`stopped: budget_exhausted`).
+- `takeaway list` trims and lower-cases `--polarity`, `--status` and `--scope`.
+- `takeaway accept|reject|retire|promote` act as a person (reviewer `human`): an accept marks the
+  takeaway reviewed with trust verified. Transitions: proposed to accepted or rejected, accepted
+  to retired. `promote --global` copies an accepted project takeaway to `global/takeaways/`.
+- `takeaway list` without `--project` covers every project and the global takeaways; `--global`
+  alone lists only the global ones, and with `--project` adds them. `--limit` is `1..500`.
+- Exit codes: `0` on success, also when some items of a submit were refused or a later step
+  (index, outcome write) failed after every item was stored (a `warning:` line on stderr); `1` when
+  every submitted item was refused, or on a runtime failure; `2` for usage and validation errors,
+  including every stable refusal code (`reflection_off`, `session_mismatch`, `session_closed`,
+  `too_many_items`, `invalid_transition`, `invalid_id`, `not_accepted`, …; `already_reflected` is
+  given only to the background worker, which `reflect submit` never is), printed as
+  `brain <command>: <code>: <message>`.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -146,8 +352,24 @@ required `session_id`/`harness` arguments of the four MCP record writes
 ## Agent surfaces
 
 - MCP over stdio: `brain mcp` — see [mcp.md](mcp.md).
-- Session hooks: `brain agents sync --hooks` installs the Claude Code, Codex and OpenCode hooks;
-  `brain session start|end` is what the hooks call.
+- Session hooks: `brain agents sync --hooks [--hooks-events <list>] [--host <h>]... [--check]`
+  installs the Claude Code, Codex and OpenCode hooks; `brain session start|end|event` is what they
+  call. `--hooks-events` (implies `--hooks`) picks a subset of `start,end,compact,stop,prompt,tool,
+  subagent_stop` and removes brain's hooks of the other events, never a foreign hook; the default
+  is every event, or `start,end` at `capture.level: off`. A later sync without the flag keeps a set
+  chosen with it; `--hooks-events default` returns to the capture default, and an empty list exits 2. Each host prints the events it installed,
+  found present or removed. `brain hooks status --agents [--json]` reports per host the installed
+  events, Codex trust, the last run and whether the install predates the session events (with the
+  refresh command); `brain doctor` adds an `agent hooks` line. See [hooks.md](hooks.md).
+- `brain session event --hook claude|codex|opencode [--event <name>]` reads one hook JSON on stdin and
+  maps it to start, prompt, tool, compact, subagent_stop, stop or end; prompt and tool take a fast path
+  that opens no store or index, compact writes one `[checkpoint]` handoff, and it always exits 0.
+- `brain session list [--project] [--harness] [--machine <id-or-name>] [--since] [--status open|closed|abandoned]
+  [--limit N] [--json]` lists session records, newest first (default limit 50, `--limit 0` for all);
+  `brain session show <id> [--project] [--events [--limit N]] [--json]` prints one record with its
+  summary and counters, and `--events` adds this machine's event log (only what the capture level
+  stored); `brain session prune [--json]` removes event logs older than `capture.retention_days`.
+  Records stay. `brain export --include-sessions` adds session records (never event logs) to a bundle.
 - Server client: `brain login` stores one OS-secret-store bundle bound to `server_url`; `BRAIN_TOKEN`
   overrides stored credentials for automation.
 
@@ -155,5 +377,6 @@ required `session_id`/`harness` arguments of the four MCP record writes
 
 - [Quickstart](quickstart.md) — the full first-run walkthrough with expected output.
 - [Architecture](ARCHITECTURE.md) — how commands map to use cases and adapters.
-- [MCP](mcp.md) — the 19-tool agent surface.
+- [MCP](mcp.md) — the 21-tool agent surface.
+- [Reflection](reflection.md) — takeaways: reflect, review, promote, feedback.
 - [Status](status.md) — what is shipped and what is still a gap.

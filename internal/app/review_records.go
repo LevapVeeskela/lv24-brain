@@ -142,28 +142,43 @@ func (a *App) ReviewRecords(ctx context.Context, opts ReviewRecordOptions) (Revi
 	}
 	result := ReviewRecordResult{ProjectID: project.ID, Reviewed: make([]RecordSummary, 0, len(records))}
 	for _, record := range records {
-		summary := record.Summary()
-		changed, err := reviewer.ReviewRecord(ctx, project.ID, summary.Kind, summary.ID, opts.Trust)
+		summary, err := a.reviewOne(ctx, reviewer, scheduler, project.ID, record, opts)
+		if summary.ID != "" {
+			result.Reviewed = append(result.Reviewed, summary)
+		}
 		if err != nil {
 			return result, err
 		}
-		if scheduler != nil {
-			scheduled, err := scheduler.SetReviewAfter(ctx, project.ID, summary.Kind, summary.ID, reviewAfterValue(opts))
-			if err != nil {
-				return result, err
-			}
-			changed = changed || scheduled
-		}
-		result.Reviewed = append(result.Reviewed, summary)
-		if !changed {
-			continue
-		}
-		if err := a.journalWrite(ctx, JournalReview, project.ID, summary.ID,
-			summary.Kind+": "+SummarizeLine(summary.Title, 70)); err != nil {
-			return result, fmt.Errorf("%s %s was reviewed but the journal append failed: %w", summary.Kind, summary.ID, err)
-		}
 	}
 	return result, nil
+}
+
+// reviewOne is the review of one record shared by `brain record review <id>`,
+// `--all` and `--source`: the provenance write, the optional schedule change
+// and the journal line when anything changed. The summary is returned once the
+// review itself is stored, even when the journal append then fails.
+func (a *App) reviewOne(ctx context.Context, reviewer ports.RecordReviewer, scheduler ports.RecordScheduler,
+	projectID string, record Record, opts ReviewRecordOptions) (RecordSummary, error) {
+	summary := record.Summary()
+	changed, err := reviewer.ReviewRecord(ctx, projectID, summary.Kind, summary.ID, opts.Trust)
+	if err != nil {
+		return RecordSummary{}, err
+	}
+	if scheduler != nil {
+		scheduled, err := scheduler.SetReviewAfter(ctx, projectID, summary.Kind, summary.ID, reviewAfterValue(opts))
+		if err != nil {
+			return RecordSummary{}, err
+		}
+		changed = changed || scheduled
+	}
+	if !changed {
+		return summary, nil
+	}
+	if err := a.journalWrite(ctx, JournalReview, projectID, summary.ID,
+		summary.Kind+": "+SummarizeLine(summary.Title, 70)); err != nil {
+		return summary, fmt.Errorf("%s %s was reviewed but the journal append failed: %w", summary.Kind, summary.ID, err)
+	}
+	return summary, nil
 }
 
 // reviewAfterValue is the date the schedule editor writes: zero clears it.

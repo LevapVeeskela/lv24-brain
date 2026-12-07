@@ -31,7 +31,7 @@ no database to run.
 - **Memory that survives the session.** State, decisions, attempts and handoffs are written as the
   work happens and read back at the next start by any agent, on any machine.
 - **Works with the agents you use.** Session hooks for Claude Code, Codex and OpenCode, plus an MCP
-  server with 19 tools (`brain_open`, `brain_context`, `brain_search`, `brain_idea`, …).
+  server with 21 tools (`brain_open`, `brain_context`, `brain_search`, `brain_idea`, …).
 - **Your data, your repository.** Markdown + YAML in a private git repo you own, synced with plain
   git. Secrets are redacted on every write; this public repository never holds brain data.
 - **Finds what you mean.** Full-text search matches English and Russian word forms
@@ -48,8 +48,8 @@ for git. The public repository is the engine; your brain data lives elsewhere.
 
 | Item | Value |
 |---|---|
-| Version | `0.29.0` (`v0.29.0` tag) |
-| Ship state | Engine 0.29.0 released; GitHub Release, npm, PyPI and GHCR published (2026-11-29) |
+| Version | `0.32.0` (release commit; `v0.32.0` tag pending) |
+| Ship state | Engine 0.32.0 release commit; tag, registry publish and docs deploy pending (2026-12-07); 0.29.0 is the latest published |
 | Visibility | Public engine, private data |
 | Repo | [LevapVeeskela/lv24-brain](https://github.com/LevapVeeskela/lv24-brain) |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
@@ -63,6 +63,9 @@ Detailed capability, known gaps and release history: [docs/status.md](docs/statu
 | Stack | Entry points | Ports | Data | Deploy |
 |---|---|---|---|---|
 | Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 11 | npm, PyPI, signed installers, Docker Compose, GHCR |
+
+New in 0.32.0: session records and wider agent hooks, reflection into reviewed takeaways, import from eight memory stores
+([docs/import-memory.md](docs/import-memory.md)), an optional embedding sidecar and hybrid search, graph export.
 
 ## Three modes
 
@@ -164,14 +167,14 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the front door and
 | [Architecture front door](docs/ARCHITECTURE.md) | Modes, components, storage, deployment, invariants |
 | [Deep architecture](docs/architecture-deep.md) | Detailed implementation and known gaps |
 | [Agent entry](AGENTS.md) | Five-minute read path, verified commands, invariants |
-| [MCP server](docs/mcp.md) | 19 tools, resources, refusal codes, pagination |
+| [MCP server](docs/mcp.md) | 21 tools, resources, refusal codes, pagination |
 | [CLI](docs/cli.md) | Command groups, exit codes, the generated CLI reference |
 | [Status](docs/status.md) | Capability, known gaps, roadmap, all release notes |
 | [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Update](docs/update.md) | Running and upgrading |
 | [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) | Operations |
 | [Search](docs/search.md) · [Context budget](docs/context-budget.md) · [Review](docs/review.md) | Retrieval and curation |
 | [Relations](docs/relations.md) · [Limits](docs/limits.md) · [Schema compatibility](docs/schema-compat.md) | Data model details |
-| [Release 0.29.0](docs/release-0.29.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
+| [Release 0.32.0](docs/release-0.32.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
 
 ## For AI agents
 

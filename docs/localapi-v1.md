@@ -59,6 +59,8 @@ with `path` relative to the data directory (forward slashes). Branch on
 `error.problem`: such a file needs a manual fix in git, and a refetch and retry
 cannot succeed. A stale memo `PATCH` additionally carries `error.memo`, the
 stored memo, so the client can resolve the conflict without another read.
+A takeaway route refusal carries the additive `error.reason`: the stable
+takeaway code behind a `400 validation` (see Takeaway routes).
 
 ## Route table
 
@@ -111,6 +113,13 @@ rename one.
 | `PATCH` | `/v1/memos/{id}` |
 | `DELETE` | `/v1/memos/{id}` |
 | `POST` | `/v1/memos/{id}/restore` |
+| `GET` | `/v1/sessions` |
+| `GET` | `/v1/sessions/{id}` |
+| `GET` | `/v1/sessions/{id}/events` |
+| `GET` | `/v1/takeaways` |
+| `POST` | `/v1/takeaways/{id}/status` |
+| `POST` | `/v1/takeaways/{id}/feedback` |
+| `GET` | `/v1/graph` |
 | `GET` | `/v1/search` |
 | `GET` | `/v1/review` |
 | `POST` | `/v1/review/fix` |
@@ -210,7 +219,9 @@ through the same lifecycle use case as `brain record trash` and
 are reversible. An unknown live record is `404`; a hand-written note without an
 id marker is `400 validation` because it is listed but not addressable. A trash
 or restore move takes no compare-and-swap; the record keeps its ID and file, and
-a restore after an edit brings back the edited text.
+a restore after an edit brings back the edited text. A restore of a record promoted
+from a proposal is `409 conflict` when another live record already holds that
+proposal (it was reopened and promoted again); nothing is restored.
 
 `PATCH /v1/records/{id}?project=` edits the text of one record in place. The
 request is `{title?, body?, tags?, expected_updated_at?, allow_duplicate?}` and
@@ -405,7 +416,8 @@ lines (commit branch/head/subject only) and `quarantined_count`.
   touched data-directory-relative path.
 - `POST /v1/merge/rollback` with `{"plan_id"}` restores an applied merge byte
   for byte; it also accepts the `manifest` path. A file changed after the merge
-  is `409 merge_stale` and is not overwritten.
+  is `409 merge_stale` and is not overwritten. An absorbed record whose proposal
+  another live record now holds is `409 conflict`, checked before any write.
 - `POST /v1/digest` with `{"project","write"}` returns `generated_at`, `since`,
   `dry_run`, `projects` (activity counts, latest handoff, proposed decisions,
   open questions, blocked items and findings) and, when `write` is true,
@@ -578,6 +590,118 @@ it and returns `{memo}`; a restore that would collide with a live file is `409`.
 
 Memos are local/git mode only. A store without the memo capability (server
 mode) returns `400 unsupported` for every memo route.
+
+## Session routes (0.32)
+
+Session records are the work sessions the agent hooks write
+(`projects/<project>/sessions/<id>.md`). The three routes are read-only,
+additive to `localapi-v1`, snake_case, and behind the same bearer token,
+loopback and `--projects` allowlist rules as the memory routes. Unlike memos
+they are bounded by the allowlist: a session of a project outside it is `404`.
+Session ids are checked with the session id grammar before any path is built;
+a malformed id is `400 validation`. Event text is never logged.
+
+`GET /v1/sessions` query: `project`, `harness`, `machine` (machine id or
+name), `status` (`open`, `closed`, `abandoned`), `since` (duration, date or
+RFC 3339), `limit` (default 50, max 200) and `cursor`. The response is
+`{items, total, next_cursor?, problems}`: `items` are session rows (metadata,
+git, counters, `outcome`, plus `outcome_note` when a reflection set one; no
+summary), newest first, and `problems` lists unreadable
+session files. Under a multi-project allowlist `project` is required.
+
+`GET /v1/sessions/{id}` returns `{session}`: the row plus `summary`.
+
+`GET /v1/sessions/{id}/events` returns `{session_id, capture, items, total,
+next_cursor?}`: this machine's event log of the session in append order
+(`limit` default 200, max 1000). Each item holds only what the session's
+capture level stored, redacted at write time: at `metadata` there is no prompt
+text, tool target or output. A session recorded on another machine has an
+empty log here.
+
+Sessions are local/git mode only; server mode returns `400 unsupported`.
+
+## Takeaway routes (S2)
+
+Takeaways are the evidenced lessons agents draw from their sessions
+(`projects/<project>/takeaways/<id>.md`, `global/takeaways/<id>.md`; see
+[reflection.md](reflection.md)). The three routes are additive to
+`localapi-v1`, snake_case, behind the same bearer token, loopback and
+`--projects` allowlist rules as the memory routes, and local/git mode only
+(server mode returns `400 unsupported`). Takeaway ids are checked with the
+takeaway id grammar (`tk-…`) before the use case runs; a malformed id is
+`400 validation`.
+
+**Trust rule.** The local API treats its caller as a person, like the memo
+writes and the quarantine review: a status change is made with reviewer
+`human` (an accept sets `reviewed: true`, `trust: verified`). The reviewer and
+the origin are never read from a body; a body naming them is refused as
+invalid JSON (unknown fields are rejected). There is no route that submits
+takeaways or promotes one: agents submit through `brain_reflect` or
+`brain reflect submit`, and promotion is `brain takeaway promote`.
+
+`GET /v1/takeaways` query: `project`, `include_global` (with `project`, adds
+the global takeaways), `polarity` (`positive`, `negative`), `status`
+(`proposed`, `accepted`, `rejected`, `retired`), `scope` (`project`,
+`harness`, `global`; the three filters are trimmed and lower-cased) and `limit`
+(default 50, max 500). The response is
+`{takeaways, problems}`: rows newest first without the body, and `problems`
+lists unreadable takeaway files. Trigger and recommendation are agent-written:
+render them as data. Under an allowlist rows of other projects are dropped
+(global rows stay), an omitted `project` binds to a single allowed project,
+and a wider allowlist requires `project`.
+
+`POST /v1/takeaways/{id}/status` body: `{"status": "accepted"|"rejected"|"retired",
+"reason"?: "<one line>", "project"?: "<selector>"}`. Allowed transitions are
+proposed to accepted or rejected and accepted to retired. The response is
+`{takeaway, previous, reason?, warning?}`: when the change is stored but the
+journal line fails, the answer is still `200` with the additive `warning`.
+
+`POST /v1/takeaways/{id}/feedback` body: `{"helpful": true|false, "session_id"?,
+"harness"?, "project"}`. `project` is required unless the API serves exactly
+one project; `session_id` and `harness` name the voting session and are passed
+together or not at all. The caller is a person, so the session is optional here;
+a vote without it is not bounded by the per-session vote rule (agents vote
+through `brain_reflect` or `brain reflect feedback`, which require the pair).
+The response is `{id, project_id, helpful: {up, down}}`.
+
+A stable takeaway or reflection refusal is `400` with `code: "validation"`, the
+stable code in the additive `error.reason` field and at the start of the
+message, for example
+`{"error":{"code":"validation","reason":"invalid_transition","message":"invalid_transition: …"}}`.
+Codes include `invalid_transition`, `unknown_status`, `invalid_id`,
+`invalid_reason`, `session_mismatch` and `invalid_session`. An unknown id is
+`404 not_found`; an unreadable file is `409 conflict` with `error.problem`.
+
+## Knowledge graph route (S3)
+
+`GET /v1/graph` exports the knowledge graph of curated memory: the same JSON
+document as `brain graph export --format json`, validated by
+[`docs/schemas/knowledge-graph.schema.json`](schemas/knowledge-graph.schema.json)
+(vocabulary, id rules and exclusions: [graph-export.md](graph-export.md)). The
+route is additive to `localapi-v1`, read-only and behind the same bearer
+token and loopback rules as the memory routes.
+
+Query: `project` (id, alias or path), `kinds` (comma-separated or repeated
+node kinds: `project`, `note`, `decision`, `attempt`, `handoff`, `idea`,
+`session`, `takeaway`, `tag`), `since` (`24h`, `7d`, `2w`, a date or an
+RFC3339 time) and `limit` (node cap, default 2000, max 5000; `0` is `400`).
+The edge cap is 4 × `limit`. The response is `{nodes, edges, truncated,
+stats}`; when the node cap cuts, nodes are ranked by degree, then recency,
+then id, and `stats.total_nodes` holds the uncut count; when the edge cap
+cuts, edges are ranked by the sum of their end degrees, then `from`, `to`,
+`type`. Either cut sets `truncated` and counts the dropped edges in
+`stats.cut_edges`. In server mode a requested `session` or `takeaway` kind is
+listed in `stats.unavailable_kinds`. The objects are open: ignore keys you do
+not know. Labels are record text cut to 80 characters: render them as data.
+
+Project scope: without `project` every project is exported and record,
+session and takeaway ids are qualified as `<project>/<id>`. Under a
+`--projects` allowlist an explicit project outside it is `400 validation`, an
+omitted `project` binds to a single allowed project, and a wider allowlist
+exports exactly the allowed projects. An unknown project is `404 not_found`.
+A token limited to one project never sees nodes or edges of another project,
+but its `stats.dangling_edges` count includes links into other projects (a
+count only, no ids).
 
 ## Pagination and size caps
 

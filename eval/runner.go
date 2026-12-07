@@ -5,16 +5,14 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
-	"github.com/levapveeskela/lv24-brain/internal/adapters/sqliteindex"
 	"github.com/levapveeskela/lv24-brain/internal/app"
-	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 const (
@@ -28,6 +26,13 @@ const (
 type RunOptions struct {
 	// Limit runs only the first N tasks in fixture order; zero runs all.
 	Limit int
+	// Hybrid embeds the corpus into a temporary sidecar and runs every task a
+	// second time with hybrid search: the report gains the hybrid column and
+	// the gate verdict. The lexical column is the same run as without it.
+	Hybrid bool
+	// Embedder is the hybrid embedder. Nil uses the built-in hash-v1, whose
+	// numbers are not a gate measurement.
+	Embedder ports.Embedder
 }
 
 // Metrics are the aggregated scores of a run. Latency is the only field that
@@ -60,6 +65,14 @@ type TaskResult struct {
 	Leaked            []string `json:"leaked,omitempty"`
 	Tokens            int      `json:"tokens"`
 	LatencyMS         float64  `json:"latency_ms"`
+	// Support is the support tier of the answer (supported, related, none).
+	Support string `json:"support,omitempty"`
+	// EmbedMS is the query-vector time inside LatencyMS (hybrid column only).
+	EmbedMS float64 `json:"embed_ms,omitempty"`
+	// Fallback is the reason a hybrid task ran lexical (hybrid column only).
+	Fallback string `json:"fallback,omitempty"`
+	// ReferenceHit is the old tool's answer to a corpus task (parity only).
+	ReferenceHit *bool `json:"reference_hit,omitempty"`
 }
 
 // CategoryRow is one compact table row.
@@ -80,6 +93,12 @@ type Report struct {
 	Metrics       Metrics       `json:"metrics"`
 	Categories    []CategoryRow `json:"categories"`
 	Tasks         []TaskResult  `json:"tasks"`
+	// Hybrid is the hybrid column and the gate; set only by a hybrid run.
+	Hybrid *HybridColumn `json:"hybrid,omitempty"`
+	// Run holds the facts of a corpus run; Parity its stage M3 verdict when a
+	// task has reference_hit. A fixture run sets neither.
+	Run    *RunFacts `json:"run,omitempty"`
+	Parity *Parity   `json:"parity,omitempty"`
 }
 
 // Run builds a temporary brain from the corpus, reindexes it through the public
@@ -132,53 +151,43 @@ func Run(ctx context.Context, corpus Corpus, opts RunOptions) (Report, error) {
 		}
 	}
 
-	index, err := sqliteindex.Open(filepath.Join(dataDir, "index", "brain.db"))
+	brain, err := openEvalBrain(ctx, dataDir, app.Dependencies{Store: store}, opts)
 	if err != nil {
-		return Report{}, fmt.Errorf("eval: open index: %w", err)
+		return Report{}, err
 	}
-	defer func() { _ = index.Close() }()
-
-	cfg := config.Default()
-	cfg.Mode = config.ModeLocal
-	cfg.DataDir = dataDir
-	useCase := app.New(cfg, app.Dependencies{Store: store, Index: index})
-	indexed, err := useCase.Reindex(ctx, app.IndexOptions{})
+	defer brain.close()
+	indexed, err := brain.app.Reindex(ctx, app.IndexOptions{})
 	if err != nil {
 		return Report{}, fmt.Errorf("eval: reindex: %w", err)
 	}
 	if err := checkIndexed(indexed, want); err != nil {
 		return Report{}, err
 	}
-
-	// One warm-up query keeps the first measured task from paying the SQLite
-	// page-cache cost alone.
-	if len(selected) > 0 {
-		_, _, _ = useCase.SearchWithNotice(ctx, app.SearchOptions{
-			Text: selected[0].Task.Query, ProjectID: selected[0].Project, Limit: K,
-		})
+	embedded := 0
+	if brain.embedder != nil {
+		if embedded, _, err = embedCorpus(ctx, brain.app, false); err != nil {
+			return Report{}, err
+		}
 	}
 
 	report := Report{
 		Version: ReportVersion, FixtureDigest: corpus.Digest,
 		Records: recordCount, TaskCount: taskCount,
 		TasksRun: len(selected), K: K,
-		Tasks: make([]TaskResult, 0, len(selected)),
 	}
-	for _, choice := range selected {
-		result, err := runTask(ctx, useCase, choice)
-		if err != nil {
-			return Report{}, err
-		}
-		report.Tasks = append(report.Tasks, result)
+	if err := brain.score(ctx, &report, selected, scoreOptions{
+		builtin: opts.Embedder == nil, embedded: embedded, gateNote: gateNote,
+	}); err != nil {
+		return Report{}, err
 	}
-	report.Metrics = summarize(report.Tasks)
-	report.Categories = categorize(report.Tasks)
 	return report, nil
 }
 
 type taskChoice struct {
 	Project string
 	Task    Task
+	// ReferenceHit is the old tool's answer to a corpus task (parity).
+	ReferenceHit *bool
 }
 
 func selectTasks(corpus Corpus, limit int) ([]taskChoice, error) {
@@ -195,25 +204,35 @@ func selectTasks(corpus Corpus, limit int) ([]taskChoice, error) {
 	return selected, nil
 }
 
-func runTask(ctx context.Context, useCase *app.App, choice taskChoice) (TaskResult, error) {
+func runTask(ctx context.Context, useCase *app.App, choice taskChoice, mode app.SearchHybridMode, embedder *timedEmbedder) (TaskResult, error) {
 	task := choice.Task
 	asOf, err := task.AsOfTime()
 	if err != nil {
 		return TaskResult{}, fmt.Errorf("eval: task %q: %w", task.ID, err)
 	}
+	if embedder != nil {
+		embedder.reset()
+	}
 	started := time.Now()
-	hits, _, err := useCase.SearchWithNotice(ctx, app.SearchOptions{
-		Text: task.Query, ProjectID: choice.Project, Limit: K, AsOf: asOf,
+	report, err := useCase.SearchWithReport(ctx, app.SearchOptions{
+		Text: task.Query, ProjectID: choice.Project, Limit: K, AsOf: asOf, Hybrid: mode,
 	})
 	elapsed := time.Since(started)
 	if err != nil {
 		return TaskResult{}, fmt.Errorf("eval: task %q: %w", task.ID, err)
 	}
+	hits := report.Hits
 	result := TaskResult{
 		ID: task.ID, Category: task.CategoryName(), Query: task.Query,
 		Expected: nonNil(task.Expected), Forbidden: nonNil(task.Forbidden),
-		Hits:      make([]string, 0, len(hits)),
-		LatencyMS: float64(elapsed) / float64(time.Millisecond),
+		Hits:         make([]string, 0, len(hits)),
+		LatencyMS:    float64(elapsed) / float64(time.Millisecond),
+		Support:      report.Support.Tier,
+		Fallback:     report.Hybrid.Fallback,
+		ReferenceHit: choice.ReferenceHit,
+	}
+	if embedder != nil {
+		result.EmbedMS = embedder.elapsedMS()
 	}
 	for _, hit := range hits {
 		id := trimProjectPrefix(hit.ID, choice.Project)

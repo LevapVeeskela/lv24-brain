@@ -25,13 +25,18 @@ Chinese). This page indexes the repository docs by audience.
 | [pypi.md](pypi.md) | The thin PyPI launcher and its release runbook |
 | [migration.md](migration.md) | Importing a legacy Company Brain `.brain` directory |
 | [import-engram.md](import-engram.md) | Importing engram memories into brain records |
+| [import-memory.md](import-memory.md) | Importing foreign memory: the eight memory sources, digest dedup, bulk promotion and review, vectors, `brain unify report`, `brain unify verify` |
+| [embeddings.md](embeddings.md) | Embedding sidecar: what is sent where, `brain index --vectors`, foreign vectors, vector dedup signal, unify report columns, rebuild |
 | [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
+| [reflection.md](reflection.md) | Reflection and takeaways: reflect flow, review, promotion, feedback, trust rules, config |
 | [exchange.md](exchange.md) | LV24 Exchange Format (LvEF v1) for portable knowledge |
-| [mcp.md](mcp.md) | MCP contract: 19 tools, resources, refusal codes, pagination |
+| [mcp.md](mcp.md) | MCP contract: 21 tools, resources, refusal codes, pagination |
+| [hooks.md](hooks.md) | Agent session hooks: per-harness events, capture levels, subsets, status, candidate harnesses |
 | [search.md](search.md) | Search, ranking, support tiers and progressive disclosure |
 | [context-budget.md](context-budget.md) | Layered context packing and token budgets |
 | [review.md](review.md) | Review findings, review dates and deterministic duplicates |
 | [relations.md](relations.md) | Typed relations and the two-phase merge |
+| [graph-export.md](graph-export.md) | Knowledge graph export: `brain graph export`, `GET /v1/graph`, `brain_graph(knowledge)`; relations become its edges ([relations.md](relations.md#graph-export)) |
 | [limits.md](limits.md) | Write-time limits and protected paths |
 | [schema-compat.md](schema-compat.md) | Data schema compatibility and engram fields |
 | [code-graph.md](code-graph.md) | The code graph adapter used by `brain code` |
@@ -43,6 +48,7 @@ Chinese). This page indexes the repository docs by audience.
 | [deploy.md](deploy.md) | Single-node server: Docker Compose, Postgres, environment, health |
 | [security.md](security.md) | Threat model, secret handling, redaction, roles and privacy |
 | [runbook.md](runbook.md) | Day-two team operations, backup and recovery |
+| [migrate-rag.md](migrate-rag.md) | Moving one memory or RAG store into the brain: stages M0–M7, rehearsal on a copy, checks, parity set, cutover, rollback, checklist |
 | [localapi-v1.md](localapi-v1.md) | Frozen loopback contract used by the desktop app |
 | [publishing-plan.md](publishing-plan.md) | npm, PyPI and release distribution plan |
 | [audit-2026-11-17.md](audit-2026-11-17.md) | Point-in-time audit of engine 0.24.0 and desktop 1.6.1 (Russian) |
@@ -74,9 +80,10 @@ Chinese). This page indexes the repository docs by audience.
 
 ## Release notes
 
-Every release from 0.15 to 0.29.0 has a note under `docs/release-*.md`. The indexed table is in
+Every release from 0.15 to 0.32.0 has a note under `docs/release-*.md`. The indexed table is in
 [status.md](status.md#release-history); the latest is
-[release-0.29.0.md](release-0.29.0.md).
+[release-0.32.0.md](release-0.32.0.md). It also covers the work planned as 0.29.1, 0.30 and 0.31;
+those numbers were not published.
 
 ## Conventions
 

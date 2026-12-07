@@ -85,6 +85,8 @@ runs as UID/GID `10001` and drops new privileges.
 | Variable | Required | Meaning |
 |---|---|---|
 | `BRAIN_JWT_SECRET` | yes | JWT signing key, at least 32 bytes. |
+| `BRAIN_ACCESS_TTL` | no | Access-token lifetime as a Go duration, default `15m`. |
+| `BRAIN_REFRESH_TTL` | no | Refresh-token lifetime as a Go duration, default `720h`; must be longer than `BRAIN_ACCESS_TTL`. |
 | `BRAIN_DATABASE_URL` | yes | Postgres URL for server persistence. `DATABASE_URL` is accepted as a fallback when set directly. |
 | `BRAIN_DB_PASSWORD` | yes | Postgres password; keep in sync with the URL. |
 | `BRAIN_DATABASE_BACKUP_CONFIRMED` | conditional | Set to `1` to allow pending migrations on an existing schema after a backup. |
@@ -103,6 +105,11 @@ runs as UID/GID `10001` and drops new privileges.
 | `BRAIN_OIDC_CLIENT_ID` | with OIDC | OIDC client id. |
 | `BRAIN_OIDC_CLIENT_SECRET` | no | OIDC client secret for confidential clients. |
 | `BRAIN_OIDC_REDIRECT_URL` | with OIDC | Public callback URL. |
+| `BRAIN_OIDC_GROUPS_CLAIM` | no | ID-token claim with group names, default `groups`. |
+| `BRAIN_OIDC_SCOPES` | no | Comma-separated OIDC scopes, default `openid,profile,email`. |
+| `BRAIN_OIDC_DEFAULT_ROLE` | no | Role when no group mapping matches: `viewer`, `member` or `admin`; default `viewer`. |
+| `BRAIN_OIDC_GROUP_ROLES` | no | Comma-separated `group=role` mappings; empty maps no groups. |
+| `BRAIN_OIDC_ALLOW_SIGNUP` | no | `false` refuses the first OIDC login of a user unknown locally; default `true`. |
 | `BRAIN_LOGIN_RATE_LIMIT` | no | Login attempts per minute, applied per client address and per account; default `20`, `0` disables. |
 | `BRAIN_TRUSTED_PROXIES` | no | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Under Compose the peer is the Docker network gateway (for example `172.16.0.0/12`). Empty ignores the header. |
 | `BRAIN_ADDR` | no | In-container listen address; Compose sets `0.0.0.0:8080`. |
@@ -265,6 +272,20 @@ with 403 and an audit event unless the request carries the admin opt-in
 `allowLocalOnly`, in which case the run stores no items. Server search returns
 raw items only to admins. The in-memory development store has no raw zone and
 rejects connector runs as unsupported.
+
+The record creates `POST /v1/projects/{id}/notes`, `/decisions`, `/attempts`
+and `/handoffs` accept an optional `Idempotency-Key` header (1 to 128 characters
+of `A-Z a-z 0-9 . _ : -`; `400 invalid_idempotency_key` otherwise). The record id
+is derived from the caller, the project, the kind and the key, so the first
+request answers `201` and a repeat answers `200` with the stored record and
+`Idempotent-Replay: true` without writing anything. It needs no migration and
+works the same on Postgres and the in-memory store. Project access is checked
+before the lookup. The server-mode client sends it on session-hook record
+creates and their outbox replays, never on other requests; a reverse proxy must
+pass the header through unchanged. Known limits: a repeat is not compared with
+the stored body (the client always resends the same bytes); a record deleted on
+the server is created again by a later request with its key; and two
+simultaneous first requests can leave a gap in the revision numbers.
 
 Current limits:
 

@@ -1,6 +1,6 @@
 # Project status and release history
 
-Last verified: 2026-11-29. This page is the single home for release state, shipped capability,
+Last verified: 2026-12-07. This page is the single home for release state, shipped capability,
 known gaps and the roadmap. The product front door is [../README.md](../README.md); the system
 design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -8,41 +8,39 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Item | Value |
 |---|---|
-| Engine version | `0.29.0` (`v0.29.0` tag) |
-| Repository HEAD | `ab253ef` — "release: 0.29.0" (`v0.29.0`); this docs commit follows on `main` |
-| npm | `lv24-brain@0.29.0` (registry check, 2026-11-29) |
-| PyPI launcher | `lv24-brain==0.29.0` (registry check, 2026-11-29) |
-| GitHub Release | [v0.29.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.29.0) (published 2026-11-29) |
+| Engine version | `0.32.0` (release commit; `v0.32.0` tag pending) |
+| Repository HEAD | the release commit — "release: 0.32.0" (2026-12-07) |
+| npm | `lv24-brain@0.29.0` is the latest published (registry check, 2026-11-29); 0.32.0 not published yet |
+| PyPI launcher | `lv24-brain==0.29.0` is the latest published (registry check, 2026-11-29); 0.32.0 not published yet |
+| GitHub Release | [v0.29.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.29.0) is the latest (published 2026-11-29); v0.32.0 pending |
 | Go | 1.27 (`go.mod`) |
 | Data schema | 1 (Markdown + YAML frontmatter) |
-| Local index schema | 11 (SQLite FTS5) |
+| Local index schema | 14 (SQLite FTS5; 12 adds sessions, 13 the takeaway projection, 14 the identity map; one automatic rebuild on first open) |
 | Postgres schema | 11 (server mode) |
-| MCP profile | `lv24`, 19 tools plus `memory://` resources |
-| Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.29.0` (`linux/amd64`, `linux/arm64`; published 2026-11-29) |
+| MCP profile | `lv24`, 21 tools plus `memory://` resources |
+| Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.29.0` (`linux/amd64`, `linux/arm64`; published 2026-11-29); `:0.32.0` pending |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
 | License | Apache-2.0 |
 
-## Released 0.29.0
+## Release 0.32.0
 
-Engine 0.29.0 ships session attribution, memos and the ideas follow-ups; the notes are in
-[release-0.29.0.md](release-0.29.0.md). The pairing desktop 1.9.0 ("Notes widget") lives in
-`lv24-brain-desktop`. Pair engine 0.29 with desktop 1.9: desktop 1.8 against engine 0.29 sees Inbox
-proposals of the new kind `idea` (from `brain_idea(action=propose)`), a kind it predates, so upgrade
-the desktop with the engine.
+Engine 0.32.0 is one release for the work planned as 0.29.1, 0.30, 0.31 and 0.32; those intermediate
+numbers were not published, so 0.29.0 is the previous release. The notes, with compatibility and
+upgrade steps, are in [release-0.32.0.md](release-0.32.0.md). No desktop release pairs with it yet;
+the local API changes are additive.
 
-- **Session attribution.** Records carry `session`/`harness` (and `last_session`/`last_harness` after a
-  `topic_key` upsert). MCP `brain_note(action=record)`, `brain_decision`, `brain_attempt` and
-  `brain_handoff` require `session_id` + `harness`; `brain_idea` and `brain_memo` writes accept them
-  optionally. CLI `--session`/`--harness`, session hooks, Postgres migration 0011 (schema 11).
-- **Memos.** A personal scratch-note kind (`projects/<id>/memos/`): CLI `brain memo`, MCP
-  `brain_memo` (the 19th tool), local API `/v1/memos`. Personal by default, excluded from context
-  and default search, reversible trash with no purge, compare-and-swap edits. See [memos.md](memos.md).
-- **Ideas.** `brain idea snooze`, `brain idea review` (weekly review), a natural-language `--due`
-  grammar (en + ru, `parse_due` for MCP and the API), and `brain_idea` actions `snooze`, `review`
-  and `propose` (agent suggestions go to the Inbox; proposal connection id `agent` is reserved on
-  create). "next week" means the next Monday after today.
-- **Exchange.** `brain export --include-ideas|--include-memos` and create-only import of those
-  lines ([exchange.md](exchange.md)).
+- **Fixes.** Incremental, single-flight index repair (`index/repair.lock`) and a truthful freshness
+  stamp after `brain sync`; the Compose file passes the OIDC role mapping and token TTL variables.
+- **Sessions and hooks.** Session records (`projects/<id>/sessions/`), a `capture` block (default
+  `metadata`), a machine-local event log, `brain session event` with a fast path, wider hooks for
+  Claude Code, Codex and OpenCode, `[checkpoint]` handoffs at compaction, MCP `brain_session`, a
+  server-mode outbox. See [hooks.md](hooks.md).
+- **Reflection and takeaways.** `brain_reflect` and `brain reflect`, person-only review with
+  `brain takeaway`, `## Lessons` at session start, the `lessons` context layer, an opt-in background
+  worker. See [reflection.md](reflection.md).
+- **Unify.** Eight memory sources, the memory digest, the identity map, bulk promotion and review,
+  `brain unify report|verify|relations`, an opt-in embedding sidecar and hybrid search (off by
+  default), `brain graph export`, `brain eval --corpus`. See [import-memory.md](import-memory.md).
 
 ## Requirements
 
@@ -56,29 +54,42 @@ the desktop with the engine.
 
 | Area | State |
 |---|---|
-| CLI | `init`, `doctor`, `onboard`, `open`, `project`, `bootstrap`, `context`, `note`, `decision`, `attempt`, `handoff`, `idea`, `memo`, `status`, `review`, `duplicates`, `consolidate`, `promote`, `sync`, `index`, `search`, `get`, `timeline`, `eval`, `journal`, `event`, `hooks`, `config`, `discover`, `graphs`, `code`, `agents`, `state`, `record`, `prompt`, `relation`, `links`, `catchup`, `digest`, `session`, `mcp`, `connector`, `connection`, `agent`, `migrate`, `export`, `import`, `secret`, `login`, `logout`, `password`, `token`, `serve`, `update`, `completion`. `brain help` is authoritative; the docs site has the [CLI reference](https://brain.lv24.by/reference/cli/). |
-| Storage | `fsstore`: Markdown + YAML frontmatter, atomic writes, `registry.json`, per-project state/notes/decisions/attempts/handoffs/ideas/memos, machine-local proposals, local raw zone. Data schema 1. |
+| CLI | `init`, `doctor`, `onboard`, `open`, `project`, `bootstrap`, `context`, `note`, `decision`, `attempt`, `handoff`, `idea`, `memo`, `status`, `review`, `duplicates`, `consolidate`, `promote`, `sync`, `index`, `search`, `get`, `timeline`, `eval`, `journal`, `event`, `hooks`, `config`, `discover`, `graphs`, `code`, `agents`, `state`, `record`, `prompt`, `relation`, `links`, `catchup`, `digest`, `unify`, `graph`, `session`, `reflect`, `takeaway`, `mcp`, `connector`, `connection`, `agent`, `migrate`, `export`, `import`, `secret`, `login`, `logout`, `password`, `token`, `serve`, `update`, `completion`. `brain help` is authoritative; the docs site has the [CLI reference](https://brain.lv24.by/reference/cli/). |
+| Storage | `fsstore`: Markdown + YAML frontmatter, atomic writes, `registry.json`, per-project state/notes/decisions/attempts/handoffs/ideas/memos/sessions/takeaways, machine-local proposals, local raw zone. Data schema 1. |
 | Ideas | One Markdown file per idea under `projects/<id>/ideas/` (data schema 1): statuses `open`/`doing`/`done`/`dropped`/`someday`, timed `due_at` or all-day `due_date`, priority, tags, reminder lead, reversible trash and problem rows for conflicted files. CLI `brain idea`, MCP `brain_idea`, local API `/v1/ideas`, a capped session-start block and a one-way `.ics` export; local and git modes only. |
-| Local search | SQLite FTS5 index (`index/brain.db`, schema 11), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
+| Local search | SQLite FTS5 index (`index/brain.db`, schema 14), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
+| Embedding sidecar (0.32) | Opt-in `embeddings` block: `brain index --vectors` and a `brain agent` loop embed records into `index/vectors.db` (int8, separate SQLite file, derived) through an OpenAI-compatible `/embeddings` endpoint, loopback by default; foreign vectors of the memory sources that read vectors are reused when the space is equal (or differs only by normalisation); the memory digest uses them as a cosine dedup signal (0.92) without sending item text. Search reads it only with `search.hybrid: on` or `brain search --hybrid` (off by default). See [embeddings.md](embeddings.md). |
 | Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry and raw items; conflict artifacts are committed. |
 | Server | Single Go binary on `net/http`; health/readiness/version/OpenAPI; JWT access + rotating refresh; API tokens with scopes and project allow-lists; OIDC PKCE/state/nonce; roles `admin`/`member`/`viewer`; per-project ACL; audit log; SSE with `Last-Event-ID` and single-use tickets; Postgres schema 11 with forward-only migrations; in-memory fallback for development. |
-| MCP | `brain mcp` over stdio, profile `lv24`, 19 tools: open/context/search/record/catchup/review/projects/graph/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo (mixed; read-only keeps 12 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
-| Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`; legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
+| MCP | `brain mcp` over stdio, profile `lv24`, 21 tools: open/context/search/record/catchup/review/projects/graph/session/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo/reflect (mixed; read-only keeps 14 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
+| Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`, and the memory sources `memory-jsonl`, `chroma`, `sqlite-vec`, `claude-memory`, `engram`, `qdrant`, `pgvector` and `mem0` (0.32; read-only, see [import-memory.md](import-memory.md)); legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
+| Memory import and unify report (0.32) | `brain digest --source` with a memory rule and three duplicate checks plus an already-imported check through the identity map (including legacy `engram:<sync id>` ids); promoted imports are quarantined (`origin: import`, `reviewed: false`). `brain unify report [--source] [--project] [--json]` is read-only: items, last run, digest dry run, proposals by status, vectors reused / re-embedded / not embedded; local and git mode only. `brain unify verify --source` checks an import with numbers (store count against raw items and recorded skips, a clean newest run, a sample of promoted records, the store fingerprint; `--expect-stage proposed|promoted` fails an unfinished migration) and writes nothing. `brain promote --source` and `brain record review --source` promote and review one memory connection in bulk; records stay quarantined until reviewed; time per record grows with the size of the project. `brain promote --reopen` (one proposal or `--source`) puts a promoted proposal whose record is no longer live back to pending, so a rolled-back import can be promoted again. See [import-memory.md](import-memory.md). |
 | Background agent | `brain agent`: foreground engine with one process per data dir, persisted schedules, bounded workers, watchdog, rotating redacted logs, and the authenticated desktop local API (SSE run logs, connections, projects, memory routes, merge, digest, sync, update, shutdown). |
+| Session hooks (0.32) | `brain agents sync --hooks` installs Claude Code SessionStart, SessionEnd, UserPromptSubmit, PostToolUse, PostToolUseFailure, PreCompact, Stop and SubagentStop; Codex SessionStart, Stop, SessionEnd, UserPromptSubmit, PostToolUse, PreCompact and SubagentStop; the OpenCode plugin sends start, end, prompt (V2 only), tool and compaction. `--hooks-events` selects a subset that later syncs keep (`--hooks-events default` drops it); `brain hooks status --agents` and `brain doctor` report installs that predate the new events. See [hooks.md](hooks.md). |
+| Reflection and takeaways (0.32) | Kind `takeaway` (`projects/<id>/takeaways/`, `global/takeaways/`, merge driver `lv24-takeaways`). MCP `brain_reflect` (`prepare`, `submit`, `feedback`, `list`) and CLI `brain reflect` submit proposals as `origin: agent`; only a person changes a status (`brain takeaway`, local API `/v1/takeaways`). Accepted takeaways show in `## Lessons` at session start and the `lessons` context layer; the Claude Code and Codex `Stop` hooks ask once per session; an opt-in worker (`reflection.mode: worker|both`) reflects through an OpenAI-compatible or Anthropic endpoint. Local and git mode only. See [reflection.md](reflection.md). |
 | Desktop | `localapi-v1` is frozen and additive; the Tauri desktop app lives in the separate `lv24-brain-desktop` repository (1.9.0 pairs with engine 0.29.0). |
 | Distribution | npm `lv24-brain` with platform packages; PyPI thin launcher that delegates to the same npm version; signed Windows PowerShell/BAT and macOS/Linux bash installers; GitHub Releases; GHCR server image; `brain update` with Ed25519-signed manifest, SHA-256 verification and rollback. |
 | Migration | `brain migrate` imports legacy `.brain` knowledge (idempotent, dry-run, backup manifest, rollback), and engram import is supported. |
 
 ## Known gaps
 
+- **A manual downgrade to 0.29.0 or older with session hooks installed blocks Claude Code.** A 0.29.0 binary
+  answers the new `session event` hooks with a usage error and exit 2, which Claude Code reads as
+  "block". `brain update --rollback` reduces the hooks to start/end first; before an older install or
+  a copied binary run `brain agents sync --hooks --hooks-events start,end`
+  ([hooks.md](hooks.md#downgrade-and-rollback)).
 - **Server auto-update is not implemented.** `BRAIN_SERVER_AUTO_UPDATE` is a reserved placeholder;
   upgrade by replacing the image.
 - **Multi-replica server deployment is unsupported.** The SSE broker and login rate limiter are
   per-process even with durable Postgres tokens.
 - **Server raw items require Postgres.** The in-memory development store returns `unsupported` for
-  connector runs instead of discarding output. There is no server-side Markdown import/export.
+connector runs instead of discarding output. The server has no Markdown import/export route; the
+only server Markdown export is one connector run. `brain export` and `brain import` also run in
+server mode through the API, for notes, decisions, attempts and handoffs only (ideas and memos are
+skipped).
 - **`brain sync` and `brain index` are local/git only.** In server mode the API is the sync path and
-  search goes through `GET /v1/search`.
+  search goes through `GET /v1/search`; the only server-mode sync is `brain sync --outbox`, which
+  replays the session-hook writes queued while the server was unreachable (since 0.32.0).
 - **There is no CLI OIDC flow.** `brain login` supports local accounts; OIDC is browser-based.
 - **Curation is local and rule-based.** `brain digest --source` reads already-stored items and writes
   machine-local, git-ignored proposals; `brain promote` is the only path into curated records. There
@@ -119,6 +130,7 @@ the desktop with the engine.
 
 | Release | Theme |
 |---|---|
+| [0.32.0](release-0.32.0.md) | Sessions and hooks, reflection and takeaways, unify (memory importers, identity map, embedding sidecar, graph export); includes the unpublished 0.29.1, 0.30 and 0.31 |
 | [0.29.0](release-0.29.0.md) | Notes widget memos, ideas snooze/review/propose, session attribution |
 | [0.28.0](release-0.28.0.md) | Ideas: an agent-first TODO layer |
 | [0.27.2](release-0.27.2.md) | No console windows from background helpers |

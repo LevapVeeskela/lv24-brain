@@ -29,7 +29,13 @@ var schemaStatements = []string{
 		stub INTEGER NOT NULL DEFAULT 0,
 		priority TEXT NOT NULL DEFAULT 'normal',
 		due_at INTEGER,
-		due_date TEXT
+		due_date TEXT,
+		machine TEXT NOT NULL DEFAULT '',
+		started_at INTEGER,
+		ended_at INTEGER,
+		polarity TEXT NOT NULL DEFAULT '',
+		helpful_up INTEGER NOT NULL DEFAULT 0,
+		helpful_down INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS documents_project_idx ON documents(project_id)`,
 	`CREATE INDEX IF NOT EXISTS documents_content_hash_idx ON documents(project_id, content_hash)`,
@@ -38,6 +44,7 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS documents_subtype_idx ON documents(project_id, subtype)`,
 	`CREATE INDEX IF NOT EXISTS documents_scope_idx ON documents(project_id, scope)`,
 	`CREATE INDEX IF NOT EXISTS documents_topic_idx ON documents(project_id, kind, topic_key)`,
+	`CREATE INDEX IF NOT EXISTS documents_started_idx ON documents(project_id, kind, started_at)`,
 	// meta stores index metadata written together with a completed reindex:
 	// index_generation (content digest), indexed_from (git HEAD plus dirty
 	// flag) and schema_version. It is derived data and is dropped with the
@@ -65,6 +72,18 @@ var schemaStatements = []string{
 	`CREATE INDEX IF NOT EXISTS relations_project_idx ON relations(project_id)`,
 	`CREATE INDEX IF NOT EXISTS relations_target_idx ON relations(project_id, target_id)`,
 	`CREATE INDEX IF NOT EXISTS relations_status_idx ON relations(project_id, status)`,
+	// external_ids is the identity map: the derived projection of every
+	// external origin of a record (source.external_id plus the
+	// source.external_ids list). record_key is the project-scoped document key,
+	// like relations.source_id; first_seen is RFC 3339 UTC or '' when unknown.
+	`CREATE TABLE IF NOT EXISTS external_ids (
+		record_key TEXT NOT NULL,
+		system TEXT NOT NULL,
+		external_id TEXT NOT NULL,
+		first_seen TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (record_key, system, external_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS external_ids_lookup_idx ON external_ids(external_id, system)`,
 	`CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
 		title,
 		body,
@@ -84,10 +103,44 @@ var schemaStatements = []string{
 		VALUES ('delete', old.rowid, old.title, old.body);
 		INSERT INTO documents_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
 	END`,
+	// document_fingerprints holds, per document, the digest of the exact row
+	// and relation values this engine wrote (documentFingerprint). A reindex
+	// compares it with the digest of the document it is about to write and
+	// skips an unchanged one. It was added within schema version 11: an older
+	// binary ignores the table, and the guard triggers below delete the
+	// fingerprint of every documents row any binary inserts, updates or
+	// deletes, so a write that did not refresh the fingerprint can only make
+	// the next reindex rewrite that document, never skip it.
+	`CREATE TABLE IF NOT EXISTS document_fingerprints (
+		id TEXT PRIMARY KEY,
+		fingerprint TEXT NOT NULL
+	)`,
+	`CREATE TRIGGER IF NOT EXISTS documents_fingerprint_insert AFTER INSERT ON documents BEGIN
+		DELETE FROM document_fingerprints WHERE id = new.id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS documents_fingerprint_update AFTER UPDATE ON documents BEGIN
+		DELETE FROM document_fingerprints WHERE id = old.id OR id = new.id;
+	END`,
+	`CREATE TRIGGER IF NOT EXISTS documents_fingerprint_delete AFTER DELETE ON documents BEGIN
+		DELETE FROM document_fingerprints WHERE id = old.id;
+	END`,
 }
 
-const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+// fingerprintGuardTriggers are the triggers that invalidate fingerprints. When
+// any of them is missing at open (first open by this engine, or a schema
+// rebuild by a binary that does not know them), no stored fingerprint can be
+// trusted and the table is emptied.
+var fingerprintGuardTriggers = []string{
+	"documents_fingerprint_insert",
+	"documents_fingerprint_update",
+	"documents_fingerprint_delete",
+}
+
+const upsertFingerprintSQL = `INSERT INTO document_fingerprints (id, fingerprint) VALUES (?, ?)
+ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`
+
+const upsertSQL = `INSERT INTO documents (id, project_id, kind, title, body, updated_at, content_updated_at, valid_from, valid_to, superseded_by, supersedes, status, confidence, subtype, scope, topic_key, occurrences, pinned, origin, trust, content_hash, stub, priority, due_at, due_date, machine, started_at, ended_at, polarity, helpful_up, helpful_down)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	project_id = excluded.project_id,
 	kind = excluded.kind,
@@ -112,7 +165,13 @@ ON CONFLICT(id) DO UPDATE SET
 	stub = excluded.stub,
 	priority = excluded.priority,
 	due_at = excluded.due_at,
-	due_date = excluded.due_date`
+	due_date = excluded.due_date,
+	machine = excluded.machine,
+	started_at = excluded.started_at,
+	ended_at = excluded.ended_at,
+	polarity = excluded.polarity,
+	helpful_up = excluded.helpful_up,
+	helpful_down = excluded.helpful_down`
 
 const upsertMetaSQL = `INSERT INTO meta (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -120,6 +179,12 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`
 const deleteSQL = `DELETE FROM documents WHERE id = ?`
 
 const deleteRelationsSQL = `DELETE FROM relations WHERE source_id = ?`
+
+const deleteExternalIDsSQL = `DELETE FROM external_ids WHERE record_key = ?`
+
+const insertExternalIDSQL = `INSERT INTO external_ids (record_key, system, external_id, first_seen)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(record_key, system, external_id) DO NOTHING`
 
 const upsertRelationSQL = `INSERT INTO relations (source_id, project_id, target_id, relation, status, confidence, reason, judged_at, verdict_by)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -154,15 +219,35 @@ ON CONFLICT(source_id, target_id, relation) DO UPDATE SET
 // Version 11 adds the idea scheduling projection (priority, due_at as Unix
 // milliseconds, due_date as a local YYYY-MM-DD string). Ideas do not write
 // content_updated_at, so the reindex projects updated_at there.
-const schemaVersion = 11
+// Version 12 adds the session projection (machine, started_at and ended_at as
+// Unix nanoseconds, NULL when absent) and its start index; the session status
+// reuses the status column. The rebuild drops document_fingerprints with the
+// other tables and recreates its guard triggers, and the fingerprint covers
+// the new columns because they are part of documentArgs.
+// Version 13 adds the takeaway projection (polarity, helpful_up,
+// helpful_down); a takeaway reuses status, scope, subtype (category),
+// occurrences (seen), confidence, origin and trust. Like version 12 it is a
+// drop-and-rebuild: the fingerprint table and its guard triggers are
+// recreated, and fingerprint format fp3 covers the new columns.
+// Version 14 adds the identity map: the external_ids table (record_key,
+// system, external_id, first_seen) with an (external_id, system) lookup index
+// that serves lookups with and without a system. Its rows are written and
+// cleared with the document row. It is a drop-and-rebuild like version 13,
+// and fingerprint format fp4 covers the origin rows.
+const schemaVersion = 14
 
 // dropStatements remove everything schemaStatements creates. Triggers go
 // first because they reference the tables.
 var dropStatements = []string{
+	`DROP TRIGGER IF EXISTS documents_fingerprint_insert`,
+	`DROP TRIGGER IF EXISTS documents_fingerprint_update`,
+	`DROP TRIGGER IF EXISTS documents_fingerprint_delete`,
+	`DROP TABLE IF EXISTS document_fingerprints`,
 	`DROP TRIGGER IF EXISTS documents_after_insert`,
 	`DROP TRIGGER IF EXISTS documents_after_delete`,
 	`DROP TRIGGER IF EXISTS documents_after_update`,
 	`DROP TABLE IF EXISTS relations`,
+	`DROP TABLE IF EXISTS external_ids`,
 	`DROP TABLE IF EXISTS documents_fts`,
 	`DROP TABLE IF EXISTS documents`,
 	`DROP TABLE IF EXISTS meta`,

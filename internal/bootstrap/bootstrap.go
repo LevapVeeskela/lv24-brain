@@ -4,6 +4,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,11 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/journal"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/sqliteindex"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/vectorindex"
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/machineid"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 	"github.com/levapveeskela/lv24-brain/internal/update"
 )
@@ -35,6 +38,13 @@ const (
 type Options struct {
 	// Secrets replaces the default environment/OS secret store.
 	Secrets ports.SecretStore
+	// ConfigDir is the per-user config directory that holds machine.json and,
+	// in server mode, outbox/. Empty means machineid.DefaultDir.
+	ConfigDir string
+	// QueueFailedWrites makes a server-mode record create that fails with a
+	// retryable error land in the outbox instead of failing. Session hooks
+	// set it; interactive commands keep failing loudly.
+	QueueFailedWrites bool
 }
 
 // Runtime owns the use cases and the resources created for them.
@@ -47,7 +57,11 @@ type Runtime struct {
 	// RunStore persists connector run records. It is nil in server mode: the CLI
 	// calls the server API instead of writing a local Markdown run store.
 	RunStore ports.ConnectorRunStore
-	index    *sqliteindex.Index
+	// Sources builds the read-only source of a configured connection. It is
+	// nil in server mode and without an initialised data directory.
+	Sources ports.SourceLookup
+	index   *sqliteindex.Index
+	vectors *vectorindex.Store
 }
 
 // Build selects adapters for cfg with production defaults.
@@ -92,6 +106,11 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 			deps.Items = store.ItemZone()
 			deps.Proposals = store
 			deps.ContextGrants = contextGrants
+			// Session records live in the data directory in local and git
+			// mode; server mode leaves deps.Sessions nil (ErrUnsupported).
+			deps.Sessions = store
+			// Takeaways too; server mode leaves deps.Takeaways nil.
+			deps.Takeaways = store
 			runStore = store
 			index = openedIndex
 			deps.Index = index
@@ -115,6 +134,7 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 				Token:   resolveServerToken(secretStore),
 			})
 			if clientErr == nil {
+				deps.Outbox = wireOutbox(client, opts)
 				deps.Store = client
 				// Search runs on the server through GET /v1/search; the
 				// local index is not built in server mode.
@@ -147,14 +167,37 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 		return nil, err
 	}
 	deps.Updater = updater
+	vectors := wireVectors(cfg, &deps, secretStore)
+	var sources ports.SourceLookup
+	if deps.Connections != nil {
+		sources = newConnectionSources(deps.Connections, secretStore)
+	}
 
 	return &Runtime{
 		App:      app.New(cfg, deps),
 		Secrets:  secretStore,
 		Updater:  updater,
 		RunStore: runStore,
+		Sources:  sources,
 		index:    index,
+		vectors:  vectors,
 	}, nil
+}
+
+// wireOutbox attaches the per-user outbox to the server client. Without a
+// resolvable config directory server mode runs without one, as before.
+func wireOutbox(client *httpclient.Client, opts Options) app.OutboxDependencies {
+	dir := strings.TrimSpace(opts.ConfigDir)
+	if dir == "" {
+		resolved, err := machineid.DefaultDir()
+		if err != nil {
+			return app.OutboxDependencies{}
+		}
+		dir = resolved
+	}
+	outbox := httpclient.NewFileOutbox(dir)
+	client.SetOutbox(outbox, opts.QueueFailedWrites)
+	return app.OutboxDependencies{Queue: outbox, Projects: outbox, Sender: client, Records: client}
 }
 
 func selectSecrets(opts Options) ports.SecretStore {
@@ -218,12 +261,20 @@ func staticTokenFromEnv() bool {
 // Close releases the SQLite index. It is safe to call on a nil Runtime or a
 // runtime without an index.
 func (r *Runtime) Close() error {
-	if r == nil || r.index == nil {
+	if r == nil {
 		return nil
+	}
+	var vectorsErr error
+	if r.vectors != nil {
+		vectorsErr = r.vectors.Close()
+		r.vectors = nil
+	}
+	if r.index == nil {
+		return vectorsErr
 	}
 	index := r.index
 	r.index = nil
-	return index.Close()
+	return errors.Join(index.Close(), vectorsErr)
 }
 
 func openFilesystem(dataDir string) (*fsstore.Store, *sqliteindex.Index, error) {

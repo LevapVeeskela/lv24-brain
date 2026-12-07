@@ -113,9 +113,13 @@ type RecordEntry struct {
 	// Idea and Memo carry the kind-specific fields of an opt-in idea or memo
 	// line. They are nil (and omitted) on every other kind, so the content
 	// hash of existing kinds is unchanged.
-	Idea        *IdeaFields `json:"idea,omitempty"`
-	Memo        *MemoFields `json:"memo,omitempty"`
-	ContentHash string      `json:"contentHash"`
+	Idea *IdeaFields `json:"idea,omitempty"`
+	Memo *MemoFields `json:"memo,omitempty"`
+	// Session carries the fields of an opt-in session record line; its
+	// summary travels in Summary. Event logs and transcripts are never part
+	// of a bundle.
+	Session     *SessionFields `json:"session,omitempty"`
+	ContentHash string         `json:"contentHash"`
 }
 
 // IdeaFields are the planning fields of an exported idea.
@@ -137,6 +141,27 @@ type MemoFields struct {
 	Harness   string            `json:"harness,omitempty"`
 	Source    domain.MemoSource `json:"source"`
 	Links     domain.MemoLinks  `json:"links"`
+}
+
+// SessionFields are the fields of an exported session record. The record
+// only: the machine-local event log and transcripts are never exported.
+type SessionFields struct {
+	SchemaVersion int                     `json:"schemaVersion"`
+	Harness       string                  `json:"harness"`
+	NativeID      string                  `json:"nativeId"`
+	Machine       string                  `json:"machine"`
+	MachineID     string                  `json:"machineId"`
+	User          string                  `json:"user,omitempty"`
+	Status        domain.SessionStatus    `json:"status"`
+	StartedAt     time.Time               `json:"startedAt"`
+	EndedAt       time.Time               `json:"endedAt,omitzero"`
+	EndReason     domain.SessionEndReason `json:"endReason,omitempty"`
+	Git           domain.SessionGit       `json:"git"`
+	Counters      domain.SessionCounters  `json:"counters"`
+	Model         string                  `json:"model,omitempty"`
+	Capture       domain.CaptureLevel     `json:"capture"`
+	Outcome       string                  `json:"outcome,omitempty"`
+	OutcomeNote   string                  `json:"outcomeNote,omitempty"`
 }
 
 // ProjectEntry is one project line.
@@ -192,6 +217,9 @@ type ExportOptions struct {
 	// leaves out (ports.RetrievalExcludedKinds). Both default to off.
 	IncludeMemos bool
 	IncludeIdeas bool
+	// IncludeSessions adds the session records (opt-in like memos). Event
+	// logs and transcripts are never exported.
+	IncludeSessions bool
 }
 
 // ImportOptions controls import.
@@ -286,6 +314,9 @@ func sameImportedContent(existing, re RecordEntry) bool {
 	}
 	if !isOptInKind(re.Kind) {
 		return false
+	}
+	if re.Kind == ports.RecordSession {
+		existing, re = withoutStoreRevision(existing), withoutStoreRevision(re)
 	}
 	return contentHashAt(wholeSecondTimestamps(existing), version) == contentHashAt(wholeSecondTimestamps(re), version)
 }

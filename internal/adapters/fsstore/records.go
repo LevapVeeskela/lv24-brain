@@ -232,6 +232,54 @@ type sourceRefFrontmatter struct {
 	ObservedAt   string  `yaml:"observed_at,omitempty"`
 	ProposalID   string  `yaml:"proposal_id,omitempty"`
 	Confidence   float64 `yaml:"confidence,omitempty"`
+	// ExternalIDs is the list of further origins; omitted when empty, so a
+	// record without one is written exactly as before the list existed.
+	ExternalIDs []externalOriginFrontmatter `yaml:"external_ids,omitempty"`
+}
+
+// externalOriginFrontmatter is the on-disk form of domain.ExternalOrigin.
+// first_seen is an RFC 3339 string and is omitted when unknown.
+type externalOriginFrontmatter struct {
+	System    string `yaml:"system"`
+	ID        string `yaml:"id"`
+	FirstSeen string `yaml:"first_seen,omitempty"`
+}
+
+func externalOriginsToFrontmatter(origins []domain.ExternalOrigin) []externalOriginFrontmatter {
+	if len(origins) == 0 {
+		return nil
+	}
+	out := make([]externalOriginFrontmatter, len(origins))
+	for i, origin := range origins {
+		out[i] = externalOriginFrontmatter{
+			System:    origin.System,
+			ID:        origin.ID,
+			FirstSeen: formatItemTime(domain.NormalizeOriginTime(origin.FirstSeen)),
+		}
+	}
+	return out
+}
+
+// externalOriginsFromFrontmatter reads the origin list. Unlike observed_at, an
+// unparseable first_seen is an error: the list is identity data and a
+// hand-edited mistake must surface as a problem with the file path.
+func externalOriginsFromFrontmatter(origins []externalOriginFrontmatter) ([]domain.ExternalOrigin, error) {
+	if len(origins) == 0 {
+		return nil, nil
+	}
+	out := make([]domain.ExternalOrigin, len(origins))
+	for i, origin := range origins {
+		firstSeen, err := parseValidityTime(fmt.Sprintf("source.external_ids[%d].first_seen", i), origin.FirstSeen)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = domain.ExternalOrigin{
+			System:    strings.TrimSpace(origin.System),
+			ID:        origin.ID,
+			FirstSeen: domain.NormalizeOriginTime(firstSeen),
+		}
+	}
+	return out, nil
 }
 
 func sourceRefToFrontmatter(source *domain.SourceRef) *sourceRefFrontmatter {
@@ -248,6 +296,7 @@ func sourceRefToFrontmatter(source *domain.SourceRef) *sourceRefFrontmatter {
 		ObservedAt:   formatItemTime(source.ObservedAt),
 		ProposalID:   source.ProposalID,
 		Confidence:   source.Confidence,
+		ExternalIDs:  externalOriginsToFrontmatter(source.ExternalIDs),
 	}
 }
 
@@ -258,6 +307,10 @@ func sourceRefFromFrontmatter(source *sourceRefFrontmatter) (*domain.SourceRef, 
 	// observed_at is informational: a hand-edited or legacy timestamp must
 	// never hide the record it belongs to.
 	observedAt := parseOptionalTime(source.ObservedAt)
+	externalIDs, err := externalOriginsFromFrontmatter(source.ExternalIDs)
+	if err != nil {
+		return nil, err
+	}
 	return &domain.SourceRef{
 		ProjectID:    source.ProjectID,
 		ConnectionID: source.ConnectionID,
@@ -268,7 +321,22 @@ func sourceRefFromFrontmatter(source *sourceRefFrontmatter) (*domain.SourceRef, 
 		ObservedAt:   observedAt,
 		ProposalID:   source.ProposalID,
 		Confidence:   source.Confidence,
+		ExternalIDs:  externalIDs,
 	}, nil
+}
+
+// normalizeSourceOrigins renders the first-seen instants of the origin list in
+// UTC whole seconds, like the YAML reader does, so a hand-edited note marker
+// with an offset or fractional seconds reads instead of turning the whole
+// daily notes file into a problem.
+func normalizeSourceOrigins(source *domain.SourceRef) *domain.SourceRef {
+	if source == nil {
+		return nil
+	}
+	for i := range source.ExternalIDs {
+		source.ExternalIDs[i].FirstSeen = domain.NormalizeOriginTime(source.ExternalIDs[i].FirstSeen)
+	}
+	return source
 }
 
 // validateRecordSourceRef rejects provenance that is malformed or that names

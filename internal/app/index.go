@@ -38,43 +38,92 @@ type IndexResult struct {
 	// Memos counts live memos. They are indexed for an explicit memo kind
 	// search only; default search and context exclude the kind.
 	Memos int
-	Dumps int
+	// Sessions counts session records. Like memos they are indexed for an
+	// explicit session kind search only.
+	Sessions int
+	// Takeaways counts readable takeaways of every project, orphan
+	// directories and global/takeaways. Like sessions they are indexed for an
+	// explicit takeaway kind search only.
+	Takeaways int
+	Dumps     int
 	// Items counts live raw-zone items (connectors/<id>/items).
 	Items     int
 	Documents int
+	// Written counts documents whose stored projection differed and was
+	// rewritten; an unchanged document is listed and digested but not written.
+	// An index without the skip capability writes every document.
+	Written int
 	// Pruned counts documents removed because their source is gone.
 	Pruned  int
 	Rebuild bool
+	// Compacted reports that the full-text index was optimized after the run:
+	// on a rebuild, or when enough documents changed (indexCompactMinChanges).
+	Compacted bool
 	// Warnings reports ambiguous registry data the indexer worked around
 	// instead of guessing, for example one repository claimed by two projects.
 	Warnings []string
 }
 
+// indexCompactMinChanges is the number of written plus pruned documents from
+// which a non-rebuild reindex optimizes the full-text index. Below it FTS5's
+// own automerge keeps the segment count bounded and a merge of the whole index
+// costs more than it saves (see docs/search.md, "Index repair").
+const indexCompactMinChanges = 2000
+
 // Reindex rebuilds the local search projection from Markdown files. The caller
 // is responsible for deleting an existing database when Rebuild is true; this
 // use case only upserts documents.
+//
+// Only one reindex runs per data directory at a time: Reindex waits (bounded by
+// indexRepairWait) for a repair another process is running, then runs its own
+// full pass.
 func (a *App) Reindex(ctx context.Context, opts IndexOptions) (IndexResult, error) {
-	if a.cfg.Mode == config.ModeServer {
-		return IndexResult{}, fmt.Errorf("%w: index is local-only in server mode", domain.ErrUnsupported)
-	}
-	if a.deps.Store == nil {
-		return IndexResult{}, fmt.Errorf("%w: brain data store is not available; check data_dir or run brain init", domain.ErrUnsupported)
-	}
-	if a.deps.Index == nil {
-		return IndexResult{}, fmt.Errorf("%w: local search index is not available", domain.ErrUnsupported)
+	if err := a.requireLocalIndex(); err != nil {
+		return IndexResult{}, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	release, err := a.lockIndexRepair(ctx, indexRepairWait)
+	if err != nil {
+		return IndexResult{}, err
+	}
+	defer release()
+	return a.reindexLocked(ctx, opts)
+}
+
+// requireLocalIndex reports why this App cannot run a local reindex.
+func (a *App) requireLocalIndex() error {
+	if a.cfg.Mode == config.ModeServer {
+		return fmt.Errorf("%w: index is local-only in server mode", domain.ErrUnsupported)
+	}
+	if a.deps.Store == nil {
+		return fmt.Errorf("%w: brain data store is not available; check data_dir or run brain init", domain.ErrUnsupported)
+	}
+	if a.deps.Index == nil {
+		return fmt.Errorf("%w: local search index is not available", domain.ErrUnsupported)
+	}
+	return nil
+}
+
+// reindexLocked is Reindex for a caller that holds the repair lock.
+func (a *App) reindexLocked(ctx context.Context, opts IndexOptions) (IndexResult, error) {
+	if err := a.requireLocalIndex(); err != nil {
+		return IndexResult{}, err
+	}
+	// A marker written after this point (a write that failed while the run
+	// listed its sources) must survive the run.
+	dirtyAtStart := a.readIndexDirty()
 
 	result := IndexResult{Rebuild: opts.Rebuild}
 	seen := map[string]struct{}{}
-	// digest accumulates the projection of every written document, so the
+	// digest accumulates the projection of every listed document, so the
 	// generation names the exact content the index holds, not just its size.
 	digest := make([]string, 0, 1024)
-	// A reindex writes every document, so the writes go in chunks: one
-	// transaction per document made a corpus rebuild pay a commit and a WAL
-	// checkpoint per record instead of per few hundred records.
+	// The writes go in chunks: one transaction per document made a corpus
+	// rebuild pay a commit and a WAL checkpoint per record instead of per few
+	// hundred records. An index with the skip capability writes only the
+	// documents whose stored projection changed.
 	batch := newIndexWriteBatch(ctx, a.deps.Index)
 	upsert := func(doc ports.Document) error {
 		if _, duplicate := seen[doc.ID]; duplicate {
@@ -87,7 +136,7 @@ func (a *App) Reindex(ctx context.Context, opts IndexOptions) (IndexResult, erro
 		seen[doc.ID] = struct{}{}
 		projection := projectDocument(doc)
 		digest = append(digest, doc.ID+"="+projection.ContentHash+"="+strconv.FormatInt(doc.UpdatedAt.UnixNano(), 10))
-		return batch.add(doc)
+		return batch.add(doc, projection)
 	}
 	projects, err := a.deps.Store.ListProjects(ctx)
 	if err != nil {
@@ -168,6 +217,18 @@ func (a *App) Reindex(ctx context.Context, opts IndexOptions) (IndexResult, erro
 	if err != nil {
 		return result, err
 	}
+	sessions, err := a.indexSessions(ctx, upsert)
+	result.Sessions = sessions
+	result.Documents += sessions
+	if err != nil {
+		return result, err
+	}
+	takeaways, err := a.indexTakeaways(ctx, upsert)
+	result.Takeaways = takeaways
+	result.Documents += takeaways
+	if err != nil {
+		return result, err
+	}
 	dumps, warnings, err := a.indexDumps(ctx, projects, upsert)
 	result.Dumps = dumps
 	result.Warnings = append(result.Warnings, warnings...)
@@ -181,7 +242,9 @@ func (a *App) Reindex(ctx context.Context, opts IndexOptions) (IndexResult, erro
 	if err != nil {
 		return result, err
 	}
-	if err := batch.flush(); err != nil {
+	err = batch.flush()
+	result.Written = batch.written
+	if err != nil {
 		return result, err
 	}
 	pruned, err := a.pruneIndex(ctx, seen)
@@ -189,18 +252,29 @@ func (a *App) Reindex(ctx context.Context, opts IndexOptions) (IndexResult, erro
 	if err != nil {
 		return result, err
 	}
-	// The run left a fragmented full-text index and a large WAL; compacting
-	// them is part of the rebuild, not of the next query.
-	if compactor, ok := a.deps.Index.(indexCompactor); ok {
+	// A rebuild or a large change leaves a fragmented full-text index and a
+	// large WAL; compacting them is part of that run, not of the next query. A
+	// repair that changed little leaves both to FTS5 automerge and the WAL
+	// autocheckpoint: merging a 250 MB index to save nothing is what made a
+	// no-op repair cost seconds.
+	if compactor, ok := a.deps.Index.(indexCompactor); ok && shouldCompactIndex(opts, result) {
 		if err := compactor.Optimize(ctx); err != nil {
 			return result, fmt.Errorf("compact the search index: %w", err)
 		}
+		result.Compacted = true
 	}
 	if err := a.recordIndexGeneration(ctx, digest); err != nil {
 		return result, err
 	}
-	a.clearIndexDirty()
+	a.clearIndexDirtyIfUnchanged(dirtyAtStart)
 	return result, nil
+}
+
+// shouldCompactIndex decides whether a completed reindex optimizes the
+// full-text index: always on a rebuild, otherwise only when enough documents
+// were written or pruned.
+func shouldCompactIndex(opts IndexOptions, result IndexResult) bool {
+	return opts.Rebuild || result.Written+result.Pruned >= indexCompactMinChanges
 }
 
 // Index metadata keys shared with sqliteindex. They are literals here because
@@ -263,11 +337,21 @@ func projectionGeneration(entries []string) string {
 // directory. The check is read-only: it compares the indexed_from marker with
 // the current git HEAD and dirty flag, and never reindexes.
 type IndexStatus struct {
-	// Stale is set when the index was built from another HEAD (or dirty
-	// state), when it has no generation, or when a schema upgrade emptied it.
+	// Stale is set when the index may miss records: it has no generation (a
+	// schema upgrade emptied it or it was never built), a repair is pending
+	// (index/dirty), HEAD moved since the index was last known complete, or
+	// uncommitted changes it was built from disappeared without a commit.
+	// Uncommitted changes appearing at the same HEAD do not make it stale:
+	// brain writes update the index or set index/dirty, and whether the tree
+	// was clean when the index was built says nothing about later edits.
 	Stale bool
-	// IndexedFrom is the marker recorded by the last completed reindex:
-	// a short HEAD sha, with a "+dirty" suffix when the tree was dirty.
+	// RepairPending reports the index/dirty marker: a write or a sync could
+	// not update the index, and the next search repairs it.
+	RepairPending bool
+	// IndexedFrom is the git state the index is known to be complete for: a
+	// short HEAD sha, with a "+dirty" suffix when the tree was dirty. A
+	// completed reindex records it, and a sync advances it across its own
+	// commits when nothing could have been missed.
 	IndexedFrom string
 	// Head and Dirty describe the data directory right now.
 	Head  string
@@ -305,11 +389,67 @@ func (a *App) IndexStatus(ctx context.Context) (IndexStatus, error) {
 	head, dirty := a.dataDirGitMarker(ctx)
 	status.Head = head
 	status.Dirty = dirty
+	status.RepairPending = a.indexDirty()
 	// A schema rebuild drops the meta table, so a missing generation is the
 	// "index was recreated empty" signal; no adapter flag is needed and a
 	// completed reindex clears it by writing the generation.
-	status.Stale = status.Generation == "" || status.IndexedFrom != gitMarker(head, dirty)
+	status.Stale = status.Generation == "" || status.RepairPending || !indexCoversMarker(status.IndexedFrom, head, dirty)
 	return status, nil
+}
+
+// OnlyRepairPending reports that the index is stale solely because a repair is
+// pending: it has a generation and its stamp still covers the current git
+// state, so the next search or brain index completes the repair.
+func (s IndexStatus) OnlyRepairPending() bool {
+	return s.RepairPending && s.Generation != "" && indexCoversMarker(s.IndexedFrom, s.Head, s.Dirty)
+}
+
+// indexCoversMarker reports whether an index known complete at indexedFrom is
+// still complete for the data directory at head/dirty, given that no repair is
+// pending. The HEAD must be the same. A clean-to-dirty change is covered:
+// brain writes upsert the index or set index/dirty, exactly as for a tree that
+// was already dirty when the index was built. A dirty-to-clean change at the
+// same HEAD is not: uncommitted changes vanished without a commit (a checkout
+// or stash outside brain), which can restore files the index never saw.
+func indexCoversMarker(indexedFrom, head string, dirty bool) bool {
+	indexedHead, indexedDirty := strings.CutSuffix(strings.TrimSpace(indexedFrom), gitDirtySuffix)
+	if indexedHead != strings.TrimSpace(head) {
+		return false
+	}
+	return dirty || !indexedDirty
+}
+
+// advanceIndexStamp records the current git state as the one the index is
+// complete for, but only when the index was complete for the state before
+// (wasComplete) and no repair is pending now. Sync calls it after its own
+// commits, which change HEAD but not the records the index holds; anything
+// that brought foreign content (a pull, a rebased push) set index/dirty and
+// either reindexed, which records the stamp itself, or left the marker.
+func (a *App) advanceIndexStamp(ctx context.Context, wasComplete bool) {
+	if !wasComplete || a.indexDirty() {
+		return
+	}
+	writer, ok := a.deps.Index.(indexMetaWriter)
+	if !ok {
+		return
+	}
+	head, dirty := a.dataDirGitMarker(ctx)
+	if head == "" {
+		return
+	}
+	// Best effort: a failed write leaves the older stamp, which only reports
+	// stale.
+	_ = writer.SetMeta(ctx, map[string]string{indexMetaIndexedFrom: gitMarker(head, dirty)})
+}
+
+// indexCompleteNow reports whether IndexStatus would call the index fresh. A
+// read error counts as not complete.
+func (a *App) indexCompleteNow(ctx context.Context) bool {
+	if a.deps.Index == nil || a.cfg.Mode == config.ModeServer {
+		return false
+	}
+	status, err := a.IndexStatus(ctx)
+	return err == nil && !status.Stale && status.Head != ""
 }
 
 // dataDirGitMarker reads the data directory's short HEAD and dirty flag with
@@ -357,14 +497,25 @@ type indexCompactor interface {
 	Optimize(ctx context.Context) error
 }
 
+// changedProjectionBatchWriter is the optional index capability that writes
+// only the documents of a chunk whose stored projection differs from the one
+// given, and reports how many it wrote. It turns a reindex of an unchanged
+// corpus into a read-only pass.
+type changedProjectionBatchWriter interface {
+	UpsertChangedProjectionBatch(ctx context.Context, docs []ports.Document, contentHashes []string, stubs []bool) (int, error)
+}
+
 // indexWriteBatch buffers reindex documents and writes them in chunks. An index
 // without the batch capability keeps the per-document path, so the reindex stays
 // correct for any implementation.
 type indexWriteBatch struct {
-	ctx     context.Context
-	index   ports.Index
-	batcher indexBatchWriter
-	pending []ports.Document
+	ctx         context.Context
+	index       ports.Index
+	batcher     indexBatchWriter
+	pending     []ports.Document
+	projections []recordProjection
+	// written counts the documents the index actually wrote.
+	written int
 }
 
 func newIndexWriteBatch(ctx context.Context, index ports.Index) *indexWriteBatch {
@@ -373,9 +524,11 @@ func newIndexWriteBatch(ctx context.Context, index ports.Index) *indexWriteBatch
 	return batch
 }
 
-// add buffers one document and writes the chunk when it is full.
-func (b *indexWriteBatch) add(doc ports.Document) error {
+// add buffers one document with its projection (already computed for the
+// generation digest) and writes the chunk when it is full.
+func (b *indexWriteBatch) add(doc ports.Document, projection recordProjection) error {
 	b.pending = append(b.pending, doc)
+	b.projections = append(b.projections, projection)
 	if len(b.pending) < indexBatchSize {
 		return nil
 	}
@@ -386,38 +539,68 @@ func (b *indexWriteBatch) add(doc ports.Document) error {
 func (b *indexWriteBatch) flush() error {
 	for len(b.pending) > 0 {
 		size := minInt(len(b.pending), indexBatchSize)
-		if b.batcher == nil {
+		if b.batcher == nil && !b.skipsUnchanged() {
 			size = 1
 		}
-		if err := b.write(b.pending[:size]); err != nil {
+		if err := b.write(b.pending[:size], b.projections[:size]); err != nil {
 			return err
 		}
 		b.pending = b.pending[size:]
+		b.projections = b.projections[size:]
 	}
 	return nil
 }
 
+func (b *indexWriteBatch) skipsUnchanged() bool {
+	_, ok := b.index.(changedProjectionBatchWriter)
+	return ok
+}
+
 // write persists one chunk in one transaction when the index supports batches.
-func (b *indexWriteBatch) write(chunk []ports.Document) error {
+func (b *indexWriteBatch) write(chunk []ports.Document, projections []recordProjection) error {
+	if writer, ok := b.index.(changedProjectionBatchWriter); ok {
+		contentHashes, stubs := splitProjections(projections)
+		written, err := writer.UpsertChangedProjectionBatch(b.ctx, chunk, contentHashes, stubs)
+		if err != nil {
+			return fmt.Errorf("index %d documents: %w", len(chunk), err)
+		}
+		b.written += written
+		return nil
+	}
 	if writer, ok := b.batcher.(projectionBatchWriter); ok {
-		contentHashes, stubs := projectionColumns(chunk)
+		contentHashes, stubs := splitProjections(projections)
 		if err := writer.UpsertProjectionBatch(b.ctx, chunk, contentHashes, stubs); err != nil {
 			return fmt.Errorf("index %d documents: %w", len(chunk), err)
 		}
+		b.written += len(chunk)
 		return nil
 	}
 	if b.batcher != nil {
 		if err := b.batcher.UpsertBatch(b.ctx, chunk); err != nil {
 			return fmt.Errorf("index %d documents: %w", len(chunk), err)
 		}
+		b.written += len(chunk)
 		return nil
 	}
 	for _, doc := range chunk {
 		if err := upsertProjected(b.ctx, b.index, doc); err != nil {
 			return err
 		}
+		b.written++
 	}
 	return nil
+}
+
+// splitProjections returns the hash and stub columns of one chunk in document
+// order, the shape the batch writers expect.
+func splitProjections(projections []recordProjection) ([]string, []bool) {
+	hashes := make([]string, len(projections))
+	stubs := make([]bool, len(projections))
+	for idx, projection := range projections {
+		hashes[idx] = projection.ContentHash
+		stubs[idx] = projection.Stub
+	}
+	return hashes, stubs
 }
 
 // pruneIndex deletes documents a complete reindex did not produce: records

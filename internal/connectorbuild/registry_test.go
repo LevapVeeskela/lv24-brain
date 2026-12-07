@@ -129,7 +129,7 @@ func TestBuiltinRegistersProviders(t *testing.T) {
 	providers := registry.Providers()
 
 	// Assert
-	want := []string{"confluence", "folders", "github", "gitlab", "imap", "jira", "linear", "mcp", "notion", "postgres-schema", "rss", "sentry", "slack", "sqlite-schema", "web"}
+	want := []string{"chroma", "claude-memory", "confluence", "engram", "folders", "github", "gitlab", "imap", "jira", "linear", "mcp", "mem0", "memory-jsonl", "notion", "pgvector", "postgres-schema", "qdrant", "rss", "sentry", "slack", "sqlite-schema", "sqlite-vec", "web"}
 	if !slices.Equal(providers, want) {
 		t.Fatalf("Providers() = %v, want %v", providers, want)
 	}
@@ -164,6 +164,14 @@ func TestBuiltinBuildsNativeSources(t *testing.T) {
 		"rss":             {ID: "rss", Provider: "rss", Settings: map[string]string{"urls": "https://example.test/feed.xml"}},
 		"web":             {ID: "web", Provider: "web", Settings: map[string]string{"sitemaps": "https://example.test/sitemap.xml"}},
 		"mcp":             {ID: "mcp", Provider: "mcp", Settings: map[string]string{"transport": "http", "url": "https://example.test/mcp"}},
+		"memory-jsonl":    {ID: "mem", Provider: "memory-jsonl", Settings: map[string]string{"paths": t.TempDir()}},
+		"chroma":          {ID: "chr", Provider: "chroma", Settings: map[string]string{"path": t.TempDir()}},
+		"sqlite-vec":      {ID: "vec", Provider: "sqlite-vec", Settings: map[string]string{"path": sqlitePath, "table": "memories", "textcolumn": "body"}},
+		"claude-memory":   {ID: "cm", Provider: "claude-memory", Settings: map[string]string{"paths": t.TempDir()}},
+		"engram":          {ID: "eng", Provider: "engram", Settings: map[string]string{"path": sqlitePath}},
+		"qdrant":          {ID: "qd", Provider: "qdrant", Settings: map[string]string{"collection": "memories"}},
+		"pgvector":        {ID: "pv", Provider: "pgvector", Settings: map[string]string{"host": "db.example.test", "database": "app", "user": "brain_ro", "table": "memories", "idcolumn": "id", "textcolumn": "body"}},
+		"mem0":            {ID: "m0", Provider: "mem0", Settings: map[string]string{"store": "qdrant"}},
 	}
 	for name, conn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -182,6 +190,49 @@ func TestBuiltinBuildsNativeSources(t *testing.T) {
 	}
 }
 
+// TestBuiltinMemoryProviders: the memory family declares the memory item
+// kind, which is how `brain unify report` finds memory connections.
+func TestBuiltinMemoryProviders(t *testing.T) {
+	// Arrange
+	registry := Builtin()
+
+	// Act
+	memory := registry.ProvidersEmitting(domain.ItemMemory)
+
+	// Assert
+	want := []string{"chroma", "claude-memory", "engram", "mem0", "memory-jsonl", "pgvector", "qdrant", "sqlite-vec"}
+	if !slices.Equal(memory, want) {
+		t.Fatalf("ProvidersEmitting(memory) = %v, want %v", memory, want)
+	}
+	if got := registry.ProvidersEmitting(domain.ItemIssue); len(got) != 0 {
+		t.Fatalf("ProvidersEmitting(issue) = %v, want none declared", got)
+	}
+	entry, _ := registry.Lookup("mem0")
+	entry.ItemKinds[0] = domain.ItemOther
+	if again, _ := registry.Lookup("mem0"); again.ItemKinds[0] != domain.ItemMemory {
+		t.Fatal("Lookup returned the registry's own item kind slice")
+	}
+	bad := Registration{Descriptor: GitHubDescriptor(), Factory: newNativeGitHub, ItemKinds: []domain.ItemKind{"nope"}}
+	if err := NewRegistry().RegisterEntry(bad); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("RegisterEntry(unknown kind) = %v", err)
+	}
+}
+
+// TestBuiltinBuildsMem0OverChroma: the mem0 preset accepts store=chroma.
+func TestBuiltinBuildsMem0OverChroma(t *testing.T) {
+	conn := domain.Connection{ID: "m0", Provider: "mem0", Settings: map[string]string{"store": "chroma", "path": t.TempDir()}}
+
+	source, err := Builtin().Build(conn, Deps{})
+
+	if err != nil || source.Descriptor().Provider != "mem0" {
+		t.Fatalf("Build() = %v, %v", source, err)
+	}
+	missingPath := domain.Connection{ID: "m0", Provider: "mem0", Settings: map[string]string{"store": "chroma"}}
+	if _, err := Builtin().Build(missingPath, Deps{}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Build(no path) = %v", err)
+	}
+}
+
 func TestBuiltinBuildValidatesSettingsAndDeps(t *testing.T) {
 	// Arrange
 	registry := Builtin()
@@ -190,6 +241,12 @@ func TestBuiltinBuildValidatesSettingsAndDeps(t *testing.T) {
 	secretInSettings := domain.Connection{ID: "gh", Provider: "github", Settings: map[string]string{"repos": "a/b", "token": "ghp_x"}}
 	plainIMAP := domain.Connection{ID: "m", Provider: "imap", Account: "w", BaseURL: "imap://host", Settings: map[string]string{"username": "me"}}
 	noSink := domain.Connection{ID: "gh", Provider: "github", Settings: map[string]string{"repos": "a/b"}}
+	memoryDB := filepath.Join(t.TempDir(), "memory.db")
+	if err := os.WriteFile(memoryDB, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	injectedTable := domain.Connection{ID: "vec", Provider: "sqlite-vec", Settings: map[string]string{"path": memoryDB, "table": "m; DROP TABLE m", "textcolumn": "body"}}
+	relativeEngram := domain.Connection{ID: "eng", Provider: "engram", Settings: map[string]string{"path": "engram.db"}}
 
 	// Act / Assert
 	for name, tc := range map[string]struct {
@@ -200,6 +257,8 @@ func TestBuiltinBuildValidatesSettingsAndDeps(t *testing.T) {
 		"secret in settings": {secretInSettings, deps},
 		"plain imap":         {plainIMAP, deps},
 		"no sink":            {noSink, Deps{Secrets: fakeSecrets{}}},
+		"sqlite-vec inject":  {injectedTable, deps},
+		"engram relative":    {relativeEngram, deps},
 	} {
 		if _, err := registry.Build(tc.conn, tc.deps); !errors.Is(err, domain.ErrValidation) {
 			t.Errorf("%s: Build() = %v, want validation error", name, err)

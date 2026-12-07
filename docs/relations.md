@@ -73,6 +73,18 @@ refused, with one exception: `relates_to` is a generic link and may sit next to 
 specific verdict. Pending rows and judgments can coexist on a pair while it is
 being decided; judging replaces the pair.
 
+Imported relations. `brain unify relations --source <connection>` copies the
+relations a memory store keeps (Engram's `memory_relations`) onto records already
+promoted from it. A judgment made in the store arrives accepted with `verdict_by`
+`human` or `agent` (from the store's own judge field), its date as `judged_at` and
+its reason; `supersedes` and every unjudged relation arrive pending and are judged
+here as usual. An imported relation carries no import marker: it uses only values
+every engine since 0.18.0 reads ([schema-compat.md](schema-compat.md#imported-relations)),
+so the run summary is the record of what was imported. The import never overwrites a
+relation judged in the brain; an accepted import replaces only an unjudged
+`relates_to` candidate on the pair. See
+[import-memory.md](import-memory.md#relations-between-memories).
+
 ## Writing a relation
 
 Every write command accepts a repeatable `--relation` flag:
@@ -202,6 +214,11 @@ and writes nothing. The plan is refused when:
 Plans are idempotent: a duplicate already merged into this survivor is reported
 as `already_merged` and the rest of the plan still applies.
 
+The survivor also absorbs the external origins of every duplicate
+(`source.external_ids`, the identity map): the plan lists the resulting
+`origins`, and a union over 32 origins is a plan conflict, so nothing is
+written. See [schema-compat.md](schema-compat.md#identity-map).
+
 **Phase 2 — apply.** Before the first record changes, the merge publishes a
 manifest under `<data-dir>/merges/`. The manifest records the project, the
 survivor, the duplicates, the fingerprint and, for every touched file, the before
@@ -238,6 +255,14 @@ person.
 - The derived index never becomes the source of truth: listing relations falls
   back to a records scan when the index has no rows, and a schema mismatch
   rebuilds the table.
+
+## Graph export
+
+Accepted and pending relations (never rejected ones), together with `[[id]]`
+links, become the record-to-record edges of the knowledge graph that
+`brain graph export`, `GET /v1/graph` and `brain_graph(action=knowledge)` emit;
+pending relations carry `status: pending` and are drawn dashed. See
+[graph-export.md](graph-export.md).
 
 ## Backward compatibility
 

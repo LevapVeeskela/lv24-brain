@@ -56,13 +56,28 @@ type Dependencies struct {
 	Items         ports.ItemStore
 	Proposals     ports.ProposalStore
 	ContextGrants ports.ContextGrantStore
-	Now           func() time.Time
+	// Sessions persists session records in local and git mode. It is nil in
+	// server mode (sessions on the server belong to a later spec); use cases
+	// reach it through sessionStore, which then reports domain.ErrUnsupported.
+	Sessions ports.SessionStore
+	// Takeaways persists takeaways in local and git mode. It is nil in
+	// server mode; use cases then report domain.ErrUnsupported.
+	Takeaways ports.TakeawayStore
+	// Vectors wires the embedding sidecar; empty while embeddings are
+	// disabled and in server mode.
+	Vectors VectorDependencies
+	// Outbox queues and replays server-mode hook writes; empty outside
+	// server mode.
+	Outbox OutboxDependencies
+	Now    func() time.Time
 }
 
 // App executes brain use cases.
 type App struct {
 	cfg  config.BrainConfig
 	deps Dependencies
+	// queryMemo reuses the last hybrid query embedding (search_hybrid.go).
+	queryMemo *hybridQueryMemo
 }
 
 // New builds an App. Adapters may be nil until their feature is wired.
@@ -70,7 +85,7 @@ func New(cfg config.BrainConfig, deps Dependencies) *App {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &App{cfg: cfg, deps: deps}
+	return &App{cfg: cfg, deps: deps, queryMemo: &hybridQueryMemo{}}
 }
 
 // InitOptions configures a new brain instance.

@@ -43,6 +43,7 @@ func (a *App) Doctor(ctx context.Context, opts DoctorOptions) (DoctorReport, err
 	checks = append(checks, a.doctorLimits())
 	if a.cfg.Mode == config.ModeServer {
 		checks = append(checks, a.doctorServer(ctx))
+		checks = append(checks, a.doctorOutbox())
 	}
 	checks = append(checks, a.doctorDataDir())
 	checks = append(checks, a.doctorLocks(ctx))
@@ -54,6 +55,9 @@ func (a *App) Doctor(ctx context.Context, opts DoctorOptions) (DoctorReport, err
 	problems := a.collectProblemRecords(ctx)
 	checks = append(checks, a.doctorRecordsCheck(problems))
 	checks = append(checks, a.doctorIdeas(ctx, problems))
+	checks = append(checks, a.doctorSessions(ctx))
+	checks = append(checks, a.doctorTakeaways(ctx))
+	checks = append(checks, a.doctorEmbeddings(ctx))
 	checks = append(checks, a.doctorRecordLimits(ctx))
 	checks = append(checks, a.doctorJournal(ctx))
 	checks = append(checks, a.doctorIDs(ctx))
@@ -563,6 +567,88 @@ func (a *App) doctorIdeas(ctx context.Context, snapshot problemSnapshot) DoctorC
 	}
 }
 
+// doctorSessions reports the session records: the count, how many are open,
+// and the session files the store skips as problems. It reads only record
+// metadata, never the event log.
+func (a *App) doctorSessions(ctx context.Context) DoctorCheck {
+	const name = "sessions"
+	if a.deps.Sessions == nil {
+		message := "not checked for this store"
+		if a.cfg.Mode == config.ModeServer {
+			message = "sessions are not supported in server mode"
+		}
+		return DoctorCheck{Name: name, Status: doctorOK, Message: message}
+	}
+	sessions, problems, err := a.deps.Sessions.ListSessions(ctx, ports.SessionFilter{})
+	if err != nil {
+		return DoctorCheck{Name: name, Status: doctorFail, Message: err.Error()}
+	}
+	open := 0
+	for _, session := range sessions {
+		if session.Status == domain.SessionOpen {
+			open++
+		}
+	}
+	summary := "kind session: no sessions"
+	if len(sessions) > 0 {
+		summary = fmt.Sprintf("kind session: %s (%d open)", countLabel(len(sessions), "session", "sessions"), open)
+	}
+	return a.skippedRecordsCheck(name, "session-problems", summary, problems)
+}
+
+// doctorTakeaways reports the takeaways: the count, how many are accepted
+// and proposed, and the takeaway files the store skips as problems (never
+// indexed, never rewritten).
+func (a *App) doctorTakeaways(ctx context.Context) DoctorCheck {
+	const name = "takeaways"
+	if a.deps.Takeaways == nil {
+		message := "not checked for this store"
+		if a.cfg.Mode == config.ModeServer {
+			message = "takeaways are not supported in server mode"
+		}
+		return DoctorCheck{Name: name, Status: doctorOK, Message: message}
+	}
+	takeaways, problems, err := a.deps.Takeaways.ListTakeaways(ctx, ports.TakeawayFilter{})
+	if err != nil {
+		return DoctorCheck{Name: name, Status: doctorFail, Message: err.Error()}
+	}
+	accepted, proposed := 0, 0
+	for _, takeaway := range takeaways {
+		switch takeaway.Status {
+		case domain.TakeawayAccepted:
+			accepted++
+		case domain.TakeawayProposed:
+			proposed++
+		}
+	}
+	summary := "kind takeaway: no takeaways"
+	if len(takeaways) > 0 {
+		summary = fmt.Sprintf("kind takeaway: %s (%d accepted, %d proposed)",
+			countLabel(len(takeaways), "takeaway", "takeaways"), accepted, proposed)
+	}
+	return a.skippedRecordsCheck(name, "takeaway-problems", summary, problems)
+}
+
+// skippedRecordsCheck is the result of a record-kind check: OK with the
+// summary, or a warning that lists the first problem files the store skips.
+func (a *App) skippedRecordsCheck(name, code, summary string, problems []ports.RecordProblem) DoctorCheck {
+	if len(problems) == 0 {
+		return DoctorCheck{Name: name, Status: doctorOK, Message: summary}
+	}
+	listed := make([]string, 0, maxListedProblems)
+	for _, problem := range problems[:min(len(problems), maxListedProblems)] {
+		listed = append(listed, a.displayPath(problem.Path)+" ("+problem.Reason+")")
+	}
+	suffix := countLabel(len(problems), "problem file is", "problem files are") + " skipped and not indexed"
+	return DoctorCheck{
+		Name:   name,
+		Status: doctorWarn,
+		Code:   code,
+		Message: fmt.Sprintf("%s, %s: %s; resolve them in git (nothing is deleted or rewritten)",
+			summary, suffix, strings.Join(listed, "; ")),
+	}
+}
+
 // countLabel renders a count with a matching noun: "1 idea", "2 ideas".
 func countLabel(count int, singular, plural string) string {
 	if count == 1 {
@@ -620,10 +706,22 @@ func (a *App) doctorIndexGeneration(ctx context.Context) DoctorCheck {
 	if status.Generation == "" {
 		return DoctorCheck{Name: name, Status: doctorWarn, Message: "the index has no generation yet (never indexed or just rebuilt); run brain index"}
 	}
+	if status.RepairPending {
+		return DoctorCheck{Name: name, Status: doctorWarn, Message: "an index repair is pending (index/dirty); the next search repairs it, or run brain index"}
+	}
 	if status.IndexedFrom == "" {
 		return DoctorCheck{Name: name, Status: doctorWarn, Message: "the index has no indexed_from marker; run brain index"}
 	}
 	behind, comparable := indexCommitDistance(ctx, a.cfg.DataDir, status.IndexedFrom)
+	if comparable && behind == 0 {
+		// Same HEAD, so the uncommitted changes the index was built with
+		// vanished without a commit.
+		return DoctorCheck{
+			Name:    name,
+			Status:  doctorWarn,
+			Message: fmt.Sprintf("the index was built at %s and those uncommitted changes are gone (HEAD %s); run brain index", status.IndexedFrom, valueOr(status.Head, "(unknown)")),
+		}
+	}
 	if !comparable {
 		return DoctorCheck{
 			Name:    name,
@@ -765,7 +863,7 @@ func (a *App) doctorMergeDrivers(ctx context.Context, fix bool) DoctorCheck {
 		return DoctorCheck{Name: "merge-drivers", Status: doctorFail, Message: err.Error()}
 	}
 	if len(missing) == 0 {
-		return DoctorCheck{Name: "merge-drivers", Status: doctorOK, Message: "state, notes, registry, and items drivers are registered"}
+		return DoctorCheck{Name: "merge-drivers", Status: doctorOK, Message: "state, notes, registry, items, and takeaways drivers are registered"}
 	}
 	if fix {
 		if _, err := installer.RegisterMergeDrivers(ctx, executable); err != nil {
@@ -1121,8 +1219,8 @@ func (a *App) readTrackedConnectorFile(path string) ([]byte, error) {
 }
 
 // doctorPendingConflicts counts the conflict artifacts the merge drivers and
-// consolidation wrote: state field conflicts, registry claim conflicts and
-// pending merge manifests. An applied manifest is the audit of a finished
+// consolidation wrote: state field conflicts, registry claim conflicts,
+// takeaway status conflicts (project and global) and pending merge manifests. An applied manifest is the audit of a finished
 // consolidation and is not counted. The artifacts are kept in the data
 // repository on purpose — they are the audit of what each machine could not
 // decide alone — so a non-zero count is a warning to reconcile them, never a
@@ -1135,8 +1233,10 @@ func (a *App) doctorPendingConflicts(_ context.Context) DoctorCheck {
 	stateCount := len(globFiles(filepath.Join(dataDir, "projects", "*", stateConflictDir), ".md")) +
 		len(globFiles(filepath.Join(dataDir, "projects", "*", "notes", notesConflictDir), ".md"))
 	registryCount := len(globFiles(filepath.Join(dataDir, registryConflictDir), ".md"))
+	takeawayCount := len(globFiles(filepath.Join(dataDir, "projects", "*", takeawayConflictDir), ".md")) +
+		len(globFiles(filepath.Join(dataDir, "global", takeawayConflictDir), ".md"))
 	manifestCount := len(pendingMergeManifests(dataDir))
-	total := stateCount + registryCount + manifestCount
+	total := stateCount + registryCount + takeawayCount + manifestCount
 	if total == 0 {
 		return DoctorCheck{Name: "conflicts", Status: doctorOK, Message: "no pending conflict artifacts"}
 	}
@@ -1144,8 +1244,8 @@ func (a *App) doctorPendingConflicts(_ context.Context) DoctorCheck {
 		Name:   "conflicts",
 		Status: doctorWarn,
 		Code:   "pending-conflicts",
-		Message: fmt.Sprintf("%d conflict artifacts pending: %d state/notes (state-conflicts/), %d registry (registry-conflicts/), %d merge manifest (merges/); inspect them with `brain review` and delete each artifact once both sides are reconciled",
-			total, stateCount, registryCount, manifestCount),
+		Message: fmt.Sprintf("%d conflict artifacts pending: %d state/notes (state-conflicts/), %d registry (registry-conflicts/), %d takeaway (takeaways/merge-conflicts/), %d merge manifest (merges/); inspect them with `brain review` (global takeaway conflicts are listed only here) and delete each artifact once both sides are reconciled",
+			total, stateCount, registryCount, takeawayCount, manifestCount),
 	}
 }
 

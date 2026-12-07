@@ -34,6 +34,7 @@ func runRecord(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   brain record review <id> [--trust verified|stated|inferred] [--review-after 90d|2027-02-05] [--project p]
   brain record review <id> --clear-review-after [--project p]
   brain record review --all [--trust verified|stated|inferred] [--project p]
+  brain record review --source <connection> [--limit N] [--dry-run] --yes [--project p] [--json]
   brain record trash <id> --yes [--project p]
   brain record restore <id> [--project p]
   brain record merge <survivor> <duplicate>... [--dry-run|--apply] [--json]
@@ -203,11 +204,13 @@ func runRecordShow(args []string, stdout, stderr io.Writer) int {
 			},
 			History: mapAll(chain, toJSONRecordSummary),
 			ValidAt: validAt,
+			Origins: toJSONOrigins(links.Record.Origins(), recordHasPrimaryOrigin(links.Record)),
 		})
 	}
 	printRecordDetail(stdout, detail)
 	printRecordValidity(stdout, summary)
 	printRecordRelations(stdout, detail.Relations)
+	printOrigins(stdout, links.Record.Origins(), recordHasPrimaryOrigin(links.Record))
 	if validAt != nil {
 		printRecordLine(stdout, "as_of", asOf.UTC().Format(time.RFC3339))
 		printRecordLine(stdout, "valid_at", yesNo(*validAt))
@@ -567,9 +570,24 @@ func runRecordReview(args []string, stdout, stderr io.Writer) int {
 	trust := fs.String("trust", "", "set the trust level: verified, stated or inferred")
 	reviewAfter := fs.String("review-after", "", "set the next review date: a duration (90d, 30d) or a date (2027-02-05)")
 	clearReviewAfter := fs.Bool("clear-review-after", false, "remove the review date")
+	source := fs.String("source", "", "review every unreviewed record imported from this connection (needs --yes or --dry-run)")
+	limit := fs.Int("limit", 0, "with --source: review at most N records (0 = no limit)")
+	dryRun := fs.Bool("dry-run", false, "with --source: count what would be reviewed without writing")
+	yes := fs.Bool("yes", false, "with --source: confirm the bulk review")
+	asJSON := fs.Bool("json", false, "with --source: print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
+		return 2
+	}
+	if len(setFlags(fs, "source")) > 0 {
+		return runRecordReviewBySource(fs, positional, recordReviewBySourceFlags{
+			source: *source, project: *project, limit: *limit, dryRun: *dryRun, yes: *yes,
+			asJSON: *asJSON, cfgPath: *cfgPath,
+		}, stdout, stderr)
+	}
+	if bulkOnly := setFlags(fs, "limit", "dry-run", "yes", "json"); len(bulkOnly) > 0 {
+		fmt.Fprintf(stderr, "brain record review: --%s needs --source\n", bulkOnly[0])
 		return 2
 	}
 	if *all && len(positional) > 0 {
@@ -869,6 +887,61 @@ type jsonRecordShow struct {
 	Classification jsonClassification     `json:"classification"`
 	History        []jsonRecordSummary    `json:"history,omitempty"`
 	ValidAt        *bool                  `json:"valid_at,omitempty"`
+	// Origins are the external origins of the record (the identity map),
+	// omitted when the record has none.
+	Origins []jsonOrigin `json:"origins,omitempty"`
+}
+
+// jsonOrigin is one external origin of a record. Primary marks the origin
+// named by the source's external_id; FirstSeen is omitted when unknown.
+type jsonOrigin struct {
+	System    string    `json:"system"`
+	ID        string    `json:"id"`
+	FirstSeen time.Time `json:"first_seen,omitzero"`
+	Primary   bool      `json:"primary,omitempty"`
+}
+
+// recordHasPrimaryOrigin reports whether the first origin of a record is its
+// primary origin (source.external_id) rather than a listed one.
+func recordHasPrimaryOrigin(record app.Record) bool {
+	source := record.Source()
+	return source != nil && source.ExternalID != ""
+}
+
+// toJSONOrigins renders origins; firstIsPrimary marks the first entry.
+func toJSONOrigins(origins []domain.ExternalOrigin, firstIsPrimary bool) []jsonOrigin {
+	if len(origins) == 0 {
+		return nil
+	}
+	out := make([]jsonOrigin, len(origins))
+	for i, origin := range origins {
+		out[i] = jsonOrigin{
+			System: origin.System, ID: origin.ID, FirstSeen: origin.FirstSeen.UTC(),
+			Primary: firstIsPrimary && i == 0,
+		}
+	}
+	return out
+}
+
+// printOrigins prints one "system  id  first_seen" line per origin under an
+// "origins:" label, the primary one marked. Nothing is printed without
+// origins, so the output of a record without a source is unchanged.
+func printOrigins(w io.Writer, origins []domain.ExternalOrigin, firstIsPrimary bool) {
+	if len(origins) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "origins:")
+	for i, origin := range origins {
+		firstSeen := "-"
+		if !origin.FirstSeen.IsZero() {
+			firstSeen = origin.FirstSeen.UTC().Format(time.RFC3339)
+		}
+		line := fmt.Sprintf("  %s  %s  %s", origin.System, origin.ID, firstSeen)
+		if firstIsPrimary && i == 0 {
+			line += "  (primary)"
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 // jsonClassification is the engram-compatible classification of a record.

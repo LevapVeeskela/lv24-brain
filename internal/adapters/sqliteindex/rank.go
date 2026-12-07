@@ -165,6 +165,20 @@ func relevanceExpr() string {
 // order, followed by the MATCH placeholder; the filter placeholders are
 // appended by buildSearchStatement between the prefix and the suffix.
 func rankedSelectPrefix(includeBody bool) string {
+	return rankedSelectHead(includeBody, 0)
+}
+
+// keySnippetRunes is the length of the leading body window returned as the
+// snippet of a document loaded by key: there is no match to centre a snippet
+// on, and the search use case cuts it to its preview length anyway.
+const keySnippetRunes = 400
+
+// rankedSelectHead is rankedSelectPrefix with an optional key source. With
+// keyCount > 0 the documents come from an id list of that many placeholders
+// instead of an FTS5 match: the snippet is the leading body window, the
+// lexical signal is zero, and only the ranking instant precedes the key
+// placeholders. Every filter and every other signal is the same SQL.
+func rankedSelectHead(includeBody bool, keyCount int) string {
 	body := "''"
 	if includeBody {
 		body = "d.body"
@@ -172,9 +186,17 @@ func rankedSelectPrefix(includeBody bool) string {
 	var builder strings.Builder
 	builder.WriteString("WITH matched AS (\n")
 	builder.WriteString("\t\tSELECT d.id AS id, d.project_id AS project_id, d.kind AS kind, d.title AS title,\n")
-	builder.WriteString("\t\t\tsnippet(documents_fts, -1, ?, ?, ?, ?) AS snippet,\n")
+	if keyCount > 0 {
+		builder.WriteString("\t\t\tsubstr(d.body, 1, " + strconv.Itoa(keySnippetRunes) + ") AS snippet,\n")
+	} else {
+		builder.WriteString("\t\t\tsnippet(documents_fts, -1, ?, ?, ?, ?) AS snippet,\n")
+	}
 	builder.WriteString("\t\t\t" + body + " AS body,\n")
-	builder.WriteString("\t\t\tMAX(0.0, -bm25(documents_fts, " + floatLiteral(bm25TitleWeight) + ", " + floatLiteral(bm25BodyWeight) + ")) AS bm,\n")
+	if keyCount > 0 {
+		builder.WriteString("\t\t\t0.0 AS bm,\n")
+	} else {
+		builder.WriteString("\t\t\tMAX(0.0, -bm25(documents_fts, " + floatLiteral(bm25TitleWeight) + ", " + floatLiteral(bm25BodyWeight) + ")) AS bm,\n")
+	}
 	builder.WriteString("\t\t\texp(-" + floatLiteral(ln2) + " * MAX(0.0, ? - d.updated_at / 1000000000.0)\n")
 	builder.WriteString("\t\t\t\t/ (" + floatLiteral(secondsPerDay) + " * " + floatLiteral(recencyHalfLifeDays) + ")) AS rec,\n")
 	builder.WriteString("\t\t\tCASE d.kind\n")
@@ -193,7 +215,13 @@ func rankedSelectPrefix(includeBody bool) string {
 	builder.WriteString("\t\t\td.subtype AS subtype, d.scope AS scope, d.topic_key AS topic_key, d.occurrences AS occurrences,\n")
 	builder.WriteString("\t\t\td.pinned AS pinned,\n")
 	builder.WriteString("\t\t\td.content_hash AS content_hash,\n")
-	builder.WriteString("\t\t\td.updated_at AS updated_at\n")
+	builder.WriteString("\t\t\td.updated_at AS updated_at,\n")
+	builder.WriteString("\t\t\td.polarity AS polarity, d.helpful_up AS helpful_up, d.helpful_down AS helpful_down\n")
+	if keyCount > 0 {
+		builder.WriteString("\t\tFROM documents d\n")
+		builder.WriteString("\t\tWHERE d.id IN (" + strings.TrimSuffix(strings.Repeat("?,", keyCount), ",") + ")")
+		return builder.String()
+	}
 	builder.WriteString("\t\tFROM documents_fts\n")
 	builder.WriteString("\t\tJOIN documents d ON d.rowid = documents_fts.rowid\n")
 	builder.WriteString("\t\tWHERE documents_fts MATCH ?")
@@ -203,8 +231,15 @@ func rankedSelectPrefix(includeBody bool) string {
 // rankedSelectSuffix closes the CTEs and returns the ranked page. The score
 // threshold, the deterministic order and the page limit are applied after the
 // normalization, so a MinScore filters the same composite score the caller
-// sees.
-func rankedSelectSuffix() string {
+// sees. order is a validated ports search order.
+func rankedSelectSuffix(order string) string {
+	return rankedSelectTail(order, true)
+}
+
+// rankedSelectTail is rankedSelectSuffix; lexical false sets the normalized
+// relevance to zero for documents loaded by key, so a document no term matched
+// is never scored as the best match of a one-row set.
+func rankedSelectTail(order string, lexical bool) string {
 	var builder strings.Builder
 	builder.WriteString(`
 	),
@@ -218,7 +253,11 @@ func rankedSelectSuffix() string {
 	ranked_scored AS (
 		SELECT ranked.*,
 			`)
-	builder.WriteString(relevanceExpr())
+	if lexical {
+		builder.WriteString(relevanceExpr())
+	} else {
+		builder.WriteString("0.0")
+	}
 	builder.WriteString(` AS bm_norm,
 			imp * ` + floatLiteral(WeightImportance) + ` + trs * ` + floatLiteral(WeightTrust) + ` AS authority
 		FROM ranked
@@ -236,12 +275,27 @@ func rankedSelectSuffix() string {
 	)
 	SELECT id, project_id, kind, title, snippet, body, score,
 		c_bm25, c_recency, c_importance, c_pin, c_link,
-		valid_from, valid_to, superseded_by, status, priority, due_at, due_date, confidence, subtype, scope, topic_key, occurrences, pinned, content_hash, updated_at
+		valid_from, valid_to, superseded_by, status, priority, due_at, due_date, confidence, subtype, scope, topic_key, occurrences, pinned, content_hash, updated_at,
+		polarity, helpful_up, helpful_down
 	FROM ranked_contrib
 	WHERE score >= ?
-	ORDER BY score DESC, bm DESC, updated_at DESC, id ASC
+	ORDER BY `)
+	builder.WriteString(orderClause(order))
+	builder.WriteString(`
 	LIMIT ?`)
 	return builder.String()
+}
+
+// orderClause is the ORDER BY list of a search order. Every order ends with
+// the id so the page is deterministic.
+func orderClause(order string) string {
+	if order == ports.SearchOrderLessons {
+		// A negative takeaway warns of a known failure, so it goes first;
+		// then the most reinforced, the most helpful and the newest.
+		return "CASE WHEN polarity = '" + string(domain.TakeawayNegative) + "' THEN 0 ELSE 1 END ASC, " +
+			"occurrences DESC, (helpful_up - helpful_down) DESC, updated_at DESC, score DESC, id ASC"
+	}
+	return "score DESC, bm DESC, updated_at DESC, id ASC"
 }
 
 // floatLiteral renders a constant for the SQL text. Only package constants are

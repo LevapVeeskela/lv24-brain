@@ -91,6 +91,26 @@ func New(dataDir string) (*Store, error) {
 	return &Store{root: abs, now: time.Now}, nil
 }
 
+// OpenExisting opens a filesystem store rooted at an existing data
+// directory without creating anything: a dataDir without a projects
+// directory is a domain.ErrNotFound. Reads through the store never create
+// files; a caller that must not write (brain eval --corpus) opens with this.
+func OpenExisting(dataDir string) (*Store, error) {
+	trimmed := strings.TrimSpace(dataDir)
+	if trimmed == "" {
+		return nil, domain.NewValidationError("fsstore.data_dir", "is required")
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("fsstore: resolve data dir %q: %w", trimmed, err)
+	}
+	info, err := os.Stat(filepath.Join(abs, projectsDir))
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("fsstore: %s has no %s directory: %w", abs, projectsDir, domain.ErrNotFound)
+	}
+	return &Store{root: abs, now: time.Now}, nil
+}
+
 // Root returns the absolute data directory.
 func (s *Store) Root() string {
 	return s.root

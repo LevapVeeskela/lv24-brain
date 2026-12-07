@@ -85,6 +85,9 @@ type ContextOptions struct {
 	// IncludeSuperseded keeps records whose validity ended. An AsOf instant
 	// selects the point in time and takes precedence.
 	IncludeSuperseded bool
+	// Harness is the caller's harness, when known. The lessons layer shows a
+	// takeaway of scope harness only to that harness; empty shows none of them.
+	Harness string
 }
 
 // ContextRecord is one record relevant to the task.
@@ -184,6 +187,9 @@ type ContextResult struct {
 	Pack ContextPack
 	// Skipped names the parts that are unavailable in this mode, with why.
 	Skipped []string
+	// Lessons are the accepted takeaways of the lessons layer, in the order
+	// the summary shows them; empty without a lessons layer.
+	Lessons []Lesson
 	Summary string
 }
 
@@ -311,14 +317,18 @@ func (a *App) Context(ctx context.Context, opts ContextOptions) (ContextResult, 
 			result.PendingProposals = &count
 		}
 	}
-	pack, packErr := a.packContext(ctx, result, &ranking, kinds, tokenBudget, now)
+	lessonsText, err := a.addContextLessons(ctx, &result, opts.Harness, tokenBudget)
+	if err != nil {
+		return ContextResult{}, err
+	}
+	pack, packErr := a.packContext(ctx, result, &ranking, kinds, tokenBudget-textbudget.Tokens(lessonsText), now)
 	if packErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ContextResult{}, ctxErr
 		}
 		result.Skipped = append(result.Skipped, "linked records: "+packErr.Error())
 	}
-	result.Pack = pack
+	result.Pack = withLessonsSection(pack, tokenBudget, contextLessonsCap(tokenBudget), lessonsText)
 	if pathSignal != nil {
 		result.Pack.PathSignal = true
 		result.Pack.PathChangedFiles = pathSignal.changedCount
@@ -345,6 +355,23 @@ func (a *App) Context(ctx context.Context, opts ContextOptions) (ContextResult, 
 	return result, nil
 }
 
+// addContextLessons fills result.Lessons and returns the rendered layer. The
+// layer's tokens are taken from the total budget before the other layers are
+// packed, so the answer stays within the budget. A lessons failure is reported
+// as skipped and never fails the context.
+func (a *App) addContextLessons(ctx context.Context, result *ContextResult, harness string, budget int) (string, error) {
+	lessons, text, err := a.contextLessons(ctx, result.Project.ID, result.Query, harness, budget)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		result.Skipped = append(result.Skipped, err.Error())
+		return "", nil
+	}
+	result.Lessons = lessons
+	return text, nil
+}
+
 func (a *App) revision(ctx context.Context) string {
 	revision, err := a.deps.Store.CurrentRevision(ctx)
 	if err != nil {
@@ -361,7 +388,11 @@ func (a *App) contextSearch(ctx context.Context, query, projectID string, kinds 
 		// Ideas are tasks and memos are personal scratch, not knowledge: the
 		// registry's retrieval-excluded kinds must never be ranked as a
 		// decision, attempt or note even when a future caller widens Kinds.
-		ExcludeKinds: ports.RetrievalExcludedKinds(),
+		// Takeaways reach context only through their own lessons layer.
+		ExcludeKinds: retrievalExcludedKinds(),
+		// Context runs under a tight time budget: it stays lexical even with
+		// search.hybrid: on (spec S3 §6.4).
+		Hybrid: SearchHybridOff,
 	})
 }
 
@@ -804,6 +835,10 @@ func renderContext(result ContextResult, revision string, now time.Time) string 
 	} else {
 		coreText, _ := renderContextCore(result, now)
 		out.WriteString(coreText)
+	}
+	if lessons, ok := contextSection(result.Pack, ContextLayerLessons); ok && lessons.Text != "" {
+		out.WriteString("\n")
+		out.WriteString(lessons.Text)
 	}
 	out.WriteString("\n## Relevant records\n")
 	writeContextRecords(&out, result.Records, "- none matched the task\n")

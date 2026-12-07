@@ -459,3 +459,16 @@ func TestConnectorRunValidatesItemFields(t *testing.T) {
 		t.Fatalf("bad connection id accepted: %v", err)
 	}
 }
+
+func TestItemKindMemoryIsKnown(t *testing.T) {
+	if !ItemMemory.Valid() || ItemMemory != "memory" {
+		t.Fatalf("memory kind = %q valid=%v", ItemMemory, ItemMemory.Valid())
+	}
+	item := Item{Ref: ItemRef{ConnectionID: "mem", ExternalID: "memory-jsonl:notes:1"}, Kind: ItemMemory, Title: "A memory"}
+	if err := item.WithHash().Validate(); err != nil {
+		t.Fatalf("memory item rejected: %v", err)
+	}
+	if ItemKind("memories").Valid() {
+		t.Fatal("unknown kind accepted")
+	}
+}

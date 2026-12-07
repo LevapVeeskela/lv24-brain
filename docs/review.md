@@ -43,7 +43,8 @@ Finding kinds: `quarantined`, `state-quarantined`, `state-expired`,
 `decision-code-changed`, `broken-link`, `near-duplicate`, `supersession-gap`,
 `stale-superseded`, `proposal-stale`, `proposal-orphan`,
 `proposal-contradicted`, `review-overdue`, `pending-relations`,
-`merge-conflict`, `registry-conflict`.
+`merge-conflict`, `registry-conflict`, `takeaway-proposed`,
+`takeaway-unhelpful`, `takeaway-contradiction`, `takeaway-unreadable`.
 
 `merge-conflict` and `registry-conflict` (both `warn`) are read straight
 from the conflict artifacts the merge drivers commit: `projects/<id>/state-conflicts/`,
@@ -55,6 +56,26 @@ check and warns about one repository URL registered under several ids in
 
 `quarantined` is always reported first, so a short context or session summary
 never truncates the queue that says external text awaits review.
+
+Takeaway findings come after every other finding and cover the project's
+takeaways plus `global/takeaways`. Their messages carry ids, polarity,
+category, scope, origin and counters, never the takeaway text:
+
+- `takeaway-proposed` (`info`): a proposed takeaway waits for review. Those
+  seen in 3 or more sessions are listed first, at most 20 one by one; the rest
+  is one finding with the count and the stable evidence key
+  `takeaway-proposed-overflow`. The hint is that a person reviews it with
+  `brain takeaway accept|reject <id>`.
+- `takeaway-unhelpful` (`warn`): later sessions reported the takeaway as
+  misleading 3 or more times and never as helpful; retire it (or reject it
+  while it is proposed).
+- `takeaway-contradiction` (`warn`): two takeaways give opposite advice for
+  the same trigger; keep one and reject or retire the other.
+- `takeaway-unreadable` (`warn`): the takeaways could not be read for review
+  (evidence `takeaway-store`; no other takeaway finding is listed then), or
+  some takeaway files were skipped (one finding with their count and the
+  first paths). Reading takeaways never fails `brain review`, `--fix`, the
+  local API review or the digest.
 
 Text output of `brain review`:
 
@@ -286,6 +307,19 @@ brain promote <id> --unsnooze
 - The local API exposes the same write as
   `POST /v1/proposals/{project}/{id}/snooze` (see
   [localapi-v1.md](localapi-v1.md)); repeating the stored value is idempotent.
+- `brain promote --source <connection>` (bulk promotion) skips snoozed
+  proposals and counts them as `skipped_snoozed`.
+
+### Bulk promotion and review
+
+`brain promote --source <connection> --yes` promotes every pending proposal of
+one memory connection, one at a time through the same steps as
+`brain promote <id>`, and skips stale, snoozed, near-duplicate and
+exact-duplicate proposals with a count for each; other connections are
+refused. `brain record review --source <connection> --yes` then clears
+the quarantine of that connection's imported records after a sampled check.
+Both take `--dry-run`; Ctrl-C prints the summary and exits 130. See
+[import-memory.md](import-memory.md#bulk-promotion-and-review).
 
 ## Deterministic duplicates
 

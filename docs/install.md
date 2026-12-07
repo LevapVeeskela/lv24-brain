@@ -260,12 +260,13 @@ npx lv24-brain open        # run once without a global install
 
 The hook template is `integrations/opencode/brain-handoff.js`. The installer
 copies it to `%USERPROFILE%\.config\opencode\plugins\brain-handoff.js` and
-replaces two placeholders:
+replaces three placeholders:
 
 | Placeholder | Value |
 |---|---|
 | `__BRAIN_BIN__` | absolute path to `brain.exe` |
 | `__BRAIN_CONFIG__` | absolute path to `brain.yaml` |
+| `__BRAIN_HOOK_EVENTS__` | `start,end,compact,prompt,tool` (every OpenCode event; `brain agents sync --hooks-events` narrows it) |
 
 On session idle (10-minute debounce) and session close (1-minute debounce) it
 runs `brain session end --hook opencode`, which writes an `[auto]` handoff only

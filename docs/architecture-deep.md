@@ -64,7 +64,8 @@ internal/update/           release check, verify, stage, apply, rollback
 internal/version/          build identity
 internal/textbudget/       shared token estimate for context and previews
 internal/redact/           secret redaction applied before persistence
-internal/mergedriver/      git merge drivers for state, registry and notes
+internal/mergedriver/      git merge drivers for state, registry, notes, items, takeaways
+internal/takeawayfile/     takeaway file codec shared by fsstore and the driver
 eval/                      authored retrieval fixtures, runner and baseline
 templates/                 state, decision, attempt, handoff, AGENTS.md
 installers/windows/        install.ps1 and install.bat
@@ -147,8 +148,19 @@ none of them. Writes are atomic
 derived data: new writes upsert into it. `brain index` refreshes it from
 existing Markdown, and `brain index --rebuild` deletes the database and sidecar
 files before rebuilding. When a write cannot update the index, or `brain sync`
-pulls commits from another machine, the engine sets `index/dirty`; sync then
-reindexes at once, and the next search repairs the index if that failed.
+pulls commits from another machine (including a rebase after a rejected
+push), the engine sets `index/dirty`; sync then reindexes at once, and the next
+search repairs the index if that failed. One repair runs per data directory at
+a time (`index/repair.lock`): a search that finds one running answers from the
+current projection with a refresh notice, sync waits up to two minutes. A
+reindex rewrites only documents whose stored row changed (per-document
+fingerprints guarded by triggers) and optimizes FTS5 only on `--rebuild` or
+after 2,000+ changed documents, so a no-op repair is a read-only pass.
+Besides the documents and their FTS5 mirror, the index holds derived
+projections written with each document row: `relations` (typed relations) and,
+since schema version 14, `external_ids` (the identity map: every external
+origin of a record, looked up by external id with or without its system through an `(external_id, system)` index; see
+[schema-compat.md](schema-compat.md#identity-map)).
 `brain doctor` warns while the marker is set. A reindex removes entries whose
 source files are gone. `context-allow.json` is a plain committed data file,
 like `connectors/connections.json`, and holds no secrets. The data revision
@@ -189,7 +201,7 @@ brain digest     cross-project morning summary; --source <conn> previews proposa
 brain promote    promote or dismiss one proposal; the only path into curated records
 brain catchup    what changed since the latest handoff (--include-unreviewed adds quarantined; --as-of reads a past instant)
 brain record     list|show records (--as-of, --include-superseded/--all-time, show --history); status any record; supersede any record; review provenance; trash|restore|trash-list (local/git)
-brain session    start|end handlers for agent session hooks
+brain session    start|end|event handlers for agent session hooks; list|show|prune session records
 brain state      get|set the project state
 brain sync       commit, rebase, optional push, --status, or --watch (local/git only)
 brain index      refresh the local FTS5 index, or --rebuild it (local/git only)
@@ -315,6 +327,8 @@ projects/*/state.md merge=lv24-state
 registry.json merge=lv24-registry
 projects/*/notes/*.md merge=lv24-notes
 connectors/*/items/*.md merge=lv24-items
+projects/*/takeaways/*.md merge=lv24-takeaways
+global/takeaways/*.md merge=lv24-takeaways
 connectors/*/checkpoints/*.json -merge -text
 connectors/*/*.lock -merge -text
 ```
@@ -349,8 +363,24 @@ A clone without drivers falls back to a normal content conflict, which is safe.
   canonical path and theirs is written to a deterministic `*-<hash>.md` sibling;
   both survive and no rebase is blocked. Checkpoints stay `-merge -text` and
   gitignored.
+- **takeaways** decodes both sides with the shared codec
+  (`internal/takeawayfile`) and merges them with `domain.MergeTakeaways`:
+  `reinforced_by` and `evidence` are united, `seen` is never below the
+  sessions named, each `helpful` counter is base plus the increase of each
+  side (the larger value without a base), and the other fields come from the
+  later `updated_at`. The status is three-way: equal statuses keep
+  `reviewed: true` and the stronger `trust`; a side that changed it from the
+  base wins with its `reviewed` and `trust`. When both sides changed it to
+  different values (or an add/add disagrees) the more restrictive status
+  (rejected > retired > accepted > proposed) stays with that side's review
+  fields and both complete versions go to
+  `takeaways/merge-conflicts/<UTC>-status.md`. The result is byte-identical
+  whichever side is ours. An unreadable base counts as a missing one. An
+  unreadable side (conflict markers, a newer `schema_version`, a failed
+  validation) makes the driver exit non-zero: git leaves `%A` as the plain
+  local version, without markers, and reports a content conflict.
 
-The hidden `brain merge-driver <state|notes|registry|items> %O %A %B %L %P`
+The hidden `brain merge-driver <state|notes|registry|items|takeaways> %O %A %B %L %P`
 command is what git invokes. It rewrites `%A` and conflict files; diagnostics
 name paths and field names, while a conflict file carries the current and
 incoming values of that one field.
@@ -380,7 +410,7 @@ adds a review step between them:
 - **Digest.** `brain digest --source <connection>` reads the stored items of one
   connection only. It never contacts the provider, never runs a connector, and
   has no LLM or network dependency. The default window is 30 days; `--since`,
-  `--all`, `--limit` (default 500), `--rule`, `--project`, `--dry-run`, `--json`
+  `--all`, `--limit` (default 500 without `--all`; `--all` without `--limit` is uncapped), `--rule`, `--project`, `--dry-run`, `--json`
   and `--write` narrow or persist the run. A preview is the default and writes
   nothing. The destination project comes from `--project`, else the
   connection's single configured project, else the unambiguous `ProjectID` of
@@ -685,6 +715,15 @@ sources read catalogs only and never user rows; RSS/web revalidate with HTTP
 validators. The `web` source defaults to the sitemap's host and port, honors
 `robots.txt`, and never follows redirects.
 
+The memory source `memory-jsonl` (0.32) reads JSON Lines files of foreign
+memories into items of kind `memory` with the external id
+`memory-jsonl:<collection>:<id>`. It keeps a per-file checkpoint (offset, size,
+modification time and head/tail hashes), deletes only on explicit tombstone
+lines, and implements the optional `ports.VectorSource`, which no host code
+calls yet. The digest's `memory` rule deduplicates against curated records
+before proposing; promoted memory is `origin: import`, `reviewed: false`. See
+[import-memory.md](import-memory.md).
+
 The Phase 3 `mcp` source (v0.12.0) connects to Model Context
 Protocol servers over stdio or streamable HTTP and maps read-only
 search/list tools to items. It requires an explicit tool allow-list heuristic
@@ -864,7 +903,7 @@ left untouched and the command exits non-zero.
 | MCP surface is the 15-tool `lv24` profile | `--profile=lv24` is the only profile; retired 0.16 tool names return `NOT_FOUND` with `try_instead`; no `engram`, `codegraph` or `graphify` alias profiles and no legacy aliases exist yet |
 | No code graph or native code indexer yet | code symbols and impact (0.18) and optional embeddings are absent; search stays lexical, and `brain_capabilities` reports `brain_code`/`brain_graph` as false |
 | CLI index is local-only | `brain search` in server mode uses `GET /v1/search`; no local index is built |
-| No server-side Markdown import/export | migrate into Markdown first; server records go through the API |
+| Server Markdown exchange is partial | no server exchange route; `brain export`/`brain import` in server mode cover notes, decisions, attempts and handoffs only (ideas and memos skipped); the only server Markdown export is one connector run |
 | Server auto-update not implemented | upgrade by pulling a new image; `BRAIN_SERVER_AUTO_UPDATE` is reserved |
 
 ## Non-goals v1

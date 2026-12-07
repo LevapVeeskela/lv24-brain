@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -97,7 +98,8 @@ func printAgentsUsage(w io.Writer) {
 
 Usage:
   brain agents sync [--check] [--hooks] [--host claude|codex|opencode]...
-                    [--source <file>] [--root <dir>] [--home <dir>] [--config <brain.yaml>]
+                    [--hooks-events <list>] [--source <file>] [--root <dir>] [--home <dir>]
+                    [--config <brain.yaml>]
 
 The canonical file is <data_dir>/global/AGENTS.md unless --source is given.
 Each target receives a managed block between LV24_SHARED markers:
@@ -107,9 +109,22 @@ Each target receives a managed block between LV24_SHARED markers:
   <home>/.claude/CLAUDE.md              @import of the canonical file (if the directory exists)
 
 --hooks also installs brain session hooks (off by default; the nightly job does not pass it):
-  <home>/.claude/settings.json          SessionStart and SessionEnd hook groups; created when ~/.claude exists
-  <home>/.codex/hooks.json              SessionStart, Stop and SessionEnd hook groups
-  <home>/.config/opencode/plugins/      brain-session-end.js, or brain-handoff.js
+  <home>/.claude/settings.json          SessionStart, SessionEnd, UserPromptSubmit, PostToolUse,
+                                        PostToolUseFailure, PreCompact, Stop and SubagentStop;
+                                        created when ~/.claude exists
+  <home>/.codex/hooks.json              SessionStart, Stop, SessionEnd, UserPromptSubmit,
+                                        PostToolUse, PreCompact and SubagentStop
+  <home>/.config/opencode/plugins/      brain-session-end.js, or brain-handoff.js (start, end,
+                                        prompt, tool and compaction from the plugin hooks)
+
+--hooks-events <list> installs only these internal events and removes brain's hooks of the
+others (never a foreign hook); it implies --hooks. Names: start,end,compact,stop,prompt,tool,
+subagent_stop. Default: every event when capture.level is metadata or higher, start,end at
+off. --hooks-events start,end keeps the footprint of releases before 0.32. Each host prints
+which events were installed, already present or removed. The chosen set is recorded per
+host: a later sync without --hooks-events keeps it (and says so), and
+"brain hooks status --agents" does not report it as outdated. --hooks-events default
+returns to the capture.level default. An empty list is a usage error.
 Other settings and hooks are kept; a one-time <file>.pre-brain-hooks backup is written
 before the first change. --host installs only the named agent and creates its config
 directory when it is missing. Codex keeps new hooks disabled until you approve them in
@@ -131,6 +146,7 @@ func runAgentsSync(args []string, stdout, stderr io.Writer) int {
 	root := fs.String("root", "", "workspace root for <root>/AGENTS.md (default: parent of data_dir)")
 	home := fs.String("home", "", "home directory for agent config dirs (default: user home)")
 	hooks := fs.Bool("hooks", false, "also install brain session hooks for Claude Code, Codex and OpenCode")
+	hooksEvents := fs.String("hooks-events", "", "comma list of hook events to install (start,end,compact,stop,prompt,tool,subagent_stop), or default; implies --hooks; default: the set recorded by an earlier --hooks-events, else what capture.level needs")
 	var hosts hostFlag
 	fs.Var(&hosts, "host", "install hooks for this agent only, creating its config directory (repeatable: claude, codex, opencode)")
 	cfgPath := configFlag(fs)
@@ -141,6 +157,14 @@ func runAgentsSync(args []string, stdout, stderr io.Writer) int {
 	if len(positional) > 0 {
 		fmt.Fprintf(stderr, "brain agents sync: unexpected arguments: %s\n", strings.Join(positional, " "))
 		return 2
+	}
+	events, resetEvents, err := hooksEventsFlag(fs, *hooksEvents)
+	if err != nil {
+		fmt.Fprintln(stderr, "brain agents sync: --hooks-events:", err)
+		return 2
+	}
+	if events != nil || resetEvents {
+		*hooks = true
 	}
 
 	cfg, err := loadRequiredConfig(*cfgPath)
@@ -260,11 +284,41 @@ func runAgentsSync(args []string, stdout, stderr io.Writer) int {
 			dataDir: dataDir,
 			check:   *check,
 			hosts:   hosts,
+			events:  events,
+
+			defaultEvents: defaultAgentHookEvents(cfg.EffectiveCapture().Level),
+			resetEvents:   resetEvents,
 		}, stdout, stderr) != 0 {
 			exit = 1
 		}
 	}
 	return exit
+}
+
+// hooksEventsFlag reads --hooks-events. It returns the parsed list, or
+// reset for the keyword "default"; both are zero when the flag is absent. A
+// flag that is given but empty (--hooks-events="") is an error, so a typo
+// never silently installs the default set.
+func hooksEventsFlag(fs *flag.FlagSet, value string) (events []string, reset bool, err error) {
+	given := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "hooks-events" {
+			given = true
+		}
+	})
+	if !given {
+		return nil, false, nil
+	}
+	trimmed := strings.TrimSpace(value)
+	switch {
+	case trimmed == "":
+		return nil, false, errors.New(`empty list (want a comma list of ` +
+			strings.Join(agentHookEventNames, ",") + `, or "default")`)
+	case strings.EqualFold(trimmed, "default"):
+		return nil, true, nil
+	}
+	events, err = parseAgentHookEvents(trimmed)
+	return events, false, err
 }
 
 // agentsTargets lists the four managed files for a root and home directory.

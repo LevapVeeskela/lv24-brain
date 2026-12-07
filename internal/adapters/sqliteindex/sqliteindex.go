@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -256,13 +257,44 @@ type schemaExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func applySchema(ctx context.Context, db schemaExecer) error {
+// schemaConn is the schema transaction's connection: it executes statements
+// and reads the catalog.
+type schemaConn interface {
+	schemaExecer
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// applySchema creates every missing table, index and trigger. A fingerprint
+// table that existed without its guard triggers may describe rows written
+// while nothing invalidated it, so it is emptied before the triggers return.
+func applySchema(ctx context.Context, db schemaConn) error {
+	guarded, err := fingerprintGuardPresent(ctx, db)
+	if err != nil {
+		return err
+	}
 	for _, statement := range schemaStatements {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("sqliteindex: apply schema: %w", err)
 		}
 	}
+	if !guarded {
+		if _, err := db.ExecContext(ctx, `DELETE FROM document_fingerprints`); err != nil {
+			return fmt.Errorf("sqliteindex: reset document fingerprints: %w", err)
+		}
+	}
 	return nil
+}
+
+// fingerprintGuardPresent reports whether every fingerprint guard trigger
+// exists.
+func fingerprintGuardPresent(ctx context.Context, db schemaConn) (bool, error) {
+	var count int
+	query := `SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?, ?)`
+	if err := db.QueryRowContext(ctx, query,
+		fingerprintGuardTriggers[0], fingerprintGuardTriggers[1], fingerprintGuardTriggers[2]).Scan(&count); err != nil {
+		return false, fmt.Errorf("sqliteindex: read fingerprint triggers: %w", err)
+	}
+	return count == len(fingerprintGuardTriggers), nil
 }
 
 // Index metadata keys stored in the meta table.
@@ -383,6 +415,9 @@ func (i *Index) upsert(ctx context.Context, doc ports.Document, projection proje
 	if err := validateRelations(doc); err != nil {
 		return err
 	}
+	if err := validateExternalIDs(doc); err != nil {
+		return err
+	}
 	return retryOnBusy(ctx, busyTimeout, func() error {
 		return i.upsertOnce(ctx, doc, projection)
 	})
@@ -427,6 +462,9 @@ func (i *Index) upsertBatch(ctx context.Context, docs []ports.Document, projecti
 			return err
 		}
 		if err := validateRelations(doc); err != nil {
+			return err
+		}
+		if err := validateExternalIDs(doc); err != nil {
 			return err
 		}
 	}
@@ -557,10 +595,21 @@ type docWriter interface {
 	upsertDocument(ctx context.Context, doc ports.Document, projection projectionColumns) error
 	clearRelations(ctx context.Context, id string) error
 	addRelation(ctx context.Context, doc ports.Document, relation ports.RelationLink) error
+	clearExternalIDs(ctx context.Context, id string) error
+	addExternalID(ctx context.Context, doc ports.Document, origin domain.ExternalOrigin) error
+	setFingerprint(ctx context.Context, id, fingerprint string) error
 }
 
-// writeDocument replaces one document and its relation projection.
+// writeDocument replaces one document and its relation projection, then
+// records the fingerprint of what it wrote. The fingerprint goes last: the
+// guard trigger fired by the documents upsert deleted the previous one.
 func writeDocument(ctx context.Context, writer docWriter, doc ports.Document, projection projectionColumns) error {
+	return writeDocumentWithFingerprint(ctx, writer, doc, projection, documentFingerprint(doc, projection))
+}
+
+// writeDocumentWithFingerprint is writeDocument with a fingerprint the caller
+// already computed for the same document and projection.
+func writeDocumentWithFingerprint(ctx context.Context, writer docWriter, doc ports.Document, projection projectionColumns, fingerprint string) error {
 	if err := writer.upsertDocument(ctx, doc, projection); err != nil {
 		return err
 	}
@@ -572,7 +621,15 @@ func writeDocument(ctx context.Context, writer docWriter, doc ports.Document, pr
 			return err
 		}
 	}
-	return nil
+	if err := writer.clearExternalIDs(ctx, doc.ID); err != nil {
+		return err
+	}
+	for _, origin := range doc.ExternalIDs {
+		if err := writer.addExternalID(ctx, doc, origin); err != nil {
+			return err
+		}
+	}
+	return writer.setFingerprint(ctx, doc.ID, fingerprint)
 }
 
 // txWriter runs the statements unprepared, for the single-document path.
@@ -599,12 +656,36 @@ func (w txWriter) addRelation(ctx context.Context, doc ports.Document, relation 
 	return nil
 }
 
+func (w txWriter) clearExternalIDs(ctx context.Context, id string) error {
+	if _, err := w.tx.ExecContext(ctx, deleteExternalIDsSQL, id); err != nil {
+		return fmt.Errorf("sqliteindex: clear external ids of %q: %w", id, err)
+	}
+	return nil
+}
+
+func (w txWriter) addExternalID(ctx context.Context, doc ports.Document, origin domain.ExternalOrigin) error {
+	if _, err := w.tx.ExecContext(ctx, insertExternalIDSQL, externalIDArgs(doc, origin)...); err != nil {
+		return fmt.Errorf("sqliteindex: index external id %s of %q: %w", origin.System, doc.ID, err)
+	}
+	return nil
+}
+
+func (w txWriter) setFingerprint(ctx context.Context, id, fingerprint string) error {
+	if _, err := w.tx.ExecContext(ctx, upsertFingerprintSQL, id, fingerprint); err != nil {
+		return fmt.Errorf("sqliteindex: record fingerprint of %q: %w", id, err)
+	}
+	return nil
+}
+
 // stmtWriter runs the prepared statements of one batch transaction. The
 // statements belong to the transaction, so Commit or Rollback releases them.
 type stmtWriter struct {
-	upsert   *sql.Stmt
-	clear    *sql.Stmt
-	relation *sql.Stmt
+	upsert        *sql.Stmt
+	clear         *sql.Stmt
+	relation      *sql.Stmt
+	clearExternal *sql.Stmt
+	external      *sql.Stmt
+	fingerprint   *sql.Stmt
 }
 
 func newStmtWriter(ctx context.Context, tx *sql.Tx) (stmtWriter, error) {
@@ -616,6 +697,9 @@ func newStmtWriter(ctx context.Context, tx *sql.Tx) (stmtWriter, error) {
 		{upsertSQL, &writer.upsert},
 		{deleteRelationsSQL, &writer.clear},
 		{upsertRelationSQL, &writer.relation},
+		{deleteExternalIDsSQL, &writer.clearExternal},
+		{insertExternalIDSQL, &writer.external},
+		{upsertFingerprintSQL, &writer.fingerprint},
 	} {
 		stmt, err := tx.PrepareContext(ctx, spec.sql)
 		if err != nil {
@@ -643,6 +727,27 @@ func (w stmtWriter) clearRelations(ctx context.Context, id string) error {
 func (w stmtWriter) addRelation(ctx context.Context, doc ports.Document, relation ports.RelationLink) error {
 	if _, err := w.relation.ExecContext(ctx, relationArgs(doc, relation)...); err != nil {
 		return fmt.Errorf("sqliteindex: index relation %q of %q: %w", relation.Target, doc.ID, err)
+	}
+	return nil
+}
+
+func (w stmtWriter) clearExternalIDs(ctx context.Context, id string) error {
+	if _, err := w.clearExternal.ExecContext(ctx, id); err != nil {
+		return fmt.Errorf("sqliteindex: clear external ids of %q: %w", id, err)
+	}
+	return nil
+}
+
+func (w stmtWriter) addExternalID(ctx context.Context, doc ports.Document, origin domain.ExternalOrigin) error {
+	if _, err := w.external.ExecContext(ctx, externalIDArgs(doc, origin)...); err != nil {
+		return fmt.Errorf("sqliteindex: index external id %s of %q: %w", origin.System, doc.ID, err)
+	}
+	return nil
+}
+
+func (w stmtWriter) setFingerprint(ctx context.Context, id, fingerprint string) error {
+	if _, err := w.fingerprint.ExecContext(ctx, id, fingerprint); err != nil {
+		return fmt.Errorf("sqliteindex: record fingerprint of %q: %w", id, err)
 	}
 	return nil
 }
@@ -683,6 +788,16 @@ func documentArgs(doc ports.Document, projection projectionColumns) []any {
 		normalizedPriority(doc.Priority),
 		nullableMilliseconds(doc.DueAt),
 		nullableString(doc.DueDate),
+		// machine, started_at and ended_at are the session projection; other
+		// kinds keep the empty label and NULL instants.
+		strings.TrimSpace(doc.Machine),
+		nullableNanos(doc.StartedAt),
+		nullableNanos(doc.EndedAt),
+		// polarity, helpful_up and helpful_down are the takeaway projection;
+		// other kinds keep the empty polarity and zero counters.
+		strings.TrimSpace(doc.Polarity),
+		doc.HelpfulUp,
+		doc.HelpfulDown,
 	}
 }
 
@@ -804,7 +919,8 @@ func (i *Index) IDs(ctx context.Context) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// Delete removes a document and its relation rows from the index. Unknown ids
+// Delete removes a document, its relation rows and its external origin rows
+// from the index. Unknown ids
 // are ignored. Like Upsert, the unit is retried while another process holds the
 // write lock.
 func (i *Index) Delete(ctx context.Context, id string) error {
@@ -825,6 +941,9 @@ func (i *Index) deleteOnce(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, deleteRelationsSQL, id); err != nil {
 		return fmt.Errorf("sqliteindex: delete relations of %q: %w", id, err)
 	}
+	if _, err := tx.ExecContext(ctx, deleteExternalIDsSQL, id); err != nil {
+		return fmt.Errorf("sqliteindex: delete external ids of %q: %w", id, err)
+	}
 	if _, err := tx.ExecContext(ctx, deleteSQL, id); err != nil {
 		return fmt.Errorf("sqliteindex: delete %q: %w", id, err)
 	}
@@ -840,6 +959,9 @@ func (i *Index) deleteOnce(ctx context.Context, id string) error {
 // two or more terms the same terms are retried with OR. MatchModeAll skips the
 // retry, MatchModeAny starts with OR. Filters apply to every pass.
 func (i *Index) Search(ctx context.Context, query ports.Query) ([]ports.Hit, error) {
+	if err := validateOrder(query.Order); err != nil {
+		return nil, err
+	}
 	mode := strings.TrimSpace(query.MatchMode)
 	if mode == ports.MatchModeAny {
 		match, ok := matchExpression(query.Text, joinAny)
@@ -865,6 +987,36 @@ func (i *Index) Search(ctx context.Context, query ports.Query) ([]ports.Hit, err
 // asks for it, the weighted contribution of each signal and the document body.
 func (i *Index) runSearch(ctx context.Context, query ports.Query, match string) ([]ports.Hit, error) {
 	statement, args := buildSearchStatement(query, match)
+	return i.queryHits(ctx, query, statement, args)
+}
+
+// HitsByKeys implements ports.KeyedHitLoader: it returns the documents with
+// these index keys that pass every filter of query, ranked like a search with
+// a zero lexical term. Unknown keys and documents the filters refuse are
+// absent from the answer. At most MaxLimit keys are accepted.
+func (i *Index) HitsByKeys(ctx context.Context, keys []string, query ports.Query) ([]ports.Hit, error) {
+	if err := validateOrder(query.Order); err != nil {
+		return nil, err
+	}
+	unique := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key != "" && !slices.Contains(unique, key) {
+			unique = append(unique, key)
+		}
+	}
+	if len(unique) == 0 {
+		return []ports.Hit{}, nil
+	}
+	if len(unique) > MaxLimit {
+		return nil, domain.NewValidationError("search.keys", fmt.Sprintf("must not exceed %d keys", MaxLimit))
+	}
+	query.Limit = len(unique)
+	statement, args := buildKeysStatement(query, unique)
+	return i.queryHits(ctx, query, statement, args)
+}
+
+// queryHits runs a ranked statement and scans its hits.
+func (i *Index) queryHits(ctx context.Context, query ports.Query, statement string, args []any) ([]ports.Hit, error) {
 	rows, err := i.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqliteindex: search: %w", err)
@@ -902,7 +1054,8 @@ func (i *Index) runSearch(ctx context.Context, query ports.Query, match string) 
 		if err := rows.Scan(&hit.ID, &hit.ProjectID, &hit.Kind, &hit.Title, &snippet, &body, &score,
 			&contrib[0], &contrib[1], &contrib[2], &contrib[3], &contrib[4],
 			&validFrom, &validTo, &supersededBy, &status, &priority, &dueAt, &dueDate, &confidence,
-			&subtype, &scope, &topicKey, &occurrences, &pinnedFlag, &contentHash, &updatedAt); err != nil {
+			&subtype, &scope, &topicKey, &occurrences, &pinnedFlag, &contentHash, &updatedAt,
+			&hit.Polarity, &hit.HelpfulUp, &hit.HelpfulDown); err != nil {
 			return nil, fmt.Errorf("sqliteindex: scan hit: %w", err)
 		}
 		hit.ID = recordID(hit.ProjectID, hit.ID)
@@ -920,6 +1073,7 @@ func (i *Index) runSearch(ctx context.Context, query ports.Query, match string) 
 		hit.Scope = scope
 		hit.TopicKey = topicKey
 		hit.Occurrences = normalizedOccurrences(occurrences)
+		hit.UpdatedAt = time.Unix(0, updatedAt).UTC()
 		fresh := isFresh(time.Unix(0, updatedAt), now)
 		hit.MatchReasons = matchReasons(hit.Kind, contributions(contrib), fresh, pinned(hit.Kind, status, confidence, pinnedFlag == 1))
 		if query.Explain {
@@ -961,15 +1115,39 @@ func contributions(values [5]float64) []float64 {
 // project, kind, since, validity, score and limit follow in the order the
 // placeholders appear in rankedSelectPrefix and rankedSelectSuffix.
 func buildSearchStatement(query ports.Query, match string) (string, []any) {
-	var builder strings.Builder
-	builder.WriteString(rankedSelectPrefix(query.IncludeBody))
-	// Placeholder order follows the SQL text: the four snippet arguments, the
-	// ranking instant (recency) and then the MATCH expression.
-	args := []any{snippetStart, snippetEnd, snippetEllipsis, snippetTokenSpan, query.NowOrClock().Unix(), match}
+	return buildRankedStatement(query, match, nil)
+}
 
-	if query.ProjectID != "" {
-		builder.WriteString(" AND d.project_id = ?")
-		args = append(args, query.ProjectID)
+// buildKeysStatement is buildSearchStatement over the documents with these
+// keys instead of an FTS5 match: the same filters, signals and order, with a
+// zero lexical term.
+func buildKeysStatement(query ports.Query, keys []string) (string, []any) {
+	return buildRankedStatement(query, "", keys)
+}
+
+// buildRankedStatement assembles the ranked query from an FTS5 match, or from
+// a key list when keys is not empty. The filter clauses are shared, so a
+// document loaded by key passes exactly the filters a matched one does.
+func buildRankedStatement(query ports.Query, match string, keys []string) (string, []any) {
+	var builder strings.Builder
+	var args []any
+	if len(keys) > 0 {
+		builder.WriteString(rankedSelectHead(query.IncludeBody, len(keys)))
+		// The ranking instant (recency) precedes the key list in the SQL text.
+		args = append(args, query.NowOrClock().Unix())
+		for _, key := range keys {
+			args = append(args, key)
+		}
+	} else {
+		builder.WriteString(rankedSelectPrefix(query.IncludeBody))
+		// Placeholder order follows the SQL text: the four snippet arguments, the
+		// ranking instant (recency) and then the MATCH expression.
+		args = []any{snippetStart, snippetEnd, snippetEllipsis, snippetTokenSpan, query.NowOrClock().Unix(), match}
+	}
+
+	if clause, projectArgs := projectCondition(query); clause != "" {
+		builder.WriteString(" AND " + clause)
+		args = append(args, projectArgs...)
 	}
 	if clause, kindArgs := kindCondition("d.kind", "IN", query.Kinds); clause != "" {
 		builder.WriteString(" AND " + clause)
@@ -996,6 +1174,27 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 		builder.WriteString(" AND d.topic_key = ?")
 		args = append(args, topicKey)
 	}
+	if status := strings.TrimSpace(query.Status); status != "" {
+		builder.WriteString(" AND d.status = ?")
+		args = append(args, status)
+	}
+	if polarity := strings.TrimSpace(query.Polarity); polarity != "" {
+		builder.WriteString(" AND d.polarity = ?")
+		args = append(args, polarity)
+	}
+	if machine := strings.TrimSpace(query.Machine); machine != "" {
+		builder.WriteString(" AND d.machine = ?")
+		args = append(args, machine)
+	}
+	if !query.StartedFrom.IsZero() {
+		// A NULL started_at (every kind but session) fails the comparison.
+		builder.WriteString(" AND d.started_at >= ?")
+		args = append(args, query.StartedFrom.UnixNano())
+	}
+	if !query.StartedBefore.IsZero() {
+		builder.WriteString(" AND d.started_at < ?")
+		args = append(args, query.StartedBefore.UnixNano())
+	}
 	if !query.Since.IsZero() {
 		// A record's text change time, not its revision: review, snooze and
 		// validity writes move updated_at but leave the text alone. Records
@@ -1016,9 +1215,40 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 		args = append(args, query.NowOrClock().UnixNano())
 	}
 
-	builder.WriteString(rankedSelectSuffix())
+	builder.WriteString(rankedSelectTail(strings.TrimSpace(query.Order), len(keys) == 0))
 	args = append(args, query.MinScore, normalizeLimit(query.Limit))
 	return builder.String(), args
+}
+
+// projectCondition returns the project filter: the exact ProjectID, widened
+// by AlsoProjectIDs. Empty ids are ignored; no id keeps every project. The
+// IN list reuses kindCondition, which is column-agnostic.
+func projectCondition(query ports.Query) (string, []any) {
+	ids := make([]string, 0, 1+len(query.AlsoProjectIDs))
+	for _, id := range append([]string{query.ProjectID}, query.AlsoProjectIDs...) {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", nil
+	case 1:
+		return "d.project_id = ?", []any{ids[0]}
+	default:
+		return kindCondition("d.project_id", "IN", ids)
+	}
+}
+
+// validateOrder accepts the search orders this index implements.
+func validateOrder(order string) error {
+	switch strings.TrimSpace(order) {
+	case ports.SearchOrderScore, ports.SearchOrderLessons:
+		return nil
+	default:
+		return domain.NewValidationError("search.order",
+			fmt.Sprintf("must be empty or %q, got %q", ports.SearchOrderLessons, order))
+	}
 }
 
 // kindCondition returns "column OP (?,?,...)" with one placeholder per kind,

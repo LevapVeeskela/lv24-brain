@@ -525,7 +525,17 @@ func (b mcpBackend) searchOptions(in mcpserver.SearchInput) (app.SearchOptions, 
 		Scope:        in.Scope,
 		IncludeDumps: in.IncludeDumps,
 		Since:        since,
+		Hybrid:       mcpSearchHybridMode(in.Lexical),
 	}, nil
+}
+
+// mcpSearchHybridMode is the ranking of an MCP search: brain_search follows
+// search.hybrid, an internal lexical search (a write hint) stays lexical.
+func mcpSearchHybridMode(lexical bool) app.SearchHybridMode {
+	if lexical {
+		return app.SearchHybridOff
+	}
+	return app.SearchHybridConfig
 }
 
 func (b mcpBackend) Search(ctx context.Context, in mcpserver.SearchInput) ([]mcpserver.Hit, error) {
@@ -579,7 +589,8 @@ func (b mcpBackend) SearchReport(ctx context.Context, in mcpserver.SearchInput) 
 		})
 	}
 	return mcpserver.SearchReport{
-		Hits: hits,
+		Notice: report.Notice,
+		Hits:   hits,
 		Support: mcpserver.Support{
 			Tier: report.Support.Tier, Best: report.Support.Best,
 			Threshold: report.Support.Threshold, Reason: report.Support.Reason,
@@ -1072,6 +1083,44 @@ func (b mcpBackend) TrashMemo(ctx context.Context, projectID, id string) (domain
 // RestoreMemo implements mcpserver.MemoBackend.
 func (b mcpBackend) RestoreMemo(ctx context.Context, projectID, id string) (domain.Memo, error) {
 	return b.app.RestoreMemo(ctx, projectID, id)
+}
+
+// ListSessions implements mcpserver.SessionBackend. Rows never carry event
+// text; the event log is not served over MCP.
+func (b mcpBackend) ListSessions(ctx context.Context, in mcpserver.SessionListQuery) (mcpserver.SessionList, error) {
+	result, err := b.app.ListSessions(ctx, app.SessionListOptions{
+		ProjectID: in.ProjectID,
+		Harness:   in.Harness,
+		Machine:   in.Machine,
+		Status:    domain.SessionStatus(in.Status),
+		Since:     in.Since,
+		Limit:     in.Limit,
+		Cursor:    in.Cursor,
+	})
+	if err != nil {
+		return mcpserver.SessionList{}, err
+	}
+	return mcpserver.SessionList{
+		Sessions:   result.Sessions,
+		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+		Total:      result.Total,
+		NextCursor: result.NextCursor,
+	}, nil
+}
+
+// GetSession implements mcpserver.SessionBackend.
+func (b mcpBackend) GetSession(ctx context.Context, id string) (domain.Session, error) {
+	return b.app.GetSession(ctx, "", id)
+}
+
+// CurrentSession implements mcpserver.SessionBackend: the latest open session
+// of the project on this machine. A machine without machine.json has none.
+func (b mcpBackend) CurrentSession(ctx context.Context, projectID string) (domain.Session, bool, error) {
+	machineID, err := localMachineID()
+	if err != nil {
+		return domain.Session{}, false, err
+	}
+	return b.app.CurrentSession(ctx, projectID, machineID)
 }
 
 // parseOptionalIdeaInstant parses a list due bound. The mcpserver validates

@@ -357,8 +357,9 @@ func TestOpenCodePluginPlaceholdersAndPreferredName(t *testing.T) {
 }
 
 func TestRenderOpenCodePluginEscapesForJSString(t *testing.T) {
-	got := renderOpenCodePlugin(`a="__BRAIN_BIN__" b="__BRAIN_CONFIG__"`, `C:\x"y`, `C:\cfg`)
-	want := `a="C:\\x\"y" b="C:\\cfg"`
+	got := renderOpenCodePlugin(`a="__BRAIN_BIN__" b="__BRAIN_CONFIG__" e="__BRAIN_HOOK_EVENTS__"`,
+		`C:\x"y`, `C:\cfg`, []string{"start", "tool"})
+	want := `a="C:\\x\"y" b="C:\\cfg" e="start,tool"`
 	if got != want {
 		t.Errorf("render = %s\nwant    %s", got, want)
 	}

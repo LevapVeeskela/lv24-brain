@@ -161,8 +161,13 @@ trusted.
   `cmd.exe` helper retries the move for up to 120 seconds.
 - Rollback restores `brain(.exe).previous` and keeps that copy for retries.
 
-`brain update --rollback` performs the restore. If the CLI itself cannot start
-after a bad update, restore manually while the process is stopped:
+`brain update --rollback` performs the restore. Since 0.32.0 it first reduces the
+installed agent hooks to `session start` and `session end`, because engine
+0.29.0 and older answer the `session event` hooks with exit 2, which Claude Code
+treats as "block"; see [hooks.md](hooks.md#downgrade-and-rollback). A manual
+restore below gets no such help: run `brain agents sync --hooks --hooks-events
+start,end` with the newer binary first. If the CLI itself cannot start after a
+bad update, restore manually while the process is stopped:
 
 ```powershell
 Stop-Process -Name brain -ErrorAction SilentlyContinue

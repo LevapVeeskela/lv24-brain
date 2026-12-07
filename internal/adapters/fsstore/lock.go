@@ -87,6 +87,13 @@ func AcquirePathLock(ctx context.Context, lockPath string) (func(), error) {
 
 // acquireFileLockPath is the implementation of every owner-aware lock.
 func acquireFileLockPath(ctx context.Context, lockPath string) (func(), error) {
+	return acquireFileLockWithin(ctx, lockPath, fileLockTimeout)
+}
+
+// acquireFileLockWithin is acquireFileLockPath with an explicit wait. A zero
+// timeout makes one attempt (after breaking a provably stale lock) and returns
+// errLockTimeout while a live owner holds the lock.
+func acquireFileLockWithin(ctx context.Context, lockPath string, timeout time.Duration) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -101,7 +108,7 @@ func acquireFileLockPath(ctx context.Context, lockPath string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("fsstore: encode lock for %s: %w", lockPath, err)
 	}
-	deadline := time.Now().Add(fileLockTimeout)
+	deadline := time.Now().Add(timeout)
 	backoff := fileLockRetryMin
 	for {
 		file, openErr := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -131,7 +138,7 @@ func acquireFileLockPath(ctx context.Context, lockPath string) (func(), error) {
 			continue
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("fsstore: lock %s after %s (last error: %v): %w", lockPath, fileLockTimeout, openErr, errLockTimeout)
+			return nil, fmt.Errorf("fsstore: lock %s after %s (last error: %v): %w", lockPath, timeout, openErr, errLockTimeout)
 		}
 		timer := time.NewTimer(backoff)
 		select {
@@ -429,4 +436,24 @@ func withFileLock(ctx context.Context, target string, fn func() error) error {
 // ignored by the managed .gitignore, so it is never published.
 func (s *Store) LockSync(ctx context.Context) (func(), error) {
 	return acquireFileLock(ctx, filepath.Join(s.root, "sync"))
+}
+
+// indexRepairLockPath is the lock that serializes search-index repairs. It
+// lives in the gitignored index directory next to the database it guards.
+const indexRepairLockPath = "index/repair.lock"
+
+// TryLockIndexRepair takes the interprocess lock that serializes search-index
+// repairs on this data directory without waiting. It reports acquired=false,
+// with no error, while a live process holds the lock; a provably stale lock
+// (dead owner past the TTL, another host, another boot) is broken first, the
+// same rules as LockSync.
+func (s *Store) TryLockIndexRepair(ctx context.Context) (func(), bool, error) {
+	release, err := acquireFileLockWithin(ctx, filepath.Join(s.root, filepath.FromSlash(indexRepairLockPath)), 0)
+	if errors.Is(err, errLockTimeout) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return release, true, nil
 }

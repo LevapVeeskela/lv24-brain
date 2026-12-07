@@ -2,16 +2,14 @@ package dbschema
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/pgread"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
@@ -60,11 +58,7 @@ type PostgresSource struct {
 var _ ports.Source = (*PostgresSource)(nil)
 
 type postgresSettings struct {
-	host          string
-	port          int
-	database      string
-	user          string
-	sslMode       string
+	endpoint      pgread.Endpoint
 	includeSystem bool
 }
 
@@ -81,7 +75,7 @@ func NewPostgresSource(conn domain.Connection, credentials ports.CredentialProvi
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePostgresBaseURL(conn.BaseURL, settings.host, settings.port); err != nil {
+	if err := pgread.ValidateBaseURL(conn.BaseURL, settings.endpoint, "postgres-schema"); err != nil {
 		return nil, err
 	}
 	if now == nil {
@@ -91,113 +85,15 @@ func NewPostgresSource(conn domain.Connection, credentials ports.CredentialProvi
 }
 
 func parsePostgresSettings(settings map[string]string) (postgresSettings, error) {
-	host, err := cleanPostgresHost(settings["host"])
+	endpoint, err := pgread.ParseEndpoint(settings, "dbschema")
 	if err != nil {
 		return postgresSettings{}, err
-	}
-	port := 5432
-	if raw := strings.TrimSpace(settings["port"]); raw != "" {
-		port, err = strconv.Atoi(raw)
-		if err != nil || port < 1 || port > 65535 {
-			return postgresSettings{}, domain.NewValidationError("dbschema.port", "must be an integer between 1 and 65535")
-		}
-	}
-	database, err := requiredText(settings, "database", "database")
-	if err != nil {
-		return postgresSettings{}, err
-	}
-	user, err := requiredText(settings, "user", "user")
-	if err != nil {
-		return postgresSettings{}, err
-	}
-	sslMode := strings.ToLower(strings.TrimSpace(settings["sslmode"]))
-	if sslMode == "" {
-		sslMode = "verify-full"
-	}
-	switch sslMode {
-	case "disable", "require", "verify-ca", "verify-full":
-	default:
-		return postgresSettings{}, domain.NewValidationError("dbschema.sslmode", "must be disable, require, verify-ca or verify-full")
 	}
 	includeSystem, err := boolSetting(settings, "includesystem")
 	if err != nil {
 		return postgresSettings{}, err
 	}
-	return postgresSettings{
-		host:          host,
-		port:          port,
-		database:      database,
-		user:          user,
-		sslMode:       sslMode,
-		includeSystem: includeSystem,
-	}, nil
-}
-
-func cleanPostgresHost(raw string) (string, error) {
-	host := strings.TrimSpace(raw)
-	if host == "" {
-		return "", domain.NewValidationError("dbschema.host", "is required")
-	}
-	if strings.ContainsRune(host, 0) || strings.ContainsAny(host, " \t\r\n/?#@") {
-		return "", domain.NewValidationError("dbschema.host", "must be a host name or IP address without a scheme, path or credentials")
-	}
-	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		host = host[1 : len(host)-1]
-	}
-	if host == "" {
-		return "", domain.NewValidationError("dbschema.host", "is required")
-	}
-	if strings.Contains(host, ":") && net.ParseIP(host) == nil {
-		return "", domain.NewValidationError("dbschema.host", "must not include a port; use the port setting")
-	}
-	return host, nil
-}
-
-// validatePostgresBaseURL lets BaseURL name the same endpoint for display and
-// identity, while refusing userinfo (a password must never live there), query
-// strings and fragments.
-func validatePostgresBaseURL(raw, host string, port int) error {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return domain.NewValidationError("postgres-schema.baseUrl", "must be an absolute postgres://host[:port] URL")
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "postgres" && scheme != "postgresql" {
-		return domain.NewValidationError("postgres-schema.baseUrl", "must use the postgres or postgresql scheme")
-	}
-	if parsed.User != nil {
-		return domain.NewValidationError("postgres-schema.baseUrl", "must not contain credentials")
-	}
-	if parsed.RawQuery != "" {
-		return domain.NewValidationError("postgres-schema.baseUrl", "must not contain a query string")
-	}
-	if parsed.Fragment != "" {
-		return domain.NewValidationError("postgres-schema.baseUrl", "must not contain a fragment")
-	}
-	if parsed.Path != "" && parsed.Path != "/" {
-		return domain.NewValidationError("postgres-schema.baseUrl", "must not contain a path or database name")
-	}
-	if normalizeHost(parsed.Hostname()) != normalizeHost(host) {
-		return domain.NewValidationError("postgres-schema.baseUrl", "host does not match the host setting")
-	}
-	if parsed.Port() != "" {
-		parsedPort, err := strconv.Atoi(parsed.Port())
-		if err != nil || parsedPort != port {
-			return domain.NewValidationError("postgres-schema.baseUrl", "port does not match the port setting")
-		}
-	}
-	return nil
-}
-
-func normalizeHost(host string) string {
-	host = strings.ToLower(strings.TrimSpace(host))
-	host = strings.TrimPrefix(host, "[")
-	host = strings.TrimSuffix(host, "]")
-	return strings.TrimSuffix(host, ".")
+	return postgresSettings{endpoint: endpoint, includeSystem: includeSystem}, nil
 }
 
 // Descriptor returns the provider's static description.
@@ -296,60 +192,18 @@ func (s *PostgresSource) connect(ctx context.Context) (*pgx.Conn, error) {
 // connConfig builds a pgx config with no password in the URL itself. The
 // password is assigned to the parsed config and never logged.
 func (s *PostgresSource) connConfig(password string) (*pgx.ConnConfig, error) {
-	endpoint := url.URL{Scheme: "postgres", Host: net.JoinHostPort(s.settings.host, strconv.Itoa(s.settings.port)), Path: "/"}
-	query := url.Values{}
-	query.Set("sslmode", s.settings.sslMode)
-	endpoint.RawQuery = query.Encode()
-	config, err := pgx.ParseConfig(endpoint.String())
-	if err != nil {
-		return nil, domain.NewValidationError("postgres-schema.connection", "cannot build a PostgreSQL connection")
-	}
-	config.Database = s.settings.database
-	config.User = s.settings.user
-	config.Password = password
-	config.ConnectTimeout = 10 * time.Second
-	if config.RuntimeParams == nil {
-		config.RuntimeParams = map[string]string{}
-	}
-	config.RuntimeParams["default_transaction_read_only"] = "on"
-	config.RuntimeParams["application_name"] = pgApplicationName
-	config.RuntimeParams["statement_timeout"] = strconv.FormatInt(pgStatementTimeout.Milliseconds(), 10)
-	return config, nil
+	session := pgread.Session{ApplicationName: pgApplicationName, StatementTimeout: pgStatementTimeout}
+	return s.settings.endpoint.Config(password, session, "postgres-schema")
 }
 
 func (s *PostgresSource) beginReadOnly(ctx context.Context, conn *pgx.Conn) (pgx.Tx, error) {
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '"+strconv.FormatInt(pgStatementTimeout.Milliseconds(), 10)+"ms'"); err != nil {
-		_ = tx.Rollback(context.Background())
-		return nil, err
-	}
-	var transactionReadOnly, defaultReadOnly string
-	if err := tx.QueryRow(ctx, pgReadOnlySQL).Scan(&transactionReadOnly, &defaultReadOnly); err != nil {
-		_ = tx.Rollback(context.Background())
-		return nil, err
-	}
-	if transactionReadOnly != "on" || defaultReadOnly != "on" {
-		_ = tx.Rollback(context.Background())
-		return nil, domain.NewValidationError("postgres-schema.readOnly", "refusing a writable PostgreSQL session")
-	}
-	return tx, nil
+	return pgread.BeginReadOnly(ctx, conn, pgStatementTimeout, "postgres-schema")
 }
 
-func redactError(err error, secret string) error {
-	if err == nil {
-		return nil
-	}
-	if secret == "" {
-		return err
-	}
-	return errors.New(strings.ReplaceAll(err.Error(), secret, "[redacted]"))
-}
+func redactError(err error, secret string) error { return pgread.RedactError(err, secret) }
 
 const (
-	pgReadOnlySQL = `SELECT current_setting('transaction_read_only'), current_setting('default_transaction_read_only')`
+	pgReadOnlySQL = pgread.ReadOnlySQL
 
 	pgDatabaseSQL = `SELECT current_database(), COALESCE(MAX(oid), 0)::text FROM pg_catalog.pg_class`
 	pgVersionSQL  = `SELECT current_setting('server_version')`

@@ -330,17 +330,44 @@ func trashedRecords(kind, dir string) ([]ports.TrashedRecord, error) {
 				continue
 			}
 			for _, note := range notes {
-				items = append(items, ports.TrashedRecord{Kind: kind, ID: note.ID, Title: note.Title})
+				items = append(items, ports.TrashedRecord{Kind: kind, ID: note.ID, Title: note.Title,
+					ProposalID: sourceProposalID(note.Source), MergedInto: note.MergedInto})
 			}
 			continue
 		}
-		id, title, err := readRecordHeader(kind, path)
+		item, err := trashedRecordFile(kind, path)
 		if err != nil {
 			continue
 		}
-		items = append(items, ports.TrashedRecord{Kind: kind, ID: id, Title: title})
+		items = append(items, item)
 	}
 	return items, nil
+}
+
+// trashedRecordFile reads one trashed decision, attempt or handoff file. A
+// decision or attempt also reports the proposal it was promoted from and the
+// survivor a merge absorbed it into.
+func trashedRecordFile(kind, path string) (ports.TrashedRecord, error) {
+	switch kind {
+	case ports.RecordDecision:
+		decision, err := readDecisionFile(path)
+		return ports.TrashedRecord{Kind: kind, ID: decision.ID, Title: decision.Title,
+			ProposalID: sourceProposalID(decision.Source), MergedInto: decision.MergedInto}, err
+	case ports.RecordAttempt:
+		attempt, err := readAttemptFile(path)
+		return ports.TrashedRecord{Kind: kind, ID: attempt.ID, Title: attempt.Title,
+			ProposalID: sourceProposalID(attempt.Source), MergedInto: attempt.MergedInto}, err
+	}
+	id, title, err := readRecordHeader(kind, path)
+	return ports.TrashedRecord{Kind: kind, ID: id, Title: title}, err
+}
+
+// sourceProposalID is source.proposal_id, or "" without a source.
+func sourceProposalID(source *domain.SourceRef) string {
+	if source == nil {
+		return ""
+	}
+	return source.ProposalID
 }
 
 // readRecordHeader returns the ID and title of a decision, attempt or handoff

@@ -383,15 +383,23 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   Review, snooze, validity, supersede and merge bookkeeping rewrite the file
   without moving the content time, so a metadata pass no longer re-reports the
   corpus. Records written before the field existed fall back to `updated_at`.
-- The local index schema is 11. Schema 10 added `content_hash`, `stub` and a
+- The local index schema is 14. Schema 10 added `content_hash`, `stub` and a
   `meta` table holding `index_generation`, `indexed_from` and
   `schema_version`; 0.28 added the idea columns `due_at`, `due_date` and
-  `priority`. A schema mismatch recreates the index and sets the reindex flag,
+  `priority` (11); 0.32.0 adds the session columns `machine`, `started_at` and
+  `ended_at` (12), the takeaway projection (`polarity`, `helpful_up`,
+  `helpful_down`, 13) and the identity map table `external_ids` (14), and
+  rebuilds the index once on first open. A schema mismatch recreates the index and sets the reindex flag,
   and the next command reindexes once from Markdown; an explicit `brain index`
   does the same work up front. `brain open`/`brain status` report `index: complete at <sha>`
-  or `index: stale at <sha> (HEAD <sha>)`; `brain doctor` reports the
-  `index-generation` check and warns only when the data directory is dirty or
-  the index is more than one commit behind. A one-commit lag is normal.
+  or `index: stale at <sha> (HEAD <sha>)`. The index is stale when it was never
+  built, a repair is pending (`index/dirty`), HEAD moved since it was last
+  known complete, or uncommitted changes it was built with were discarded
+  outside brain. Uncommitted brain writes do not make it stale, and `brain
+  sync` moves the stamp across its own commits, so the index stays `complete`
+  through the normal write-and-sync cycle. A commit made outside brain (or a
+  hand edit) needs `brain index`. `brain doctor` reports the `index-generation`
+  check; a one-commit lag is not a warning.
 - Server mode also supports `brain record list|show|status|supersede|review`,
   `catchup`, `review` and `journal --repair` reads; trash and restore are
   local/git only, and `record review --review-after/--clear-review-after` and
@@ -400,6 +408,49 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   reindexes after pulling records from another machine. Markdown changed by
   hand needs `brain index` (or `brain index --rebuild` to rebuild it from
   Markdown).
+- Index repair is single-flight and incremental. Only one process repairs a
+  data directory at a time (`index/repair.lock`); a search that finds a repair
+  running does not wait or start a second one: it answers from the current
+  index and `brain search` prints `the search index is being refreshed by
+  another process` on stderr. A repair rewrites only changed documents, so on
+  an unchanged corpus it costs the Markdown read, not a rebuild. If a killed
+  process leaves the lock, it is broken once its owner is dead and the lock is
+  older than 60 seconds.
+
+### Embedding sidecar (0.32)
+
+With `embeddings.enabled: true`, `brain index --vectors` fills
+`index/vectors.db` and `brain agent` keeps it current every 15 minutes. See
+[embeddings.md](embeddings.md).
+
+- **Sidecar damaged or missing.** Nothing else is affected: writes and
+  `brain index` never read it, and search reads it only in hybrid mode
+  (`search.hybrid: on` or `brain search --hybrid`), where a damaged or empty
+  sidecar falls back to the lexical result with a notice
+  ([search.md](search.md#hybrid-search)). Delete `index/vectors.db` (with `-wal` and
+  `-shm`) if in doubt and run `brain index --vectors`; on Windows stop
+  `brain agent` first, because an open file cannot be deleted there. A damaged
+  file or one of another sidecar schema is recreated by the next write run;
+  `brain doctor` and `--dry-run` only report it as unreadable.
+- **`held` or `backing_off` stay above zero.** `held` records are quarantined:
+  review them (`brain record review <id>`) and the next run embeds them.
+  `backing_off` records were refused by the provider; they are retried after
+  1 h, 2 h, ... up to 24 h, at once after an edit, or with
+  `brain index --vectors --retry-failed`.
+- **`remaining: unknown`.** The run stopped before the active space was known
+  (missing key, provider down during the dimension probe); fix the cause shown
+  by `stopped:` and rerun.
+- **Provider down.** The run stops with `stopped: unavailable` (exit 1) after
+  committing the batches already embedded; rerun later, it resumes. The agent
+  pass logs `stop=unavailable` and tries again on its next interval.
+  `stopped: unauthorized` means the secret `embeddings/api_key` is missing or
+  refused (`brain doctor`, check `embeddings`); `stopped: misconfigured` means
+  a wrong model, path or `embeddings.dim`.
+- **`another embedding run is in progress`.** The agent or another shell holds
+  `agent/vectors.lock`; wait for it or stop the agent. The lock is released when
+  its process exits.
+- **Changing the model.** The next run fills the new space; the old space stays
+  in the file until the file is deleted.
 
 ### Retrieval quality evaluation (0.16)
 
@@ -630,6 +681,20 @@ the next sync self-heals it.
   `observed_at`; when two hosts still diverge it keeps ours at the canonical
   path and writes theirs to a deterministic `*-<content-hash>.md` sibling, so
   neither side is lost and the rebase completes.
+- Takeaways (`projects/*/takeaways/*.md`, `global/takeaways/*.md`) unite the
+  reinforcing sessions and evidence and add the `helpful` votes of both sides.
+  A status one side changed wins; a status both sides changed differently keeps
+  the more restrictive one (rejected, retired, accepted, proposed) and writes
+  both complete versions to `takeaways/merge-conflicts/<UTC>-status.md`.
+  `brain review` lists a project's takeaway conflicts and `brain doctor` counts
+  them, global ones included. When one side is not a valid takeaway file (a
+  newer `schema_version` written by a newer engine, conflict markers or a hand
+  edit that fails validation) the driver exits non-zero. Git then reports a
+  content conflict on that path but leaves the file as the local ("ours")
+  version without conflict markers; `brain sync` aborts the rebase, exits 3
+  and names the path. Update `brain` on this machine if the other side has a
+  newer schema; otherwise fix the broken file on the machine that wrote it,
+  sync there, and run `brain sync` here again.
 
 To resolve a real conflict:
 
@@ -826,6 +891,14 @@ brain discover --root <workspace> --apply   # register the new ones
   500), `query` (default `*`) and `timeout` (default 30s, max 5m) are bounded.
   Results are marked recent-only, and stdio commands inherit the agent
   environment: run only trusted servers.
+- The `memory-jsonl` source (0.32, local/git only) reads JSON Lines files of
+  foreign memories (`paths` of files or directories, non-recursive; optional
+  `model`/`metric`/`normalised` describe stored vectors, which are never read
+  during a run). An unknown file layout is refused with an error naming
+  "memory-jsonl v1". `brain digest --source <id>` proposes notes and
+  decisions, skips exact duplicates of curated records and marks near
+  duplicates; promoted records are unreviewed imports. See
+  [import-memory.md](import-memory.md).
 - `brain graphs` runs `graphify` and `codegraph` only where their indexes
   already exist (`--init` creates missing ones), skips missing tools, and logs
   tool output to `<user cache dir>/lv24-brain/graphs.log`, outside the data
@@ -910,7 +983,7 @@ handshake revision for older clients. Tool annotations, output schemas, the
 typed refusal envelope, pagination limits and the raw JSON-RPC harness are
 documented in [mcp.md](mcp.md).
 
-The 19 tools are (9 annotated read-only; a read-only server lists 12 because the mixed `brain_code`/`brain_idea`/`brain_memo` keep their read actions; 7 non-destructive writes including those three mixed tools; 3 destructive):
+The 21 tools are (10 annotated read-only; a read-only server lists 14 because the mixed `brain_code`/`brain_idea`/`brain_memo`/`brain_reflect` keep their read actions; 8 non-destructive writes including those four mixed tools; 3 destructive):
 
 - `brain_open` - load a project's state, recent decisions, attempts and last handoff.
 - `brain_context` - context for one task: state, review findings, latest handoff, best-matching decisions/attempts/notes and failed attempts to avoid (`query`, optional `project`, `budget`, `kinds`, `since`).
@@ -918,10 +991,12 @@ The 19 tools are (9 annotated read-only; a read-only server lists 12 because the
 - `brain_record` - read records by id: `get`, `list` (paginated), `relations`, `history` and `links`; ideas are readable with `kinds:["idea"]`.
 - `brain_idea` - the agent-first TODO layer: `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review` and `propose`; `rm` moves to trash and `restore` undoes it; `propose` puts an idea in the owner's Inbox for accept or reject instead of creating it.
 - `brain_memo` - personal scratch memos: `add`, `list`, `get`, `update`, `rm`, `restore`, `pin` and `unpin`; written by the agent as `author=agent`; editing a human memo needs `expected_updated_at`; `rm` moves to trash and there is no purge.
+- `brain_session` - read the work sessions the agent hooks recorded: `list`, `get` and `current`; metadata and counters only, never event text.
 - `brain_note` - append a dated note; `suggest_topic` proposes a topic key without writing.
 - `brain_decision` - record a decision with its context, alternatives and consequences.
 - `brain_attempt` - record an attempt with its result and reason.
 - `brain_handoff` - record a session handoff with a summary and next action.
+- `brain_reflect` - turn a session into takeaways: `prepare` (the reflection pack), `submit` (proposed takeaways and the outcome, always `origin: agent`), `feedback` and `list`; a person reviews takeaways with `brain takeaway`.
 - `brain_state` - read (`get`) or update the goal, next action, active work, blockers and open questions; only the given fields change.
 - `brain_catchup` - what changed since the latest handoff (or the last `since_hours`); also lists the journal and places one record in a timeline.
 - `brain_review` - find stale or contradictory knowledge; read-only, `brain review --fix` applies fixes in a shell.
@@ -961,7 +1036,13 @@ brain agent stop --config <data-dir>/brain.yaml
 
 - Private state lives in `<data-dir>/agent/` (0600, self-ignored):
   `runtime.json`, `schedule.json`, `stop.json`, `settings.json`, `agent.log`
-  (rotated) and the process lock. Nothing in that directory is published.
+  (rotated), the process lock, and the reflection worker's `reflection.json`
+  (daily call budget) and `reflection.lock`. Nothing in that directory is published.
+- With `reflection.mode: worker` or `both` and a provider block, the agent runs a
+  reflection pass every 15 minutes (first after 2 minutes; one at a time) and logs
+  one `reflection run ...` line with ids and counters (a worker that cannot be
+  set up logs `reflection worker not started: <code>` once). Run one by hand with
+  `brain reflect worker [--dry-run]`; see [reflection.md](reflection.md#background-worker).
 - `runtime.json` holds `{port, token, pid, version, started_at}`. The token is
   a per-process 256-bit bearer secret; never log it, paste it into tickets or
   commit it. The file is removed on a clean shutdown.
@@ -1049,7 +1130,8 @@ rerun). The digests directory syncs with the data repo by design. Optional: add
 proposal candidates from the raw items that connection already stored. It never
 runs the source, calls no model, and writes nothing unless `--write` is given.
 The default window is `30d`. Flags that only apply here: `--all` (ignore the
-window), `--limit <n>` (default 500, must be positive), `--rule <names>`
+window; with no `--limit` it scans every stored item), `--limit <n>` (default
+500 without `--all`, must be positive), `--rule <names>`
 (comma-separated; canonical names are `closed-issue`, `decision-label`,
 `incident`, `merged-change`, `commit`, and aliases such as `adr`, `sentry`,
 `merged-pr` are accepted), and `--dry-run` (the default; rejects `--write`).
@@ -1088,7 +1170,10 @@ brain promote proposal-gh-main-1a2b3c4d5e6f --dismiss     # reject the candidate
   (`decision-...`, `attempt-...`, `note-...`) and the record stores
   `source.proposal_id` plus the connection, external id, URL and observed time.
   A rerun repairs the proposal status instead of creating a second record; a
-  promoted proposal cannot be promoted twice and reports `already promoted`.
+  promoted proposal cannot be promoted twice and reports `already promoted`;
+  when its record was trashed or deleted the output says so and names
+  `brain record restore <record-id>` and `brain promote <id> --reopen`, which
+  puts the proposal back to pending so the next promotion writes a new record.
   A dismissed proposal needs `--dismiss` to confirm its status and is never
   promoted.
 - `--yes` is required when the source connection (or its provider) is
@@ -1387,6 +1472,61 @@ Account linking rules, stated plainly:
 - Every other collision is refused with `403` and audited as
   `auth.oidc.refused`. Linking is audited as `auth.oidc.linked`.
 
+### Client outbox: queued, stuck and rejected writes
+
+When the server cannot be reached, a server-mode `session end` hook queues its
+handoff and decisions in `<config-dir>/outbox/` and exits 0. It prints one stderr
+line in total, for example `brain session: server unreachable (unreachable); 2
+writes queued in the outbox ...`, and one more line when the limits dropped
+entries. A record is queued when its create fails, and also when a read the
+create needs first (project, state, recent records) fails the same way. The next
+`session start` hook replays the queue first (3 s in total, 1.5 s per request);
+`brain sync --outbox` replays it on demand (4 min, 30 s per request) and prints
+`sent`, `left` and `rejected` counts (`--json` for scripts). Every outbox event is
+one line in `<config-dir>/index/hooks.log` (`outbox.queued`, `outbox.replay`,
+`outbox.rejected`, `outbox.dropped`, `outbox.corrupt`). In server mode
+`brain doctor` has an `outbox` check: pending count, age of the oldest entry and
+the last failure class of the head, with a warning when the head needs a login
+or the oldest entry is older than 24 hours.
+
+- **Entries stay queued.** Replay stops at the first failure so the order holds.
+  Check `stopped by <class> (<reason>)`: `unreachable` or `timeout` means the
+  server is still not answering; `auth` (login required) means the token expired
+  or was revoked, so run `brain login` and then `brain sync --outbox`; a session
+  start that stops on `auth` prints one stderr line with the number of waiting
+  writes; `http_5xx` is a server problem (section 8). Replaying again is always
+  safe: each entry carries an `Idempotency-Key`, and the server answers a repeat
+  with the stored record instead of a second one.
+- **Another replay is running.** A replay holds `outbox/.replay.lock`; a lock
+  older than 5 minutes is taken over by the next replay. If a process died while
+  taking over a lock, `outbox/.replay.lock.reclaim` is cleared after a minute.
+- **Rejected entries.** The server refused the write (`400`, `403`, `404`,
+  `409`, `413`, `422`), or the file is not an allowed record create
+  (`not_allowed`, for example a hand-edited method or path). The entry moved to
+  `outbox/rejected/`; read the file, fix the cause (project access, a deleted
+  project, a body over the limits) and re-create the record by hand. The
+  directory keeps the 50 newest rejections.
+- **Entries of another server.** Entries are bound to a hash of `server_url`.
+  After a server URL change the old entries are never sent and are counted as
+  `other_server`; switch back to replay them, or delete the files. They still
+  count toward the limits and can be dropped by them.
+- **Full queue.** The outbox keeps 500 entries or 20 MiB (4 MiB per entry). When
+  full, the oldest `events` entries go first, then the oldest of any kind,
+  whatever their server; the hook prints the count and hooks.log records it.
+- **Corrupt files.** A file that is not a valid entry, a symlink, a directory or
+  a file over 4 MiB is skipped, reported as `skipped <file>` and counted as
+  `corrupt`; it is never sent. Delete it after a look. Temp files older than an
+  hour are removed by the next replay.
+- **Starting over.** Deleting `<config-dir>/outbox/` discards the queued writes
+  and the checkout hints; the next session start with the server reachable
+  rebuilds the hints.
+- **Hook capture off.** `BRAIN_HOOK_OFF=1` disables queueing and the start
+  replay; `brain sync --outbox` still works.
+- **Known limits.** A record deleted on the server while its entry is still
+  queued is created again by the replay (there are no tombstones). Entries
+  written by two processes in the same millisecond, or after the clock stepped
+  back, have no guaranteed order.
+
 ## 5. Upgrades
 
 ### Client binary
@@ -1420,7 +1560,7 @@ so there is no local reindex. Server mode moves Postgres to schema 11 (migration
 ```sh
 brain update --yes                          # on every machine
 brain doctor
-brain mcp --list-tools --json                # 19 tools, 12 with --read-only
+brain mcp --list-tools --json                # 21 tools, 14 with --read-only
 brain idea review --json                     # weekly review, read-only
 brain memo add "first memo" --create-personal   # only if you want the personal project
 ```
@@ -1463,7 +1603,7 @@ brain project set <id> --path <checkout>    # register a missing checkout
 brain doctor
 brain index
 brain idea brief
-brain mcp --list-tools --json                # 19 tools, 12 with --read-only
+brain mcp --list-tools --json                # 21 tools, 14 with --read-only
 ```
 
 1. **Update all machines before relying on idea sync.** An old engine keeps
@@ -1559,11 +1699,11 @@ A short checklist; the reasons are in [release-0.16.md](release-0.16.md) and
    rebuilds itself when its stored version differs, but a manual rebuild is the
    cheapest way to prove it.
 4. **Restart every MCP host.** The tool list is read at startup.
-   `brain mcp --list-tools --json` must report 19 tools (12 under `--read-only`);
+   `brain mcp --list-tools --json` must report 21 tools (14 under `--read-only`);
    `--profile=lv24` is the only profile in 0.17. A retired 0.16 name answers
    `NOT_FOUND` with `try_instead`; move the client to the new tool and action,
    not just to a renamed name.
-5. **Re-check client calls** against [mcp.md](mcp.md#11-migration-from-016):
+5. **Re-check client calls** against [mcp.md](mcp.md#16-migration-from-016):
    `brain_state_get/set`, `brain_journal`, `brain_records`, `brain_relations`,
    `brain_review_record` and `brain_decision_status` are gone, and
    `brain_decision(status=...)` is refused in favour of `brain_judge`.

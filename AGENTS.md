@@ -49,7 +49,9 @@ go test ./...
 Optional helpers:
 
 ```sh
-go run ./cmd/brain eval --config ~/brain/brain.yaml   # offline retrieval metric
+go run ./cmd/brain eval                                         # offline retrieval metric (fixtures)
+go run ./cmd/brain eval --hybrid --config ~/brain/brain.yaml    # + hybrid column and gate (embeddings block only)
+go run ./cmd/brain eval --corpus <copy-of-data-dir> --tasks eval/realqueries.json  # real corpus, read-only, parity verdict
 go build -ldflags "-H windowsgui" -o bin/brain-task.exe ./cmd/braintask
 ```
 
@@ -68,7 +70,7 @@ built locally; the release workflow does not ship it.
 | `internal/ports/` | Interfaces only |
 | `internal/adapters/` | fsstore, gitstore, sqliteindex, httpapi, httpclient, postgres, connectors, localapi |
 | `internal/bootstrap/` | Composition root; selects adapters by mode |
-| `internal/mcpserver/` | MCP stdio surface (19 tools) |
+| `internal/mcpserver/` | MCP stdio surface (21 tools) |
 | `internal/daemon/`, `internal/agentcontrol/` | Background agent and local API wiring |
 | `internal/mergedriver/` | Git merge drivers |
 | `internal/server/` | Server config, migrations, retention, lifecycle |
