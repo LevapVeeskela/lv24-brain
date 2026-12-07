@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"sync"
 
@@ -10,8 +9,6 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/vectorindex"
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/config"
-	"github.com/levapveeskela/lv24-brain/internal/connectorbuild"
-	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
@@ -34,11 +31,7 @@ func wireVectors(cfg config.BrainConfig, deps *app.Dependencies, secrets ports.S
 	}}
 	deps.Vectors = app.VectorDependencies{Store: store, Embedder: shared.Get}
 	if deps.Connections != nil {
-		deps.Vectors.Sources = vectorSources{
-			connections: deps.Connections,
-			registry:    connectorbuild.Builtin(),
-			deps:        connectorbuild.Deps{Credentials: connectorbuild.SecretCredentials{Store: secrets}, Secrets: secrets},
-		}
+		deps.Vectors.Sources = vectorSources{sources: newConnectionSources(deps.Connections, secrets)}
 	}
 	return store
 }
@@ -82,25 +75,16 @@ func (s *sharedEmbedder) Get(ctx context.Context) (ports.Embedder, error) {
 	return embedder, nil
 }
 
-// vectorSources builds the source of a configured connection and returns it
-// when it implements ports.VectorSource. Building a source reads its
-// configuration only; nothing is fetched until the use case asks.
+// vectorSources returns the source of a configured connection when it
+// implements ports.VectorSource. Building a source reads its configuration
+// only; nothing is fetched until the use case asks.
 type vectorSources struct {
-	connections ports.ConnectionStore
-	registry    *connectorbuild.Registry
-	deps        connectorbuild.Deps
+	sources connectionSources
 }
 
 func (v vectorSources) VectorSource(ctx context.Context, connectionID string) (ports.VectorSource, bool, error) {
-	connection, err := v.connections.Get(ctx, connectionID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	source, err := v.registry.Build(connection, v.deps)
-	if err != nil {
+	source, ok, err := v.sources.Source(ctx, connectionID)
+	if err != nil || !ok {
 		return nil, false, err
 	}
 	vectorSource, ok := source.(ports.VectorSource)

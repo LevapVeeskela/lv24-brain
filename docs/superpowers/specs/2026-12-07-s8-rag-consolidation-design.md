@@ -150,6 +150,97 @@ owner per wave.
 Two tracks: engine (WP1, WP2, WP5 first, then WP3; WP4, WP6 and WP8 only on their triggers) and operations (M0–M7 per store,
 started as soon as 0.32 is released and installed; M4 waits for WP1 and WP2).
 
+### 7.1 WP1 notes
+
+Implemented as `brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N]
+[--fingerprint | --expect-fingerprint <hex>] [--json]`. User documentation:
+`docs/import-memory.md#verifying-an-import`.
+
+Decisions:
+
+- Three optional ports, found by type assertion: `ports.SourceCounter` (`CountMemories`),
+  `ports.SourceFingerprinter` (`Fingerprint`) and `ports.SourceLookup` (builds the source of a stored
+  connection; set on `bootstrap.Runtime.Sources`, passed to the use case in its options). A source
+  that cannot answer wraps `domain.ErrUnsupported`.
+- `SourceCount` carries `Live`, `Deleted`, `Skipped`, `SkipsCounted` and `Rescans`. T4.2 is checked
+  as store live − raw live = source skipped (when counted) + host skips, nothing else: equal totals
+  with non-zero skips fail, because a skip can hide a raw item no store row backs.
+- Host skips (orchestrator decision, review of 2026-12-07): for an incremental source the sum of
+  `Stats.Skipped` over every recorded run of the connection; for a source with `Rescans` (Qdrant;
+  sqlite-vec and pgvector without an updated column; Engram without `updated_at`) the newest run
+  only. The run store is read up to 500 runs of the provider; a list that reaches the cap marks the
+  history incomplete, and an under-explained difference then says so instead of claiming a loss.
+  Local run records are never pruned by the engine (`connectors/runs/*.md`); a checkpoint reset is
+  not visible in the run history (no engine command deletes checkpoints; only a removed file does).
+  Run record ids derive from the start time, so two runs with the same start time share one record.
+- A store part that Read skips whole returns `*ports.UnreadPartError` (matches
+  `ports.ErrUnreadPart`), which fails check B with the part's base name; it is never
+  `not_applicable`. Audit of wholesale drops: memory-jsonl files over `MaxFileBytes` and symlinked
+  or non-regular `.jsonl`/`.ndjson` entries in a configured directory (UnreadPartError);
+  claude-memory symlinked or non-regular `.md` entries (counted as live and skipped, one memory per
+  file); claude-memory directories over 1,000 files, Engram exports over 256 MiB and Chroma stores
+  over 1,000 collections make Read fail, and CountMemories fails the same way (check B fails with
+  "could not be counted"); per-row size and id caps are counted as skips.
+- Counting reuses the classification of a run (extracted into pure `classify`/`parseMemory`/
+  `scanFiles`/`scanDir` functions per source), not its batches, checkpoints or statistics. The
+  conformance kit checks by construction that Live − Skipped equals the live items of a full read
+  (fixture, later generation, hostile store) and that `Rescans` matches the declared capability.
+  A source that cannot count or fingerprint must declare `NoCount`/`NoFingerprint`; otherwise the
+  kit fails.
+- T4.4 rebuilds the memory proposal of the raw item with the digest rule (`buildProposal`) and
+  applies promote's mapping for the record's kind (`proposalNoteBody`, `promoteDecisionContext`,
+  `promoteAttemptHypothesis`/`proposalSection`/`promoteAttemptReason`), so a decision promoted as a
+  note or an attempt is compared faithfully. Both sides are Markdown-normalised. A record whose
+  raw item is gone counts as `missing_item`; one the mapping cannot rebuild counts as
+  `not_comparable`. D fails on any mismatch and when nothing could be compared. Sampling is a PCG
+  shuffle seeded by `--seed` (0 means the default 1), so a run can be repeated.
+- T4.5 is a SHA-256 over sorted names, then sizes, then contents (base names, so a copied store
+  hashes the same). SQLite stores hash the main file and report `ports.ErrStoreInUse` when a `-wal`,
+  `-shm` or non-empty `-journal` file exists: `--expect-fingerprint` then fails check E and still
+  prints the other checks; `--fingerprint` alone exits 1 with a content-free message. Network
+  stores have no fingerprint; asking for one is a usage error (exit 2).
+- `--fingerprint` runs alone; it cannot be combined with `--sample` or `--expect-fingerprint`.
+- Check details are content-free: numbers, at most a base name of a skipped store file, no memory
+  text or error messages. `mismatched_records` lists record ids, which carry a slug of the title.
+
+Vendor facts:
+
+- Qdrant: `POST /collections/{name}/points/count` with `{"exact": true}` returns
+  `{"result": {"count": N}}`; without `exact` the count may be approximate. Source: Qdrant API
+  reference, "Count points" (api.qdrant.tech), read through Context7 on 2026-12-07. Not run against
+  a live Qdrant; the local fake implements the route and refuses a request without `exact: true`.
+- pgvector: the count is plain PostgreSQL, `count(*)` and `count(*) FILTER (WHERE ...)` in the
+  verified read-only session, every value a bound parameter. Not run against a live PostgreSQL
+  (`BRAIN_TEST_DATABASE_URL` unset); the SQL shape is unit-tested and the fake mirrors the rules.
+- File stores (JSONL, Chroma, sqlite-vec, Claude memory, Engram): counts follow the readers in
+  this repository, no vendor fact needed.
+
+Measured on the conformance kit (every source): 13 live memories before and after a drain, 13
+live and 1 deleted after an update for sources with tombstones, the hostile store 6 live and 5
+skipped for sources that count skips, and Live − Skipped equal to the live items of a full read in
+each of the three; the fingerprint is 64 hex digits, unchanged by check, drain and space queries,
+changed by an update. Use-case tests: store 8 = raw 7 + 1 rejected line; a host-rejected memory
+on run 1 and a clean run 2 pass A, B and C (store 3, raw 2, host skips 1) for an incremental and
+a rescanning source. Byte-identical data directory and store directory (file and directory names
+and bytes) were tested over memory-jsonl, over an Engram SQLite store, and with embeddings on
+against a local test embedder.
+
+Known limits:
+
+- pgvector skips are a lower bound (Go trims Unicode spaces that SQL `btrim` does not), so a store
+  with such ids fails `source_count` although nothing was lost.
+- Qdrant cannot count skips; a store with points Qdrant-side rules would skip passes only when the
+  host skips explain the difference, otherwise it fails.
+- Conservative false fails of the host-skip rule: an item refused once and accepted after it
+  changed is counted in both runs; a deleted checkpoint or a removed run file, rows read again in
+  pgvector's overlap window or with a NULL updated value, and a rewritten (not appended) JSONL
+  file make the sum differ. None of them can make the check pass wrongly.
+- `last_run_clean` fails after any run that stored a change; the import needs one more run.
+- The JSONL fingerprint uses base names; two configured files with the same base name are ordered
+  by path.
+- Chroma's fingerprint covers `chroma.sqlite3`, not the segment directories.
+- No MCP tool or local API route (out of scope).
+
 ## 8. Acceptance
 
 1. Every store of the inventory has a class, a decision and the owner's approval.

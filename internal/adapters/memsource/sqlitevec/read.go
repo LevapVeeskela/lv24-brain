@@ -365,19 +365,42 @@ func (s *Source) externalID(raw any) (string, bool) {
 	return memutil.ExternalID(Name, s.columns.table, foreign)
 }
 
+// skip is why Read skips a row.
+type skip int
+
+const (
+	skipNone skip = iota
+	skipBadID
+	skipTooLong
+	skipNoText
+)
+
+// classify applies Read's rules to one row without counting.
+func (s *Source) classify(r row) (string, skip) {
+	externalID, ok := s.externalID(r.id)
+	switch {
+	case !ok || r.keyTooLong:
+		return "", skipBadID
+	case r.textType == "text" && r.textBytes > MaxTextBytes:
+		return "", skipTooLong
+	case r.text == nil || !memutil.ValidText(*r.text):
+		return "", skipNoText
+	}
+	return externalID, skipNone
+}
+
 // mapRow maps one row; false skips it (counted).
 func (s *Source) mapRow(r row) (domain.Item, bool) {
 	s.count(func(st *Stats) { st.Rows++ })
-	externalID, ok := s.externalID(r.id)
-	if !ok || r.keyTooLong {
+	externalID, reason := s.classify(r)
+	switch reason {
+	case skipBadID:
 		s.count(func(st *Stats) { st.BadID++ })
 		return domain.Item{}, false
-	}
-	if r.textType == "text" && r.textBytes > MaxTextBytes {
+	case skipTooLong:
 		s.count(func(st *Stats) { st.TooLong++ })
 		return domain.Item{}, false
-	}
-	if r.text == nil || !memutil.ValidText(*r.text) {
+	case skipNoText:
 		s.count(func(st *Stats) { st.NoText++ })
 		return domain.Item{}, false
 	}

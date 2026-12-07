@@ -240,12 +240,31 @@ func markAmbiguous(files []memoryFile) {
 // listDir returns the sorted candidate files and refuses an unknown layout
 // or a directory over the file cap.
 func (s *Source) listDir(ctx context.Context, dir string) ([]memoryFile, error) {
+	listing, err := s.scanDir(ctx, dir)
+	if listing.unreadable > 0 {
+		s.count(func(st *Stats) { st.Skipped += listing.unreadable })
+	}
+	if err != nil {
+		return nil, err
+	}
+	return listing.files, nil
+}
+
+// dirListing is one listing of a memory directory: the candidate files and
+// the number of memory files skipped whole (not regular, no file info).
+type dirListing struct {
+	files      []memoryFile
+	unreadable int
+}
+
+// scanDir lists one directory without touching Stats.
+func (s *Source) scanDir(ctx context.Context, dir string) (dirListing, error) {
 	base := filepath.Base(dir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("claude-memory read: directory %q: %w", base, errors.Unwrap(err))
+		return dirListing{}, fmt.Errorf("claude-memory read: directory %q: %w", base, errors.Unwrap(err))
 	}
-	var files []memoryFile
+	var out dirListing
 	hasIndex := false
 	for _, entry := range entries {
 		name := entry.Name()
@@ -257,25 +276,25 @@ func (s *Source) listDir(ctx context.Context, dir string) ([]memoryFile, error) 
 			continue
 		}
 		if !entry.Type().IsRegular() {
-			s.count(func(st *Stats) { st.Skipped++ })
+			out.unreadable++
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
-			s.count(func(st *Stats) { st.Skipped++ })
+			out.unreadable++
 			continue
 		}
-		files = append(files, memoryFile{name: name, info: info})
+		out.files = append(out.files, memoryFile{name: name, info: info})
 	}
-	if len(files) > MaxFilesPerDir {
-		return nil, fmt.Errorf("claude-memory read: directory %q holds %d memory files, more than the limit of %d", base, len(files), MaxFilesPerDir)
+	if len(out.files) > MaxFilesPerDir {
+		return out, fmt.Errorf("claude-memory read: directory %q holds %d memory files, more than the limit of %d", base, len(out.files), MaxFilesPerDir)
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
-	markAmbiguous(files)
-	if !hasIndex && !s.anyFrontmatter(ctx, dir, files) {
-		return nil, fmt.Errorf("%w: directory %q has no %s and no Markdown file with frontmatter; %s", ErrUnknownLayout, base, IndexFile, supportedLayout)
+	sort.Slice(out.files, func(i, j int) bool { return out.files[i].name < out.files[j].name })
+	markAmbiguous(out.files)
+	if !hasIndex && !s.anyFrontmatter(ctx, dir, out.files) {
+		return out, fmt.Errorf("%w: directory %q has no %s and no Markdown file with frontmatter; %s", ErrUnknownLayout, base, IndexFile, supportedLayout)
 	}
-	return files, nil
+	return out, nil
 }
 
 // anyFrontmatter reports whether one of the first probeFiles files starts
@@ -454,21 +473,60 @@ type frontmatter struct {
 	} `yaml:"metadata"`
 }
 
+// skip is why Read skips a memory file.
+type skip int
+
+const (
+	skipNone skip = iota
+	skipTooLarge
+	skipUnreadable
+	skipBadEncoding
+	skipBadFrontmatter
+	skipEmptyBody
+	skipBadID
+)
+
+// countSkip adds one skipped file to the counter of its reason.
+func countSkip(st *Stats, reason skip) {
+	switch reason {
+	case skipTooLarge:
+		st.TooLarge++
+	case skipUnreadable:
+		st.Skipped++
+	case skipBadEncoding:
+		st.BadEncoding++
+	case skipBadFrontmatter:
+		st.BadFrontmatter++
+	case skipEmptyBody:
+		st.EmptyBody++
+	case skipBadID:
+		st.BadID++
+	}
+}
+
 // readMemory reads and maps one file; false skips it (counted).
 func (s *Source) readMemory(dir, collection string, file memoryFile) (domain.Item, bool) {
-	if file.info.Size() > MaxFileBytes {
-		s.count(func(st *Stats) { st.TooLarge++ })
+	item, reason := s.parseMemory(dir, collection, file)
+	if reason != skipNone {
+		s.count(func(st *Stats) { countSkip(st, reason) })
 		return domain.Item{}, false
+	}
+	s.count(func(st *Stats) { st.Items++ })
+	return item, true
+}
+
+// parseMemory reads and maps one file without counting.
+func (s *Source) parseMemory(dir, collection string, file memoryFile) (domain.Item, skip) {
+	if file.info.Size() > MaxFileBytes {
+		return domain.Item{}, skipTooLarge
 	}
 	data, ok := readBounded(filepath.Join(dir, file.name), file.info, MaxFileBytes+1)
 	if !ok || len(data) > MaxFileBytes {
-		s.count(func(st *Stats) { st.Skipped++ })
-		return domain.Item{}, false
+		return domain.Item{}, skipUnreadable
 	}
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		s.count(func(st *Stats) { st.BadEncoding++ })
-		return domain.Item{}, false
+		return domain.Item{}, skipBadEncoding
 	}
 	var meta frontmatter
 	body, err := markdown.Parse(data, &meta)
@@ -476,17 +534,14 @@ func (s *Source) readMemory(dir, collection string, file memoryFile) (domain.Ite
 	case errors.Is(err, markdown.ErrMissingFrontmatter):
 		meta, body = frontmatter{}, strings.ReplaceAll(string(data), "\r\n", "\n")
 	case err != nil:
-		s.count(func(st *Stats) { st.BadFrontmatter++ })
-		return domain.Item{}, false
+		return domain.Item{}, skipBadFrontmatter
 	}
 	if !memutil.ValidText(body) {
-		s.count(func(st *Stats) { st.EmptyBody++ })
-		return domain.Item{}, false
+		return domain.Item{}, skipEmptyBody
 	}
 	externalID, ok := memutil.ExternalID(Name, collection, file.id)
 	if !ok || file.ambiguous {
-		s.count(func(st *Stats) { st.BadID++ })
-		return domain.Item{}, false
+		return domain.Item{}, skipBadID
 	}
 	labels := append([]string{meta.Type, meta.Metadata.Type}, meta.Tags...)
 	created := memutil.ParseTime(meta.CreatedAt)
@@ -505,8 +560,7 @@ func (s *Source) readMemory(dir, collection string, file memoryFile) (domain.Ite
 	if len(s.connection.Projects) == 1 {
 		item.ProjectID = s.connection.Projects[0]
 	}
-	s.count(func(st *Stats) { st.Items++ })
-	return item, true
+	return item, skipNone
 }
 
 func firstNonBlank(values ...string) string {

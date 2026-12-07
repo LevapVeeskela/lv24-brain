@@ -92,6 +92,20 @@ off the engine behaves as before.
   and the source's space against the active one. See
   [import-memory.md](import-memory.md#the-unify-report).
 
+### Verify an import
+
+- `brain unify verify --source <connection> [--sample N] [--seed N]
+  [--fingerprint | --expect-fingerprint <hex>] [--json]`, read-only. Five
+  checks: the digest dry run accounts for every item; the store's own count
+  minus the raw zone equals the source and host skips exactly (every memory
+  source can count; Qdrant cannot report skips, pgvector's skip count is a
+  lower bound); the newest run changed nothing; a seeded sample of promoted
+  records holds the text promote derives from its memory; the
+  store's file fingerprint is unchanged (file stores only). Exit 0, 1 on a
+  failed check, 2 on a usage error. Sources gain two optional methods,
+  `CountMemories` and `Fingerprint`, and the conformance kit tests both. See
+  [import-memory.md](import-memory.md#verifying-an-import).
+
 ### Hybrid search
 
 Hybrid search is optional and off by default. `search.hybrid: on` in `brain.yaml`, or

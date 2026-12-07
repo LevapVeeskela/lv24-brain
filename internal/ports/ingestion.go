@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -222,3 +223,72 @@ type VectorSource interface {
 
 // MaxVectorBatch bounds the ids of one VectorSource.Vectors call.
 const MaxVectorBatch = 256
+
+// SourceCount is what a store holds now, seen with the same collection,
+// mapping and filters as Read.
+type SourceCount struct {
+	// Live counts every live candidate memory, including rows Read skips by
+	// rule (bad id, empty text); those are not subtracted.
+	Live int
+	// Deleted counts tombstones of stores that mark deletes.
+	Deleted int
+	// Skipped is the part of Live that Read skips by rule. It is meaningful
+	// only when SkipsCounted is true; a source that cannot tell leaves both
+	// zero.
+	Skipped      int
+	SkipsCounted bool
+	// Rescans is true when every run of the source reads the whole store
+	// again (no change marker), so a row the host rejects is rejected on
+	// every run; false when runs resume from checkpoints and a rejected row
+	// is not read again until it changes.
+	Rescans bool
+}
+
+// ErrUnreadPart marks a store with a part that Read skips as a whole (for
+// example a file over the size limit or a symlinked file): its memories are
+// neither read nor counted, so no count can be compared. Wrap it with
+// UnreadPartError to name the part.
+var ErrUnreadPart = errors.New("the store has a part that a run skips whole")
+
+// ErrStoreInUse marks a store that cannot be fingerprinted now because a
+// program holds it open (for example SQLite side files exist).
+var ErrStoreInUse = errors.New("the store is in use")
+
+// UnreadPartError names the part (a base name, never a full path) that Read
+// skips whole. It matches ErrUnreadPart.
+type UnreadPartError struct {
+	Part string
+}
+
+func (e *UnreadPartError) Error() string { return ErrUnreadPart.Error() + ": " + e.Part }
+
+// Is reports whether target is ErrUnreadPart.
+func (e *UnreadPartError) Is(target error) bool { return target == ErrUnreadPart }
+
+// SourceCounter is implemented by memory sources that can count their store
+// without reading the items. It is optional and discovered by type assertion
+// on a ports.Source. The call is read-only, bounded and honours ctx; a source
+// that cannot count cheaply returns an error wrapping domain.ErrUnsupported,
+// and a store with a part Read skips whole returns an *UnreadPartError, never
+// ErrUnsupported (a whole part was not imported, so the count must fail).
+type SourceCounter interface {
+	CountMemories(ctx context.Context) (SourceCount, error)
+}
+
+// SourceFingerprinter is implemented by file-backed memory sources. The
+// fingerprint is a lower-case hex SHA-256 over the store's files: names
+// sorted, then for each its relative name, size and content. A SQLite store
+// hashes its main database file only and refuses while side files exist. The
+// call is read-only; a source without files returns an error wrapping
+// domain.ErrUnsupported, and a store held open returns one wrapping
+// ErrStoreInUse.
+type SourceFingerprinter interface {
+	Fingerprint(ctx context.Context) (string, error)
+}
+
+// SourceLookup builds the read-only source of a configured connection. ok is
+// false when the connection does not exist. Building reads configuration only;
+// nothing is fetched until the caller asks.
+type SourceLookup interface {
+	Source(ctx context.Context, connectionID string) (source Source, ok bool, err error)
+}

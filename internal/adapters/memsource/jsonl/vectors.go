@@ -191,6 +191,16 @@ func mergeDims(into, from map[int]struct{}) {
 // is a complete JSON object, and parseLine decides (UTF-8, required fields,
 // external id). Statistics are not counted: Read owns them.
 func eachParsedLine(ctx context.Context, file *os.File, size int64, collection string, fn func(parsedLine)) error {
+	return eachLine(ctx, file, size, collection, func(parsed parsedLine) {
+		if parsed.outcome == outcomeItem || parsed.outcome == outcomeTombstone {
+			fn(parsed)
+		}
+	})
+}
+
+// eachLine is eachParsedLine for every non-blank line, rejected ones
+// included.
+func eachLine(ctx context.Context, file *os.File, size int64, collection string, fn func(parsedLine)) error {
 	reader := newLineReader(io.LimitReader(file, size), MaxLineBytes)
 	var offset int64
 	for lines := 0; ; lines++ {
@@ -213,8 +223,7 @@ func eachParsedLine(ctx context.Context, file *os.File, size int64, collection s
 			return nil
 		}
 		offset += line.consumed
-		parsed := parseLine(line, collection)
-		if parsed.outcome == outcomeItem || parsed.outcome == outcomeTombstone {
+		if parsed := parseLine(line, collection); parsed.outcome != outcomeBlank {
 			fn(parsed)
 		}
 	}

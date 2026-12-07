@@ -91,6 +91,14 @@ type Capabilities struct {
 	// Unmapped lists fields the store cannot carry; the kit then expects
 	// them empty (zero times) instead of mapped.
 	Unmapped []Field
+	// NoCount: the source cannot count its store (no ports.SourceCounter,
+	// or CountMemories reports domain.ErrUnsupported). Without it a source
+	// that cannot count fails the kit.
+	NoCount bool
+	// NoFingerprint: the store has no file fingerprint (no
+	// ports.SourceFingerprinter, or Fingerprint reports
+	// domain.ErrUnsupported). Without it such a source fails the kit.
+	NoFingerprint bool
 }
 
 func (c Capabilities) mapped(field Field) bool { return !slices.Contains(c.Unmapped, field) }
@@ -115,6 +123,8 @@ func Run(t *testing.T, store Store, caps Capabilities) {
 	t.Run("vectors", k.vectors)
 	t.Run("read-only", k.readOnly)
 	t.Run("hostile ids", k.hostile)
+	t.Run("count", k.count)
+	t.Run("fingerprint", k.fingerprint)
 }
 
 type kit struct {
@@ -457,6 +467,16 @@ func (k kit) readOnly(t *testing.T) {
 		}
 		if _, err := vs.Vectors(ctx, ids); err != nil {
 			t.Fatalf("Vectors: %v", err)
+		}
+	}
+	if counter, ok := h.Source.(ports.SourceCounter); ok {
+		if _, err := counter.CountMemories(ctx); err != nil && !errors.Is(err, domain.ErrUnsupported) {
+			t.Fatalf("CountMemories: %v", err)
+		}
+	}
+	if fingerprinter, ok := h.Source.(ports.SourceFingerprinter); ok {
+		if _, err := fingerprinter.Fingerprint(ctx); err != nil && !errors.Is(err, domain.ErrUnsupported) {
+			t.Fatalf("Fingerprint: %v", err)
 		}
 	}
 	if changes := diffSnapshots(before, snapshot(t, h.StoreDir)); len(changes) > 0 {

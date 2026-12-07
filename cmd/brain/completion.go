@@ -148,6 +148,8 @@ var completionTable = []completionCmd{
 	cmdLeaf("graphs", boolFlag("changed-only"), boolFlag("init"), boolFlag("dry-run"), valueFlag("timeout"), valueFlag("config")),
 	cmdGroup("unify",
 		cmdLeaf("report", valueFlag("source"), valueFlag("project"), boolFlag("json"), valueFlag("config")),
+		cmdLeaf("verify", valueFlag("source"), valueFlag("project"), valueFlag("sample"), valueFlag("seed"),
+			boolFlag("fingerprint"), valueFlag("expect-fingerprint"), boolFlag("json"), valueFlag("config")),
 	),
 	cmdGroup("graph",
 		cmdLeaf("export", valueFlag("project"), valueFlag("kinds"), valueFlag("since"), choiceFlag("format", "json", "graphml", "dot", "mermaid"),

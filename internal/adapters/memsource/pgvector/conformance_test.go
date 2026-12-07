@@ -97,7 +97,7 @@ func seedFake(updated bool) memtest.SeedFunc {
 // TestConformanceUpdatedColumn: with updatedcolumn the source reads changed
 // rows plus the overlap window and NULL-updated rows again (Overlap).
 func TestConformanceUpdatedColumn(t *testing.T) {
-	memtest.Run(t, seedFake(true), memtest.Capabilities{
+	memtest.Run(t, seedFake(true), memtest.Capabilities{NoFingerprint: true,
 		Updates: true, Overlap: true, Vectors: true, Space: conformanceSpace, HostileIDs: true,
 	})
 }
@@ -105,7 +105,7 @@ func TestConformanceUpdatedColumn(t *testing.T) {
 // TestConformanceRescan: without updatedcolumn every run reads the live
 // table again.
 func TestConformanceRescan(t *testing.T) {
-	memtest.Run(t, seedFake(false), memtest.Capabilities{
+	memtest.Run(t, seedFake(false), memtest.Capabilities{NoFingerprint: true,
 		Updates: true, Rescans: true, Vectors: true, Space: conformanceSpace, HostileIDs: true,
 		Unmapped: []memtest.Field{memtest.FieldTimes},
 	})

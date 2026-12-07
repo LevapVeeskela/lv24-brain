@@ -299,3 +299,42 @@ func VectorText(values []float32) string {
 	}
 	return "[" + strings.Join(parts, ",") + "]"
 }
+
+// Count implements pgvector.Counter with the semantics of the count query:
+// every row, and as skipped a missing, empty, overlong or space-padded id,
+// one with a control character or whose external id (idPrefix + id) is over
+// MaxIDBytes, a missing text, a text over q.MaxTextBytes or one of only ASCII
+// whitespace.
+func (b *Backend) Count(ctx context.Context, q pgvector.Query, idPrefix string) (pgvector.RowCount, error) {
+	if err := ctx.Err(); err != nil {
+		return pgvector.RowCount{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Calls++
+	if b.Fail != nil {
+		return pgvector.RowCount{}, b.Fail
+	}
+	var out pgvector.RowCount
+	for _, record := range b.rows {
+		out.Total++
+		id, idOK := record[q.ID].(string)
+		text, textOK := b.text(q, record)
+		if !idOK || badID(id, idPrefix) || !textOK || len(text) > q.MaxTextBytes || strings.Trim(text, " \t\r\n") == "" {
+			out.Skipped++
+		}
+	}
+	return out, nil
+}
+
+func badID(id, prefix string) bool {
+	if id == "" || len(id) > pgvector.MaxIDBytes || len(prefix)+len(id) > pgvector.MaxIDBytes {
+		return true
+	}
+	if strings.Trim(id, " \t\n\r\v\f") != id {
+		return true
+	}
+	return strings.ContainsFunc(id, func(r rune) bool { return r < 0x20 && r != 0 || r >= 0x7f && r <= 0x9f })
+}
+
+var _ pgvector.Counter = (*Backend)(nil)

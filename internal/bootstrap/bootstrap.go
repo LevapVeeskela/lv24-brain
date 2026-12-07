@@ -57,8 +57,11 @@ type Runtime struct {
 	// RunStore persists connector run records. It is nil in server mode: the CLI
 	// calls the server API instead of writing a local Markdown run store.
 	RunStore ports.ConnectorRunStore
-	index    *sqliteindex.Index
-	vectors  *vectorindex.Store
+	// Sources builds the read-only source of a configured connection. It is
+	// nil in server mode and without an initialised data directory.
+	Sources ports.SourceLookup
+	index   *sqliteindex.Index
+	vectors *vectorindex.Store
 }
 
 // Build selects adapters for cfg with production defaults.
@@ -165,12 +168,17 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 	}
 	deps.Updater = updater
 	vectors := wireVectors(cfg, &deps, secretStore)
+	var sources ports.SourceLookup
+	if deps.Connections != nil {
+		sources = newConnectionSources(deps.Connections, secretStore)
+	}
 
 	return &Runtime{
 		App:      app.New(cfg, deps),
 		Secrets:  secretStore,
 		Updater:  updater,
 		RunStore: runStore,
+		Sources:  sources,
 		index:    index,
 		vectors:  vectors,
 	}, nil

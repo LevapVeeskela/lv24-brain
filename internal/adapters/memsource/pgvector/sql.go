@@ -142,6 +142,30 @@ func vectorsSQL(q Query, ids []string) (string, []any) {
 	return sql, a.values
 }
 
+// idControlPattern matches the control characters an external id must not
+// hold (C0, DEL and C1; PostgreSQL text holds no NUL). It is bound as a
+// parameter, never interpolated.
+const idControlPattern = `[\x01-\x1f\x7f-\x9f]`
+
+// countSQL counts the table and the rows Read certainly skips, in one
+// statement: a NULL, empty, overlong or space-padded id, one with a control
+// character, an external id (idPrefix + id) over MaxIDBytes, and a missing,
+// overlong or blank text. Like rowsSQL it quotes only validated identifiers.
+func countSQL(q Query, idPrefix string) (string, []any) {
+	a := &args{}
+	text := textExpr(q, a)
+	maxText := a.add(q.MaxTextBytes)
+	id := col(q.ID) + "::text"
+	skipped := col(q.ID) + " IS NULL OR octet_length(" + id + ") > " + a.add(MaxIDBytes) +
+		" OR " + id + " = '' OR " + id + " <> btrim(" + id + ", E' \\t\\n\\r\\v\\f')" +
+		" OR " + id + " ~ " + a.add(idControlPattern) +
+		" OR octet_length(" + a.add(idPrefix) + " || " + id + ") > " + a.add(MaxIDBytes) +
+		" OR " + text + " IS NULL OR octet_length(" + text + ") > " + maxText +
+		" OR octet_length(btrim(" + text + ", E' \\t\\r\\n')) = 0"
+	sql := "SELECT count(*), count(*) FILTER (WHERE " + skipped + ") FROM " + ident(q.Schema, q.Table) + " AS t"
+	return sql, a.values
+}
+
 // pgBackend opens one verified read-only session per call; it keeps no
 // connection open between calls.
 type pgBackend struct {
@@ -199,6 +223,8 @@ func safeError(ctx context.Context, action string, err error) error {
 	return fmt.Errorf("pgvector: %s: the database is not reachable or refused the session", action)
 }
 
+var _ Counter = (*pgBackend)(nil)
+
 func (b *pgBackend) Ping(ctx context.Context) error {
 	return b.session(ctx, func(tx pgx.Tx) error {
 		var one int
@@ -251,6 +277,21 @@ func (b *pgBackend) Rows(ctx context.Context, q Query, after *Cursor, limit int)
 		if err := rows.Err(); err != nil {
 			return safeError(ctx, "read rows", err)
 		}
+		return nil
+	})
+	return out, err
+}
+
+// Count implements Counter inside the verified read-only session.
+func (b *pgBackend) Count(ctx context.Context, q Query, idPrefix string) (RowCount, error) {
+	sql, params := countSQL(q, idPrefix)
+	var out RowCount
+	err := b.session(ctx, func(tx pgx.Tx) error {
+		var total, skipped int64
+		if err := tx.QueryRow(ctx, sql, params...).Scan(&total, &skipped); err != nil {
+			return safeError(ctx, "count rows", err)
+		}
+		out = RowCount{Total: int(total), Skipped: int(skipped)}
 		return nil
 	})
 	return out, err

@@ -692,6 +692,82 @@ or `error`). With `--json` the same data uses snake_case keys
   of a local or git brain, so the report refuses server mode (as `brain digest
   --source` does).
 
+## Verifying an import
+
+```sh
+brain connection run old-memory                       # a second run that changes nothing
+brain unify verify --source old-memory                # checks A-C
+brain unify verify --source old-memory --sample 20    # also compare 20 promoted records
+brain unify verify --source old-memory --fingerprint  # print the store's fingerprint
+brain unify verify --source old-memory --expect-fingerprint <hex> --json
+```
+
+`brain unify verify` answers one question for one memory connection: was the
+store read completely, and did nothing change on the way to records? It is
+read-only like the report: the digest is a dry run, the store is opened the
+same way a run opens it, and nothing in the data directory or next to the
+store is written. Command tests run every mode (checks, `--sample`,
+`--fingerprint`, `--expect-fingerprint`) and compare a hash of every file and
+directory name and every file's bytes before and after, for the data
+directory and for the store's directory: over a `memory-jsonl` store, over an
+`engram` SQLite store, and with embeddings enabled against a local test
+embedder (the vector sidecar is not created). Other sources and real
+embedding providers were not tested this way.
+
+| Check | Passes when | Not applicable when |
+|---|---|---|
+| `digest_reconciles` | The digest dry run accounts for every live item: scanned = duplicates + too short + skipped + would propose (new, updated or unchanged proposals). The digest counts every item into exactly one of these, so this is an invariant check: it can only fail when the dry run stopped at its limit. | Never. |
+| `source_count` | The store's own count of live memories minus the live raw items equals the skips: what the source reports as skipped plus what the host skipped on its runs (see below), exactly. Equal totals with unexplained skips fail, because a skip can hide a raw item no store row backs. When the source reports deletes, its tombstone count must also equal the raw zone's. | The source cannot count its store. A store part that a run skips whole (see the table) fails instead. |
+| `last_run_clean` | The newest run of the connection finished ok, was not cut short, and stored no new, changed or deleted memory. After the first import this needs one more `brain connection run`. | Never. |
+| `sample_matches` | With `--sample N`: N promoted notes, decisions and attempts of the connection, chosen by `--seed` (default 1), still hold the text promote derives from their raw item today, for the kind they were promoted as (a note's body, a decision's context, an attempt's hypothesis, result and reason), after Markdown normalisation. A record whose raw item was deleted counts as `missing_item`; a record promote's mapping cannot rebuild counts as `not_comparable`. Fails on any mismatch, and when no sampled record could be compared. | `--sample` not given. |
+| `fingerprint` | With `--expect-fingerprint`: the store's fingerprint equals the given one. A store in use fails this check and the other checks still run. | The flag not given. |
+
+**Host skips.** The host refuses some items a source emits (ingest policy,
+item validation) and records the number per run. For a source that resumes
+from checkpoints, a refused item is not read again until it changes, so the
+skips of every recorded run of the connection add up. For a source that reads
+the whole store on every run (`qdrant`; `sqlite-vec`, `pgvector` and `engram`
+without a change column), only the newest run counts. Limits: up to 500 runs
+of the provider are read; when there are more, a difference the skips do not
+explain says the run history is incomplete. Run records are never pruned by
+the engine, but a removed run file or a deleted checkpoint (which makes the
+next run read everything again) is not visible, and an item refused once and
+accepted after it changed is counted in both runs. All of these make the
+check fail, never pass wrongly.
+
+Exit 0 when every check passes or does not apply, 1 when one fails, 2 on a
+usage error: no `--source`, an unknown connection or project, a connection
+whose source does not read memory, `--fingerprint` together with `--sample` or
+`--expect-fingerprint`, a malformed fingerprint, a fingerprint asked of a
+network store, or server mode. `--fingerprint` on a store in use exits 1 with
+a message. Details say what differs in numbers; they never quote memory text
+or error messages, and name at most the base name of a skipped store file.
+With `--json` each check has `id`, `status` (`pass`, `fail`,
+`not_applicable`), `numbers`, `detail` and, for a failed sample,
+`mismatched_records`: the ids of the records, shown so they can be opened. A
+record id carries a slug of the record's title.
+
+The fingerprint is a SHA-256 over the store's files: their names, sizes and
+contents, in name order. A name is the file's base name (`claude-memory`:
+`<directory base name>/<file name>`), so the store hashes the same when it is
+copied to another directory. It changes when a file is added, renamed, edited
+or appended to. Take it before the import and compare it after: the store was
+not touched. A SQLite store is hashed as its main file only; when a `-wal` or
+`-shm` file or a non-empty `-journal` file exists, the store is in use and
+the fingerprint is refused, because the main file alone is not the whole
+database then. Close the tool that owns the store first.
+
+| Source | Count | Fingerprint |
+|---|---|---|
+| `memory-jsonl` | Yes. The last line of an id wins; rejected lines count as skipped; tombstones are counted. A file a run skips whole (over 1 GiB, or a symlink or non-regular entry with a `.jsonl` or `.ndjson` name in a configured directory) fails the check. | Yes, the configured files. |
+| `chroma` | Yes, every collection, with the same skip rules as a run. | Yes, `chroma.sqlite3` only. |
+| `sqlite-vec` | Yes, with the same skip rules as a run. | Yes, the database file. |
+| `claude-memory` | Yes, one per memory file a run would consider; a symlink or other non-regular `.md` entry counts as skipped. | Yes, every regular `.md` file including `MEMORY.md`. |
+| `engram` | Yes, live and deleted observations. | Yes, the database or the export file. |
+| `qdrant` | Yes, the exact point count of the collection. Qdrant cannot tell which points a run would skip, so only host skips can explain a difference. | No, a network store. |
+| `pgvector` | Yes, one `count(*)` in the read-only session. The skip count is a lower bound: a run also trims Unicode spaces that SQL does not, so such rows fail the check. | No, a network store. |
+| `mem0` | As the store it wraps. | Over a Chroma store only. |
+
 ## Limits and what was not verified
 
 - Deletes are detected only by `memory-jsonl` (tombstone lines) and `engram`

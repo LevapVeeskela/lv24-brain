@@ -84,6 +84,19 @@ created. An unknown or non-memory `--source` or an unknown `--project` exits 2; 
 local or git data directory). `--json` uses snake_case keys. See
 [import-memory.md](import-memory.md#the-unify-report).
 
+`brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N] [--fingerprint |
+--expect-fingerprint <hex>] [--json]` checks one memory connection, read-only: the digest dry run
+accounts for every item (`digest_reconciles`); the store's own count minus the raw zone equals
+exactly what the source and the host skipped (`source_count`: host skips of every run for an
+incremental source, of the newest run for one that rereads the whole store; not applicable when
+the source cannot count; a store file a run skips whole fails); the newest run finished ok and
+changed nothing (`last_run_clean`); with `--sample N`, N promoted records chosen by `--seed`
+(default 1) hold the text promote derives from their memory for their kind (`sample_matches`); with `--expect-fingerprint`, the store's SHA-256 file fingerprint is unchanged
+(`fingerprint`). `--fingerprint` only prints the fingerprint. Exit 0 when every check passes or
+does not apply, 1 when one fails, 2 on a usage error (unknown connection or project, not a memory
+source, a fingerprint of a network store, server mode); `--fingerprint` on a store in use exits 1. See
+[import-memory.md](import-memory.md#verifying-an-import).
+
 `brain index --vectors [--limit N] [--dry-run] [--retry-failed] [--json]` embeds records without
 a current vector into the sidecar `index/vectors.db` (needs `embeddings.enabled: true`;
 `--rebuild --vectors` first rebuilds the lexical index; `--retry-failed` ignores the back-off of

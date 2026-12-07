@@ -27,6 +27,24 @@ type Backend interface {
 	Vectors(ctx context.Context, q Query, ids []string) ([]VectorRow, error)
 }
 
+// Counter is implemented by backends that can count the mapped table in one
+// read-only query. It is optional: a source over a backend without it
+// reports domain.ErrUnsupported from CountMemories.
+type Counter interface {
+	// Count returns every row of the table (Since is ignored) and the rows
+	// Read certainly skips: a NULL, empty, overlong or space-padded id, one
+	// with a control character or whose external id (idPrefix + id) exceeds
+	// MaxIDBytes, a missing text, a text over q.MaxTextBytes or one of only
+	// ASCII whitespace.
+	Count(ctx context.Context, q Query, idPrefix string) (RowCount, error)
+}
+
+// RowCount is the answer of Counter.Count.
+type RowCount struct {
+	Total   int
+	Skipped int
+}
+
 // Column is one column as the catalog reports it: the pg_type name (int8,
 // uuid, text, _text, jsonb, vector, ...) and the type modifier (the
 // dimension of vector(N), -1 when unspecified).

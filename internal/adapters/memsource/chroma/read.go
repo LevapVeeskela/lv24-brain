@@ -233,23 +233,48 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
-// mapRecord maps one record; false skips it (counted).
-func (s *Source) mapRecord(c collection, r record, meta map[string]metaValue) (domain.Item, bool) {
-	s.count(func(st *Stats) { st.Records++ })
+// skip is why Read skips a record.
+type skip int
+
+const (
+	skipNone skip = iota
+	skipBadID
+	skipTooLong
+	skipNoText
+)
+
+// classify applies Read's rules to one record without counting.
+func (s *Source) classify(c collection, r record, meta map[string]metaValue) (string, skip) {
 	externalID, ok := memutil.ExternalID(s.provider, c.name, r.id)
 	if !ok {
-		s.count(func(st *Stats) { st.BadID++ })
-		return domain.Item{}, false
+		return "", skipBadID
 	}
 	document := meta[s.mapping.DocumentKey]
 	if document.tooLong {
-		s.count(func(st *Stats) { st.TooLong++ })
-		return domain.Item{}, false
+		return "", skipTooLong
 	}
 	if !document.isText || !memutil.ValidText(document.text) {
+		return "", skipNoText
+	}
+	return externalID, skipNone
+}
+
+// mapRecord maps one record; false skips it (counted).
+func (s *Source) mapRecord(c collection, r record, meta map[string]metaValue) (domain.Item, bool) {
+	s.count(func(st *Stats) { st.Records++ })
+	externalID, reason := s.classify(c, r, meta)
+	switch reason {
+	case skipBadID:
+		s.count(func(st *Stats) { st.BadID++ })
+		return domain.Item{}, false
+	case skipTooLong:
+		s.count(func(st *Stats) { st.TooLong++ })
+		return domain.Item{}, false
+	case skipNoText:
 		s.count(func(st *Stats) { st.NoText++ })
 		return domain.Item{}, false
 	}
+	document := meta[s.mapping.DocumentKey]
 	item := domain.Item{
 		Ref:  domain.ItemRef{ConnectionID: s.connection.ID, ExternalID: externalID},
 		Kind: domain.ItemMemory,

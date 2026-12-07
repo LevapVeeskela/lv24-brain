@@ -324,22 +324,43 @@ func (b *readBudget) exhausted() bool {
 // candidate files. A configured file that vanished is skipped; a configured
 // directory that vanished is an error.
 func (s *Source) listFiles() ([]string, error) {
+	listing, err := s.scanFiles()
+	if err != nil {
+		return nil, err
+	}
+	if skipped := listing.vanished + len(listing.unread); skipped > 0 {
+		s.count(func(st *Stats) { st.FilesSkipped += skipped })
+	}
+	return listing.files, nil
+}
+
+// fileListing is one listing of the configured entries: the candidate files,
+// the configured files that vanished, and the base names of the memory files
+// in a directory that are skipped whole (symlinks, non-regular files).
+type fileListing struct {
+	files    []string
+	vanished int
+	unread   []string
+}
+
+// scanFiles lists the configured entries without touching Stats.
+func (s *Source) scanFiles() (fileListing, error) {
 	seen := map[string]struct{}{}
-	var files []string
+	var out fileListing
 	add := func(path string) {
 		if _, ok := seen[path]; !ok {
 			seen[path] = struct{}{}
-			files = append(files, path)
+			out.files = append(out.files, path)
 		}
 	}
 	for _, entry := range s.entries {
 		info, err := os.Lstat(entry)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				s.count(func(st *Stats) { st.FilesSkipped++ })
+				out.vanished++
 				continue
 			}
-			return nil, fmt.Errorf("memory-jsonl read: %q: %w", entry, err)
+			return fileListing{}, fmt.Errorf("memory-jsonl read: %q: %w", entry, err)
 		}
 		if !info.IsDir() {
 			add(entry)
@@ -347,22 +368,21 @@ func (s *Source) listFiles() ([]string, error) {
 		}
 		children, err := os.ReadDir(entry)
 		if err != nil {
-			return nil, fmt.Errorf("memory-jsonl read: directory %q: %w", entry, err)
+			return fileListing{}, fmt.Errorf("memory-jsonl read: directory %q: %w", entry, err)
 		}
 		for _, child := range children {
-			if child.Type()&os.ModeSymlink != 0 || !child.Type().IsRegular() {
-				if hasMemoryExtension(child.Name()) {
-					s.count(func(st *Stats) { st.FilesSkipped++ })
-				}
+			if !hasMemoryExtension(child.Name()) {
 				continue
 			}
-			if hasMemoryExtension(child.Name()) {
-				add(filepath.Join(entry, child.Name()))
+			if child.Type()&os.ModeSymlink != 0 || !child.Type().IsRegular() {
+				out.unread = append(out.unread, child.Name())
+				continue
 			}
+			add(filepath.Join(entry, child.Name()))
 		}
 	}
-	sort.Strings(files)
-	return files, nil
+	sort.Strings(out.files)
+	return out, nil
 }
 
 func hasMemoryExtension(name string) bool {

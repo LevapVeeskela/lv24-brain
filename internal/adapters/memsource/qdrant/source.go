@@ -13,8 +13,9 @@
 //	GET  /collections/{collection}               vector config (layout, space)
 //	POST /collections/{collection}/points/scroll paged read, by point id
 //	POST /collections/{collection}/points        retrieve vectors by ids
+//	POST /collections/{collection}/points/count  exact point count (verify)
 //
-// The two POST endpoints are reads that take their query in a JSON body.
+// The POST endpoints are reads that take their query in a JSON body.
 //
 // Behavior contract:
 //   - Settings: "collection" (required); "textkey" (payload key of the memory

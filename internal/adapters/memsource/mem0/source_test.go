@@ -106,7 +106,7 @@ func seedQdrant(t *testing.T, memories []memtest.Memory) memtest.Handle {
 
 // TestConformanceQdrant: the preset over the qdrant source.
 func TestConformanceQdrant(t *testing.T) {
-	memtest.Run(t, memtest.SeedFunc(seedQdrant), memtest.Capabilities{
+	memtest.Run(t, memtest.SeedFunc(seedQdrant), memtest.Capabilities{NoFingerprint: true,
 		Updates: true, Rescans: true, Vectors: true, Space: conformanceSpace, HostileIDs: true, Unmapped: unmapped,
 	})
 }
@@ -161,7 +161,7 @@ func seedPgvector(t *testing.T, memories []memtest.Memory) memtest.Handle {
 // TestConformancePgvector: the preset over the pgvector source (payload
 // mode, full rescans).
 func TestConformancePgvector(t *testing.T) {
-	memtest.Run(t, memtest.SeedFunc(seedPgvector), memtest.Capabilities{
+	memtest.Run(t, memtest.SeedFunc(seedPgvector), memtest.Capabilities{NoFingerprint: true,
 		Updates: true, Rescans: true, Vectors: true, Space: conformanceSpace, HostileIDs: true, Unmapped: unmapped,
 	})
 }

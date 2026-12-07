@@ -33,6 +33,8 @@ func runUnify(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "report":
 		return runUnifyReport(rest, stdout, stderr)
+	case "verify":
+		return runUnifyVerify(rest, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "brain unify: unknown action %q\n\n", action)
 		printUnifyUsage(stderr)
@@ -45,12 +47,21 @@ func printUnifyUsage(w io.Writer) {
 
 Usage:
   brain unify report [--source <connection>] [--project <id>] [--json]
+  brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N]
+                     [--fingerprint | --expect-fingerprint <hex>] [--json]
 
 Per memory connection: raw items read (live, tombstoned) and the last run;
 a dry run of the memory digest (duplicates, near duplicates, too short,
 would be proposed); stored proposals by status; with embeddings enabled, the
 vectors of the promoted records (reused from the store, re-embedded, not
 embedded yet) and the space the store reports. Nothing is written.
+
+verify answers whether one memory connection was read completely and nothing
+was lost on the way to records: the digest dry run accounts for every item,
+the store's own count matches the raw zone, the newest run changed nothing,
+and (--sample) promoted records keep their memory text; --fingerprint prints
+the store's file fingerprint, --expect-fingerprint compares it. Exit 0 when
+every check passes or does not apply, 1 when one fails, 2 on a usage error.
 See docs/import-memory.md.
 `)
 }

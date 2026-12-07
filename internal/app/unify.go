@@ -323,6 +323,19 @@ func (a *App) countItems(ctx context.Context, connectionID string) (UnifyItems, 
 // lastConnectionRun returns the newest run of the connection among the
 // newest unifyRunHistory runs of its provider.
 func lastConnectionRun(ctx context.Context, runs ports.ConnectorRunStore, connection domain.Connection) (*UnifyRun, error) {
+	run, err := newestConnectionRun(ctx, runs, connection)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	out := &UnifyRun{StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Status: connectionRunOutcome(run.Status)}
+	if run.Stats != nil {
+		out.Seen, out.Upserted, out.Unchanged, out.Deleted = run.Stats.Seen, run.Stats.Upserted, run.Stats.Unchanged, run.Stats.Deleted
+	}
+	return out, nil
+}
+
+// newestConnectionRun is the stored newest run of the connection, or nil.
+func newestConnectionRun(ctx context.Context, runs ports.ConnectorRunStore, connection domain.Connection) (*domain.ConnectorRun, error) {
 	if runs == nil {
 		return nil, nil
 	}
@@ -330,15 +343,10 @@ func lastConnectionRun(ctx context.Context, runs ports.ConnectorRunStore, connec
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}
-	for _, run := range stored {
-		if run.ConnectionID != connection.ID {
-			continue
+	for index := range stored {
+		if stored[index].ConnectionID == connection.ID {
+			return &stored[index], nil
 		}
-		out := &UnifyRun{StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Status: connectionRunOutcome(run.Status)}
-		if run.Stats != nil {
-			out.Seen, out.Upserted, out.Unchanged, out.Deleted = run.Stats.Seen, run.Stats.Upserted, run.Stats.Unchanged, run.Stats.Deleted
-		}
-		return out, nil
 	}
 	return nil, nil
 }

@@ -152,6 +152,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.scroll(w, r, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[0] == "collections" && parts[2] == "points":
 		s.retrieve(w, r, parts[1])
+	case r.Method == http.MethodPost && len(parts) == 4 && parts[0] == "collections" && parts[2] == "points" && parts[3] == "count":
+		s.countPoints(w, r, parts[1])
 	default:
 		s.t.Errorf("qdrantfake: unexpected request %s %s (only the read endpoints exist)", r.Method, r.URL.Path)
 		http.Error(w, "not found", http.StatusNotFound)
@@ -190,6 +192,7 @@ func (s *Server) info(w http.ResponseWriter, name string) {
 }
 
 type readBody struct {
+	Exact       *bool             `json:"exact"`
 	IDs         []json.RawMessage `json:"ids"`
 	Offset      json.RawMessage   `json:"offset"`
 	Limit       *int              `json:"limit"`
@@ -381,4 +384,27 @@ func render(p Point, body readBody) map[string]any {
 		out["vector"] = p.Vector
 	}
 	return out
+}
+
+// countPoints answers POST /collections/{name}/points/count (api.qdrant.tech,
+// Count points): {"result":{"count":N}}. The source must ask for an exact
+// count.
+func (s *Server) countPoints(w http.ResponseWriter, r *http.Request, name string) {
+	body, ok := s.decode(w, r)
+	collection, found := s.collection(w, name)
+	if !ok || !found {
+		return
+	}
+	if body.Exact == nil || !*body.Exact {
+		s.t.Errorf("qdrantfake: count without \"exact\": true")
+	}
+	s.mu.Lock()
+	count := 0
+	for _, p := range collection.points {
+		if matches(p, body) {
+			count++
+		}
+	}
+	s.mu.Unlock()
+	s.write(w, map[string]any{"count": count})
 }

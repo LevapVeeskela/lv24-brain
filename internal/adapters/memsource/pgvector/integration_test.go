@@ -50,7 +50,7 @@ func TestConformancePostgres(t *testing.T) {
 	dsn := testDatabase(t)
 	memtest.Run(t, memtest.SeedFunc(func(t *testing.T, memories []memtest.Memory) memtest.Handle {
 		return seedPostgres(t, dsn, memories)
-	}), memtest.Capabilities{
+	}), memtest.Capabilities{NoFingerprint: true,
 		Updates: true, Rescans: true, Vectors: true, Space: conformanceSpace, HostileIDs: true,
 		Unmapped: []memtest.Field{memtest.FieldTimes},
 	})
@@ -66,7 +66,7 @@ func TestConformancePostgresUpdated(t *testing.T) {
 		open := func(t *testing.T) ports.Source { return openPostgres(t, conn, dsn) }
 		h.Connection, h.Source, h.Reopen = conn, open(t), open
 		return h
-	}), memtest.Capabilities{Updates: true, Overlap: true, Vectors: true, Space: conformanceSpace, HostileIDs: true})
+	}), memtest.Capabilities{NoFingerprint: true, Updates: true, Overlap: true, Vectors: true, Space: conformanceSpace, HostileIDs: true})
 }
 
 // TestConformancePostgresPayload runs the kit in payload mode (the mem0
@@ -75,7 +75,7 @@ func TestConformancePostgresPayload(t *testing.T) {
 	dsn := testDatabase(t)
 	memtest.Run(t, memtest.SeedFunc(func(t *testing.T, memories []memtest.Memory) memtest.Handle {
 		return seedPostgresPayload(t, dsn, memories)
-	}), memtest.Capabilities{
+	}), memtest.Capabilities{NoFingerprint: true,
 		Updates: true, Rescans: true, Vectors: true, Space: conformanceSpace, HostileIDs: true,
 		Unmapped: []memtest.Field{memtest.FieldTitle, memtest.FieldAuthor, memtest.FieldLabels, memtest.FieldURL},
 	})

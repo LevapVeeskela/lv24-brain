@@ -36,7 +36,7 @@ var conformanceSpace = domain.VectorSpace{Model: "test-embed", Dim: memtest.Vect
 // uses UUIDs derived from them as point ids; TestPointIDs covers plain point
 // ids.
 func TestConformance(t *testing.T) {
-	memtest.Run(t, memtest.SeedFunc(seedQdrant), memtest.Capabilities{
+	memtest.Run(t, memtest.SeedFunc(seedQdrant), memtest.Capabilities{NoFingerprint: true,
 		Updates:    true,
 		Rescans:    true,
 		Vectors:    true,

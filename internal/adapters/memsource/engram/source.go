@@ -218,26 +218,33 @@ func (s *Source) Read(ctx context.Context, req ports.ReadRequest) (ports.ReadBat
 	if !found || previous.Done {
 		start = cursor{}
 	}
+	pager, closePager, err := s.openPager(ctx)
+	if err != nil {
+		return ports.ReadBatch{}, err
+	}
+	defer closePager()
+	return s.readPages(ctx, pager, start, previous, found, memutil.ReadLimit(req.Limit))
+}
+
+// openPager opens the store: a SQLite database read-only, else a JSON
+// export decoded whole. The returned func releases it.
+func (s *Source) openPager(ctx context.Context) (rowPager, func(), error) {
 	isDB, err := memutil.IsSQLite(s.path)
 	if err != nil {
-		return ports.ReadBatch{}, fmt.Errorf("engram read: %w", err)
+		return nil, nil, fmt.Errorf("engram read: %w", err)
 	}
-	var pager rowPager
-	if isDB {
-		db, err := memutil.OpenSQLite(ctx, s.path)
-		if err != nil {
-			return ports.ReadBatch{}, fmt.Errorf("engram read: %w", err)
-		}
-		defer func() { _ = db.Close() }()
-		pager = sqlPager{db: db}
-	} else {
+	if !isDB {
 		rows, err := s.readExport()
 		if err != nil {
-			return ports.ReadBatch{}, err
+			return nil, nil, err
 		}
-		pager = &exportPager{rows: rows}
+		return &exportPager{rows: rows}, func() {}, nil
 	}
-	return s.readPages(ctx, pager, start, previous, found, memutil.ReadLimit(req.Limit))
+	db, err := memutil.OpenSQLite(ctx, s.path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("engram read: %w", err)
+	}
+	return sqlPager{db: db}, func() { _ = db.Close() }, nil
 }
 
 // pageOf turns a cursor into the page request of the next rows.
@@ -381,29 +388,55 @@ func (s *Source) advance(position *cursor, row migrate.EngramObservation) (domai
 	return item, true
 }
 
-// mapRow maps one observation to an item; false skips it (counted).
-func (s *Source) mapRow(row migrate.EngramObservation) (domain.Item, bool) {
-	s.count(func(st *Stats) { st.Rows++ })
+// skip is why Read skips an observation.
+type skip int
+
+const (
+	skipNone skip = iota
+	skipBadID
+	skipTooLong
+	skipNoText
+)
+
+// classify applies Read's rules to one observation without counting. A
+// tombstone (deleted_at set) is never skipped for its content.
+func classify(row migrate.EngramObservation) (externalID string, deleted bool, reason skip) {
 	foreign := row.SyncID
 	if strings.TrimSpace(foreign) == "" {
 		foreign = "local-" + strconv.FormatInt(row.RowID, 10)
 	}
 	externalID, ok := memutil.ExternalID(Name, Collection, foreign)
-	if !ok || row.ChangeKeyTooLong {
+	switch {
+	case !ok || row.ChangeKeyTooLong:
+		return "", false, skipBadID
+	case strings.TrimSpace(row.DeletedAt) != "":
+		return externalID, true, skipNone
+	case row.ContentTooLong:
+		return "", false, skipTooLong
+	case !memutil.ValidText(row.Content):
+		return "", false, skipNoText
+	}
+	return externalID, false, skipNone
+}
+
+// mapRow maps one observation to an item; false skips it (counted).
+func (s *Source) mapRow(row migrate.EngramObservation) (domain.Item, bool) {
+	s.count(func(st *Stats) { st.Rows++ })
+	externalID, deleted, reason := classify(row)
+	switch reason {
+	case skipBadID:
 		s.count(func(st *Stats) { st.BadID++ })
+		return domain.Item{}, false
+	case skipTooLong:
+		s.count(func(st *Stats) { st.TooLong++ })
+		return domain.Item{}, false
+	case skipNoText:
+		s.count(func(st *Stats) { st.NoText++ })
 		return domain.Item{}, false
 	}
 	ref := domain.ItemRef{ConnectionID: s.connection.ID, ExternalID: externalID}
-	if strings.TrimSpace(row.DeletedAt) != "" {
+	if deleted {
 		return domain.Item{Ref: ref, Deleted: true}, true
-	}
-	if row.ContentTooLong {
-		s.count(func(st *Stats) { st.TooLong++ })
-		return domain.Item{}, false
-	}
-	if !memutil.ValidText(row.Content) {
-		s.count(func(st *Stats) { st.NoText++ })
-		return domain.Item{}, false
 	}
 	created := memutil.ParseTime(row.CreatedAt)
 	updated := memutil.ParseTime(row.UpdatedAt)
