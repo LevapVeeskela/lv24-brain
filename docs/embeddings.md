@@ -184,3 +184,9 @@ the next run.
   batch except the one-by-one retry of a refused batch.
 - A response is read up to (texts x 8,192 x 26 bytes + 64 KiB), so 6.9 MB for a batch of 32.
 - Server mode has no sidecar and no `brain index --vectors`.
+- Up to 2,000 runes are sent for a record (title, newline, body). A server that truncates a longer
+  input, or refuses it with a 4xx answer, is handled. A server that answers 5xx to an input above
+  the model's window is not: llama.cpp with a 512-token model answers HTTP 500, which counts as
+  "provider unavailable" and stops the run at the first long record. Measured on a real corpus,
+  3,321 of 5,152 record texts were above 600 runes. Until this is fixed, use a model with a larger
+  window or a server that truncates.

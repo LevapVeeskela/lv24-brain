@@ -187,8 +187,13 @@ Gate, measured on 2026-12-07 on the repository fixtures (52 records, 63 tasks) w
 
 Verdict: pass, with one check not exercised (no fixture task expects an empty answer). On
 these fixtures hybrid returns the same first five records as lexical search: the measurement
-shows that it does no harm, not yet that it helps. The real-query set was not measured. That is
-why the default stays `off`.
+shows that it does no harm, not yet that it helps.
+
+The real-query set (30 questions) was measured on a copy of a real data directory of 5,165
+records with the same model: recall@5 0.967 and MRR 0.933 for both lexical and hybrid search,
+search p95 48.8 ms and 78.4 ms. Hybrid found nothing more and was slower. That is why the
+default stays `off`. See [eval.md](eval.md#hybrid-column-and-gate) for the limits of that
+measurement.
 
 ## Compatibility and upgrade notes
 
@@ -218,6 +223,10 @@ why the default stays `off`.
 - The unify report has no per-run read statistics (skipped lines, bad ids).
 - The vector dedup signal scans the project's vectors per item; it is bounded
   to 2,000 lookups and 20 seconds per digest run, then switches off.
+- `brain index --vectors` sends up to 2,000 runes for a record. A server that
+  rejects an input above the model's window instead of truncating it (llama.cpp
+  with a 512-token model answers HTTP 500) stops the run at the first long
+  record. Use a model with a larger window, or a server that truncates.
 
 ## Validation
 

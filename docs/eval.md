@@ -232,8 +232,31 @@ On these fixtures hybrid returns the same top 5 as lexical for every task with
 both embedders: the vector side neither helps (paraphrase recall stays 0.88) nor
 hurts. At 10,000 records the hybrid search without the query vector measured
 p95 56.2 ms (68.8 ms with `min_similarity: 0`, every nearest vector loaded);
-lexical p95 was 14.7 ms. Hybrid stays off by default; the real-query set on the
-owner's corpus is still to be measured.
+lexical p95 was 14.7 ms.
+
+The real-query set was measured on 2026-12-07 on a copy of the owner's data
+directory (5,165 indexed records, 30 questions, `all-minilm` with 384
+dimensions on a loopback llama.cpp server):
+
+| | lexical | hybrid |
+| --- | --- | --- |
+| recall@5 | 0.967 | 0.967 |
+| MRR | 0.933 | 0.933 |
+| search p95 (without the query vector) | 48.8 ms | 78.4 ms |
+| query vector p95 | | 10.1 ms |
+| fallback tasks | | 0 |
+| gate | | PASS (1 check not exercised) |
+
+Hybrid found the same 29 of 30 answers at the same ranks, and the one missed
+answer stayed missed. On this set it adds latency and finds nothing more, so
+hybrid stays off by default. Two limits of this measurement:
+
+- The model is English-first, and part of the corpus is Russian. A
+  multilingual model was not measured.
+- 3,321 of 5,152 record texts were cut to 600 runes by a proxy in front of the
+  server. Without it the run stops: the engine sends up to 2,000 runes for a
+  record, and llama.cpp rejects an input above the model's 512-token window
+  instead of truncating it (see [embeddings.md](embeddings.md#limits)).
 
 ## A question set against a real corpus
 
