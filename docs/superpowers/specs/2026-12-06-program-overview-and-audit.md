@@ -19,7 +19,7 @@
 | S5 | `2026-12-06-s5-web-console-design.md` | Web console in Docker: admin pages, logs, graph page |
 | S6 | `2026-12-06-s6-datasets-design.md` | Training datasets from personal and corporate brains |
 | S7 | `2026-12-06-s7-killer-features.md` | Ranked feature proposals |
-| S8 | `2026-12-07-s8-rag-consolidation-design.md` | Moving every project's RAG and agent memory into one brain: stages, tests, engine gaps (draft, added 2026-12-07) |
+| S8 | `2026-12-07-s8-rag-consolidation-design.md` | Moving every project's RAG and agent memory into one brain: stages, tests, engine gaps (added 2026-12-07) |
 
 ## 1. Audit method
 
@@ -181,8 +181,8 @@ of order; never edit an applied migration):
 | P4 S4 corporate server | ⬜ 0% | 0 of 9 work packages |
 | P5 S5 console | ⬜ 0% | 0 of 9 work packages |
 | P6 S6 datasets | ⬜ 0% | 0 of 6 work packages |
-| P8 S8 consolidation | ⬜ 0% | Spec drafted 2026-12-07, not approved (9 open questions, Q-S8-1..9). 0 of 8 work packages, 3 of them conditional with no trigger today; 0 of 1 stores migrated. Inventory of one workstation done: one Engram database to migrate , one empty note-style store to switch off, no vector database with data, code indexes in several repositories. The private inventory is kept outside this repository. Blocked on: the owner's answers, release and install of 0.32 |
-| Specs | 🔄 89% | 8 of 9 files approved 2026-12-06; S8 drafted 2026-12-07 and waits for approval |
+| P8 S8 consolidation | 🔄 5% | Spec approved 2026-12-07 with the recommended answers to Q-S8-1..9. 0 of 8 work packages done; WP1 (verify) and WP2 (bulk promotion) in progress, 3 of them conditional with no trigger today; 0 of 1 stores migrated. Inventory of one workstation done: one Engram database to migrate , one empty note-style store to switch off, no vector database with data, code indexes in several repositories. The private inventory is kept outside this repository. The per-store migration waits for the release and install of 0.32 |
+| Specs | ✅ 100% | 9 files: 8 approved 2026-12-06, S8 approved 2026-12-07 |
 
 ## 7. Decisions for the owner
 

@@ -1,9 +1,10 @@
 # S8 — Consolidation: moving every project's RAG and agent memory into one brain — design
 
 - Date: 2026-12-07
-- Status: **draft, not approved**. Written on the owner's request of 2026-12-07 ("add the migration
-  of all our RAG from the projects into one lv24-brain database, with tests and a staged export").
-  The open questions in §11 need the owner's answers before any work package starts.
+- Status: **approved by the owner 2026-12-07** with the recommended answer to every question of
+  §11; WP1 and WP2 started the same day with two implementers. Written on the owner's request of
+  2026-12-07 ("add the migration of all our RAG from the projects into one lv24-brain database,
+  with tests and a staged export").
 - Scope: an operational migration (stores that exist today) plus the engine additions it needs.
   Builds on S3 (engine 0.32): eight memory sources, the identity map, the embedding sidecar,
   `brain unify report`.
@@ -187,7 +188,7 @@ started as soon as 0.32 is released and installed; M4 waits for WP1 and WP2).
 | A store type has no source and no text | Class B path: read the documents again |
 | Chunk vectors turn the brain into a second RAG stack | WP6 is gated by a measured loss and by a separate decision |
 
-## 11. Open questions
+## 11. Questions (answered 2026-12-07: the recommended option in every row)
 
 - Q-S8-1. Is "one database" the git records plus a derived sidecar on each machine (recommended),
   or does the owner want a shared vector index on a server (WP8, after P4)?
