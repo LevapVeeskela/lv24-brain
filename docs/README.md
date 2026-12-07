@@ -25,7 +25,7 @@ Chinese). This page indexes the repository docs by audience.
 | [pypi.md](pypi.md) | The thin PyPI launcher and its release runbook |
 | [migration.md](migration.md) | Importing a legacy Company Brain `.brain` directory |
 | [import-engram.md](import-engram.md) | Importing engram memories into brain records |
-| [import-memory.md](import-memory.md) | Importing foreign memory: the eight memory sources, digest dedup, review, vectors, `brain unify report` |
+| [import-memory.md](import-memory.md) | Importing foreign memory: the eight memory sources, digest dedup, bulk promotion and review, vectors, `brain unify report`, `brain unify verify` |
 | [embeddings.md](embeddings.md) | Embedding sidecar: what is sent where, `brain index --vectors`, foreign vectors, vector dedup signal, unify report columns, rebuild |
 | [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
 | [reflection.md](reflection.md) | Reflection and takeaways: reflect flow, review, promotion, feedback, trust rules, config |
