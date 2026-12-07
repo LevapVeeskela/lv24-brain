@@ -562,7 +562,7 @@ build called by absolute path and a temporary home, on new throwaway directories
 
 The two engine defects of §7.5 are fixed on `feat/0.32-unify`.
 
-- **Complete digest and stage gate (`469485a`).** `brain digest --source <c> --all` without
+- **Complete digest and stage gate (`c9e20da`).** `brain digest --source <c> --all` without
   `--limit` scans every stored item (`ProposalDigestOptions.Unbounded`; `Limit == 0` keeps the
   default of 500 for every other caller, and the windowed digest is unchanged). A truncated
   `--write` run says on stderr that a rerun starts from the first item. `digest_reconciles` gains
@@ -574,7 +574,7 @@ The two engine defects of §7.5 are fixed on `feat/0.32-unify`.
   passes; the check is per project and does not prove that records exist, so M4 runs it together
   with `--sample` and `source_count`. Tests: 501 items at the use case, the 620-memory scenario
   through the CLI (24 s, skipped under `-short`), T3 extended with both stages.
-- **Redo after a rollback (`030b038`).** `brain promote <id> --reopen` puts a promoted proposal
+- **Redo after a rollback (`04e8237`).** `brain promote <id> --reopen` puts a promoted proposal
   back to pending when its record is not live (optional port `ProposalReopener`, compare-and-swap
   on the record id; `SetStatus` keeps terminal statuses frozen). A live record, a dismissed
   proposal and an idea proposal are conflicts. Bulk `brain promote --source <c> --reopen` lists
