@@ -4,10 +4,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/levapveeskela/lv24-brain/eval"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
+	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
+	"github.com/levapveeskela/lv24-brain/internal/config"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // registerEvalCompletion keeps the shell completion table in step with the
@@ -15,7 +22,7 @@ import (
 func init() {
 	completionTable = append(completionTable, cmdLeaf("eval",
 		valueFlag("fixtures"), boolFlag("json"), valueFlag("limit"),
-		valueFlag("baseline"), valueFlag("write-baseline")))
+		valueFlag("baseline"), valueFlag("write-baseline"), boolFlag("hybrid"), valueFlag("config")))
 }
 
 // jsonEval is the --json payload: the report first, then the optional gate.
@@ -35,6 +42,8 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	limit := fs.Int("limit", 0, "run only the first N tasks in fixture order")
 	baselinePath := fs.String("baseline", "", "baseline JSON to compare against; exit 1 on regression")
 	writeBaseline := fs.String("write-baseline", "", "write this run as a baseline JSON file")
+	hybrid := fs.Bool("hybrid", false, "also run every task with hybrid search and print the gate verdict")
+	embeddingsConfig := fs.String("config", "", "with --hybrid: brain.yaml whose embeddings block names the embedder (the gate measurement); without it the built-in hash-v1 runs")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -54,12 +63,24 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "brain eval: --limit cannot be combined with a baseline; a baseline must cover every task")
 		return 2
 	}
+	if *embeddingsConfig != "" && !*hybrid {
+		fmt.Fprintln(stderr, "brain eval: --config names the embedder of --hybrid; pass --hybrid")
+		return 2
+	}
+	options := eval.RunOptions{Limit: *limit, Hybrid: *hybrid}
+	if *embeddingsConfig != "" {
+		embedder, err := evalEmbedder(context.Background(), *embeddingsConfig)
+		if err != nil {
+			return reportError(stderr, "eval", err)
+		}
+		options.Embedder = embedder
+	}
 
 	corpus, err := eval.LoadDir(*fixtures)
 	if err != nil {
 		return reportError(stderr, "eval", err)
 	}
-	report, err := eval.Run(context.Background(), corpus, eval.RunOptions{Limit: *limit})
+	report, err := eval.Run(context.Background(), corpus, options)
 	if err != nil {
 		return reportError(stderr, "eval", err)
 	}
@@ -97,6 +118,9 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	}
 
 	printEvalReport(stdout, report)
+	if report.Hybrid != nil {
+		printEvalHybrid(stdout, report)
+	}
 	if comparison == nil {
 		return 0
 	}
@@ -148,6 +172,68 @@ func printEvalComparison(w io.Writer, path string, comparison eval.Comparison) {
 	if comparison.FixtureDigestMismatch {
 		fmt.Fprintln(w, "warning: baseline was produced from different fixtures")
 	}
+}
+
+// evalEmbedder builds the embedder named by the embeddings block of a
+// brain.yaml. Nothing else of that file is read: no data directory, no
+// connection, no other setting.
+func evalEmbedder(ctx context.Context, path string) (ports.Embedder, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read --config: %w", err)
+	}
+	var document struct {
+		Embeddings config.EmbeddingsConfig `yaml:"embeddings"`
+	}
+	if err := yaml.Unmarshal(raw, &document); err != nil {
+		return nil, fmt.Errorf("parse --config: %w", err)
+	}
+	block := document.Embeddings
+	// The block names the endpoint whether or not the sidecar is switched on
+	// in that file; base_url and model are required either way.
+	block.Enabled = true
+	if err := block.Validate(); err != nil {
+		return nil, err
+	}
+	return bootstrap.NewEmbedder(ctx, block, secrets.Default())
+}
+
+// printEvalHybrid prints the lexical and the hybrid column side by side and
+// the gate verdict.
+func printEvalHybrid(w io.Writer, report eval.Report) {
+	lexical, hybrid := report.Metrics, report.Hybrid.Metrics
+	label := report.Hybrid.Embedder
+	if report.Hybrid.Label != "" {
+		label += ", " + report.Hybrid.Label
+	}
+	fmt.Fprintf(w, "\nhybrid: %s (%d dimensions, %d records embedded)\n", label, report.Hybrid.Dim, report.Hybrid.Embedded)
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "metric\tlexical\thybrid")
+	fmt.Fprintf(table, "recall@%d\t%.3f\t%.3f\n", report.K, lexical.RecallAt5, hybrid.RecallAt5)
+	fmt.Fprintf(table, "precision@%d\t%.3f\t%.3f\n", report.K, lexical.PrecisionAt5, hybrid.PrecisionAt5)
+	fmt.Fprintf(table, "MRR\t%.3f\t%.3f\n", lexical.MRR, hybrid.MRR)
+	fmt.Fprintf(table, "superseded leak\t%d/%d\t%d/%d\n", lexical.LeakedTasks, lexical.SupersededTasks, hybrid.LeakedTasks, hybrid.SupersededTasks)
+	fmt.Fprintf(table, "tokens/answer\t%.1f\t%.1f\n", lexical.TokensPerAnswer, hybrid.TokensPerAnswer)
+	fmt.Fprintf(table, "p95 latency ms\t%.2f\t%.2f\n", lexical.P95LatencyMS, hybrid.P95LatencyMS)
+	fmt.Fprintf(table, "  embed p95 ms\t-\t%.2f\n", report.Hybrid.EmbedP95MS)
+	fmt.Fprintf(table, "  search p95 ms\t-\t%.2f\n", report.Hybrid.SearchP95MS)
+	fmt.Fprintf(table, "fallback tasks\t-\t%d\n", report.Hybrid.FallbackTasks)
+	_ = table.Flush()
+
+	gate := report.Hybrid.Gate
+	verdict := gate.Verdict()
+	scope := "gate measurement"
+	if !gate.Measurement {
+		scope = "not a gate measurement"
+	}
+	fmt.Fprintf(w, "\ngate: %s (%s)\n", verdict, scope)
+	table = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "check\tlexical\thybrid\trule\tstatus")
+	for _, check := range gate.Checks {
+		fmt.Fprintf(table, "%s\t%.3f\t%.3f\t%s\t%s\n", check.Name, check.Lexical, check.Hybrid, check.Rule, check.Status)
+	}
+	_ = table.Flush()
+	fmt.Fprintf(w, "note: %s\n", gate.Note)
 }
 
 // evalRegression reports every failed check on stderr and returns exit 1.

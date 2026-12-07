@@ -9,10 +9,13 @@ SQLite index, no network, no model and no external service.
 go run ./cmd/brain eval --fixtures eval/fixtures
 go run ./cmd/brain eval --fixtures eval/fixtures --json
 go run ./cmd/brain eval --fixtures eval/fixtures --baseline eval/baseline.json
+go run ./cmd/brain eval --hybrid                              # lexical and hybrid columns, hash-v1
+go run ./cmd/brain eval --hybrid --config /path/to/brain.yaml # the gate measurement with a real embedder
 ```
 
 The command exits 0 when the run matches its baseline (or when no baseline is
 given), 1 on a metric regression or a fixture error, and 2 on a usage error.
+The hybrid gate verdict is a report, not an exit code.
 
 ## Metrics
 
@@ -147,6 +150,74 @@ small latency moves as noise.
 
 Baseline files are stable JSON (`version`, `fixture_digest`, `task_count`,
 `metrics`) and belong in review like code.
+
+## Hybrid column and gate
+
+`--hybrid` embeds the fixture corpus into a temporary sidecar and runs every task
+twice over the same brain: once lexical (the column `--baseline` compares: the
+same tasks and corpus as a run without `--hybrid`; ties between equal scores may
+order differently between runs, so tie-dependent values such as tokens/answer
+can differ slightly) and once with hybrid search
+([search.md](search.md#hybrid-search)). Text output prints both columns side by
+side and the gate verdict; `--json` adds `report.hybrid` with the column
+metrics, per-task results (`support`, `embed_ms`, `fallback`), the query-vector
+latency (`embed_p50_latency_ms`, `embed_p95_latency_ms`), the hybrid latency
+without it (`search_p95_latency_ms`) and `gate`.
+
+The embedder:
+
+- **Without `--config`**: the built-in `hash-v1`, a deterministic feature-hashing
+  embedder (384 dimensions, no model, no network). It keeps the hybrid path under
+  regression test and is labelled **not a gate measurement**.
+- **With `--config <brain.yaml>`**: only the `embeddings` block of that file is
+  read (`base_url`, `model`, `api_key`, `allow_remote`, `dim`); `base_url` and
+  `model` are required even when `enabled` is false there. The fixture texts and
+  queries (public, from this repository) are sent to that endpoint. This is the
+  gate measurement. `--config` without `--hybrid` is a usage error.
+
+The gate (spec S3 §6.5) holds when every check passes:
+
+| Check | Rule |
+| --- | --- |
+| `recall_at_5` | hybrid ≥ lexical |
+| `mrr` | hybrid ≥ lexical |
+| `superseded_leak_tasks` | hybrid = 0 |
+| `none_without_expected` | hybrid ≥ lexical (tasks without an expected record answered `none`) |
+| `fallback_tasks` | hybrid = 0 (a fallback would measure the lexical path) |
+| `search_p95_ms` | hybrid < 100 ms without the query vector, on the fixture corpus |
+
+A check no task can fail is printed as `not exercised (0 tasks)` (`status` in
+JSON, with `gate.not_exercised` counting them) and does not decide the verdict,
+which then reads, for example, `PASS (1 check not exercised)`. On the authored
+fixtures every task expects a record, so `none_without_expected` is not
+exercised; the fixtures stay unchanged because the baseline is pinned to them.
+
+The p95 bound at 10,000 records is a separate test that builds a synthetic
+corpus (384 dimensions, `hash-v1`) and is skipped unless asked for:
+
+```sh
+BRAIN_HYBRID_BENCH=1 go test ./eval -run TestHybridLatency10k -count=1 -v
+```
+
+The real-query set needs the owner's corpus and is measured on a copy, not by
+`brain eval`.
+
+Measured on 2026-12-06 (development machine, Windows, fixtures of digest
+`d2c0bc15…`):
+
+| | lexical | hybrid, `hash-v1` |
+| --- | --- | --- |
+| recall@5 | 0.968 | 0.905 |
+| MRR | 0.948 | 0.785 |
+| superseded leak | 0/13 | 0/13 |
+| p95 latency | 3.6 ms | 4.5 ms |
+| gate | | FAIL (1 check not exercised) (not a gate measurement) |
+
+At 10,000 records the hybrid search without the query vector measured p95
+42.2 ms (51 ms with `min_similarity: 0`, every nearest vector loaded); lexical
+p95 was 14.8 ms. No local embedding model was running during that session, so
+the gate has **not been measured with a real model** yet; hybrid stays off by
+default.
 
 ## Temporal and staleness tasks
 

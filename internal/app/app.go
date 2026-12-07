@@ -76,6 +76,8 @@ type Dependencies struct {
 type App struct {
 	cfg  config.BrainConfig
 	deps Dependencies
+	// queryMemo reuses the last hybrid query embedding (search_hybrid.go).
+	queryMemo *hybridQueryMemo
 }
 
 // New builds an App. Adapters may be nil until their feature is wired.
@@ -83,7 +85,7 @@ func New(cfg config.BrainConfig, deps Dependencies) *App {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &App{cfg: cfg, deps: deps}
+	return &App{cfg: cfg, deps: deps, queryMemo: &hybridQueryMemo{}}
 }
 
 // InitOptions configures a new brain instance.

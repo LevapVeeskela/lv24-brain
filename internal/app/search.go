@@ -122,6 +122,11 @@ type SearchOptions struct {
 	Subtype  string
 	Scope    string
 	TopicKey string
+	// Hybrid selects the ranking: the zero value SearchHybridOff is lexical,
+	// SearchHybridConfig follows search.hybrid in brain.yaml (user search
+	// entry points only) and SearchHybridOn forces fusion. Local and git mode
+	// only; server mode refuses SearchHybridOn and ignores the setting.
+	Hybrid SearchHybridMode
 }
 
 // SearchReport is one search response: the ranked page and what the query had
@@ -144,6 +149,9 @@ type SearchReport struct {
 	// Excluded lists the records the response withheld and why. A reason is
 	// one of the Excluded* constants.
 	Excluded []ExcludedHit
+	// Hybrid reports whether the search was asked to fuse vector neighbours
+	// and whether it did. Zero for a lexical search.
+	Hybrid HybridReport
 }
 
 // Support tiers of a search response.
@@ -271,7 +279,7 @@ func (a *App) SearchWithReport(ctx context.Context, opts SearchOptions) (SearchR
 	// repair another process runs and never starts a second one: it answers
 	// from the current projection and says so.
 	refreshing := errors.Is(a.repairIndexIfDirty(ctx, 0), errIndexRepairBusy)
-	report, err := a.search(ctx, opts, []string{KindDump, KindItem}, a.deps.Index.Search, true)
+	report, err := a.searchLocal(ctx, opts)
 	if err != nil || !refreshing {
 		return report, err
 	}
@@ -297,6 +305,13 @@ func joinNotice(current, extra string) string {
 // query leaves MatchMode and Now zero and sends exactly one request, because
 // the server owns its ranking.
 func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string, run func(context.Context, ports.Query) ([]ports.Hit, error), local bool) (SearchReport, error) {
+	return a.searchWithPlan(ctx, opts, rawKinds, run, local, nil)
+}
+
+// searchWithPlan is search; a non-nil plan (local only) fuses the lexical
+// candidates with the nearest vectors before dedup, support gate, preview cut
+// and grants. A nil plan is the lexical search, unchanged.
+func (a *App) searchWithPlan(ctx context.Context, opts SearchOptions, rawKinds []string, run func(context.Context, ports.Query) ([]ports.Hit, error), local bool, plan *hybridPlan) (SearchReport, error) {
 	text := strings.TrimSpace(opts.Text)
 	if text == "" {
 		return SearchReport{}, domain.NewValidationError("search.query", "is required")
@@ -361,6 +376,13 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 			relaxed = false
 		}
 	}
+	// A hybrid search reads a wider lexical candidate list with the signal
+	// contributions, and applies the score floor to the fused score.
+	candidates := limit
+	if plan != nil {
+		candidates = hybridCandidateLimit(limit)
+		query.Limit, query.Explain, query.MinScore = candidates, true, 0
+	}
 	hits, err := run(ctx, query)
 	if err != nil {
 		return SearchReport{}, err
@@ -374,9 +396,16 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 		if runErr != nil {
 			return SearchReport{}, runErr
 		}
-		if merged, used := mergeRelaxedHits(hits, relaxedHits, limit); used {
+		if merged, used := mergeRelaxedHits(hits, relaxedHits, candidates); used {
 			hits = merged
 			report.Relaxed = true
+		}
+	}
+	var vectorOnly map[string]bool
+	if plan != nil {
+		hits, vectorOnly, err = a.fuseHybrid(ctx, plan, query, hits, opts, limit)
+		if err != nil {
+			return SearchReport{}, err
 		}
 	}
 	// The same record written on two machines is one answer, not two: the
@@ -393,7 +422,11 @@ func (a *App) search(ctx context.Context, opts SearchOptions, rawKinds []string,
 		if query.MatchMode == ports.MatchModeAll {
 			strictSet = hitKeys(strict)
 		}
-		report.Support, hits, withheld = a.supportGate(ctx, opts, hits, strictSet)
+		if plan != nil {
+			report.Support, hits, withheld = a.hybridSupportGate(ctx, opts, hits, strictSet, vectorOnly)
+		} else {
+			report.Support, hits, withheld = a.supportGate(ctx, opts, hits, strictSet)
+		}
 		report.Excluded = append(report.Excluded, withheld...)
 	}
 	// The preview stays a preview: --full adds the body next to it instead of
@@ -463,6 +496,8 @@ func localOnlySearchOption(opts SearchOptions) string {
 		return "the scope filter"
 	case opts.TopicKey != "":
 		return "the topic filter"
+	case opts.Hybrid == SearchHybridOn:
+		return "hybrid search"
 	default:
 		return ""
 	}

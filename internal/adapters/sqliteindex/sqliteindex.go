@@ -987,6 +987,36 @@ func (i *Index) Search(ctx context.Context, query ports.Query) ([]ports.Hit, err
 // asks for it, the weighted contribution of each signal and the document body.
 func (i *Index) runSearch(ctx context.Context, query ports.Query, match string) ([]ports.Hit, error) {
 	statement, args := buildSearchStatement(query, match)
+	return i.queryHits(ctx, query, statement, args)
+}
+
+// HitsByKeys implements ports.KeyedHitLoader: it returns the documents with
+// these index keys that pass every filter of query, ranked like a search with
+// a zero lexical term. Unknown keys and documents the filters refuse are
+// absent from the answer. At most MaxLimit keys are accepted.
+func (i *Index) HitsByKeys(ctx context.Context, keys []string, query ports.Query) ([]ports.Hit, error) {
+	if err := validateOrder(query.Order); err != nil {
+		return nil, err
+	}
+	unique := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key != "" && !slices.Contains(unique, key) {
+			unique = append(unique, key)
+		}
+	}
+	if len(unique) == 0 {
+		return []ports.Hit{}, nil
+	}
+	if len(unique) > MaxLimit {
+		return nil, domain.NewValidationError("search.keys", fmt.Sprintf("must not exceed %d keys", MaxLimit))
+	}
+	query.Limit = len(unique)
+	statement, args := buildKeysStatement(query, unique)
+	return i.queryHits(ctx, query, statement, args)
+}
+
+// queryHits runs a ranked statement and scans its hits.
+func (i *Index) queryHits(ctx context.Context, query ports.Query, statement string, args []any) ([]ports.Hit, error) {
 	rows, err := i.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqliteindex: search: %w", err)
@@ -1085,11 +1115,35 @@ func contributions(values [5]float64) []float64 {
 // project, kind, since, validity, score and limit follow in the order the
 // placeholders appear in rankedSelectPrefix and rankedSelectSuffix.
 func buildSearchStatement(query ports.Query, match string) (string, []any) {
+	return buildRankedStatement(query, match, nil)
+}
+
+// buildKeysStatement is buildSearchStatement over the documents with these
+// keys instead of an FTS5 match: the same filters, signals and order, with a
+// zero lexical term.
+func buildKeysStatement(query ports.Query, keys []string) (string, []any) {
+	return buildRankedStatement(query, "", keys)
+}
+
+// buildRankedStatement assembles the ranked query from an FTS5 match, or from
+// a key list when keys is not empty. The filter clauses are shared, so a
+// document loaded by key passes exactly the filters a matched one does.
+func buildRankedStatement(query ports.Query, match string, keys []string) (string, []any) {
 	var builder strings.Builder
-	builder.WriteString(rankedSelectPrefix(query.IncludeBody))
-	// Placeholder order follows the SQL text: the four snippet arguments, the
-	// ranking instant (recency) and then the MATCH expression.
-	args := []any{snippetStart, snippetEnd, snippetEllipsis, snippetTokenSpan, query.NowOrClock().Unix(), match}
+	var args []any
+	if len(keys) > 0 {
+		builder.WriteString(rankedSelectHead(query.IncludeBody, len(keys)))
+		// The ranking instant (recency) precedes the key list in the SQL text.
+		args = append(args, query.NowOrClock().Unix())
+		for _, key := range keys {
+			args = append(args, key)
+		}
+	} else {
+		builder.WriteString(rankedSelectPrefix(query.IncludeBody))
+		// Placeholder order follows the SQL text: the four snippet arguments, the
+		// ranking instant (recency) and then the MATCH expression.
+		args = []any{snippetStart, snippetEnd, snippetEllipsis, snippetTokenSpan, query.NowOrClock().Unix(), match}
+	}
 
 	if clause, projectArgs := projectCondition(query); clause != "" {
 		builder.WriteString(" AND " + clause)
@@ -1161,7 +1215,7 @@ func buildSearchStatement(query ports.Query, match string) (string, []any) {
 		args = append(args, query.NowOrClock().UnixNano())
 	}
 
-	builder.WriteString(rankedSelectSuffix(strings.TrimSpace(query.Order)))
+	builder.WriteString(rankedSelectTail(strings.TrimSpace(query.Order), len(keys) == 0))
 	args = append(args, query.MinScore, normalizeLimit(query.Limit))
 	return builder.String(), args
 }

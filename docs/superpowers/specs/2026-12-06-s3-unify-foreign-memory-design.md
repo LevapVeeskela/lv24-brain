@@ -755,6 +755,66 @@ Recorded by the WP1 implementer; they describe the code as built.
   the record metadata (mem0 stores its payload, text in `data`, as Chroma metadata; not verified
   against mem0's chroma adapter in WP4), plus `ports.VectorSource`.
 
+### 11.7 Notes from WP6
+
+- **Where it lives.** `internal/app/search_hybrid.go` (mode, plan, fusion, gate, fallback);
+  `search.go` only routes the local branch through `searchLocal` and passes an optional plan to
+  the existing core (`searchWithPlan`), which widens the lexical candidate query, fuses before
+  dedup and gates the lexical subset. With no plan the core is the old code path; the lexical
+  SQL and arguments of the base commit are pinned as golden text in
+  `sqliteindex/keys_test.go` (default query and every filter), and `eval/baseline.json` was not
+  edited.
+- **New index port.** `ports.KeyedHitLoader.HitsByKeys(ctx, keys, Query)`, implemented by
+  `sqliteindex` through the same statement builder (`buildRankedStatement`: a key source swaps the
+  FTS5 match for `d.id IN (...)`, the snippet for the leading 400 body characters and the
+  relevance for 0; every filter clause is shared). `ports.Explain.Hybrid *HybridExplain` carries
+  `fusion`, `lexical_rank`, `vector_rank`, `cosine`.
+- **Config.** `search{hybrid: off|on, min_similarity}` (`internal/config/search.go`); unquoted
+  `on`/`off` load as strings (yaml.v3). `SearchOptions.Hybrid` is the tri-state
+  (`SearchHybridOff|Config|On`). The zero value is `Off`, so every internal search (context, raw
+  excerpts, write hints, digests) stays lexical; only `brain search`, MCP `brain_search`
+  (`SearchInput.Lexical`, internal and not in the schema, is set by the write hints) and local
+  API `GET /v1/search` pass `Config` and follow the setting.
+- **Active space and memo.** The active space is read from the sidecar `Stats` (the one space of
+  the configured model, and of `embeddings.dim` when set), not probed from the embedder; none or
+  several is `no-vectors` without an embedder call. The query is embedded once and its length
+  checked against the space (`embedder-error`). One memo entry per `App` (query text + space,
+  5 s, failures included) makes a multi-project local API search embed once and time out once;
+  the local API joins the distinct notices.
+- **Deviations.** (1) `--min-score` applies to the fused score in hybrid mode (the lexical
+  candidate query runs without it); the decision block did not say. (2) An empty `Nearest` answer
+  for the searched project and kinds is reported as `no-vectors` (the space itself comes from
+  one `Stats` read per query). (3) The embedder call runs in its own goroutine, so an embedder that ignores its context
+  still cannot hold a search beyond 300 ms. (4) Vector rank counts every nearest vector, also
+  those under the floor; the floor only decides whether a vector-only document is loaded. (5) The
+  `vector` match reason is set on vector-only hits only. (6) The local API `explain` keeps its frozen shape:
+  `bm25` is 0 in a hybrid result and the fused contribution is not listed there.
+- **CLI.** `brain search --hybrid|--lexical` (exit 2 together); JSON `hybrid: {requested, used,
+  fallback}` only when hybrid was requested; text prints the notice on stderr and an `hybrid`
+  explain line. The resolved mode (flag or setting) is part of the cursor fingerprint (a lexical
+  search keeps its old cursors), and the cursor records whether its page was fused; a
+  continuation that ranked the other way is refused with exit 2. MCP and local API cursors use
+  their own mechanisms and are unchanged. `brain eval --hybrid [--config brain.yaml]`; `--config` alone is exit 2.
+- **Numbers (2026-12-06, development machine).** Fixtures (52 records, 63 tasks), lexical vs
+  hybrid with `hash-v1`: recall@5 0.968 vs 0.905, MRR 0.948 vs 0.785, leak 0/13 vs 0/13,
+  p95 3.6 vs 4.5 ms, no fallback. Gate: **FAIL** on recall and MRR, `none_without_expected` not
+  exercised (no fixture task expects no answer); not a gate measurement.
+  10,000 records x 384 dimensions (`BRAIN_HYBRID_BENCH=1`): hybrid without the query vector p95
+  42.2 ms (p50 29.5 ms), 50.8 ms with the floor at 0 (1,375 vector-only hits over 200 queries);
+  lexical p95 14.8 ms; `hash-v1` embedding time below timer resolution. The latency condition
+  holds. **Not measured with a real model**: no embedding endpoint was running on 127.0.0.1:11434
+  or :1234. The lexical column differs from `eval/baseline.json` (recall 0.968 vs 0.984) at the
+  head commit too; the baseline comparison passes within its tolerance.
+- **For WP8 and the release notes.** Hybrid stays off by default; the gate has not passed and has
+  not been measured with a real model. Say so, give the `hash-v1` and 10k numbers above, and that
+  `brain eval --hybrid --config <brain.yaml>` is the measurement to run once a model is chosen
+  (Q-S3-2). Docs: `docs/search.md` § Hybrid search, `docs/eval.md` § Hybrid column and gate.
+- **Fixed (found in WP6).** Writing a stub note, attempt or handoff into a project with other
+  records panicked: `relationDupRecord` (`internal/app/relations.go`) indexed `records[0]` of a
+  helper that skips stubs. All three kinds now guard with `len(records) == 1` like decisions, so a
+  stub has no relation candidates (`TestStubWriteProposesNoRelationCandidates`). The hybrid test
+  fixture writes a stub note again.
+
 ### 11.8 Notes from WP8
 
 - **Unify report.** `App.UnifyReport` (`internal/app/unify.go`), CLI `brain unify report`

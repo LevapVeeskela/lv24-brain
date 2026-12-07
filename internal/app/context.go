@@ -390,6 +390,9 @@ func (a *App) contextSearch(ctx context.Context, query, projectID string, kinds 
 		// decision, attempt or note even when a future caller widens Kinds.
 		// Takeaways reach context only through their own lessons layer.
 		ExcludeKinds: retrievalExcludedKinds(),
+		// Context runs under a tight time budget: it stays lexical even with
+		// search.hybrid: on (spec S3 §6.4).
+		Hybrid: SearchHybridOff,
 	})
 }
 

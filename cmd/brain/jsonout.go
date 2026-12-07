@@ -252,6 +252,30 @@ type jsonExplain struct {
 	ImportanceShare float64 `json:"importance_share"`
 	PinShare        float64 `json:"pin_share"`
 	LinkShare       float64 `json:"link_share"`
+	// The hybrid fields are present only in a hybrid result: bm25 is then 0
+	// and fusion holds the fused relevance contribution.
+	Fusion      *float64 `json:"fusion,omitempty"`
+	FusionShare *float64 `json:"fusion_share,omitempty"`
+	LexicalRank *int     `json:"lexical_rank,omitempty"`
+	VectorRank  *int     `json:"vector_rank,omitempty"`
+	Cosine      *float64 `json:"cosine,omitempty"`
+}
+
+// jsonHybrid reports a search that was asked to run hybrid: whether it did,
+// and the fallback reason when it did not.
+type jsonHybrid struct {
+	Requested bool   `json:"requested"`
+	Used      bool   `json:"used"`
+	Fallback  string `json:"fallback,omitempty"`
+}
+
+// toJSONHybrid is nil for a search that was not asked to run hybrid, so a
+// lexical answer keeps its shape.
+func toJSONHybrid(report app.HybridReport) *jsonHybrid {
+	if !report.Requested {
+		return nil
+	}
+	return &jsonHybrid{Requested: report.Requested, Used: report.Used, Fallback: report.Fallback}
 }
 
 // jsonSearch is `brain search --json`. Relaxed reports that the strict term
@@ -267,6 +291,7 @@ type jsonSearch struct {
 	Hits       []jsonHit      `json:"hits"`
 	Support    jsonSupport    `json:"support"`
 	Excluded   []jsonExcluded `json:"excluded"`
+	Hybrid     *jsonHybrid    `json:"hybrid,omitempty"`
 }
 
 // jsonSupport says whether the page answers the query and why.
@@ -317,7 +342,7 @@ func toJSONExplain(hit ports.Hit) *jsonExplain {
 		return nil
 	}
 	shares := explainShares(hit)
-	return &jsonExplain{
+	explain := &jsonExplain{
 		BM25:            hit.Explain.BM25,
 		Recency:         hit.Explain.Recency,
 		Importance:      hit.Explain.Importance,
@@ -329,6 +354,13 @@ func toJSONExplain(hit ports.Hit) *jsonExplain {
 		PinShare:        shares[3],
 		LinkShare:       shares[4],
 	}
+	if fused := hit.Explain.Hybrid; fused != nil {
+		fusion, share := fused.Fusion, fusionShare(hit)
+		lexicalRank, vectorRank, cosine := fused.LexicalRank, fused.VectorRank, fused.Cosine
+		explain.Fusion, explain.FusionShare = &fusion, &share
+		explain.LexicalRank, explain.VectorRank, explain.Cosine = &lexicalRank, &vectorRank, &cosine
+	}
+	return explain
 }
 
 // jsonProposalDigest is `brain digest --source --json`. Mode is "proposals" so

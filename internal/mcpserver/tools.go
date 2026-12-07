@@ -145,6 +145,11 @@ type SearchInput struct {
 	// 7d), a date (2026-11-01) or an RFC3339 time; empty keeps everything.
 	// The backend parses and validates it.
 	Since string
+	// Lexical forces the lexical ranking. It is internal and not part of the
+	// tool schema: the similar-records hint of a write sets it so a write
+	// never sends text to the embedder; brain_search leaves it false and
+	// follows search.hybrid.
+	Lexical bool
 }
 
 // Project is a registered project.
@@ -839,6 +844,7 @@ func (s *Server) similarRecords(ctx context.Context, projectID, title, newID str
 		Query:     query,
 		ProjectID: projectID,
 		Limit:     similarSearchLimit,
+		Lexical:   true,
 	})
 	if err != nil {
 		return []SimilarHit{}

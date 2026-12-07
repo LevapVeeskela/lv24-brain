@@ -128,6 +128,7 @@ var completionTable = []completionCmd{
 	cmdLeaf("search", valueFlag("project"), valueFlag("limit"), choiceFlag("kind", completionSearchKinds...),
 		boolFlag("dumps"), boolFlag("include-stubs"), valueFlag("since"), valueFlag("as-of"), boolFlag("include-superseded"), boolFlag("all-time"),
 		choiceFlag("match-mode", "all", "any"), valueFlag("min-score"), boolFlag("relaxed"), boolFlag("explain"),
+		boolFlag("hybrid"), boolFlag("lexical"),
 		boolFlag("full"), valueFlag("page-size"), valueFlag("cursor"), valueFlag("subtype"), valueFlag("scope"), valueFlag("topic"),
 		boolFlag("json"), valueFlag("config")),
 	cmdLeaf("get", valueFlag("project"), valueFlag("max-tokens"), boolFlag("json"), valueFlag("config")),

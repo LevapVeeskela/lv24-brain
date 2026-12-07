@@ -49,7 +49,8 @@ go test ./...
 Optional helpers:
 
 ```sh
-go run ./cmd/brain eval --config ~/brain/brain.yaml   # offline retrieval metric
+go run ./cmd/brain eval                                         # offline retrieval metric (fixtures)
+go run ./cmd/brain eval --hybrid --config ~/brain/brain.yaml    # + hybrid column and gate (embeddings block only)
 go build -ldflags "-H windowsgui" -o bin/brain-task.exe ./cmd/braintask
 ```
 

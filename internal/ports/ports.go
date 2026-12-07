@@ -262,6 +262,33 @@ type Explain struct {
 	Importance float64
 	Pin        float64
 	Link       float64
+	// Hybrid is set only in a hybrid search result. BM25 is then 0 and
+	// Hybrid.Fusion holds the relevance contribution that replaced it, so the
+	// contributions still sum to Score. Nil in a lexical result.
+	Hybrid *HybridExplain
+}
+
+// HybridExplain is the fused relevance of one hybrid search hit.
+type HybridExplain struct {
+	// Fusion is the weighted reciprocal-rank relevance contribution.
+	Fusion float64
+	// LexicalRank and VectorRank are 1-based ranks in the lexical and the
+	// nearest-vector candidate lists; 0 when the hit was not in that list.
+	LexicalRank int
+	VectorRank  int
+	// Cosine is the similarity of the record vector to the query vector; 0
+	// when the hit was not among the nearest vectors.
+	Cosine float64
+}
+
+// KeyedHitLoader is implemented by a local index that can load documents by
+// their index key under the filters of a Query (validity, stubs, kinds,
+// project, scope, since, classification) with a zero lexical term. Hybrid
+// search uses it for documents that only the vector side found: a document
+// the filters refuse is not returned. Text, MatchMode and Limit of the query
+// are ignored; MinScore applies to the score without a lexical term.
+type KeyedHitLoader interface {
+	HitsByKeys(ctx context.Context, keys []string, query Query) ([]Hit, error)
 }
 
 // Query narrows a full-text search.

@@ -1289,10 +1289,13 @@ func similarRecords(application *app.App, projectID, query, newID string) ([]sim
 	if query == "" {
 		return nil, nil
 	}
+	// Lexical on purpose: a write hint never sends the new record's text to
+	// the embedder, whatever search.hybrid says.
 	hits, err := application.SearchWith(context.Background(), app.SearchOptions{
 		Text:      query,
 		ProjectID: projectID,
 		Limit:     similarSearchLimit,
+		Hybrid:    app.SearchHybridOff,
 	})
 	if err != nil {
 		return nil, err
@@ -2173,6 +2176,8 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	minScore := fs.Float64("min-score", 0, "drop hits with a composite relevance below this value (0..1)")
 	relaxed := fs.Bool("relaxed", false, "with --match-mode all, retry the terms joined with OR when the strict pass finds nothing")
 	explain := fs.Bool("explain", false, "show the weighted contribution of every ranking signal")
+	hybrid := fs.Bool("hybrid", false, "fuse the lexical ranking with the nearest vectors of the embedding sidecar for this call (overrides search.hybrid)")
+	lexical := fs.Bool("lexical", false, "use the lexical ranking only for this call (overrides search.hybrid)")
 	full := fs.Bool("full", false, "print the whole record body instead of a preview")
 	pageSize := fs.Int("page-size", 0, "hits per page with --cursor; 0 uses --limit")
 	cursor := fs.String("cursor", "", "page cursor from a previous search; cursors are bound to their query")
@@ -2233,6 +2238,10 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "brain search: --min-score must be between 0 and 1")
 		return 2
 	}
+	if *hybrid && *lexical {
+		fmt.Fprintln(stderr, "brain search: --hybrid and --lexical cannot be combined")
+		return 2
+	}
 	sinceTime, err := domain.ParseSince(*since, time.Now())
 	if err != nil {
 		fmt.Fprintf(stderr, "brain search: --%v\n", err)
@@ -2275,7 +2284,14 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	filter := searchFilterFingerprint(query, projectID, strings.ToLower(strings.TrimSpace(*matchMode)),
 		fmt.Sprint(*minScore), fmt.Sprint(*dumps), *kinds, *since, asOf.Format(time.RFC3339Nano), fmt.Sprint(includeSuperseded),
 		strings.TrimSpace(*subtype), strings.TrimSpace(*scope), strings.TrimSpace(*topic), fmt.Sprint(*includeStubs))
-	offset, err := decodeSearchCursor(*cursor, filter)
+	hybridMode := searchHybridMode(*hybrid, *lexical)
+	hybridRequested := runtime.App.HybridRequested(hybridMode)
+	if hybridRequested {
+		// The resolved mode (flag or search.hybrid) binds the cursor; a
+		// lexical search keeps the cursors it always produced.
+		filter = searchFilterFingerprint(filter, "hybrid", "true")
+	}
+	offset, cursorRanking, err := decodeSearchCursorRanked(*cursor, filter)
 	if err != nil {
 		fmt.Fprintf(stderr, "brain search: --cursor: %v\n", err)
 		return 2
@@ -2299,6 +2315,7 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 		Subtype:           *subtype,
 		Scope:             *scope,
 		TopicKey:          *topic,
+		Hybrid:            hybridMode,
 	}
 	if searchOptionsHook != nil {
 		searchOptionsHook(options)
@@ -2310,7 +2327,12 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 	if report.Notice != "" {
 		fmt.Fprintf(stderr, "brain search: %s\n", report.Notice)
 	}
-	pageHits, page := pageSearchHits(report.Hits, offset, size, requested, filter)
+	ranking := searchPageRanking(report.Hybrid)
+	if err := checkSearchRanking(offset, cursorRanking, ranking); err != nil {
+		fmt.Fprintf(stderr, "brain search: --cursor: %v\n", err)
+		return 2
+	}
+	pageHits, page := pageSearchHitsRanked(report.Hits, offset, size, requested, filter, ranking)
 	if *asJSON {
 		return writeJSONReport(stdout, stderr, "search", jsonSearch{
 			Query:      query,
@@ -2322,6 +2344,7 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 			Hits:       toJSONHits(pageHits),
 			Support:    toJSONSupport(report.Support),
 			Excluded:   toJSONExcluded(report.Excluded),
+			Hybrid:     toJSONHybrid(report.Hybrid),
 		})
 	}
 	if report.Relaxed {
@@ -2374,10 +2397,50 @@ func explainLine(hit ports.Hit) string {
 	}
 	shares := explainShares(hit)
 	const signals = "bm25 %.3f  recency %.3f  importance %.3f  pin %.3f  link %.3f"
-	return "reasons: " + reasons +
+	line := "reasons: " + reasons +
 		"\n  contribution  " + fmt.Sprintf(signals,
 		hit.Explain.BM25, hit.Explain.Recency, hit.Explain.Importance, hit.Explain.Pin, hit.Explain.Link) +
 		"\n  share         " + fmt.Sprintf(signals, shares[0], shares[1], shares[2], shares[3], shares[4])
+	if fused := hit.Explain.Hybrid; fused != nil {
+		line += fmt.Sprintf("\n  hybrid        fusion %.3f (share %.3f)  lexical_rank %d  vector_rank %d  cosine %.3f",
+			fused.Fusion, fusionShare(hit), fused.LexicalRank, fused.VectorRank, fused.Cosine)
+	}
+	return line
+}
+
+// searchHybridMode maps --hybrid and --lexical; neither follows search.hybrid
+// in brain.yaml.
+func searchHybridMode(hybrid, lexical bool) app.SearchHybridMode {
+	switch {
+	case hybrid:
+		return app.SearchHybridOn
+	case lexical:
+		return app.SearchHybridOff
+	default:
+		return app.SearchHybridConfig
+	}
+}
+
+// searchPageRanking is the cursor ranking of one page: empty for a lexical
+// search, fused or lexical (a fallback) for a hybrid-requested one.
+func searchPageRanking(report app.HybridReport) string {
+	switch {
+	case !report.Requested:
+		return ""
+	case report.Used:
+		return searchRankingFused
+	default:
+		return searchRankingLexical
+	}
+}
+
+// fusionShare is the fused relevance contribution over the score; zero for a
+// lexical hit or a zero score.
+func fusionShare(hit ports.Hit) float64 {
+	if hit.Explain == nil || hit.Explain.Hybrid == nil || hit.Score <= 0 {
+		return 0
+	}
+	return hit.Explain.Hybrid.Fusion / hit.Score
 }
 
 // explainShares returns each signal's contribution over the score, in the

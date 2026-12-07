@@ -525,7 +525,17 @@ func (b mcpBackend) searchOptions(in mcpserver.SearchInput) (app.SearchOptions, 
 		Scope:        in.Scope,
 		IncludeDumps: in.IncludeDumps,
 		Since:        since,
+		Hybrid:       mcpSearchHybridMode(in.Lexical),
 	}, nil
+}
+
+// mcpSearchHybridMode is the ranking of an MCP search: brain_search follows
+// search.hybrid, an internal lexical search (a write hint) stays lexical.
+func mcpSearchHybridMode(lexical bool) app.SearchHybridMode {
+	if lexical {
+		return app.SearchHybridOff
+	}
+	return app.SearchHybridConfig
 }
 
 func (b mcpBackend) Search(ctx context.Context, in mcpserver.SearchInput) ([]mcpserver.Hit, error) {

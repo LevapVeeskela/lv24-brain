@@ -657,12 +657,15 @@ func (a *App) relationCandidates(ctx context.Context, projectID string, record R
 }
 
 // relationDupRecord prepares one record for the similarity comparison, using the
-// same text rules the near-duplicate detector uses.
+// same text rules the near-duplicate detector uses. The helpers skip stub
+// records, so a stub of any kind has no comparable form (ok false).
 func relationDupRecord(record Record) (dupRecord, bool) {
 	switch {
 	case record.Note != nil:
 		records := noteDupRecords([]domain.Note{*record.Note})
-		return records[0], true
+		if len(records) == 1 {
+			return records[0], true
+		}
 	case record.Decision != nil:
 		records := decisionDupRecords([]domain.Decision{*record.Decision})
 		if len(records) == 1 {
@@ -670,10 +673,14 @@ func relationDupRecord(record Record) (dupRecord, bool) {
 		}
 	case record.Attempt != nil:
 		records := attemptDupRecords([]domain.Attempt{*record.Attempt})
-		return records[0], true
+		if len(records) == 1 {
+			return records[0], true
+		}
 	case record.Handoff != nil:
 		records := handoffDupRecords([]domain.Handoff{*record.Handoff})
-		return records[0], true
+		if len(records) == 1 {
+			return records[0], true
+		}
 	}
 	return dupRecord{}, false
 }

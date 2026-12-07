@@ -209,10 +209,11 @@ it by id.
 | `--include-superseded` / `--all-time` | search the archive: records whose validity ended, by supersede or invalidation. |
 | `--min-score <0..1>` | drop hits below the composite score. |
 | `--explain` | add per-signal contributions (JSON `explain`, text `score`/`reasons` lines). |
+| `--hybrid` / `--lexical` | fuse the lexical ranking with the nearest vectors of the embedding sidecar, or keep it lexical, for this call; they override `search.hybrid` and exclude each other (exit 2). See [Hybrid search](#hybrid-search). |
 | `--full` | return each hit's whole body alongside its preview (JSON `body`). |
 | `--page-size <n>` | hits per page; defaults to `--limit`. |
 | `--cursor <cursor>` | next page of the same query. |
-| `--json` | envelope with `relaxed`, `page`, `page_size`, `has_more`, `next_cursor`, `hits`, `support`, `excluded`. |
+| `--json` | envelope with `relaxed`, `page`, `page_size`, `has_more`, `next_cursor`, `hits`, `support`, `excluded`, and `hybrid` when hybrid was requested. |
 
 Without `--match-mode`, search runs a strict AND pass first, then the same terms
 joined with OR when the strict pass found fewer than five hits. The two pages are
@@ -230,6 +231,10 @@ A cursor is an opaque, query-bound offset. Replaying it on another query is a
 usage error (exit 2). Paging is bounded by the 200-result index window, the same
 window `brain_search` uses over MCP; both surfaces use `page`, `page_size`,
 `has_more` and `next_cursor`, so an agent that learned one can use the other.
+A `brain search` cursor also binds the resolved ranking (hybrid requested by flag
+or `search.hybrid`) and records whether its page was fused; a continuation page
+that ranked the other way (fused page 1, fallback page 2, or the reverse) is
+refused with exit 2: search again without `--cursor`.
 
 ```sh
 brain search --json --match-mode all --min-score 0.45 --page-size 5 "merge driver"
@@ -289,6 +294,98 @@ change: a review, a snooze, a validity change or a merge bookkeeping write
 rewrites the file without making the record recent. `brain search`,
 `brain context` and `brain record list` share the rule, so one window returns
 the same records on every surface.
+
+## Hybrid search
+
+Hybrid search adds the nearest vectors of the embedding sidecar
+(`index/vectors.db`, see [embeddings.md](embeddings.md)) to the lexical ranking.
+It is **off by default** and needs `embeddings.enabled: true` and a sidecar
+filled by `brain index --vectors`.
+
+```yaml
+search:
+  hybrid: on            # off (default) | on
+  min_similarity: 0.50  # cosine floor of a vector-only hit, 0..1
+```
+
+`search.hybrid` applies to `brain search`, MCP `brain_search` and local API
+`GET /v1/search`. `brain search --hybrid` and `--lexical` override it for one
+call. Every other search stays lexical whatever the setting says: `brain context`,
+the session hooks, and the similar-records hints after a CLI or MCP write, so a
+write never sends the new record's text to the embedder or waits for it. In
+server mode `--hybrid` is refused as a local-only option and the
+setting is ignored.
+
+**How a hybrid search ranks.** The lexical index returns `max(limit, 50)`
+candidates (at most 200) and the sidecar the 50 nearest vectors of the active
+space, filtered by project and kind. A document that only the vector side found
+is loaded through the index with the same filters as search (validity, stubs,
+kinds, project, scope, since), so a superseded, stub or other-project record
+cannot enter through the vector side; it must also reach `min_similarity`. The
+two lists are fused by reciprocal rank (k = 60):
+
+```text
+relevance = (1/(60 + lexical_rank) + 1/(60 + vector_rank)) / (2/61)   # a missing rank adds nothing
+score     = lexical_score - bm25_contribution + 0.55 * relevance
+```
+
+Recency, pin, importance and trust keep their value and weight; order is score,
+then lexical rank, then id. `--min-score` applies to the fused score. Duplicate
+collapse, the support gate, the preview cut and the raw-zone grants run on the
+fused page as they do on a lexical one.
+
+**Support tiers.** A hit with lexical evidence keeps the tier that evidence
+gives it. A hit found only by the vector side is `related` and carries the
+match reason `vector`. When the lexical page is `none` and a vector-only hit
+passed the floor, the page is `related` with reason `vector`; otherwise `none`
+stays `none`.
+
+**Explain.** In a hybrid result `bm25` is 0 and `fusion` holds the fused
+relevance contribution, so the contributions still add up to the score;
+`lexical_rank`, `vector_rank` (0 when absent) and `cosine` are added. JSON adds
+`fusion`, `fusion_share`, `lexical_rank`, `vector_rank` and `cosine` to
+`explain`; the text output adds a `hybrid` line. A lexical result is unchanged.
+The local API keeps its frozen `explain` shape, so there `bm25` is 0 and the
+fused contribution is not listed.
+
+**Fallback.** A hybrid search that cannot run is the lexical search, never an
+error and never another exit code. The response carries
+`notice: hybrid search fell back to lexical: <reason>` (stderr in text mode, the
+existing `notice` field over MCP and the local API) and `--json` reports
+`hybrid: {requested, used, fallback}`:
+
+| Reason | When |
+| --- | --- |
+| `disabled` | embeddings are disabled |
+| `no-vectors` | the sidecar holds no space of the configured model (or more than one, when `embeddings.dim` is unset), or no vector of it for the searched project and kinds; the embedder is not called |
+| `embedder-timeout` | the query vector did not arrive within 300 ms |
+| `embedder-error` | the embedder failed or answered unusably |
+| `index-unreadable` | the sidecar is damaged, or a running embedding pass closed it |
+
+The active space comes from the sidecar, not from a probe of the embedder: the
+one space of the configured model (and of `embeddings.dim` when set) that
+`brain index --vectors` filled. The query is embedded once and its length must
+match that space (`embedder-error` otherwise), so the 300 ms budget covers one
+request. The last query vector, or its failure, is reused for 5 seconds, so a
+local API search over several allowed projects embeds once and times out at most
+once; its distinct notices are all reported.
+
+**Tuning the floor.** `min_similarity` depends on the model: the cosine of two
+unrelated texts differs a lot between embedding models, so the default 0.50 is
+a starting point, not a measured value. Raise it when vector-only hits are
+noise, lower it when relevant records phrased differently are missing. `brain search --hybrid --explain`
+shows the `cosine` of every hit.
+
+**Limits.** The query vector adds the embedder's latency (bounded by 300 ms) to
+every hybrid search. The nearest-vector query is a brute-force pass over the
+active space; at 10,000 records and 384 dimensions the hybrid search without the
+query vector measured p95 42 ms (51 ms with the floor at 0) on the development
+machine. Hybrid stays off by default until the gate in
+[eval.md](eval.md#hybrid-column-and-gate) passes with a real model.
+
+**Privacy.** The query text of every hybrid search is sent to the configured
+embedder. With a loopback `base_url` it stays on this machine; with
+`allow_remote: true` it leaves it.
 
 ## Real-corpus retrieval gate
 
