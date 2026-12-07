@@ -37,6 +37,12 @@ func Slugify(value string) string {
 				if lastDash {
 					continue
 				}
+				// A dash on the last allowed byte would be trimmed anyway;
+				// writing it lets the next letter make the slug one byte
+				// longer than MaxSlugBytes.
+				if out.Len() >= MaxSlugBytes-1 {
+					return strings.Trim(out.String(), "-")
+				}
 				out.WriteByte('-')
 				lastDash = true
 				continue
