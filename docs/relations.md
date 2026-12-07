@@ -73,6 +73,18 @@ refused, with one exception: `relates_to` is a generic link and may sit next to 
 specific verdict. Pending rows and judgments can coexist on a pair while it is
 being decided; judging replaces the pair.
 
+Imported relations. `brain unify relations --source <connection>` copies the
+relations a memory store keeps (Engram's `memory_relations`) onto records already
+promoted from it. A judgment made in the store arrives accepted with `verdict_by`
+`human` or `agent` (from the store's own judge field), its date as `judged_at` and
+its reason; `supersedes` and every unjudged relation arrive pending and are judged
+here as usual. An imported relation carries no import marker: it uses only values
+every engine since 0.18.0 reads ([schema-compat.md](schema-compat.md#imported-relations)),
+so the run summary is the record of what was imported. The import never overwrites a
+relation judged in the brain; an accepted import replaces only an unjudged
+`relates_to` candidate on the pair. See
+[import-memory.md](import-memory.md#relations-between-memories).
+
 ## Writing a relation
 
 Every write command accepts a repeatable `--relation` flag:

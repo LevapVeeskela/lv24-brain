@@ -326,6 +326,85 @@ Known limits:
 - The dry run reads the proposals as listed; a change made between the dry run and the real run is
   not foreseen. Relations are not size-capped, so they are not part of the prediction.
 
+### 7.3 WP3 notes
+
+Implemented 2026-12-07: `brain unify relations --source <connection> [--project <id>] [--dry-run]
+[--allow-protected] --yes [--json]` (user docs: `docs/import-memory.md`, "Relations between
+memories"; compatibility: `docs/schema-compat.md`, "Imported relations").
+
+Vendor layout, checked against Engram's `internal/store/store.go` and `mem_judge`: table
+`memory_relations` (id, sync_id, source_id and target_id holding observation sync ids, relation,
+reason, confidence, judgment_status `pending|judged|orphaned|ignored`, marked_by_kind/actor/model,
+superseded_at, superseded_by_relation_id, created_at, updated_at as `datetime('now')` text); verbs
+`related`, `compatible`, `scoped`, `conflicts_with`, `supersedes`, `not_conflict`; no unique
+constraint, so several rows can exist per pair. `engram export` 0.2.0 carries a top-level
+`relations` list (`superseded_by_relation_sync_id` instead of the row id); 0.1.0 has none.
+
+Decisions:
+
+- One optional port, `ports.RelationSource` (`ReadRelations`, cursor paged, at most 500 per page),
+  found by type assertion on the source built by `SourceLookup`; only `engram` implements it.
+  The source maps the verb (`ForeignRelation.Kind`) and the judge (`JudgedBy`) itself, so the use
+  case holds no vendor alias table. SQLite reads stay read-only with the side-file refusal and the
+  `Stable()` check; a table without the five required columns is `ErrUnknownLayout`; a missing
+  table or an export without the list is `Absent` (exit 0).
+- One mapping, one reader (orchestrator decision D1). `internal/migrate` holds the only
+  `memory_relations` SELECT (`engramRelationQuery`, unbounded for `brain migrate --from engram`,
+  bounded and paged for the source), one row type (`EngramRelationRow`), one export entry type and
+  the only alias table (`MapEngramRelation`) and judge mapping (`EngramVerdictBy`). `brain migrate`
+  behaves as before, including writing a judged `supersedes` as accepted; `unify relations` writes
+  it pending.
+- Rejected: an `import:<connection>` value of `verdict_by` (orchestrator decision B1). Engines
+  released before it validate every relation entry on read and accept only empty, `human` and
+  `agent`; a git-synced data repository read by such an engine would hide the record, and for a
+  note fail the whole daily file, which that engine later moves aside as `.corrupt-…`. No new key or
+  value is written: verbs `relates_to`, `compatible`, `scoped`, `supersedes`, `conflicts_with`,
+  `not_conflict`, statuses accepted and pending, `judged_at`, `verdict_by` human/agent, `reason`,
+  `confidence`. All exist with the same rules from the 0.18.0 tag through 0.29.0 and HEAD
+  (`internal/domain/relations.go` and `internal/adapters/fsstore/relations.go` unchanged in that
+  range); `TestUnifyRelationsWritesOnlyValuesEveryEngineReads` pins the list. Consequence: an
+  imported relation is not marked individually; the run summary identifies what was imported,
+  and idempotence compares pair, verb and status.
+- Judge: `verdict_by` comes from `marked_by_kind` through `EngramVerdictBy` (B3). An accepted
+  import whose store kept no reason gets the fixed reason "Judged in the source store; no reason
+  was stored." (D4). A pending import carries no judge, as the domain requires.
+- Mapping as briefed, plus two vendor facts: `conflicts_with` is a documented `mem_judge` verb
+  and maps to itself (accepted when judged), and `judgment_status = ignored` is counted as
+  `skipped_unjudged`. `supersedes` is always pending.
+- Identity resolution reads the project's records (`Record.Origins()` plus the legacy forms), not
+  the index, so a dirty index cannot misdirect a write. When several current records carry the
+  same origin, the smallest record id wins.
+- Order: judged rows first, then pending, then the rest; within a group the newest `updated_at`,
+  then the relation id. The first row of a pair wins.
+- Never overwrite, with one narrow exception (D3). A pair's existing entry stays (`kept_existing`,
+  `already` when verb and status match). An accepted import replaces the pair's only entry when it
+  is an unjudged `relates_to` candidate (pending, no `judged_at`, no `verdict_by`); for symmetric
+  verbs (`relates_to`, `compatible`, `scoped`, `conflicts_with`, `not_conflict`) the reverse
+  candidate of the same kind on the target record is removed. Both count as `replaced_pending`.
+  Judged entries (accepted or rejected) are never touched; a pending import replaces nothing.
+- Writes go through `RecordRelationSetter.SetRecordRelations` once per changed record, in record
+  id order, then the index upsert from the record as re-read before the write and a journal line.
+  When the re-read shows relations changed since planning, the record fails (`failed`, exit 1)
+  and the next run plans it again. Records keep `origin`, `reviewed`, status and validity.
+- A protected project is refused before the store is read, dry run included, with the check
+  bulk promotion uses; `--allow-protected` overrides it (D2).
+- `--dry-run` uses the same plan and writes nothing (a test compares the data directory byte for
+  byte and the counters, `replaced_pending` included, with the real run). Ctrl-C stops between
+  records; the planned changes not reached are `remaining`, exit 130. A Ctrl-C while the store is
+  being read plans nothing, so `remaining` is 0.
+- `rejected_cycle` was removed: the only acyclic imported verb, `supersedes`, is always pending,
+  and the graph check ignores pending rows, so nothing could reach it.
+- Project: `--project`, else the connection's only mapped project, else exit 2. CLI only; the guard
+  test that scans agent surfaces also covers `UnifyRelations`.
+
+Known limits:
+
+- A verdict changed in Engram after the import is not followed: the pair is `already` or
+  `kept_existing`.
+- An imported relation is indistinguishable from one written in the brain with the same values.
+- 200,000 relations per run; reasons are read up to 2,000 characters, redacted like other
+  imported text and cut to 500 bytes.
+
 ### 7.4 WP5 notes
 
 Delivered: `brain eval --corpus <data-dir> --tasks <file> [--project] [--limit] [--hybrid

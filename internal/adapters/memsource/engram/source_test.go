@@ -165,6 +165,9 @@ func seedSQLiteMode(t *testing.T, memories []memtest.Memory, keyed bool, mode st
 		},
 		ExternalID: externalID,
 		StoreDir:   dir,
+		Relate: func(t *testing.T, relations []memtest.Relation) {
+			execAll(t, path, func(db *sql.DB) { insertRelations(t, db, relations) })
+		},
 	}
 }
 
@@ -208,8 +211,13 @@ func seedJSON(t *testing.T, memories []memtest.Memory) memtest.Handle {
 		index[m.ID] = len(rows)
 		rows = append(rows, row)
 	}
+	var relations []map[string]any
 	write := func() {
-		data, err := json.Marshal(map[string]any{"observations": rows})
+		export := map[string]any{"observations": rows}
+		if relations != nil {
+			export["version"], export["relations"] = "0.2.0", relations
+		}
+		data, err := json.Marshal(export)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,6 +241,16 @@ func seedJSON(t *testing.T, memories []memtest.Memory) memtest.Handle {
 		},
 		ExternalID: externalID,
 		StoreDir:   dir,
+		Relate: func(t *testing.T, list []memtest.Relation) {
+			for _, relation := range list {
+				relations = append(relations, map[string]any{
+					"sync_id": relation.ID, "source_id": relation.From, "target_id": relation.To,
+					"relation": relation.Verb, "judgment_status": relation.Status, "reason": nil,
+					"created_at": "2026-11-03 10:00:00", "updated_at": "2026-11-03 10:00:00",
+				})
+			}
+			write()
+		},
 	}
 }
 

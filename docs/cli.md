@@ -26,7 +26,7 @@ brain status
 | Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Reflection | `reflect` (`prepare`, `submit`, `feedback`, `worker`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
-| Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `unify` (`report`), `record`, `prompt` |
+| Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `unify` (`report`, `verify`, `relations`), `record`, `prompt` |
 | Read and navigate | `search`, `get`, `timeline`, `links`, `relation`, `graph` (`export`), `journal`, `status` |
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
 | Connectors | `connection`, `connector`, `agent`, `secret` |
@@ -119,6 +119,21 @@ changed nothing (`last_run_clean`); with `--sample N`, N promoted records chosen
 does not apply, 1 when one fails, 2 on a usage error (unknown connection or project, not a memory
 source, a fingerprint of a network store, server mode); `--fingerprint` on a store in use exits 1. See
 [import-memory.md](import-memory.md#verifying-an-import).
+
+`brain unify relations --source <connection> [--project <id>] [--dry-run] [--allow-protected] --yes
+[--json]` copies the relations a memory store keeps between its memories (Engram's
+`memory_relations`) onto the records already promoted from them: both ends are resolved through
+the records' identity map and the relation is written on the source record through the same path
+as `brain relation judge`. A judged relation becomes accepted with `verdict_by` `human` or `agent`
+from Engram's `marked_by_kind`, except `supersedes`, which stays pending for a person to judge;
+unjudged, orphaned, superseded and unknown verbs are counted, not written. A relation judged in the
+brain is never overwritten (`kept_existing`, `already`); an accepted import replaces only an
+unjudged `relates_to` candidate on the pair, and for symmetric verbs the reverse candidate too
+(`replaced_pending`). Imported relations carry no import marker. A second run writes 0. `--yes`
+is required unless `--dry-run`. Exit 0, 1 when a record write failed, 2 on a usage error (unknown
+connection or project, a source type that cannot read relations, a protected project without
+`--allow-protected`, missing `--yes`, server mode), 130 on Ctrl-C. Not an MCP tool. See
+[import-memory.md](import-memory.md#relations-between-memories).
 
 `brain index --vectors [--limit N] [--dry-run] [--retry-failed] [--json]` embeds records without
 a current vector into the sidecar `index/vectors.db` (needs `embeddings.enabled: true`;

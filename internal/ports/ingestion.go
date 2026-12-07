@@ -286,6 +286,75 @@ type SourceFingerprinter interface {
 	Fingerprint(ctx context.Context) (string, error)
 }
 
+// ForeignRelation is one relation between two memories as a foreign store
+// keeps it (spec S8 WP3). The ends are item external ids in exactly the form
+// the connection's items carry (<provider>:<collection>:<foreign id>), so the
+// identity map resolves them; an end the source cannot express in that form
+// is empty. Verb and JudgmentStatus are the stored values, unmapped. Reason
+// is bounded by the source (MaxForeignRelationReasonRunes) but not redacted:
+// the host redacts it like any imported text.
+type ForeignRelation struct {
+	// ID is the store's own id of the relation.
+	ID               string
+	SourceExternalID string
+	TargetExternalID string
+	// Verb is the stored verb as the store wrote it.
+	Verb string
+	// Kind is the brain verb the source maps Verb to with its own alias
+	// table; empty when Verb has no brain verb (including a verbless
+	// candidate).
+	Kind domain.RelationKind
+	// JudgmentStatus is the stored judgment state.
+	JudgmentStatus string
+	// JudgedBy is who gave the stored judgment, mapped by the source: human
+	// or agent.
+	JudgedBy domain.VerdictBy
+	Reason   string
+	// Confidence is the stored confidence; zero when the store has none.
+	Confidence float64
+	// CreatedAt and UpdatedAt are zero when the store has no usable time.
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	// Superseded is true when the store marks the relation as replaced by
+	// a later one.
+	Superseded bool
+}
+
+// MaxForeignRelationReasonRunes bounds ForeignRelation.Reason.
+const MaxForeignRelationReasonRunes = 2000
+
+// MaxRelationPage bounds one RelationSource.ReadRelations page.
+const MaxRelationPage = 500
+
+// RelationPageRequest asks for the relations after a cursor.
+type RelationPageRequest struct {
+	// Cursor is an opaque NextCursor of the previous page; empty starts.
+	Cursor string
+	// Limit caps the page; 0 or more than MaxRelationPage selects
+	// MaxRelationPage.
+	Limit int
+}
+
+// RelationPage is one page of foreign relations in store order.
+type RelationPage struct {
+	Relations []ForeignRelation
+	// NextCursor is empty on the last page.
+	NextCursor string
+	// Absent is true when the store has no relations at all (an older store
+	// without the relation table, or an export without the relation list).
+	// It is a result, not an error; Relations is then empty.
+	Absent bool
+}
+
+// RelationSource is implemented by memory sources whose store keeps
+// relations between memories. It is optional and discovered by type
+// assertion on a ports.Source. The call is read-only and bounded, honours
+// ctx, and refuses a relation layout it does not know with an error naming
+// the supported one.
+type RelationSource interface {
+	ReadRelations(ctx context.Context, req RelationPageRequest) (RelationPage, error)
+}
+
 // SourceLookup builds the read-only source of a configured connection. ok is
 // false when the connection does not exist. Building reads configuration only;
 // nothing is fetched until the caller asks.

@@ -747,9 +747,10 @@ func TestBulkPromoteDryRunPredictsProtection(t *testing.T) {
 	}
 }
 
-// Bulk promotion and bulk review are person-only actions: no MCP tool, local
-// API route or HTTP handler may call them (spec S8 WP2). The guard scans the
-// non-test sources of every agent-facing surface.
+// Bulk promotion, bulk review and the relation import are person-only
+// actions: no MCP tool, local API route or HTTP handler may call them (spec S8
+// WP2, WP3). The guard scans the non-test sources of every agent-facing
+// surface.
 func TestBulkUseCasesHaveNoAgentSurface(t *testing.T) {
 	surfaces := []string{"../mcpserver", "../adapters/localapi", "../adapters/httpapi", "../server", "../daemon", "../agentcontrol"}
 	for _, root := range surfaces {
@@ -761,7 +762,7 @@ func TestBulkUseCasesHaveNoAgentSurface(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, call := range []string{"BulkPromote(", "ReviewBySource("} {
+			for _, call := range []string{"BulkPromote(", "ReviewBySource(", "UnifyRelations("} {
 				if strings.Contains(string(data), call) {
 					t.Errorf("%s calls %s: bulk actions are CLI-only", filepath.ToSlash(path), call)
 				}

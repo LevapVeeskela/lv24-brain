@@ -140,6 +140,10 @@ type Source struct {
 
 	mu    sync.Mutex
 	stats Stats
+	// relations caches the relation list of a JSON export (ReadRelations).
+	relations        []migrate.EngramRelationRow
+	relationsPresent bool
+	relationsLoaded  bool
 }
 
 // NewSource validates the settings. The store is not opened here.

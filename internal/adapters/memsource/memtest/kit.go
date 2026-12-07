@@ -47,6 +47,10 @@ type Handle struct {
 	// StoreDir is the directory holding the store; empty when the store is
 	// not a directory (a network store), which skips the read-only check.
 	StoreDir string
+	// Relate writes relations between already seeded memories into the
+	// store. Required when the source implements ports.RelationSource;
+	// ignored otherwise.
+	Relate func(t *testing.T, relations []Relation)
 }
 
 // Field names an item field a store may be unable to carry.
@@ -125,6 +129,7 @@ func Run(t *testing.T, store Store, caps Capabilities) {
 	t.Run("hostile ids", k.hostile)
 	t.Run("count", k.count)
 	t.Run("fingerprint", k.fingerprint)
+	t.Run("relations", k.relations)
 }
 
 type kit struct {

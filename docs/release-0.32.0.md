@@ -124,6 +124,29 @@ off the engine behaves as before.
   `CountMemories` and `Fingerprint`, and the conformance kit tests both. See
   [import-memory.md](import-memory.md#verifying-an-import).
 
+### Relations between imported memories
+
+- `brain unify relations --source <connection> [--project <id>] [--dry-run]
+  [--allow-protected] --yes [--json]` copies the relations Engram keeps
+  between memories (`memory_relations` in the store, `relations` in an
+  `engram export` of version 0.2.0) onto the records already promoted from
+  them. A judged `related` becomes `relates_to`; `compatible`, `scoped`,
+  `not_conflict` and `conflicts_with` keep their names; all arrive accepted
+  with `verdict_by` `human` or `agent` from Engram's `marked_by_kind`.
+  `supersedes` and unjudged relations arrive pending (`brain migrate --from
+  engram` keeps writing a judged `supersedes` as accepted). Orphaned,
+  superseded, unjudged (`pending` verb) and unknown verbs are counted, not
+  written. A relation judged in the brain is never overwritten; an accepted
+  import replaces only an unjudged `relates_to` candidate (`replaced_pending`).
+  Idempotent: a second run writes 0. A protected project needs
+  `--allow-protected`. Exit 0, 1 when a write failed, 2 on a usage error, 130
+  on Ctrl-C. Sources gain an optional `RelationSource` method, implemented by
+  `engram` with the reader and alias table `brain migrate` uses; the
+  conformance kit tests it. Imported relations use only values every engine
+  since 0.18.0 reads and carry no import marker
+  ([schema-compat.md](schema-compat.md#imported-relations)). CLI only. See
+  [import-memory.md](import-memory.md#relations-between-memories).
+
 ### Evaluate a real corpus
 
 - `brain eval --corpus <data-dir> --tasks <file> [--project <id>] [--limit N]

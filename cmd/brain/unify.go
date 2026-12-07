@@ -35,6 +35,8 @@ func runUnify(args []string, stdout, stderr io.Writer) int {
 		return runUnifyReport(rest, stdout, stderr)
 	case "verify":
 		return runUnifyVerify(rest, stdout, stderr)
+	case "relations":
+		return runUnifyRelations(rest, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "brain unify: unknown action %q\n\n", action)
 		printUnifyUsage(stderr)
@@ -43,12 +45,14 @@ func runUnify(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUnifyUsage(w io.Writer) {
-	fmt.Fprint(w, `Report on memory imported from other memory and vector stores. Read-only.
+	fmt.Fprint(w, `Report on memory imported from other memory and vector stores.
 
 Usage:
   brain unify report [--source <connection>] [--project <id>] [--json]
   brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N]
                      [--fingerprint | --expect-fingerprint <hex>] [--json]
+  brain unify relations --source <connection> [--project <id>] (--dry-run | --yes)
+                        [--allow-protected] [--json]
 
 Per memory connection: raw items read (live, tombstoned) and the last run;
 a dry run of the memory digest (duplicates, near duplicates, too short,
@@ -62,6 +66,10 @@ the store's own count matches the raw zone, the newest run changed nothing,
 and (--sample) promoted records keep their memory text; --fingerprint prints
 the store's file fingerprint, --expect-fingerprint compares it. Exit 0 when
 every check passes or does not apply, 1 when one fails, 2 on a usage error.
+relations writes the relations the store keeps between memories as brain
+relations between the promoted records (the only writing action here):
+--dry-run counts, --yes writes. Exit 0 when nothing failed, 1 when a write
+failed, 2 on a usage error, 130 when interrupted.
 See docs/import-memory.md.
 `)
 }

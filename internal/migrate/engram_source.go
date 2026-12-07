@@ -39,21 +39,6 @@ type engramObservation struct {
 	SupersededBy string
 }
 
-type engramRelation struct {
-	SourceID       string
-	TargetID       string
-	Relation       string
-	JudgmentStatus string
-	Reason         string
-	Confidence     float64
-	MarkedByKind   string
-	MarkedByActor  string
-	MarkedByModel  string
-	CreatedAt      string
-	UpdatedAt      string
-	SupersededAt   string
-}
-
 type engramSession struct {
 	ID        string
 	Project   string
@@ -84,7 +69,7 @@ type engramSource struct {
 	Path         string
 	Format       string
 	Observations []engramObservation
-	Relations    []engramRelation
+	Relations    []EngramRelationRow
 	Sessions     []engramSession
 	Prompts      []engramPrompt
 	Versions     []engramVersion
@@ -280,51 +265,23 @@ func readEngramObservations(ctx context.Context, db *sql.DB) ([]engramObservatio
 	return observations, nil
 }
 
-func readEngramRelations(ctx context.Context, db *sql.DB) ([]engramRelation, error) {
+func readEngramRelations(ctx context.Context, db *sql.DB) ([]EngramRelationRow, error) {
 	exists, err := tableExists(ctx, db, "memory_relations")
 	if err != nil {
 		return nil, err
 	}
 	if !exists {
-		return []engramRelation{}, nil
+		return []EngramRelationRow{}, nil
 	}
 	columns, err := tableColumns(ctx, db, "memory_relations")
 	if err != nil {
 		return nil, err
 	}
-	query := "SELECT " + textColumn(columns, "source_id") + ", " +
-		textColumn(columns, "target_id") + ", " +
-		textColumn(columns, "relation") + ", " +
-		textColumn(columns, "judgment_status") + ", " +
-		textColumn(columns, "reason") + ", " +
-		realColumn(columns, "confidence") + ", " +
-		textColumn(columns, "marked_by_kind") + ", " +
-		textColumn(columns, "marked_by_actor") + ", " +
-		textColumn(columns, "marked_by_model") + ", " +
-		textColumn(columns, "created_at") + ", " +
-		textColumn(columns, "updated_at") + ", " +
-		textColumn(columns, "superseded_at") +
-		" FROM memory_relations ORDER BY id"
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, engramRelationQuery(columns, engramRelationBounds{}))
 	if err != nil {
 		return nil, fmt.Errorf("migrate: read engram relations: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	relations := make([]engramRelation, 0, 256)
-	for rows.Next() {
-		var relation engramRelation
-		if err := rows.Scan(&relation.SourceID, &relation.TargetID, &relation.Relation,
-			&relation.JudgmentStatus, &relation.Reason, &relation.Confidence,
-			&relation.MarkedByKind, &relation.MarkedByActor, &relation.MarkedByModel,
-			&relation.CreatedAt, &relation.UpdatedAt, &relation.SupersededAt); err != nil {
-			return nil, fmt.Errorf("migrate: read engram relation: %w", err)
-		}
-		relations = append(relations, relation)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("migrate: read engram relations: %w", err)
-	}
-	return relations, nil
+	return scanEngramRelations(rows, 256)
 }
 
 func readEngramSessions(ctx context.Context, db *sql.DB) ([]engramSession, error) {
@@ -473,19 +430,24 @@ type engramJSONObservation struct {
 	SupersededBy string  `json:"superseded_by_sync_id"`
 }
 
+// engramJSONRelation is one relation entry of an export (engram's
+// BackupRelation in export version 0.2.0); a JSON null decodes to the zero
+// value.
 type engramJSONRelation struct {
-	SourceID       string  `json:"source_id"`
-	TargetID       string  `json:"target_id"`
-	Relation       string  `json:"relation"`
-	JudgmentStatus string  `json:"judgment_status"`
-	Reason         string  `json:"reason"`
-	Confidence     float64 `json:"confidence"`
-	MarkedByKind   string  `json:"marked_by_kind"`
-	MarkedByActor  string  `json:"marked_by_actor"`
-	MarkedByModel  string  `json:"marked_by_model"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
-	SupersededAt   string  `json:"superseded_at"`
+	SyncID                     string  `json:"sync_id"`
+	SupersededByRelationSyncID string  `json:"superseded_by_relation_sync_id"`
+	SourceID                   string  `json:"source_id"`
+	TargetID                   string  `json:"target_id"`
+	Relation                   string  `json:"relation"`
+	JudgmentStatus             string  `json:"judgment_status"`
+	Reason                     string  `json:"reason"`
+	Confidence                 float64 `json:"confidence"`
+	MarkedByKind               string  `json:"marked_by_kind"`
+	MarkedByActor              string  `json:"marked_by_actor"`
+	MarkedByModel              string  `json:"marked_by_model"`
+	CreatedAt                  string  `json:"created_at"`
+	UpdatedAt                  string  `json:"updated_at"`
+	SupersededAt               string  `json:"superseded_at"`
 }
 
 type engramJSONSession struct {
@@ -569,14 +531,7 @@ func loadEngramJSON(path string) (engramSource, error) {
 	}
 	source.Observations = convertJSONObservations(export.Observations, export.Sessions)
 	for _, relation := range append(export.Relations, export.MemoryRel...) {
-		source.Relations = append(source.Relations, engramRelation{
-			SourceID: relation.SourceID, TargetID: relation.TargetID,
-			Relation: relation.Relation, JudgmentStatus: relation.JudgmentStatus,
-			Reason: relation.Reason, Confidence: relation.Confidence,
-			MarkedByKind: relation.MarkedByKind, MarkedByActor: relation.MarkedByActor,
-			MarkedByModel: relation.MarkedByModel, CreatedAt: relation.CreatedAt,
-			UpdatedAt: relation.UpdatedAt, SupersededAt: relation.SupersededAt,
-		})
+		source.Relations = append(source.Relations, relationFromJSON(relation, 0))
 	}
 	for _, session := range export.Sessions {
 		source.Sessions = append(source.Sessions, engramSession{

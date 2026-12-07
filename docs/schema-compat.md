@@ -98,6 +98,30 @@ In the note marker the same list is `source.externalIds` with
   origin survives. Upgrade every machine that shares a data repository to
   0.32 before any importer writes origin lists.
 
+## Imported relations
+
+`brain unify relations` writes only relation values every engine since 0.18.0
+reads. Every engine validates each relation entry when it reads a record, and
+an entry it does not know hides the record from listings, search and the index;
+for a note, the whole daily notes file fails to parse and is later moved aside
+as `.corrupt-…` on that engine's next note write. Because data repositories are
+shared between machines on different engine versions, the command writes:
+
+| Field | Values written |
+|---|---|
+| `relation` | `relates_to`, `compatible`, `scoped`, `supersedes`, `conflicts_with`, `not_conflict` |
+| `status` | omitted (accepted) or `pending` |
+| `verdict_by` | `human` or `agent` on an accepted relation; omitted on a pending one |
+| `judged_at` | the store's judgment time on an accepted relation; omitted on a pending one |
+| `reason` | at most 500 bytes; never empty on an accepted relation |
+| `confidence` | 0 to 1, omitted when 0 |
+
+No new key and no new value: an imported relation has no import marker, and
+the run summary is what records the import. The rules of these values are
+unchanged from the 0.18.0 tag through 0.29.0 and this release (checked in
+`internal/domain/relations.go` and the fsstore relation codec); a test pins
+the list so widening it is a deliberate compatibility decision.
+
 ## Topic upsert
 
 A write with a topic key updates one record instead of appending a copy:

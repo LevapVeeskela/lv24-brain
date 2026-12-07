@@ -392,6 +392,110 @@ brain connection add engram --id engram --setting path='/absolute/path/engram.db
 - Limits: 500 items and 10,000 rows per batch, content over 1 MiB skipped,
   exports over 256 MiB refused. No vectors.
 
+#### Relations between memories
+
+Engram also keeps relations between memories (its `memory_relations` table,
+filled when an agent judges a conflict). A connection run imports observations
+only. Once the observations are records, copy the relations onto them:
+
+```sh
+brain promote --source engram --yes                       # observations become records first
+brain unify relations --source engram --dry-run           # counts, writes nothing
+brain unify relations --source engram --yes [--project demo] [--json]
+```
+
+Run it after [bulk promotion](#bulk-promotion-and-review), and again after a
+later promotion: each run picks up the relations whose ends have become
+records since. `--project` defaults to the connection's only mapped project;
+both ends must be current records of that project.
+
+Each stored relation is resolved through the identity map of the project's
+records (`source.external_id` and `source.external_ids`, including the legacy
+`engram:<sync id>` form of `brain migrate`) and written on the record of its
+source memory, through the same write path as `brain relation judge`. Verbs
+and judges are mapped by the same functions `brain migrate --from engram`
+uses:
+
+| Engram `relation` | Engram `judgment_status` | Brain relation |
+|---|---|---|
+| `related` | `judged` | `relates_to`, accepted |
+| `compatible`, `scoped`, `not_conflict`, `conflicts_with` | `judged` | same verb, accepted |
+| `supersedes` | `judged` | `supersedes`, **pending** |
+| any of the above | `pending` | same verb (`related` as `relates_to`), pending |
+| `pending` (no verb yet) | any | not written (`skipped_unjudged`) |
+| any | `orphaned` | not written (`skipped_orphaned`) |
+| any | `ignored` or another state | not written (`skipped_unjudged`) |
+| any other verb | any | not written (`skipped_unknown_verb`) |
+| a row with `superseded_at` or a superseding relation | any | not written (`skipped_superseded`) |
+
+An accepted import carries `verdict_by` from Engram's `marked_by_kind`
+(`human`, `user`, `owner` or `manual` is `human`; anything else, empty
+included, is `agent`), `judged_at` set to the relation's `updated_at` (else
+`created_at`), Engram's confidence and its reason. The reason is redacted like
+any imported text and cut to 500 bytes; when Engram stored none, the reason is
+"Judged in the source store; no reason was stored.", because a verdict always
+carries one. `supersedes` always arrives pending: Engram's agent judged it,
+but whether one record replaces another changes what the project believes is
+current, so a person confirms it with `brain relation judge`. (`brain migrate
+--from engram` keeps writing a judged `supersedes` as accepted; that is its
+released behaviour.) A pending relation cannot carry a judge, so pending
+imports have no `verdict_by`.
+
+An imported relation is not marked as imported. It uses only the verbs,
+statuses and fields every engine since 0.18.0 reads
+([schema-compat.md](schema-compat.md#imported-relations)), so it looks like any
+other relation; the run summary is what says what was imported, and a rerun
+recognises its own work by pair, verb and status.
+
+Rules of a run:
+
+- Nothing judged is overwritten. When the source record already has a relation
+  to the target, it stays: `kept_existing`, or `already` when it has the same
+  verb and status as the import. One narrow exception: an **accepted** import
+  replaces the pair's only entry when that entry is an unjudged `relates_to`
+  candidate (pending, no `judged_at`, no `verdict_by`: what candidate detection
+  writes after a promotion, or an earlier pending import). For the symmetric
+  verbs (`relates_to`, `compatible`, `scoped`, `conflicts_with`,
+  `not_conflict`) the same kind of candidate in the other direction, on the
+  target record, is removed too, so the judged pair does not stay in the
+  review queue. Both count as `replaced_pending`. Anything judged in the brain
+  (accepted or rejected, any verb) is never touched, and a pending import
+  never replaces anything. When Engram holds several rows for one pair,
+  judged rows go first, the newest first; the others are `kept_existing`.
+- Each record's relation list is rewritten once per run. A record whose
+  relations changed while the run was planning fails and is written by the
+  next run. Records stay quarantined: no text, status, validity or `reviewed`
+  flag changes.
+- A protected project (`limits.protected_projects`, `limits.protected_globs`)
+  is refused before the store is read, dry run included, unless
+  `--allow-protected` is given (same meaning as in `brain promote`).
+- `--dry-run` writes nothing and prints the same counts, `replaced_pending`
+  included. Without `--dry-run`, `--yes` is required. A second run writes 0.
+- Counters: `read`, `written`, `replaced_pending`, `already`, `kept_existing`,
+  `unresolved` (an end is not a current record of the project: not promoted
+  yet, dismissed, in another project, deleted), `skipped_unjudged`,
+  `skipped_orphaned`, `skipped_superseded`, `skipped_unknown_verb`,
+  `rejected_invalid` (for example both ends are the same record), `failed`,
+  `remaining`, `records_changed`, and the written relations per verb.
+  `remaining` counts the planned changes a Ctrl-C did not reach; a Ctrl-C
+  while the store is still being read plans nothing, so `remaining` is 0 and
+  `read` shows how far the read got. The output is content-free; `--json`
+  lists the ids of at most 20 records that failed.
+- Exit 0 when nothing failed, 1 when a write failed (run it again), 2 on a
+  usage error (unknown connection or project, a source type that cannot
+  read relations, a protected project, missing `--yes`, server mode), 130 on
+  Ctrl-C (the summary is printed; run the same command again).
+- A store without a `memory_relations` table (older Engram) or an export
+  without a relations list (export version 0.1.0) reports "keeps no
+  relations" and exits 0. A table without `id`, `source_id`, `target_id`,
+  `relation` or `judgment_status` is refused. `engram export` (0.2.0) writes
+  the relations list; it is read too.
+- Limits: 200,000 relations per run; a stored reason is read up to 2,000
+  characters. A relation whose Engram verdict changes after it was imported is
+  not updated (it is `already` or `kept_existing`); judge it in the brain. Only
+  the `engram` source keeps relations; other sources exit 2. CLI only: no MCP
+  tool and no local API route.
+
 ### qdrant
 
 Reads the points of one Qdrant collection through the REST API (`GET /`,
