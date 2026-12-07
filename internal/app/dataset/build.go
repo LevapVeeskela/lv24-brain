@@ -203,6 +203,7 @@ type rejection struct {
 
 type run struct {
 	recipe       Recipe
+	seed         int64
 	snap         *Snapshot
 	quality      Quality
 	scrubbers    *scrubbers
@@ -226,7 +227,7 @@ func newRun(recipe Recipe, snap *Snapshot, quality Quality, opts BuildOptions) *
 	scrubOpts.KnownHosts = append(append([]string(nil), opts.Scrub.KnownHosts...), snap.knownHosts...)
 	scrubOpts.KnownUsers = append(append([]string(nil), opts.Scrub.KnownUsers...), snap.knownUsers...)
 	return &run{recipe: recipe, snap: snap, quality: quality, scrubbers: newScrubbers(scrubOpts),
-		keepRejected: opts.KeepRejected, maxExamples: opts.MaxExamples, maxBytes: opts.MaxBytes,
+		seed: opts.Seed, keepRejected: opts.KeepRejected, maxExamples: opts.MaxExamples, maxBytes: opts.MaxBytes,
 		seen: map[string]bool{}}
 }
 
@@ -265,7 +266,7 @@ func (r *run) accept(index int, ex domain.DatasetExample) error {
 	if err := r.checkRejectedText(index, ex); err != nil {
 		return err
 	}
-	id := domain.DatasetExampleID(name, ex.Variant, ex.Sources)
+	id := domain.DatasetExampleID(name, variantKey(r.seed, ex.Variant), ex.Sources)
 	if r.seen[id] {
 		return r.contractError(index, "two examples have the same sources and variant", nil)
 	}
@@ -286,6 +287,10 @@ func (r *run) accept(index int, ex domain.DatasetExample) error {
 	fields := contentFields(clean, r.recipe.Shape())
 	if rule, field := lengthRule(fields, r.recipe.Shape(), r.quality); rule != "" {
 		r.rejectText(rejection{id: id, rule: rule, field: field}, clean)
+		return nil
+	}
+	if sameScrubbedAnswers(clean, r.recipe.Shape()) {
+		r.rejectText(rejection{id: id, rule: RuleSameTextScrubbed, field: "rejected"}, clean)
 		return nil
 	}
 	values := valueText(fields)
@@ -565,6 +570,9 @@ func (r *run) manifest(opts BuildOptions, format domain.DatasetFormat, snap *Sna
 	c.Rejected = len(r.rejected)
 	c.DroppedNegatives = r.droppedNeg
 	c.StrictExamples = r.strictExamples
+	if skipped := snap.Skipped(); len(skipped) > 0 {
+		c.Skipped = skipped
+	}
 	for _, rej := range r.rejected {
 		c.RejectedByRule[rej.rule]++
 	}
@@ -686,4 +694,28 @@ func (r *run) writeRejected(w io.Writer, format domain.DatasetFormat, shape doma
 		}
 	}
 	return nil
+}
+
+// variantKey turns a recipe's variant into the value the example id hashes:
+// HMAC-SHA256 keyed by the seed (16 hex bytes), or empty for no variant. A
+// variant may carry record text (a retrieval query); the id is written to
+// rejected.jsonl, so an unkeyed hash of the raw text would let anyone confirm
+// a guessed text. Keyed by the seed, ids stay stable for the same seed and
+// match the group hashes' guarantee: without the seed the text cannot be
+// confirmed, and datasets built with different seeds do not link.
+func variantKey(seed int64, variant string) string {
+	if variant == "" {
+		return ""
+	}
+	return domain.DatasetGroupHash(seed, "variant:"+variant)
+}
+
+// sameScrubbedAnswers reports a preference example whose chosen and rejected
+// answers are equal after scrubbing (newlines normalised, outer blanks
+// trimmed): texts that differed only in a scrubbed part teach nothing.
+func sameScrubbedAnswers(e domain.DatasetExample, shape domain.DatasetShape) bool {
+	if shape != domain.DatasetShapePreference {
+		return false
+	}
+	return strings.TrimSpace(normalizeNewlines(e.Chosen)) == strings.TrimSpace(normalizeNewlines(e.Rejected))
 }

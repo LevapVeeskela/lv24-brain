@@ -80,8 +80,11 @@ type Counts struct {
 	// source's owner is a strict subject (beyond the build's own mode).
 	StrictExamples int            `json:"strictExamples"`
 	RejectedByRule map[string]int `json:"rejectedByRule"`
-	Languages      map[string]int `json:"languages"`
-	Tokens         TokenCounts    `json:"tokens"`
+	// Skipped counts the candidates the recipe left out on purpose, per
+	// reason (Snapshot.Skip); absent when the recipe skipped nothing.
+	Skipped   map[string]int `json:"skipped,omitempty"`
+	Languages map[string]int `json:"languages"`
+	Tokens    TokenCounts    `json:"tokens"`
 }
 
 // TokenCounts are approximate token totals (see approxTokens).

@@ -35,11 +35,14 @@ const (
 	// RulePairOnlySource: a record the default filters admit only as the
 	// rejected side of a pair was used otherwise (spec S6 §7).
 	RulePairOnlySource = "pair_only_source"
+	// RuleSameTextScrubbed: a preference example whose chosen and rejected
+	// answers are equal after scrubbing.
+	RuleSameTextScrubbed = "same_text_scrubbed"
 )
 
 // Rules returns every rule name in report order.
 func Rules() []string {
-	return []string{RulePairOnlySource, RuleScrubRefused, RuleTooShort, RuleTooLong, RuleDuplicate, RuleNearDuplicate}
+	return []string{RulePairOnlySource, RuleScrubRefused, RuleTooShort, RuleTooLong, RuleSameTextScrubbed, RuleDuplicate, RuleNearDuplicate}
 }
 
 // Default quality thresholds. The spec names the rules, not the numbers.

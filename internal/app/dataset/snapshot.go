@@ -85,6 +85,36 @@ type Snapshot struct {
 	events     EventReader
 	knownHosts []string
 	knownUsers []string
+	skips      map[string]int
+}
+
+// SkipOther is the reason Skip counts a malformed reason under.
+const SkipOther = "other"
+
+// Skip counts one candidate the recipe left out on purpose (a decision
+// without context, an ambiguous pair). The build writes the counts to the
+// manifest (Counts.Skipped). reason must be a short lowercase identifier (the
+// meta key shape); anything else is counted as SkipOther, because reasons are
+// written as they are and must never carry record text. It is the only
+// mutation a recipe may make to the snapshot. A snapshot serves one recipe
+// run on one goroutine: Skip is not safe for concurrent use.
+func (s *Snapshot) Skip(reason string) {
+	if !metaKeyPattern.MatchString(reason) {
+		reason = SkipOther
+	}
+	if s.skips == nil {
+		s.skips = map[string]int{}
+	}
+	s.skips[reason]++
+}
+
+// Skipped returns a copy of the skip counts of the recipe run so far.
+func (s *Snapshot) Skipped() map[string]int {
+	out := make(map[string]int, len(s.skips))
+	for k, v := range s.skips {
+		out[k] = v
+	}
+	return out
 }
 
 type entry struct {

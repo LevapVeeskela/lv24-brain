@@ -3,6 +3,7 @@ package dataset
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ func renderCard(w io.Writer, m Manifest, info RecipeInfo) error {
 	line("- Quality: fields of %d to %d characters, at most %d characters and %d turns per example; exact duplicates and near-duplicates (simhash within %d bits) dropped, the higher-weight example kept.",
 		m.Quality.MinFieldRunes, m.Quality.MaxFieldRunes, m.Quality.MaxExampleRunes, m.Quality.MaxMessages, m.Quality.NearDuplicateDistance)
 	line("- Rejected: %d (%s); rejected examples %s.", m.Counts.Rejected, ruleList(m.Counts.RejectedByRule), keptWord(m.KeepRejected))
+	if len(m.Counts.Skipped) > 0 {
+		line("- Left out by the recipe before the rules: %s.", skipList(m.Counts.Skipped))
+	}
 	line("")
 	line("## Labels")
 	line("")
@@ -132,6 +136,20 @@ func ruleList(counts map[string]int) string {
 	parts := make([]string, 0, len(counts))
 	for _, rule := range Rules() {
 		parts = append(parts, fmt.Sprintf("%s %d", rule, counts[rule]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// skipList renders the recipe's skip counts sorted by reason.
+func skipList(counts map[string]int) string {
+	reasons := make([]string, 0, len(counts))
+	for reason := range counts {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	parts := make([]string, len(reasons))
+	for i, reason := range reasons {
+		parts[i] = fmt.Sprintf("%s %d", reason, counts[reason])
 	}
 	return strings.Join(parts, ", ")
 }
