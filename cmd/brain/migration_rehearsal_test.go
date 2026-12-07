@@ -61,6 +61,8 @@ func TestMigrationRehearsal(t *testing.T) {
 			recorded := connectionJSON[app.UnifyVerifyResult](t,
 				rehearsalRun(t, with([]string{"unify", "verify"}, "--fingerprint", "--json")...)).Fingerprint
 			rehearsalRun(t, with([]string{"digest"}, "--all", "--write")...)
+			proposed := connectionJSON[app.UnifyVerifyResult](t, rehearsalRun(t,
+				with([]string{"unify", "verify"}, "--expect-stage", "proposed", "--json")...))
 			beforeDryRun := dirDigest(t, f.dataDir)
 
 			// Act
@@ -70,7 +72,7 @@ func TestMigrationRehearsal(t *testing.T) {
 			second := connectionJSON[rehearsalCounts](t, rehearsalRun(t, with([]string{"promote"}, "--yes", "--json")...))
 			rehearsalRun(t, "connection", "run", store.connection, "--config", f.cfg)
 			verified := connectionJSON[app.UnifyVerifyResult](t, rehearsalRun(t,
-				with([]string{"unify", "verify"}, "--sample", "2", "--expect-fingerprint", recorded, "--json")...))
+				with([]string{"unify", "verify"}, "--sample", "2", "--expect-fingerprint", recorded, "--expect-stage", "promoted", "--json")...))
 			reviewed := connectionJSON[rehearsalCounts](t, rehearsalRun(t, with([]string{"record", "review"}, "--yes", "--json")...))
 			reviewedAgain := connectionJSON[rehearsalCounts](t, rehearsalRun(t, with([]string{"record", "review"}, "--yes", "--json")...))
 			rehearsalRun(t, "index", "--rebuild", "--config", f.cfg)
@@ -83,7 +85,10 @@ func TestMigrationRehearsal(t *testing.T) {
 			if first.Promoted != 2 || first.Failed != 0 || second.Promoted != 0 || second.Failed != 0 {
 				t.Fatalf("first = %+v, second = %+v; want 2 promoted, then 0", first, second)
 			}
-			want := "digest_reconciles=pass source_count=pass last_run_clean=pass sample_matches=pass fingerprint=pass"
+			if got := verifyStatuses(proposed); !proposed.Passed || got != "digest_reconciles=pass source_count=pass last_run_clean=pass stage=pass" {
+				t.Fatalf("verify after the digest: passed = %v, checks %s", proposed.Passed, got)
+			}
+			want := "digest_reconciles=pass source_count=pass last_run_clean=pass sample_matches=pass fingerprint=pass stage=pass"
 			if got := verifyStatuses(verified); !verified.Passed || got != want {
 				t.Fatalf("verify passed = %v\n got %s\nwant %s", verified.Passed, got, want)
 			}

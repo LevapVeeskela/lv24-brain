@@ -150,7 +150,7 @@ var completionTable = []completionCmd{
 	cmdGroup("unify",
 		cmdLeaf("report", valueFlag("source"), valueFlag("project"), boolFlag("json"), valueFlag("config")),
 		cmdLeaf("verify", valueFlag("source"), valueFlag("project"), valueFlag("sample"), valueFlag("seed"),
-			boolFlag("fingerprint"), valueFlag("expect-fingerprint"), boolFlag("json"), valueFlag("config")),
+			boolFlag("fingerprint"), valueFlag("expect-fingerprint"), valueFlag("expect-stage"), boolFlag("json"), valueFlag("config")),
 		cmdLeaf("relations", valueFlag("source"), valueFlag("project"), boolFlag("dry-run"), boolFlag("allow-protected"), boolFlag("yes"),
 			boolFlag("json"), valueFlag("config")),
 	),

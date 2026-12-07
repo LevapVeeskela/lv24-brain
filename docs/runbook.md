@@ -1126,7 +1126,8 @@ rerun). The digests directory syncs with the data repo by design. Optional: add
 proposal candidates from the raw items that connection already stored. It never
 runs the source, calls no model, and writes nothing unless `--write` is given.
 The default window is `30d`. Flags that only apply here: `--all` (ignore the
-window), `--limit <n>` (default 500, must be positive), `--rule <names>`
+window; with no `--limit` it scans every stored item), `--limit <n>` (default
+500 without `--all`, must be positive), `--rule <names>`
 (comma-separated; canonical names are `closed-issue`, `decision-label`,
 `incident`, `merged-change`, `commit`, and aliases such as `adr`, `sentry`,
 `merged-pr` are accepted), and `--dry-run` (the default; rejects `--write`).

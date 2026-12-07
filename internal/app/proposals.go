@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ type ProposalDigestOptions struct {
 	All bool
 	// Limit caps scanned items; zero selects DefaultProposalDigestLimit.
 	Limit int
+	// Unbounded scans every stored item of the connection; it needs All and
+	// excludes a positive Limit. A caller that caps the scan leaves it false.
+	Unbounded bool
 	// Rules restricts which deterministic rules run; empty enables all.
 	Rules []string
 	// Write persists pending proposals. The default is a read-only preview.
@@ -130,7 +134,14 @@ func (a *App) proposalDigest(ctx context.Context, opts ProposalDigestOptions, kn
 	if opts.Limit < 0 {
 		return ProposalDigest{}, domain.NewValidationError("limit", "must not be negative")
 	}
-	if opts.Limit == 0 {
+	switch {
+	case opts.Unbounded && !opts.All:
+		return ProposalDigest{}, domain.NewValidationError("digest", "an unbounded scan needs the whole stored set (All), not a time window")
+	case opts.Unbounded && opts.Limit > 0:
+		return ProposalDigest{}, domain.NewValidationError("limit", "cannot be combined with an unbounded scan")
+	case opts.Unbounded:
+		opts.Limit = math.MaxInt
+	case opts.Limit == 0:
 		opts.Limit = DefaultProposalDigestLimit
 	}
 	if a.deps.Connections == nil {

@@ -129,6 +129,13 @@ off the engine behaves as before.
   failed check, 2 on a usage error. Sources gain two optional methods,
   `CountMemories` and `Fingerprint`, and the conformance kit tests both. See
   [import-memory.md](import-memory.md#verifying-an-import).
+- An incomplete migration no longer passes every gate. `brain digest --source
+  <connection> --all` without `--limit` scans every stored item (it stopped at
+  500 before, and a rerun scanned the same 500 again); an explicit `--limit`
+  still caps it, and a truncated `--write` run says on stderr how to reach the
+  rest. `digest_reconciles` reports `not_proposed` and `pending`, and the new
+  opt-in `--expect-stage proposed|promoted` adds a `stage` check that fails
+  while memories lack a proposal or proposals are still pending.
 
 ### Relations between imported memories
 

@@ -29,6 +29,8 @@ func runUnifyVerify(args []string, stdout, stderr io.Writer) int {
 	seed := flags.Uint64("seed", app.DefaultVerifySeed, "seed of the sample order")
 	fingerprint := flags.Bool("fingerprint", false, "print the store's file fingerprint and run no check")
 	expect := flags.String("expect-fingerprint", "", "fail when the store's file fingerprint differs from this hex value")
+	stage := flags.String("expect-stage", "", "fail unless the migration reached this stage: proposed (every memory has a proposal) "+
+		"or promoted (and none is left pending)")
 	asJSON := flags.Bool("json", false, "print JSON")
 	cfgPath := configFlag(flags)
 	positional, err := parseInterspersed(flags, args)
@@ -40,6 +42,10 @@ func runUnifyVerify(args []string, stdout, stderr io.Writer) int {
 	}
 	if strings.TrimSpace(*source) == "" {
 		fmt.Fprintln(stderr, "brain unify verify: --source <connection> is required")
+		return 2
+	}
+	if value := strings.ToLower(strings.TrimSpace(*stage)); value != "" && value != app.VerifyStageProposed && value != app.VerifyStagePromoted {
+		fmt.Fprintf(stderr, "brain unify verify: --expect-stage must be %s or %s\n", app.VerifyStageProposed, app.VerifyStagePromoted)
 		return 2
 	}
 	cfg, err := loadRequiredConfig(*cfgPath)
@@ -59,7 +65,7 @@ func runUnifyVerify(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	result, err := runtime.App.UnifyVerify(ctx, app.UnifyVerifyOptions{
 		ConnectionID: *source, ProjectID: *project, Sample: *sample, Seed: *seed,
-		FingerprintOnly: *fingerprint, ExpectFingerprint: *expect,
+		FingerprintOnly: *fingerprint, ExpectFingerprint: *expect, ExpectStage: *stage,
 		MemoryProviders: connectorbuild.Builtin().ProvidersEmitting(domain.ItemMemory),
 		Runs:            runtime.RunStore,
 		Sources:         runtime.Sources,
@@ -111,12 +117,34 @@ func renderUnifyVerify(result app.UnifyVerifyResult) string {
 			fmt.Fprintf(&b, "\n%s: mismatched records: %s\n", check.ID, strings.Join(check.MismatchIDs, ", "))
 		}
 	}
+	if hint := stageHint(result); hint != "" {
+		b.WriteString("\n" + hint + "\n")
+	}
 	verdict := "\nresult: pass\n"
 	if !result.Passed {
 		verdict = "\nresult: fail\n"
 	}
 	b.WriteString(verdict)
 	return b.String()
+}
+
+// stageHint names the proposal progress the digest check reports when no
+// stage check ran, and the flag that turns it into a gate; empty otherwise.
+func stageHint(result app.UnifyVerifyResult) string {
+	var digest *app.UnifyVerifyCheck
+	for index, check := range result.Checks {
+		switch check.ID {
+		case app.VerifyStage:
+			return ""
+		case app.VerifyDigestReconciles:
+			digest = &result.Checks[index]
+		}
+	}
+	if digest == nil || digest.Numbers["not_proposed"]+digest.Numbers["pending"] == 0 {
+		return ""
+	}
+	return fmt.Sprintf("not finished: not_proposed=%d pending=%d; --expect-stage proposed|promoted turns this into a gate",
+		digest.Numbers["not_proposed"], digest.Numbers["pending"])
 }
 
 func formatVerifyNumbers(numbers map[string]int) string {

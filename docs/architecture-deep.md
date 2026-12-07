@@ -410,7 +410,7 @@ adds a review step between them:
 - **Digest.** `brain digest --source <connection>` reads the stored items of one
   connection only. It never contacts the provider, never runs a connector, and
   has no LLM or network dependency. The default window is 30 days; `--since`,
-  `--all`, `--limit` (default 500), `--rule`, `--project`, `--dry-run`, `--json`
+  `--all`, `--limit` (default 500 without `--all`; `--all` without `--limit` is uncapped), `--rule`, `--project`, `--dry-run`, `--json`
   and `--write` narrow or persist the run. A preview is the default and writes
   nothing. The destination project comes from `--project`, else the
   connection's single configured project, else the unambiguous `ProjectID` of

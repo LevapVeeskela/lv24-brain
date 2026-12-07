@@ -72,7 +72,13 @@ in `--json`); it is bounded per run (2,000 lookups, 20 s, then `off (budget exce
 Ctrl-C stops the digest. Scanned = duplicates + too short + skipped + created + updated +
 unchanged; near duplicates are part of the last three. A promoted memory is `origin: import`, `reviewed: false`, and stays out of agent
 context until `brain record review <id>`. The digest window uses the memory's own dates, so an
-old store needs `--all`. See [import-memory.md](import-memory.md).
+old store needs `--all`. `--all` without `--limit` scans every stored item; without `--all` a run
+scans at most 500, and `--limit N` caps it at N. A capped run starts again from the first item
+when rerun, so a truncated `--write` run prints on stderr that only a larger `--limit`, or `--all`
+without `--limit`, reaches the rest (exit 0). An uncapped `--all` run prints one line per proposal,
+and the vector lookup budget (2,000 lookups or 20 s) covers the whole run, so near-duplicate marking
+by vector can stop partway on a large store (`vector signal: off (budget exceeded)`). See
+[import-memory.md](import-memory.md).
 
 `brain promote --source <connection> [--project <id>] [--kind note|decision|attempt]
 [--min-confidence 0..1] [--limit N] [--include-near-duplicates] [--dry-run] [--allow-protected] --yes
@@ -108,14 +114,19 @@ local or git data directory). `--json` uses snake_case keys. See
 [import-memory.md](import-memory.md#the-unify-report).
 
 `brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N] [--fingerprint |
---expect-fingerprint <hex>] [--json]` checks one memory connection, read-only: the digest dry run
-accounts for every item (`digest_reconciles`); the store's own count minus the raw zone equals
+--expect-fingerprint <hex>] [--expect-stage proposed|promoted] [--json]` checks one memory
+connection, read-only: the digest dry run accounts for every item (`digest_reconciles`, which also
+reports `not_proposed`, memories without a proposal, and `pending`, proposals not promoted or
+dismissed yet); the store's own count minus the raw zone equals
 exactly what the source and the host skipped (`source_count`: host skips of every run for an
 incremental source, of the newest run for one that rereads the whole store; not applicable when
 the source cannot count; a store file a run skips whole fails); the newest run finished ok and
 changed nothing (`last_run_clean`); with `--sample N`, N promoted records chosen by `--seed`
 (default 1) hold the text promote derives from their memory for their kind (`sample_matches`); with `--expect-fingerprint`, the store's SHA-256 file fingerprint is unchanged
-(`fingerprint`). `--fingerprint` only prints the fingerprint. Exit 0 when every check passes or
+(`fingerprint`); with `--expect-stage proposed`, every memory to propose has a proposal, and with
+`--expect-stage promoted`, also none is pending (`stage`). Without `--expect-stage` the text output
+adds a `not finished: not_proposed=N pending=M` line when either is above 0, and the result is
+unchanged. `--fingerprint` only prints the fingerprint. Exit 0 when every check passes or
 does not apply, 1 when one fails, 2 on a usage error (unknown connection or project, not a memory
 source, a fingerprint of a network store, server mode); `--fingerprint` on a store in use exits 1. See
 [import-memory.md](import-memory.md#verifying-an-import).

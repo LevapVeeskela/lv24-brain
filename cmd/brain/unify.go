@@ -50,7 +50,8 @@ func printUnifyUsage(w io.Writer) {
 Usage:
   brain unify report [--source <connection>] [--project <id>] [--json]
   brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N]
-                     [--fingerprint | --expect-fingerprint <hex>] [--json]
+                     [--fingerprint | --expect-fingerprint <hex>]
+                     [--expect-stage proposed|promoted] [--json]
   brain unify relations --source <connection> [--project <id>] (--dry-run | --yes)
                         [--allow-protected] [--json]
 
@@ -64,7 +65,9 @@ verify answers whether one memory connection was read completely and nothing
 was lost on the way to records: the digest dry run accounts for every item,
 the store's own count matches the raw zone, the newest run changed nothing,
 and (--sample) promoted records keep their memory text; --fingerprint prints
-the store's file fingerprint, --expect-fingerprint compares it. Exit 0 when
+the store's file fingerprint, --expect-fingerprint compares it, and
+--expect-stage proposed|promoted fails while memories lack a proposal (or,
+for promoted, proposals still wait for promote or dismiss). Exit 0 when
 every check passes or does not apply, 1 when one fails, 2 on a usage error.
 relations writes the relations the store keeps between memories as brain
 relations between the promoted records (the only writing action here):

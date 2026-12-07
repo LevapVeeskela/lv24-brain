@@ -32,6 +32,17 @@ const (
 	VerifyLastRunClean     = "last_run_clean"
 	VerifySampleMatches    = "sample_matches"
 	VerifyFingerprint      = "fingerprint"
+	VerifyStage            = "stage"
+)
+
+// Stages --expect-stage accepts.
+const (
+	// VerifyStageProposed: every memory the digest would propose has a
+	// proposal written.
+	VerifyStageProposed = "proposed"
+	// VerifyStagePromoted: in addition, no written proposal is still waiting
+	// to be promoted or dismissed.
+	VerifyStagePromoted = "promoted"
 )
 
 // DefaultVerifySeed is the sample seed when none is given.
@@ -57,6 +68,9 @@ type UnifyVerifyOptions struct {
 	FingerprintOnly bool
 	// ExpectFingerprint, when set, runs the fingerprint check against it.
 	ExpectFingerprint string
+	// ExpectStage, when set (VerifyStageProposed or VerifyStagePromoted),
+	// runs the stage check.
+	ExpectStage string
 	// MemoryProviders, Runs: as in UnifyReportOptions.
 	MemoryProviders []string
 	Runs            ports.ConnectorRunStore
@@ -138,8 +152,12 @@ func validateVerifyOptions(opts *UnifyVerifyOptions) error {
 	if opts.ExpectFingerprint != "" && !fingerprintPattern.MatchString(opts.ExpectFingerprint) {
 		return domain.NewValidationError("expect-fingerprint", "must be 64 hex digits")
 	}
-	if opts.FingerprintOnly && (opts.ExpectFingerprint != "" || opts.Sample > 0) {
-		return domain.NewValidationError("fingerprint", "runs alone; drop --sample and --expect-fingerprint")
+	opts.ExpectStage = strings.ToLower(strings.TrimSpace(opts.ExpectStage))
+	if opts.ExpectStage != "" && opts.ExpectStage != VerifyStageProposed && opts.ExpectStage != VerifyStagePromoted {
+		return domain.NewValidationError("expect-stage", "must be "+VerifyStageProposed+" or "+VerifyStagePromoted)
+	}
+	if opts.FingerprintOnly && (opts.ExpectFingerprint != "" || opts.Sample > 0 || opts.ExpectStage != "") {
+		return domain.NewValidationError("fingerprint", "runs alone; drop --sample, --expect-fingerprint and --expect-stage")
 	}
 	if opts.Seed == 0 {
 		opts.Seed = DefaultVerifySeed
@@ -195,7 +213,7 @@ func (a *App) runVerifyChecks(ctx context.Context, connection domain.Connection,
 	if err != nil {
 		return err
 	}
-	digestCheck, projectID, err := a.verifyDigest(ctx, connection, opts.ProjectID, items)
+	counts, projectID, err := a.verifyDigest(ctx, connection, opts.ProjectID, items)
 	if err != nil {
 		return err
 	}
@@ -204,7 +222,7 @@ func (a *App) runVerifyChecks(ctx context.Context, connection domain.Connection,
 		return err
 	}
 	result.ProjectID = projectID
-	result.Checks = append(result.Checks, digestCheck, countCheck, verifyLastRun(connection, run))
+	result.Checks = append(result.Checks, digestCheck(counts), countCheck, verifyLastRun(connection, run))
 	if opts.Sample > 0 {
 		sample, err := a.verifySample(ctx, connection, projectID, opts.Sample, opts.Seed)
 		if err != nil {
@@ -215,12 +233,15 @@ func (a *App) runVerifyChecks(ctx context.Context, connection domain.Connection,
 	if opts.ExpectFingerprint != "" {
 		result.Checks = append(result.Checks, fingerprintCheck(result.Fingerprint, opts.ExpectFingerprint, fingerprintErr))
 	}
+	if opts.ExpectStage != "" {
+		result.Checks = append(result.Checks, stageCheck(counts, opts.ExpectStage))
+	}
 	return nil
 }
 
-// verifyDigest is check A: the memory digest dry run the report uses
-// accounts for every scanned item and was not truncated.
-func (a *App) verifyDigest(ctx context.Context, connection domain.Connection, projectID string, items UnifyItems) (UnifyVerifyCheck, string, error) {
+// verifyDigest runs the memory digest dry run the report uses (the input of
+// check A and of the stage check) and returns its counts and project.
+func (a *App) verifyDigest(ctx context.Context, connection domain.Connection, projectID string, items UnifyItems) (ProposalDigestCounts, string, error) {
 	var reading *SourceSpaceReading
 	if state := a.unifyVectorState(ctx); state.Status == UnifyVectorsOn {
 		reading = a.reportedSourceSpace(ctx, connection.ID, *state.ActiveSpace)
@@ -230,18 +251,32 @@ func (a *App) verifyDigest(ctx context.Context, connection domain.Connection, pr
 		Limit: max(1, items.Live+items.Tombstoned), Rules: []string{ProposalRuleMemory},
 	}, reading)
 	if err != nil {
-		return UnifyVerifyCheck{}, "", err
+		return ProposalDigestCounts{}, "", err
 	}
-	return digestCheck(digest.Counts), digest.ProjectID, nil
+	return digest.Counts, digest.ProjectID, nil
 }
 
-// digestCheck reconciles the counts of a digest dry run.
+// notProposed is the number of items the dry run would propose that have no
+// proposal yet: a dry run counts an item as Created only when no proposal
+// with its deterministic id exists.
+func notProposed(counts ProposalDigestCounts) int { return counts.Created }
+
+// pendingProposals is the number of written proposals still waiting for
+// promote or dismiss: a dry run counts an existing proposal that is not
+// terminal (pending or stale) as Updated or Unchanged, while a promoted or
+// dismissed one is Skipped.
+func pendingProposals(counts ProposalDigestCounts) int { return counts.Updated + counts.Unchanged }
+
+// digestCheck is check A: it reconciles the counts of a digest dry run. The
+// proposal progress (not_proposed, pending) is reported, not judged; the
+// stage check judges it.
 func digestCheck(counts ProposalDigestCounts) UnifyVerifyCheck {
 	propose := counts.Created + counts.Updated + counts.Unchanged
 	accounted := counts.Duplicates + counts.TooShort + counts.Skipped + propose
 	check := UnifyVerifyCheck{ID: VerifyDigestReconciles, Status: VerifyPass, Numbers: map[string]int{
 		"scanned": counts.Scanned, "duplicates": counts.Duplicates, "too_short": counts.TooShort,
 		"skipped": counts.Skipped, "would_propose": propose,
+		"not_proposed": notProposed(counts), "pending": pendingProposals(counts),
 	}, Detail: "every scanned item is a duplicate, too short, skipped or would be proposed"}
 	switch {
 	case counts.Truncated:
@@ -249,6 +284,46 @@ func digestCheck(counts ProposalDigestCounts) UnifyVerifyCheck {
 	case accounted != counts.Scanned:
 		check.Status = VerifyFail
 		check.Detail = fmt.Sprintf("%d scanned items are not accounted for", counts.Scanned-accounted)
+	}
+	if progress := proposalProgress(counts); progress != "" {
+		check.Detail += "; " + progress
+	}
+	return check
+}
+
+// proposalProgress says in words how many items still lack a proposal and
+// how many proposals still wait for promote or dismiss; empty when none.
+func proposalProgress(counts ProposalDigestCounts) string {
+	var parts []string
+	if n := notProposed(counts); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d items have no proposal yet", n))
+	}
+	if n := pendingProposals(counts); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d proposals are not promoted or dismissed yet", n))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// stageCheck is the opt-in stage check: proposed passes when every item the
+// digest would propose has a proposal; promoted also needs no proposal left
+// pending. A truncated dry run fails it, since it did not see every item.
+func stageCheck(counts ProposalDigestCounts, stage string) UnifyVerifyCheck {
+	missing, pending := notProposed(counts), pendingProposals(counts)
+	check := UnifyVerifyCheck{ID: VerifyStage, Status: VerifyFail,
+		Numbers: map[string]int{"not_proposed": missing, "pending": pending}}
+	switch {
+	case counts.Truncated:
+		check.Detail = "the dry run stopped at its limit, so the stage " + stage + " cannot be confirmed"
+	case missing > 0 && stage == VerifyStagePromoted:
+		check.Detail = fmt.Sprintf("stage %s not reached: %d items have no proposal yet and %d proposals are pending", stage, missing, pending)
+	case missing > 0:
+		check.Detail = fmt.Sprintf("stage %s not reached: %d items have no proposal yet", stage, missing)
+	case pending > 0 && stage == VerifyStagePromoted:
+		check.Detail = fmt.Sprintf("stage %s not reached: %d proposals are not promoted or dismissed yet", stage, pending)
+	case stage == VerifyStagePromoted:
+		check.Status, check.Detail = VerifyPass, "every memory to propose has a proposal and none is left pending"
+	default:
+		check.Status, check.Detail = VerifyPass, "every memory to propose has a proposal"
 	}
 	return check
 }

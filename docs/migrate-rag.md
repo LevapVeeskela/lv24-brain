@@ -273,30 +273,32 @@ CONNECTION  PROVIDER  PROJECT  READ  TOMB  DUP  SHORT  SKIP  WOULD  NEAR (VEC)  
 eng         engram    demo     6     1     0    1      0     5      0 (0)       0        0         …
 
 CHECK              STATUS  NUMBERS                                                                     …
-digest_reconciles  pass    duplicates=0 scanned=6 skipped=0 too_short=1 would_propose=5                …
-source_count       pass    host_skipped=0 items_live=6 items_tombstoned=1 runs_counted=2 source_skipp…
-last_run_clean     pass    deleted=0 seen=0 skipped=0 upserted=0                                       …
+digest_reconciles  pass    duplicates=0 not_proposed=5 pending=0 scanned=6 skipped=0 too_short=1 would_propose=5  …
+source_count       pass    host_skipped=0 items_live=6 items_tombstoned=1 runs_counted=2 source_skipped=0 store…
+last_run_clean     pass    deleted=0 seen=0 skipped=0 upserted=0                                                  …
+
+not finished: not_proposed=5 pending=0; --expect-stage proposed|promoted turns this into a gate
 
 result: pass
 ```
 
-The `source_count` line ends with `source_skipped=0 store_deleted=1 store_live=6`.
+The `source_count` line ends with `source_skipped=0 store_deleted=1 store_live=6`. The
+`not finished` line is expected here: nothing is proposed yet. `not_proposed` counts the memories
+that would be proposed but have no proposal; `pending` counts the proposals that are not promoted
+or dismissed yet.
 
 Gate: `result: pass` (exit 0). `READ` = `DUP` + `SHORT` + `SKIP` + `WOULD`, and `store_live` and
-`store_deleted` match the counts of M1. Note `items_live` (here 6) as `<live>`: the digest needs it.
+`store_deleted` match the counts of M1. Note `items_live` (here 6) as `<live>`: the digest gate compares `scanned` with it.
 See [Reading the results](#reading-the-results) for a failed check.
 
-### M2.4 Digest with an explicit limit
+### M2.4 Digest every stored memory
 
-The digest reads at most 500 stored items per run unless `--limit` is given, and a rerun starts
-again from the first item. Without `--limit`, a store of more than 500 memories is digested only
-in part, and every later check still passes (see [Known limits](#known-limits)). Always pass
-`--limit` of at least `<live>`; the engine sets no upper bound (a run with `--limit 1000000` over
-620 items scanned all 620).
+`--all` without `--limit` scans every stored item of the connection. Do not pass `--limit` here.
 
 ```sh
-brain digest --source eng --all --limit <live> --config /path/to/rehearsal/brain.yaml          # preview
-brain digest --source eng --all --limit <live> --write --config /path/to/rehearsal/brain.yaml  # writes
+brain digest --source eng --all --config /path/to/rehearsal/brain.yaml          # preview
+brain digest --source eng --all --write --config /path/to/rehearsal/brain.yaml  # writes
+brain unify verify --source eng --expect-stage proposed --config /path/to/rehearsal/brain.yaml
 brain review --project demo --config /path/to/rehearsal/brain.yaml
 ```
 
@@ -313,28 +315,40 @@ truncated: false
 written: 5
 ```
 
-Gate: `truncated: false` and `scanned` equals `<live>`. `--all` is needed too: the digest window
-(30 days) applies to the memories' own dates.
+Gate: `truncated: false`, `scanned` equals `<live>`, and the verify ends with
+`stage  pass  not_proposed=0 pending=5` and `result: pass` (exit 0). `--all` is needed: without
+it the digest window (30 days) applies to the memories' own dates, and the digest scans at most
+500 stored items.
 
-What the cap looks like, on a store of 620 live memories:
+An explicit `--limit N` still caps the scan at N items, and a rerun starts again from the first
+item, so a capped run never reaches the rest. On a store of 620 live memories:
 
 ```text
-$ brain digest --source big --all --write --config …          # no --limit
+$ brain digest --source big --all --limit 500 --write --config …
+brain digest: the scan stopped after 500 stored items; a rerun starts again from the first item, so only a larger --limit, or --all without --limit, reaches the rest
+brain digest --source big — demo (write)
+…
 scanned: 500
 created: 500
 truncated: true (raise --limit to scan more)
+…
 written: 500
 
-$ brain digest --source big --all --limit 620 --write --config …
+$ brain unify verify --source big --expect-stage proposed --config …
+digest_reconciles  pass  … not_proposed=120 pending=500 scanned=620 … would_propose=620  …
+stage              fail  not_proposed=120 pending=500  stage proposed not reached: 120 items have no proposal yet
+result: fail
+
+$ brain digest --source big --all --write --config …          # no --limit
 scanned: 620
 created: 120
-…
-skipped: 500
+unchanged: 500
 truncated: false
 written: 120
 ```
 
-A second run without `--limit` scans the same first 500 items again and writes nothing new.
+The first line of the first run is one extra line on stderr, printed before the summary on stdout;
+the exit code stays 0.
 
 ### M2.5 Bulk promotion: dry run, then real
 
@@ -366,7 +380,7 @@ and nothing is left to propose or promote:
 
 ```sh
 brain unify report --source eng --config /path/to/rehearsal/brain.yaml
-brain unify verify --source eng --json --config /path/to/rehearsal/brain.yaml
+brain unify verify --source eng --expect-stage promoted --config /path/to/rehearsal/brain.yaml
 ```
 
 ```text
@@ -374,18 +388,22 @@ CONNECTION  PROVIDER  PROJECT  READ  TOMB  DUP  SHORT  SKIP  WOULD  NEAR (VEC)  
 eng         engram    demo     6     1     0    1      5     0      0 (0)       0        5         …
 ```
 
-In the report `WOULD` and `PENDING` are 0 and `PROMOTED` + `SHORT` + `DUP` = `READ`; in the
-verify JSON `"would_propose": 0`. A `WOULD` above 0 means the digest did not reach every item:
-run M2.4 again with a larger `--limit`, then promote again. On the 620-memory store, after a digest
-without `--limit` and a promotion of its 500 proposals, `unify verify` still printed
-`digest_reconciles pass … would_propose=120` and `result: pass`; only `WOULD` and
-`would_propose` show the missing memories.
+In the report `WOULD` and `PENDING` are 0 and `PROMOTED` + `SHORT` + `DUP` = `READ`; the verify
+ends with `stage  pass  not_proposed=0 pending=0` and `result: pass` (exit 0). A `stage` fail
+names the counts: `not_proposed` above 0 means the digest did not reach every item (run M2.4 again
+without `--limit`, then promote again); `pending` above 0 means proposals are still waiting.
+`brain promote --source --yes` leaves near duplicates, snoozed, low-confidence and stale-source
+proposals pending (its `skipped_near_duplicate`, `skipped_snoozed`, `skipped_low_confidence` and
+`skipped_stale` counters), so on a store that has them `--expect-stage promoted` fails after the
+promotion. Three ways out: merge a near duplicate into its record by hand, promote again with
+`--include-near-duplicates`, or dismiss the rest with `brain promote <id> --dismiss`. Without `--expect-stage` the verify still passes on a partly proposed
+or partly promoted store and only prints a `not finished: not_proposed=… pending=…` line.
 
 ### M2.6 Verify with a sample and the recorded fingerprint
 
 ```sh
 brain connection run eng --config /path/to/rehearsal/brain.yaml
-brain unify verify --source eng --sample 20 --expect-fingerprint <fingerprint> \
+brain unify verify --source eng --sample 20 --expect-fingerprint <fingerprint> --expect-stage promoted \
   --config /path/to/rehearsal/brain.yaml
 ```
 
@@ -394,16 +412,17 @@ brain unify verify — eng (engram), project demo
 fingerprint: 9bab3d42…8285
 
 CHECK              STATUS  NUMBERS                                                                     …
-digest_reconciles  pass    duplicates=0 scanned=6 skipped=5 too_short=1 would_propose=0                …
-source_count       pass    host_skipped=0 items_live=6 items_tombstoned=1 runs_counted=3 source_skipp…
-last_run_clean     pass    deleted=0 seen=0 skipped=0 upserted=0                                       …
-sample_matches     pass    matched=5 mismatched=0 missing_item=0 not_comparable=0 sampled=5            …
-fingerprint        pass    -                                                                           …
+digest_reconciles  pass    duplicates=0 not_proposed=0 pending=0 scanned=6 skipped=5 too_short=1 would_propose=0  …
+source_count       pass    host_skipped=0 items_live=6 items_tombstoned=1 runs_counted=3 source_skipped=0 store…
+last_run_clean     pass    deleted=0 seen=0 skipped=0 upserted=0                                                  …
+sample_matches     pass    matched=5 mismatched=0 missing_item=0 not_comparable=0 sampled=5                       …
+fingerprint        pass    -                                                                                      …
+stage              pass    not_proposed=0 pending=0                                                               …
 
 result: pass
 ```
 
-Gate: all five checks pass. Then read three or four records by hand. `brain record list` shows 50
+Gate: all six checks pass. Then read three or four records by hand. `brain record list` shows 50
 records by default; pass a `--limit` above the project's record count. Confirm that a record is an
 import through its `origins`, not its title:
 
@@ -617,7 +636,7 @@ Goal: the same commands on the real directory, with the same counts as the rehea
 
 1. Every command now carries `--config /path/to/brain-data/brain.yaml`. Gate:
    `brain status --config /path/to/brain-data/brain.yaml` shows the real directory as `data_dir`.
-2. Run M2.1 to M2.9 again, in the same order, with the same `--limit` for the digest. For bulk
+2. Run M2.1 to M2.9 again, in the same order, with the same digest flags (`--all`, no `--limit`). For bulk
    promotion keep the JSON of every run, an interrupted one (exit 130) included, because it is the
    only list of the records the import created (there is no command that lists records by
    connection). `--json` lists at most 1,000 record ids per run, so promote in batches of 1,000:
@@ -719,7 +738,7 @@ Goal: the same commands on the real directory, with the same counts as the rehea
 Gate: the counts equal the rehearsal: the sum of `promoted` over all batch files equals
 `promoted` of the rehearsal and every batch ends with `failed` 0 (do not compare `selected` of
 one batch); the digest, relation and review counters are the same;
-`brain unify verify --source eng --sample 20 --expect-fingerprint <fingerprint> --config …`
+`brain unify verify --source eng --sample 20 --expect-fingerprint <fingerprint> --expect-stage promoted --config …`
 passes; `WOULD` and `PENDING` are 0; parity still passes; `brain sync --push` shows `ahead: 0`.
 
 When it does not: stop. Do not run M5. Compare the output with the saved rehearsal output; the
@@ -838,7 +857,7 @@ outputs from the rehearsal and compare them line by line with the real run:
 | digest `scanned`, `created`, `too short`, `truncated: false` (M2.4) | same |
 | bulk promotion `promoted`, every `skipped_*` (M2.5) | the sum over the batches is the same; `failed` 0 |
 | report after promotion (M2.5) | `WOULD` and `PENDING` 0 |
-| verify with sample (M2.6) | all five checks pass |
+| verify with sample (M2.6) | all six checks pass (`stage` included) |
 | relation counters (M2.7) | same |
 | bulk review counters (M2.8) | same |
 | parity result and baseline (M3) | parity passes; each baseline check `ok` (latency alone: the owner's call) |
@@ -856,11 +875,12 @@ never quote memory text. The checks are defined in
 
 | Check id | What a fail means | What to do |
 |---|---|---|
-| `digest_reconciles` | The digest dry run did not account for every live item; it can only fail when the dry run stopped at its limit. A pass does not mean everything was proposed: read `would_propose` | Run it again; if it repeats, keep the output and report it as a defect. After promotion, `would_propose` above 0 means M2.4 needs a larger `--limit` |
+| `digest_reconciles` | The digest dry run did not account for every live item; it can only fail when the dry run stopped at its limit. A pass does not mean everything was proposed: `not_proposed` counts memories without a proposal, `pending` proposals not promoted or dismissed yet, and the detail names both when above 0 | Run it again; if it repeats, keep the output and report it as a defect. Use `--expect-stage` to turn `not_proposed` and `pending` into a gate |
 | `source_count` | The store's own count minus the raw zone is not explained by the skips the source and the host recorded: a memory may not have been read. A store part a run skips whole (a file over a size cap, a symlink) fails with its base name; "could not be counted" means the store is over a source limit. A removed run file, a deleted checkpoint or an item refused once and accepted later also make it fail (never pass wrongly) | Read the numbers; run `brain connection run` again; if the store changed after the snapshot, take a new snapshot. A store over a limit needs another path (for example an export to JSON Lines) |
 | `last_run_clean` | The newest run failed, was cut short, or stored a new, changed or deleted memory | Run `brain connection run <connection>` once more and verify again. After the first import this check always needs that second run |
 | `sample_matches` | A sampled promoted record no longer holds the text promote derives from its memory (`mismatched`), or nothing could be compared | Open the ids listed under "mismatched records"; a record edited by hand after promotion is expected to differ, anything else is a defect. `missing_item`: the raw item was deleted; `not_comparable`: the mapping cannot rebuild the record. After a rollback it fails with "no promoted record of this connection exists in the project" |
 | `fingerprint` | The store is not byte-identical to the recorded one, or it is in use (a side file exists) | Something wrote to the snapshot: find out what, and start again from M1. "In use": close the program or fold the side files in as in M1 |
+| `stage` (only with `--expect-stage`) | `proposed`: `not_proposed` is above 0, so some memories have no proposal. `promoted`: `not_proposed` or `pending` is above 0. It also fails when the dry run stopped at its limit. `pending` counts only proposals of memories that would still be proposed: a pending proposal whose memory is now an exact duplicate of a curated record counts under `duplicates`, so `unify report` can show `PENDING` above 0 while the stage passes (the content is already imported; dismiss the leftover proposal by hand with `brain promote <id> --dismiss`). The check is per project: with a `--project` the connection's memories do not belong to, every item is skipped and the stage passes with nothing proposed, so the stage check alone does not prove that records exist. The M4 gate therefore keeps report `PENDING` 0 and runs `--expect-stage promoted` together with `--sample` and `source_count`, and the project printed by verify must be the one being migrated. | `not_proposed`: run M2.4 again (`--all`, no `--limit`). `pending`: read the `skipped_*` counters of the last `brain promote --source` run; a near duplicate is merged by hand or promoted with `--include-near-duplicates`; snoozed, low-confidence and stale-source proposals are promoted one by one or dismissed with `brain promote <id> --dismiss` |
 
 ### Counters of bulk promotion (`brain promote --source`)
 
@@ -963,11 +983,12 @@ proven with counts and a fingerprint. The digest recognises the `engram:<sync id
 
 ## Known limits
 
-- **The digest reads 500 items per run by default.** Without `--limit` a store of more than 500
-  memories is digested in part, a rerun scans the same first 500 again, and `unify verify` still
-  passes (`digest_reconciles` counts the unproposed items as `would_propose`). Pass `--limit` of
-  at least the live count; the CLI accepts any positive value. Gate on `truncated: false` and on
-  `WOULD` / `would_propose` 0 after promotion.
+- **A capped digest never reaches the rest.** `brain digest --source <c> --all` without `--limit`
+  scans every stored item; without `--all` the digest scans at most 500, and an explicit `--limit N`
+  scans at most N. A rerun starts again from the first item, so a capped run proposes the same first
+  items again. A truncated `--write` run says so on stderr. Plain `unify verify` passes a partly
+  proposed or promoted store; gate with `--expect-stage proposed` after the digest and
+  `--expect-stage promoted` after the promotion.
 - **A rollback after M4 cannot be redone.** Trashed records leave their proposals `promoted`;
   neither `brain promote --source` nor `brain promote <id>` writes them again, and the digest skips
   their items. `brain record restore` is the only way back.
@@ -1015,9 +1036,12 @@ Store: ____________  Class: __  Decision: migrate / replace / stay  Data owner: 
         brain status --config <copy>/brain.yaml shows the copy; every command uses that --config
 [ ] M2  Connection added; fingerprint recorded; store read twice
 [ ] M2  unify report + unify verify: result pass; counts match M1; <live> noted
-[ ] M2  Digest with --limit >= <live>: truncated: false, scanned = <live>
-[ ] M2  Promote dry run = real run; second promote = 0; failed = 0; report WOULD 0 and PENDING 0
-[ ] M2  verify --sample 20 --expect-fingerprint: 5 of 5 pass; 3-4 records checked by origins
+[ ] M2  Digest --all without --limit: truncated: false, scanned = <live>;
+        verify --expect-stage proposed: result pass
+[ ] M2  Promote dry run = real run; second promote = 0; failed = 0; report WOULD 0 and PENDING 0;
+        verify --expect-stage promoted: result pass
+[ ] M2  verify --sample 20 --expect-fingerprint --expect-stage promoted: 6 of 6 pass;
+        3-4 records checked by origins
 [ ] M2  Relations (Engram): dry run = real run; second run writes 0; pending supersedes judged
 [ ] M2  Bulk review: failed = 0; second run reviews 0
 [ ] M2  index --rebuild; search finds an imported record; doctor has no fail

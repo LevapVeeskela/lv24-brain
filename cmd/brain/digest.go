@@ -57,8 +57,8 @@ func runDigest(args []string, stdout, stderr io.Writer) int {
 	since := fs.String("since", digestDefaultSince, "window to report: Go duration (90m, 24h) or days (7d); with --source the default is 30d")
 	project := fs.String("project", "", "report one registered project only")
 	source := fs.String("source", "", "preview proposals from the stored items of one connection (never runs the source)")
-	all := fs.Bool("all", false, "with --source: ignore --since and scan all stored items")
-	limit := fs.Int("limit", app.DefaultProposalDigestLimit, "with --source: maximum stored items to scan")
+	all := fs.Bool("all", false, "with --source: ignore --since and scan every stored item (no cap unless --limit is given)")
+	limit := fs.Int("limit", 0, fmt.Sprintf("with --source: maximum stored items to scan (default %d; with --all no cap)", app.DefaultProposalDigestLimit))
 	rule := fs.String("rule", "", "with --source: comma-separated rules ("+strings.Join(app.ProposalRuleNames(), ", ")+")")
 	asJSON := fs.Bool("json", false, "print JSON")
 	write := fs.Bool("write", false, "save the human digest to <data_dir>/digests/YYYY-MM-DD.md; with --source: persist proposals")
@@ -185,6 +185,9 @@ func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, li
 		Rules:        splitList(rules),
 		Write:        write,
 		DryRun:       dryRun,
+		// --all without an explicit --limit reads the whole stored set: a
+		// capped --all would leave the rest of a large store unproposed.
+		Unbounded: all && !seen["limit"],
 	}
 	if seen["since"] && !all {
 		opts.Since = time.Now().Add(-window)
@@ -200,6 +203,10 @@ func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, li
 			return 2
 		}
 		return reportError(stderr, "digest", err)
+	}
+	if result.Write && result.Counts.Truncated {
+		fmt.Fprintf(stderr, "brain digest: the scan stopped after %d stored items; a rerun starts again from the first item, "+
+			"so only a larger --limit, or --all without --limit, reaches the rest\n", result.Counts.Scanned)
 	}
 	if asJSON {
 		if err := writeJSONMode(stdout, "proposals", toJSONMemoryProposalDigest(result, windowLabel, dryRun)); err != nil {

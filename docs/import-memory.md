@@ -681,10 +681,12 @@ The digest window (default 30 days) applies to the memory's own dates
 older memories needs `--all`. Other item kinds keep their rules and are never
 deduplicated by the digest.
 
-One digest run scans at most 500 stored items unless `--limit` is given, and
-the next run starts again from the first item: for a store of more than 500
-memories pass `--limit` of at least its live count (`items_live` of
-`brain unify verify`) and check that the digest prints `truncated: false`.
+`--all` without `--limit` scans every stored item of the connection. Without
+`--all` one run scans at most 500 stored items, and an explicit `--limit N`
+scans at most N; the next run starts again from the first item, so a capped
+run never reaches the rest (a truncated `--write` run says so on stderr).
+Check that the digest prints `truncated: false`, then
+`brain unify verify --source <connection> --expect-stage proposed`.
 
 ### Deduplication
 
@@ -886,7 +888,7 @@ read memory, is an error.
 | Column | Meaning |
 |---|---|
 | `READ`, `TOMB` | Raw items of the connection, live and tombstoned. |
-| `DUP`, `SHORT`, `SKIP`, `WOULD` | A dry run of the memory digest over every live item: duplicates (exact or already imported), too short, skipped (proposal already promoted, dismissed or stale; other project), and what a digest would hold as proposals. `READ` = `DUP` + `SHORT` + `SKIP` + `WOULD`; `WOULD+` means the dry run hit its limit. |
+| `DUP`, `SHORT`, `SKIP`, `WOULD` | A dry run of the memory digest over every live item: duplicates (exact or already imported), too short, skipped (proposal already promoted or dismissed; other project; a stale proposal counts in `WOULD` and `PENDING`), and what a digest would hold as proposals. `READ` = `DUP` + `SHORT` + `SKIP` + `WOULD`; `WOULD+` means the dry run hit its limit. |
 | `NEAR (VEC)` | The part of `WOULD` marked as near duplicates, and of them those found by vector. |
 | `PENDING`, `PROMOTED`, `DISMISSED`, `STALE` | Stored proposals of the connection by status. |
 | `REUSED`, `RE-EMB`, `NOT-EMB` | For the records of the project whose source is the connection (and whose kind is embedded): the current vector came from the store (`foreign:<connection>`), was embedded locally, or does not exist yet. |
@@ -928,7 +930,7 @@ read-only like the report: the digest is a dry run, the store is opened the
 same way a run opens it, and nothing in the data directory or next to the
 store is written. The runbook [migrate-rag.md](migrate-rag.md#reading-the-results)
 says what to do when a check fails. Command tests run every mode (checks, `--sample`,
-`--fingerprint`, `--expect-fingerprint`) and compare a hash of every file and
+`--fingerprint`, `--expect-fingerprint`, `--expect-stage`) and compare a hash of every file and
 directory name and every file's bytes before and after, for the data
 directory and for the store's directory: over a `memory-jsonl` store, over an
 `engram` SQLite store, and with embeddings enabled against a local test
@@ -937,11 +939,12 @@ embedding providers were not tested this way.
 
 | Check | Passes when | Not applicable when |
 |---|---|---|
-| `digest_reconciles` | The digest dry run accounts for every live item: scanned = duplicates + too short + skipped + would propose (new, updated or unchanged proposals). The digest counts every item into exactly one of these, so this is an invariant check: it can only fail when the dry run stopped at its limit. | Never. |
+| `digest_reconciles` | The digest dry run accounts for every live item: scanned = duplicates + too short + skipped + would propose (new, updated or unchanged proposals). The digest counts every item into exactly one of these, so this is an invariant check: it can only fail when the dry run stopped at its limit. It also reports `not_proposed` (would be proposed, no proposal yet) and `pending` (a proposal exists that is not promoted or dismissed, a stale one included; promoted and dismissed ones count as skipped) and names them in the detail when above 0, without failing on them. | Never. |
 | `source_count` | The store's own count of live memories minus the live raw items equals the skips: what the source reports as skipped plus what the host skipped on its runs (see below), exactly. Equal totals with unexplained skips fail, because a skip can hide a raw item no store row backs. When the source reports deletes, its tombstone count must also equal the raw zone's. | The source cannot count its store. A store part that a run skips whole (see the table) fails instead. |
 | `last_run_clean` | The newest run of the connection finished ok, was not cut short, and stored no new, changed or deleted memory. After the first import this needs one more `brain connection run`. | Never. |
 | `sample_matches` | With `--sample N`: N promoted notes, decisions and attempts of the connection, chosen by `--seed` (default 1), still hold the text promote derives from their raw item today, for the kind they were promoted as (a note's body, a decision's context, an attempt's hypothesis, result and reason), after Markdown normalisation. A record whose raw item was deleted counts as `missing_item`; a record promote's mapping cannot rebuild counts as `not_comparable`. Fails on any mismatch, and when no sampled record could be compared. | `--sample` not given. |
 | `fingerprint` | With `--expect-fingerprint`: the store's fingerprint equals the given one. A store in use fails this check and the other checks still run. | The flag not given. |
+| `stage` | With `--expect-stage proposed`: `not_proposed` is 0. With `--expect-stage promoted`: `not_proposed` and `pending` are 0. Fails when the dry run stopped at its limit. Any other value is a usage error (exit 2). `pending` counts only proposals of memories that would still be proposed: a pending proposal whose memory is now an exact duplicate of a curated record counts under `duplicates`, so `unify report` can show `PENDING` above 0 while the stage passes (the content is already imported; dismiss the leftover proposal by hand with `brain promote <id> --dismiss`). The check is per project: with a `--project` the connection's memories do not belong to, every item is skipped and the stage passes with nothing proposed, so the stage check alone does not prove that records exist. The M4 gate therefore keeps report `PENDING` 0 and runs `--expect-stage promoted` together with `--sample` and `source_count`, and the project printed by verify must be the one being migrated. | The flag not given. |
 
 **Host skips.** The host refuses some items a source emits (ingest policy,
 item validation) and records the number per run. For a source that resumes
