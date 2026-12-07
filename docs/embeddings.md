@@ -1,7 +1,8 @@
 # Embeddings sidecar
 
-Status: 0.32, unreleased. The sidecar stores one vector per record for the hybrid search that a
-later work package adds. Until then it is filled and kept current but not read by `brain search`.
+Status: since 0.32.0. The sidecar stores one vector per record. Search reads it only in the opt-in
+hybrid mode (`search.hybrid: on`, see [search.md](search.md#hybrid-search)); the memory digest
+reads it for the vector duplicate check and `brain unify report` for its vector counts.
 
 The engine stays fully usable without it. Lexical search, writes and every other command never
 depend on the sidecar or on the embedding endpoint.

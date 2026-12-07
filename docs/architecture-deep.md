@@ -201,7 +201,7 @@ brain digest     cross-project morning summary; --source <conn> previews proposa
 brain promote    promote or dismiss one proposal; the only path into curated records
 brain catchup    what changed since the latest handoff (--include-unreviewed adds quarantined; --as-of reads a past instant)
 brain record     list|show records (--as-of, --include-superseded/--all-time, show --history); status any record; supersede any record; review provenance; trash|restore|trash-list (local/git)
-brain session    start|end handlers for agent session hooks
+brain session    start|end|event handlers for agent session hooks; list|show|prune session records
 brain state      get|set the project state
 brain sync       commit, rebase, optional push, --status, or --watch (local/git only)
 brain index      refresh the local FTS5 index, or --rebuild it (local/git only)

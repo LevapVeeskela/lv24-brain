@@ -172,6 +172,9 @@ of order; never edit an applied migration):
 
 ### Progress table (update after every wave)
 
+The versions planned as 0.29.1, 0.30, 0.31 and 0.32 were published as one release, 0.32.0
+([release notes](../../release-0.32.0.md)).
+
 | Phase | Status | Details |
 |---|---|---|
 | P0 fixes | 🔄 86% | 6 of 7 findings closed (F1–F4, F6, F7); F5 moves to S6 WP1 by plan. Open before the phase closes: review follow-ups of F1 (status wording, MCP notice, two documented limits), commit, release, install, docs site deploy |

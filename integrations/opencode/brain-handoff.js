@@ -21,7 +21,7 @@
  *     handoff was written in the last 30 minutes, so idle checkpoints no longer
  *     pile up placeholder handoffs.
  *
- *   - Session events (engine 0.30): a user prompt, a finished tool call and a
+ *   - Session events (engine 0.32): a user prompt, a finished tool call and a
  *     compaction run `brain session event --hook opencode --event
  *     prompt|tool|compact`. OpenCode has no stdin protocol of its own, so the
  *     plugin builds the hook JSON with the Claude Code field names

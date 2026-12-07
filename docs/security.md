@@ -154,7 +154,7 @@ matching `.gitignore` into the data directory.
 
 ### Memory sources over the network
 
-The `qdrant`, `pgvector` and `mem0` sources (0.32, unreleased; see
+The `qdrant`, `pgvector` and `mem0` sources (0.32; see
 [import-memory.md](import-memory.md)) read foreign memory stores and never
 write to them.
 

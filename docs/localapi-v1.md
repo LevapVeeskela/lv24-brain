@@ -591,7 +591,7 @@ it and returns `{memo}`; a restore that would collide with a live file is `409`.
 Memos are local/git mode only. A store without the memo capability (server
 mode) returns `400 unsupported` for every memo route.
 
-## Session routes (0.30)
+## Session routes (0.32)
 
 Session records are the work sessions the agent hooks write
 (`projects/<project>/sessions/<id>.md`). The three routes are read-only,

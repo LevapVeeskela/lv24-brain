@@ -218,7 +218,7 @@ sync updates an entry with an older timeout once (`updated`), and the next run f
 
 Claude Code treats exit code 2 as "block": from `UserPromptSubmit` it blocks the prompt, from `Stop`
 and `SubagentStop` it keeps the agent from stopping, from `PreCompact` it blocks compaction. `brain
-session event` always exits 0 in hook mode; a binary older than 0.30 does not (see
+session event` always exits 0 in hook mode; a 0.29.0 or older binary does not (see
 [Downgrade and rollback](#downgrade-and-rollback)).
 
 ### Codex
@@ -236,7 +236,7 @@ Source: <https://developers.openai.com/codex/hooks>, now served at
 | `PreCompact` | `session event` | `compact` | `trigger` | yes |
 | `SubagentStop` | `session event` | `subagent_stop` | `session_id` | yes |
 
-- Codex `Stop` keeps running `session end`, as before 0.30: it stores the last assistant message
+- Codex `Stop` keeps running `session end`, as in 0.29.0: it stores the last assistant message
   that `SessionEnd` (or the next start) turns into the handoff. When a reflection ask is possible
   (capture records sessions and `reflection.mode` is `agent` or `both`), the same `Stop` run also
   refreshes the counters and may ask once (see [Reflection at stop](#reflection-at-stop));
@@ -310,7 +310,7 @@ store and stays far inside its 10 s timeout; the two `Stop` runs of 50 spawns ga
 
 ```sh
 brain agents sync --hooks                          # what capture.level needs, or the kept subset
-brain agents sync --hooks-events start,end         # the footprint of releases before 0.30
+brain agents sync --hooks-events start,end         # the footprint of releases before 0.32
 brain agents sync --hooks-events start,end,compact,stop --host claude
 brain agents sync --hooks-events default           # drop a kept subset, back to capture.level
 ```
@@ -365,7 +365,7 @@ hooks cover), `problem`, `outdated`, `refresh` and `note`. Details:
 | Detail | `problem` | Doctor code | Meaning |
 |---|---|---|---|
 | `ok` | — | — | The expected events are installed with this binary and config |
-| `predates the session hook events (missing …); refresh with: brain agents sync --hooks --host <h>` | `outdated` | `agent-hooks-outdated` | Installed by a release before 0.30 (start and end only, no recorded set) |
+| `predates the session hook events (missing …); refresh with: brain agents sync --hooks --host <h>` | `outdated` | `agent-hooks-outdated` | Installed by a release before 0.32 (start and end only, no recorded set) |
 | `incomplete (missing …); run brain agents sync --hooks --host <h>` | `incomplete` | `agent-hooks-incomplete` | An event of the recorded set lost its hook |
 | `stale command (binary or config moved); run …` / `stale plugin …` | `stale` | `agent-hooks-stale` | The hooks run another binary or config |
 | `unreadable: <file> (<kind>)` | `unreadable` | `agent-hooks-unreadable` | The file cannot be read or parsed; `<kind>` is `invalid JSON`, `permission denied`, `not found` or `read error`. Only the base name is printed, never the home path. Reported by doctor only for a file brain wrote before |
@@ -392,7 +392,7 @@ brain hooks: one `ok` line, or one warning per problem kind with the code above.
 
 ## Downgrade and rollback
 
-The hooks of 0.30 run `brain session event`, which earlier releases do not have: a 0.29 binary
+The hooks of 0.32.0 run `brain session event`, which earlier releases do not have: a 0.29.0 binary
 prints `usage: brain session start|end ...` and exits 2. The installed hook names the binary path,
 not a version, so a binary replaced in place runs the new hooks. Claude Code reads exit 2 as
 "block" (see the Claude Code table): every prompt is rejected, the agent cannot stop at the end of a
@@ -410,23 +410,23 @@ and records the set as not chosen by hand. It prints one line per changed host:
 agent hooks: claude reduced to start,end for the previous binary; after updating again restore them with: brain agents sync --hooks --host claude
 ```
 
-After `brain update` brings back 0.30 or later, a plain `brain agents sync --hooks` restores the
+After `brain update` brings back 0.32.0 or later, a plain `brain agents sync --hooks` restores the
 capture-level default. If a host cannot be rewritten, the rollback prints a warning naming the file
 and continues with the same exit code; fix that file by hand (step 2 below). The rewrite is skipped
-only when the previous binary's version can be read without running it and is 0.30 or newer; release
+only when the previous binary's version can be read without running it and is 0.32.0 or newer; release
 builds use `-trimpath`, which omits that information, so in practice it always runs. No automatic
 path restores a previous binary: a failed self-update keeps the current binary, and the Desktop and
 local API update path only applies newer releases.
 
 **A manual downgrade** (the installer or a copied older binary at the same path) gets no such help.
-Before it, run with the 0.30 binary:
+Before it, run with the 0.32.0 binary:
 
 ```sh
 brain agents sync --hooks --hooks-events start,end
 ```
 
 That leaves only `session start` and `session end`, which every release since the hooks were
-introduced understands. After upgrading back to 0.30 or later, run `brain agents sync --hooks-events
+introduced understands. After upgrading back to 0.32.0 or later, run `brain agents sync --hooks-events
 default` (a plain `--hooks` keeps the `start,end` subset you chose).
 
 If you skipped it and already run an older binary:

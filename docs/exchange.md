@@ -35,10 +35,10 @@ a local or git store: an id already stored with the same content is
 cannot hold (server mode, an invalid record) is skipped and reported.
 Session lines follow the same rule, compared without `updated_at` (the store
 stamps its own revision on write); the same harness session already stored
-under another id is a `conflict`. An engine older than 0.30 does not know the
-`session` kind: it imports the records that sort before the first session line
-of a project, then stops with `unknown kind session` and marks the import run
-`failed`. Export with `--include-sessions` only for 0.30 or newer engines.
+under another id is a `conflict`. Engine 0.29.0 and older do not know the
+`session` kind: they import the records that sort before the first session line
+of a project, then stop with `unknown kind session` and mark the import run
+`failed`. Export with `--include-sessions` only for 0.32.0 or newer engines.
 Skips, conflicts and quarantined rows are reported but are not treated as
 failures (exit 0 unless a real read/write/system error occurs).
 

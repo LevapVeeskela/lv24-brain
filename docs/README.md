@@ -80,10 +80,10 @@ Chinese). This page indexes the repository docs by audience.
 
 ## Release notes
 
-Every release from 0.15 to 0.29.0 has a note under `docs/release-*.md`. The indexed table is in
+Every release from 0.15 to 0.32.0 has a note under `docs/release-*.md`. The indexed table is in
 [status.md](status.md#release-history); the latest is
-[release-0.29.0.md](release-0.29.0.md). The draft for the unreleased 0.32 is
-[release-0.32.0.md](release-0.32.0.md).
+[release-0.32.0.md](release-0.32.0.md). It also covers the work planned as 0.29.1, 0.30 and 0.31;
+those numbers were not published.
 
 ## Conventions
 

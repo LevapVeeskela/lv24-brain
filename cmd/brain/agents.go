@@ -120,7 +120,7 @@ Each target receives a managed block between LV24_SHARED markers:
 --hooks-events <list> installs only these internal events and removes brain's hooks of the
 others (never a foreign hook); it implies --hooks. Names: start,end,compact,stop,prompt,tool,
 subagent_stop. Default: every event when capture.level is metadata or higher, start,end at
-off. --hooks-events start,end keeps the footprint of releases before 0.30. Each host prints
+off. --hooks-events start,end keeps the footprint of releases before 0.32. Each host prints
 which events were installed, already present or removed. The chosen set is recorded per
 host: a later sync without --hooks-events keeps it (and says so), and
 "brain hooks status --agents" does not report it as outdated. --hooks-events default

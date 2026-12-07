@@ -21,7 +21,7 @@ the final assistant message become proposed decisions. The engine writes an
 skips it when nothing was recorded or a handoff is less than 30 minutes old. A
 `session.deleted` event also drops that session's cached start context.
 
-**Session events (engine 0.30).** A user prompt, a finished tool call and a
+**Session events (engine 0.32).** A user prompt, a finished tool call and a
 compaction run `brain session event --hook opencode --event prompt|tool|compact
 --cwd <dir>` with a hook JSON built from the Claude Code field names
 (`session_id`, `cwd`, `prompt`, `tool_name`, `tool_input` with `command` or

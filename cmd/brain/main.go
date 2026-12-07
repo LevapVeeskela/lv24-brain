@@ -282,14 +282,14 @@ Commands:
   state      Get or set a project's goal, next action, blockers and questions
   catchup    what changed since the latest handoff
   digest     Morning summary across projects: changes, and what needs you (--write saves it); --source <conn> previews proposals
-  unify      Report on memory imported from other stores (unify report [--source <conn>] [--json])
+  unify      Memory imported from other stores: report, verify an import, import relations (unify report|verify|relations)
   record     List, show, change status, merge, trash and restore records
   idea       Capture and manage ideas (add, list, done, brief, ical)
   memo       Capture and manage personal memos (add, list, show, edit, pin, rm)
   prompt     Save or list local-only prompts (opt-in, never committed or indexed)
   relation   List, show and judge typed relations between records
   links      [[id]] links and backlinks of a record; --broken lists dangling links
-  session    start|end handlers for agent session hooks
+  session    Agent session hooks and records (start, end, event, list, show, prune)
   reflect    Reflect on a session: prepare the pack, submit takeaways, give feedback, run the worker
   takeaway   Review takeaways: list, show, accept, reject, retire, promote
   mcp        Serve the brain as an MCP server over stdio (for coding agents)

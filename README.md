@@ -48,8 +48,8 @@ for git. The public repository is the engine; your brain data lives elsewhere.
 
 | Item | Value |
 |---|---|
-| Version | `0.29.0` (`v0.29.0` tag) |
-| Ship state | Engine 0.29.0 released; GitHub Release, npm, PyPI and GHCR published (2026-11-29) |
+| Version | `0.32.0` (release commit; `v0.32.0` tag pending) |
+| Ship state | Engine 0.32.0 release commit; tag, registry publish and docs deploy pending (2026-12-07); 0.29.0 is the latest published |
 | Visibility | Public engine, private data |
 | Repo | [LevapVeeskela/lv24-brain](https://github.com/LevapVeeskela/lv24-brain) |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
@@ -64,8 +64,8 @@ Detailed capability, known gaps and release history: [docs/status.md](docs/statu
 |---|---|---|---|---|
 | Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 11 | npm, PyPI, signed installers, Docker Compose, GHCR |
 
-Unreleased on `main` (0.32): import from eight memory stores with dedup, `brain unify report` and `verify`, bulk promotion
-([docs/import-memory.md](docs/import-memory.md)), an optional local embedding sidecar, graph export.
+New in 0.32.0: session records and wider agent hooks, reflection into reviewed takeaways, import from eight memory stores
+([docs/import-memory.md](docs/import-memory.md)), an optional embedding sidecar and hybrid search, graph export.
 
 ## Three modes
 
@@ -174,7 +174,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the front door and
 | [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) | Operations |
 | [Search](docs/search.md) · [Context budget](docs/context-budget.md) · [Review](docs/review.md) | Retrieval and curation |
 | [Relations](docs/relations.md) · [Limits](docs/limits.md) · [Schema compatibility](docs/schema-compat.md) | Data model details |
-| [Release 0.29.0](docs/release-0.29.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
+| [Release 0.32.0](docs/release-0.32.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
 
 ## For AI agents
 

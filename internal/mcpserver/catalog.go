@@ -15,7 +15,7 @@ import (
 
 // Tool profiles. A profile is a vocabulary, not an add-on: tools/list in a
 // profile never lists two names for the same intent. The native profile serves
-// the 21 tools of 0.30; the migration profiles serve a peer vocabulary whose
+// the 21 tools of 0.32; the migration profiles serve a peer vocabulary whose
 // calls are translated to the native tool that does the work.
 const (
 	// ProfileLV24 is the native 21-tool profile and the default.

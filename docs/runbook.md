@@ -383,12 +383,13 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   Review, snooze, validity, supersede and merge bookkeeping rewrite the file
   without moving the content time, so a metadata pass no longer re-reports the
   corpus. Records written before the field existed fall back to `updated_at`.
-- The local index schema is 13. Schema 10 added `content_hash`, `stub` and a
+- The local index schema is 14. Schema 10 added `content_hash`, `stub` and a
   `meta` table holding `index_generation`, `indexed_from` and
   `schema_version`; 0.28 added the idea columns `due_at`, `due_date` and
-  `priority`; 0.30 adds the session columns `machine`, `started_at` and
-  `ended_at`; 13 adds the takeaway projection (`polarity`, `helpful_up`,
-  `helpful_down`) and rebuilds the index once on first open. A schema mismatch recreates the index and sets the reindex flag,
+  `priority` (11); 0.32.0 adds the session columns `machine`, `started_at` and
+  `ended_at` (12), the takeaway projection (`polarity`, `helpful_up`,
+  `helpful_down`, 13) and the identity map table `external_ids` (14), and
+  rebuilds the index once on first open. A schema mismatch recreates the index and sets the reindex flag,
   and the next command reindexes once from Markdown; an explicit `brain index`
   does the same work up front. `brain open`/`brain status` report `index: complete at <sha>`
   or `index: stale at <sha> (HEAD <sha>)`. The index is stale when it was never
@@ -416,14 +417,17 @@ brain journal --repair --dry-run   # records of the last 30 days without a journ
   process leaves the lock, it is broken once its owner is dead and the lock is
   older than 60 seconds.
 
-### Embedding sidecar (0.32, unreleased)
+### Embedding sidecar (0.32)
 
 With `embeddings.enabled: true`, `brain index --vectors` fills
 `index/vectors.db` and `brain agent` keeps it current every 15 minutes. See
 [embeddings.md](embeddings.md).
 
-- **Sidecar damaged or missing.** Nothing else is affected: search, writes and
-  `brain index` never read it. Delete `index/vectors.db` (with `-wal` and
+- **Sidecar damaged or missing.** Nothing else is affected: writes and
+  `brain index` never read it, and search reads it only in hybrid mode
+  (`search.hybrid: on` or `brain search --hybrid`), where a damaged or empty
+  sidecar falls back to the lexical result with a notice
+  ([search.md](search.md#hybrid-search)). Delete `index/vectors.db` (with `-wal` and
   `-shm`) if in doubt and run `brain index --vectors`; on Windows stop
   `brain agent` first, because an open file cannot be deleted there. A damaged
   file or one of another sidecar schema is recreated by the next write run;
@@ -1699,7 +1703,7 @@ A short checklist; the reasons are in [release-0.16.md](release-0.16.md) and
    `--profile=lv24` is the only profile in 0.17. A retired 0.16 name answers
    `NOT_FOUND` with `try_instead`; move the client to the new tool and action,
    not just to a renamed name.
-5. **Re-check client calls** against [mcp.md](mcp.md#11-migration-from-016):
+5. **Re-check client calls** against [mcp.md](mcp.md#16-migration-from-016):
    `brain_state_get/set`, `brain_journal`, `brain_records`, `brain_relations`,
    `brain_review_record` and `brain_decision_status` are gone, and
    `brain_decision(status=...)` is refused in favour of `brain_judge`.

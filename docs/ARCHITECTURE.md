@@ -126,7 +126,7 @@ projects/<id>/ideas/idea-YYYY-MM-DD-<slug>-<ULID>.md
 projects/<id>/trash/ideas/<file>        reversible idea delete
 projects/<id>/memos/memo-YYYY-MM-DD-<slug>-<ULID>.md   personal scratch memo (0.29)
 projects/<id>/trash/memos/<file>        reversible memo delete (no purge)
-projects/<id>/sessions/ses-YYYY-MM-DD-<harness>-<key>.md   one hooked work session per file, written by its machine (0.30)
+projects/<id>/sessions/ses-YYYY-MM-DD-<harness>-<key>.md   one hooked work session per file, written by its machine (0.32)
 projects/<id>/takeaways/tk-YYYY-MM-DD-<slug>-<ULID>.md   lesson from a session; merged by lv24-takeaways (S2)
 global/takeaways/tk-YYYY-MM-DD-<slug>-<ULID>.md          takeaway of scope global
 proposals/<project>/<proposal-id>.md    machine-local candidates (git-ignored)
