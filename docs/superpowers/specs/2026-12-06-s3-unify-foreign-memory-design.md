@@ -957,11 +957,19 @@ Recorded by the WP1 implementer; they describe the code as built.
     never released, so no released consumer loses it; a fixed chroma stream for mem0 would lose
     the reset on a recreated collection and is left out.
 
-## 12. Open questions
+## 12. Questions (closed 2026-12-07)
 
-- Q-S3-1. Which stores does the owner actually have data in today? The list in §4.2 is ordered
-  by guess; real stores go first.
+- Q-S3-1. Which stores does the owner actually have data in today? **Closed by the S8 inventory
+  (S8 §3.1):** one Engram database holds data; the note-style store and the agent memory
+  directories are empty; no vector database with data exists in a live project. The Engram source
+  is the one that matters; the other sources stay tested on fixtures.
 - Q-S3-2. Default embedding model for the gate run (multilingual, because the corpus is English
-  and Russian). The earlier research suggested `multilingual-e5-small`.
+  and Russian). **Closed by measurement:** the real-query set was run with `all-minilm` (384
+  dimensions), `bge-m3` (1024) and `paraphrase-multilingual` (768) on a copy of the data
+  directory. Hybrid found the same answers at the same ranks as lexical with every model
+  (recall@5 0.967, MRR 0.933) and added latency. No default model is chosen and `search.hybrid`
+  stays `off`; `docs/eval.md` has the numbers. `multilingual-e5-small` was not measured, it is
+  not installed and needs a download.
 - Q-S3-3. Should promoted imports default to `reviewed: false` (recommended) or go through
-  quarantine like agent writes?
+  quarantine like agent writes? **Closed: `reviewed: false`,** as shipped in 0.32.0 (§4.3); bulk
+  review is `brain record review --source <connection>`.

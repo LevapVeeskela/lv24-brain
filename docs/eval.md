@@ -251,14 +251,32 @@ Hybrid found the same 29 of 30 answers at the same ranks, and the one missed
 answer stayed missed. On this set it adds latency and finds nothing more, so
 hybrid stays off by default. Two limits of this measurement:
 
-- The model is English-first, and part of the corpus is Russian. A
-  multilingual model was not measured.
+- The model is English-first, and part of the corpus is Russian. Two
+  multilingual models were measured afterwards, see below.
 - 3,321 of 5,152 record texts were cut to 600 runes by a proxy in front of the
   server. The measurement was taken before the engine handled this case: it
   sent up to 2,000 runes for a record, and llama.cpp rejects an input above the
   model's 512-token window with HTTP 500 instead of truncating it, which
   stopped the run. The engine now shortens and retries such a text (see
   [embeddings.md](embeddings.md#limits)).
+
+Two multilingual models were measured on 2026-12-07 with the released 0.32.0
+on a fresh copy (5,186 indexed records, the same 30 questions, a loopback
+Ollama server, no proxy; the machine ran other work at the time):
+
+| | lexical | hybrid, `bge-m3` (1024) | hybrid, `paraphrase-multilingual` (768) |
+| --- | --- | --- | --- |
+| recall@5 | 0.967 | 0.967 | 0.967 |
+| MRR | 0.933 | 0.933 | 0.933 |
+| search p95 (without the query vector) | 77.0 and 83.3 ms | 195.5 ms | 173.3 ms |
+| query vector p95 | | 308.2 ms | 135.2 ms |
+| fallback tasks | | 20 | 0 |
+| gate | | FAIL (fallbacks, p95) | FAIL (p95) |
+
+Neither model finds an answer that lexical misses. `bge-m3` needs more than
+the 300 ms query-vector timeout on 20 of 30 questions, so those searches fall
+back to lexical. Hybrid stays off by default; the latency figures are from a
+loaded machine and are not a clean latency measurement.
 
 The run was repeated the same day with the fixed engine, directly against the
 server and without the proxy (5,172 indexed records by then): 5,128 records
