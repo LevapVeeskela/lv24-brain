@@ -77,6 +77,7 @@ stderr; stdout holds only the summary.
 | `embedded` | records embedded locally |
 | `foreign` | vectors taken from a source store (see below) |
 | `re_embedded` | records of a vector source embedded locally (other space, missing or invalid vector, source error) |
+| `shortened` | embedded or re-embedded records whose vector was made from a shortened text (see below); the text summary shows it only above 0 |
 | `failed` | records the provider refused one by one in this run |
 | `held` | quarantined records left without a vector: their text is not sent until review |
 | `backing_off` | records skipped because their text failed before (see below) |
@@ -85,9 +86,28 @@ stderr; stdout holds only the summary.
 
 A provider that is unreachable or overloaded, a refused credential, a wrong model or path, or a
 dimension other than `embeddings.dim` stops the run; the summary is printed with `stopped: <kind>`
-and the exit code is 1. A batch the provider refuses (for example an over-long input) is retried
-one record at a time, so one bad record never blocks the rest. Disabled embeddings, server mode,
-a busy lock or a usage error print no summary (exit 1, usage errors exit 2).
+and the exit code is 1. A batch the provider refuses (for example an over-long input), answers
+unreadably, or answers with HTTP 500 exactly is retried one record at a time, so one bad record
+never blocks the rest. Disabled embeddings, server mode, a busy lock or a usage error print no
+summary (exit 1, usage errors exit 2).
+
+A single text the provider refuses (any 4xx refusal) or answers with HTTP 500 exactly is sent again
+at half its length, cut on a character boundary: 2,000, then 1,000, 500 and 250 characters, at most
+three shorter attempts and never below 250 (a text of 251 to 499 characters is cut to 250). Some
+runtimes answer this way to an input above the model's window instead of truncating it
+(llama.cpp's server answers HTTP 500 above 512 tokens). The first text of a run that is accepted
+only after shortening does not change anything else, because one error may be transient. From the
+second such text on, every later text of the same run is cut to the shortest accepted length
+before it is sent; the next run starts at 2,000 again. Such a record counts as embedded and under
+`shortened`. If the 250-character attempt still fails, a refused record is recorded as failed and
+the run goes on; an HTTP 500 stops the run as `stopped: unavailable`. No response, a timeout, 408,
+429, 502, 503, 504, a refused credential and a wrong configuration are never retried shorter.
+
+A vector made from a shortened text is current: it is not embedded again until the record
+changes. To embed every record again at full length (for example after moving to a runtime with a
+larger window), delete `index/vectors.db` and run `brain index --vectors` (see
+[Delete or rebuild the sidecar](#delete-or-rebuild-the-sidecar)). Changing `embeddings.model`
+starts a new space, so every record is embedded again anyway.
 
 A record the provider refused or answered unreadably on its own is recorded in the sidecar and
 skipped for one hour after the first failure, doubling per further failure up to one day. An edit
@@ -181,12 +201,17 @@ the next run.
 
 - Brute-force search over one space: fine up to about 200,000 vectors, then revisited.
 - 1 to 256 texts per request; 8,192 dimensions at most; one request per batch, no retry inside a
-  batch except the one-by-one retry of a refused batch.
+  batch except the one-by-one retry of a refused, unreadable or HTTP 500 batch and the shorter
+  attempts of one text.
 - A response is read up to (texts x 8,192 x 26 bytes + 64 KiB), so 6.9 MB for a batch of 32.
 - Server mode has no sidecar and no `brain index --vectors`.
-- Up to 2,000 runes are sent for a record (title, newline, body). A server that truncates a longer
-  input, or refuses it with a 4xx answer, is handled. A server that answers 5xx to an input above
-  the model's window is not: llama.cpp with a 512-token model answers HTTP 500, which counts as
-  "provider unavailable" and stops the run at the first long record. Measured on a real corpus,
-  3,321 of 5,152 record texts were above 600 runes. Until this is fixed, use a model with a larger
-  window or a server that truncates.
+- Up to 2,000 runes are sent for a record (title, newline, body). A text refused with a 4xx answer
+  or with HTTP 500 exactly is retried at most three times at half the length, never below 250
+  runes, so a provider that refuses a long text costs up to four requests for that record in a
+  run. Text beyond the accepted length is not part of the vector. A provider that answers HTTP 500
+  to everything costs at most four extra requests (the first record of the failed batch, sent alone
+  at up to four lengths) before the run stops as before.
+- A record the server still refuses at 250 runes gets no vector. With a 4xx refusal it is recorded
+  as failed, backs off and the run goes on. With HTTP 500 the run stops and no back-off is stored
+  for the record, so every later run tries it again and stops at it, until the record is
+  shortened or the model is changed.

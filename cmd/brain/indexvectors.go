@@ -105,6 +105,9 @@ func printIndexVectors(w io.Writer, result app.IndexVectorsResult) {
 	fmt.Fprintf(w, "embedded: %d\n", result.Embedded)
 	fmt.Fprintf(w, "foreign: %d\n", result.Foreign)
 	fmt.Fprintf(w, "re-embedded: %d\n", result.ReEmbedded)
+	if result.Shortened > 0 {
+		fmt.Fprintf(w, "shortened: %d\n", result.Shortened)
+	}
 	fmt.Fprintf(w, "failed: %d\n", result.Failed)
 	fmt.Fprintf(w, "held: %d\n", result.Held)
 	fmt.Fprintf(w, "backing off: %d\n", result.BackingOff)
@@ -164,6 +167,7 @@ type jsonIndexVectorsResult struct {
 	Embedded   int                `json:"embedded"`
 	Foreign    int                `json:"foreign"`
 	ReEmbedded int                `json:"re_embedded"`
+	Shortened  int                `json:"shortened"`
 	Failed     int                `json:"failed"`
 	Held       int                `json:"held"`
 	BackingOff int                `json:"backing_off"`
@@ -177,8 +181,8 @@ type jsonIndexVectorsResult struct {
 func jsonIndexVectors(result app.IndexVectorsResult) jsonIndexVectorsResult {
 	out := jsonIndexVectorsResult{
 		Space: toJSONSpace(result.Space), DryRun: result.DryRun, Scanned: result.Scanned, Already: result.Already,
-		Embedded: result.Embedded, Foreign: result.Foreign, ReEmbedded: result.ReEmbedded, Failed: result.Failed,
-		Held: result.Held, BackingOff: result.BackingOff, Pruned: result.Pruned, Remaining: result.Remaining,
+		Embedded: result.Embedded, Foreign: result.Foreign, ReEmbedded: result.ReEmbedded, Shortened: result.Shortened,
+		Failed: result.Failed, Held: result.Held, BackingOff: result.BackingOff, Pruned: result.Pruned, Remaining: result.Remaining,
 		Stopped: result.Stopped, Sources: []jsonVectorSource{}, Warnings: append([]string{}, result.Warnings...),
 	}
 	for _, source := range result.Sources {
@@ -202,7 +206,7 @@ func (r embeddingRunner) RunEmbedding(ctx context.Context) (daemon.EmbeddingRunR
 	}
 	return daemon.EmbeddingRunReport{
 		Scanned: result.Scanned, Embedded: result.Embedded, Foreign: result.Foreign, ReEmbedded: result.ReEmbedded,
-		Failed: result.Failed, Held: result.Held, BackingOff: result.BackingOff, Pruned: result.Pruned,
+		Shortened: result.Shortened, Failed: result.Failed, Held: result.Held, BackingOff: result.BackingOff, Pruned: result.Pruned,
 		Remaining: result.Remaining, Stopped: result.Stopped,
 	}, err
 }

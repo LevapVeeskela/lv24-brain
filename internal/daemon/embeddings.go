@@ -27,6 +27,9 @@ type EmbeddingRunReport struct {
 	Embedded   int
 	Foreign    int
 	ReEmbedded int
+	// Shortened counts records embedded from a shortened text; the log
+	// line shows it only when it is above zero.
+	Shortened  int
 	Failed     int
 	Held       int
 	BackingOff int
@@ -79,6 +82,9 @@ func (a *Agent) runEmbedding(ctx context.Context) {
 	line := fmt.Sprintf("embedding run scanned=%d embedded=%d foreign=%d re_embedded=%d failed=%d held=%d backing_off=%d pruned=%d remaining=%s",
 		report.Scanned, report.Embedded, report.Foreign, report.ReEmbedded, report.Failed, report.Held, report.BackingOff,
 		report.Pruned, remaining)
+	if report.Shortened > 0 {
+		line += " shortened=" + strconv.Itoa(report.Shortened)
+	}
 	if report.Stopped != "" {
 		line += " stop=" + report.Stopped
 	}

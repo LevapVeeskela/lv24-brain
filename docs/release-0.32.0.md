@@ -93,6 +93,12 @@ off the engine behaves as before.
   locally after review.
 - With `enabled: false` nothing is sent and no file is created. See
   [embeddings.md](embeddings.md).
+- A text the server rejects as too long (a 4xx refusal, or HTTP 500 as
+  llama.cpp's server answers above the model's window) is sent again at half
+  the length, at most three times and never below 250 runes. From the second
+  such text of a run on, the rest of the run is sent at the shortest accepted
+  length. The summary counts these records under `shortened`; their vectors
+  stay current until the record changes or `index/vectors.db` is deleted.
 
 ### Graph export
 
@@ -230,10 +236,13 @@ measurement.
 - The unify report has no per-run read statistics (skipped lines, bad ids).
 - The vector dedup signal scans the project's vectors per item; it is bounded
   to 2,000 lookups and 20 seconds per digest run, then switches off.
-- `brain index --vectors` sends up to 2,000 runes for a record. A server that
-  rejects an input above the model's window instead of truncating it (llama.cpp
-  with a 512-token model answers HTTP 500) stops the run at the first long
-  record. Use a model with a larger window, or a server that truncates.
+- `brain index --vectors` sends up to 2,000 runes for a record; a text the
+  server rejects (a 4xx refusal or HTTP 500) is retried at half the length down
+  to 250 runes, up to four requests for that record in a run. A record that
+  does not fit in 250 runes gets no vector: with a 4xx refusal it is recorded
+  as failed and the run goes on; with HTTP 500 the run stops, no back-off is
+  stored, and every later run stops at it again until the record is shortened
+  or the model is changed.
 
 ## Validation
 

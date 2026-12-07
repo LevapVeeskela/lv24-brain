@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
@@ -22,7 +24,27 @@ type vectorRun struct {
 	progress func(VectorProgress)
 	total    int
 	done     int
+	// textLimit is the rune limit of every text this run sends. It starts at
+	// MaxEmbedTextRunes and only goes down: from the second text of the run
+	// accepted only after shortening on, to the length it was accepted at.
+	// One such success may be a transient error, so it does not lower the
+	// limit. It is not persisted.
+	textLimit int
+	// shortenedSuccesses counts the texts of this run accepted only after
+	// shortening.
+	shortenedSuccesses int
 }
+
+// embedJob is one record with the text embedText gives (full) and the text
+// to send (text, possibly shorter).
+type embedJob struct {
+	item localItem
+	full string
+	text string
+}
+
+// shortened reports whether the text sent is shorter than embedText gives.
+func (j embedJob) shortened() bool { return len(j.text) < len(j.full) }
 
 // localItem is a record to embed locally; reembed marks a record of a vector
 // source whose foreign vector could not be used.
@@ -285,8 +307,8 @@ func (r *vectorRun) fetchForeign(ctx context.Context, connectionID string, sourc
 }
 
 // embedLocal embeds items in batches of embeddings.batch. A refused or
-// unreadable batch is retried one record at a time; a stopping error ends
-// the run.
+// unreadable batch, or one answered with HTTP 500, is retried one record at
+// a time (see embedOne); any other stopping error ends the run.
 func (r *vectorRun) embedLocal(ctx context.Context, items []localItem) error {
 	size := r.app.cfg.Embeddings.EffectiveBatch()
 	for start := 0; start < len(items); start += size {
@@ -303,50 +325,126 @@ func (r *vectorRun) embedLocal(ctx context.Context, items []localItem) error {
 }
 
 func (r *vectorRun) embedBatch(ctx context.Context, batch []localItem) error {
-	texts := make([]string, 0, len(batch))
-	usable := make([]localItem, 0, len(batch))
-	for _, item := range batch {
-		text := embedText(item.candidate.doc)
-		if text == "" {
-			r.result.Failed++
-			r.done++
-			continue
-		}
-		texts = append(texts, text)
-		usable = append(usable, item)
+	jobs := r.jobs(batch)
+	if len(jobs) == 1 {
+		return r.embedOne(ctx, jobs[0])
 	}
-	if len(usable) == 0 {
+	if len(jobs) == 0 {
 		return nil
+	}
+	texts := make([]string, len(jobs))
+	for i, job := range jobs {
+		texts[i] = job.text
 	}
 	vectors, err := r.embedder.Embed(ctx, texts)
 	if err == nil {
-		return r.storeRows(ctx, usable, vectors)
+		return r.storeRows(ctx, jobs, vectors)
 	}
-	if stopErr := r.stopping(ctx, err); stopErr != nil {
-		return stopErr
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
-	if len(usable) == 1 {
-		return r.recordFailure(ctx, usable[0])
+	if !oneByOne(err) {
+		return r.stopping(ctx, err)
 	}
-	for i, item := range usable {
+	for _, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		single, err := r.embedder.Embed(ctx, texts[i:i+1])
-		if err != nil {
-			if stopErr := r.stopping(ctx, err); stopErr != nil {
-				return stopErr
-			}
-			if err := r.recordFailure(ctx, item); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := r.storeRows(ctx, []localItem{item}, single); err != nil {
+		if err := r.embedOne(ctx, job); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// jobs builds the texts of one batch, cut to the run's text limit. A record
+// with empty text counts as failed and is not sent.
+func (r *vectorRun) jobs(batch []localItem) []embedJob {
+	jobs := make([]embedJob, 0, len(batch))
+	for _, item := range batch {
+		full := embedText(item.candidate.doc)
+		if full == "" {
+			r.result.Failed++
+			r.done++
+			continue
+		}
+		jobs = append(jobs, embedJob{item: item, full: full, text: cutRunes(full, r.textLimit)})
+	}
+	return jobs
+}
+
+// embedOne embeds one record. A text the provider refuses (kind refused, or
+// HTTP 500, which llama.cpp's server answers to an input above the model's
+// window) is retried at half its rune length, at most maxShortenAttempts
+// times and never below MinEmbedTextRunes. From the second text of the run
+// accepted after shortening on, the accepted length lowers the run's text
+// limit (see learnLimit). When the last attempt fails, a refused or
+// unreadable record is recorded as failed and every other error stops the
+// run.
+func (r *vectorRun) embedOne(ctx context.Context, job embedJob) error {
+	job.text = cutRunes(job.text, r.textLimit)
+	for attempt := 0; ; attempt++ {
+		vectors, err := r.embedder.Embed(ctx, []string{job.text})
+		if err == nil {
+			if attempt > 0 {
+				r.learnLimit(utf8.RuneCountInString(job.text))
+			}
+			return r.storeRows(ctx, []embedJob{job}, vectors)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		shorter, ok := shorterText(job.text, err)
+		if !ok || attempt == maxShortenAttempts {
+			if stopErr := r.stopping(ctx, err); stopErr != nil {
+				return stopErr
+			}
+			return r.recordFailure(ctx, job.item)
+		}
+		job.text = shorter
+	}
+}
+
+// learnLimit records a text accepted only after shortening to runes. The
+// first such success of a run may follow a transient error and leaves the
+// limit; every later one lowers it to runes.
+func (r *vectorRun) learnLimit(runes int) {
+	r.shortenedSuccesses++
+	if r.shortenedSuccesses >= 2 {
+		r.textLimit = min(r.textLimit, runes)
+	}
+}
+
+// serverErrorStatus is the HTTP status llama.cpp's server answers to an
+// input above the model's window.
+const serverErrorStatus = 500
+
+// windowRefusal reports whether err may mean "the text is too long": kind
+// refused (any status) or kind unavailable with HTTP 500 exactly. No
+// response, 408, 429, 502, 503 and 504 are not.
+func windowRefusal(err error) bool {
+	var embedErr *ports.EmbedderError
+	if !errors.As(err, &embedErr) {
+		return false
+	}
+	return embedErr.Kind == ports.EmbedderRefused ||
+		(embedErr.Kind == ports.EmbedderUnavailable && embedErr.Status == serverErrorStatus)
+}
+
+// oneByOne reports whether a failed batch is retried one record at a time.
+func oneByOne(err error) bool {
+	return windowRefusal(err) || ports.EmbedderErrorKindOf(err) == ports.EmbedderBadResponse
+}
+
+// shorterText returns text cut to half its rune length, never below
+// MinEmbedTextRunes, when err may mean the text is too long and text is
+// longer than MinEmbedTextRunes.
+func shorterText(text string, err error) (string, bool) {
+	runes := utf8.RuneCountInString(text)
+	if runes <= MinEmbedTextRunes || !windowRefusal(err) {
+		return "", false
+	}
+	return cutRunes(text, max(runes/2, MinEmbedTextRunes)), true
 }
 
 // recordFailure counts one refused or unreadable record and stores the
@@ -378,25 +476,28 @@ func (r *vectorRun) stopping(ctx context.Context, err error) error {
 }
 
 // storeRows writes one embedded batch in one transaction.
-func (r *vectorRun) storeRows(ctx context.Context, items []localItem, vectors [][]float32) error {
-	if len(vectors) != len(items) {
+func (r *vectorRun) storeRows(ctx context.Context, jobs []embedJob, vectors [][]float32) error {
+	if len(vectors) != len(jobs) {
 		return &ports.EmbedderError{Kind: ports.EmbedderBadResponse, Message: "embedder returned another number of vectors"}
 	}
-	rows := make([]ports.VectorRow, len(items))
-	for i, item := range items {
-		rows[i] = vectorRow(item.candidate, vectors[i], ports.VectorOriginEmbedded)
+	rows := make([]ports.VectorRow, len(jobs))
+	for i, job := range jobs {
+		rows[i] = vectorRow(job.item.candidate, vectors[i], ports.VectorOriginEmbedded)
 	}
 	if err := r.store.Upsert(ctx, r.space, rows); err != nil {
 		return fmt.Errorf("store vectors: %w", err)
 	}
-	for _, item := range items {
-		if item.reembed {
+	for _, job := range jobs {
+		if job.item.reembed {
 			r.result.ReEmbedded++
 		} else {
 			r.result.Embedded++
 		}
+		if job.shortened() {
+			r.result.Shortened++
+		}
 	}
-	r.done += len(items)
+	r.done += len(jobs)
 	return nil
 }
 

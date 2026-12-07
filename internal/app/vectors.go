@@ -18,10 +18,19 @@ import (
 // background pass (spec S3 §6.1-§6.3).
 
 // MaxEmbedTextRunes cuts the text sent for one record (title, newline, body)
-// on a rune boundary. 2,000 runes keep a typical record whole while staying
-// near the 512-token window of small multilingual models; a runtime truncates
-// any rest itself.
+// on a rune boundary. 2,000 runes keep a typical record whole. Some runtimes
+// refuse an input above the model's window (llama.cpp's server answers HTTP
+// 500 to more than 512 tokens) instead of truncating it, so a run shortens
+// and retries such a text (see vectorRun.embedOne) down to
+// MinEmbedTextRunes.
 const MaxEmbedTextRunes = 2000
+
+// MinEmbedTextRunes is the shortest text a run cuts a refused text to.
+const MinEmbedTextRunes = 250
+
+// maxShortenAttempts bounds the shorter attempts for one text:
+// 2,000 -> 1,000 -> 500 -> 250 runes.
+const maxShortenAttempts = 3
 
 // ErrVectorsDisabled is returned while embeddings.enabled is false.
 var ErrVectorsDisabled = fmt.Errorf("%w: embeddings are disabled; set embeddings.enabled: true, base_url and model in brain.yaml",
@@ -95,7 +104,11 @@ type IndexVectorsResult struct {
 	// ReEmbedded counts records of a vector source embedded locally because
 	// the space differed or the vector was missing or invalid.
 	ReEmbedded int `json:"re_embedded"`
-	Failed     int `json:"failed"`
+	// Shortened counts embedded and re-embedded records whose vector was made
+	// from a text shorter than embedText gives, because the provider refused
+	// the longer text (see MinEmbedTextRunes). Such a vector is current.
+	Shortened int `json:"shortened"`
+	Failed    int `json:"failed"`
 	// Held counts quarantined (unreviewed) records left without a vector:
 	// their text is never sent to the embedder, and no foreign vector
 	// applied. They are embedded by a run after review.
@@ -185,7 +198,8 @@ func (a *App) IndexVectors(ctx context.Context, opts IndexVectorsOptions) (Index
 	if opts.DryRun {
 		return a.dryRunVectors(ctx, result, candidates)
 	}
-	run := &vectorRun{app: a, store: a.deps.Vectors.Store, result: result, progress: opts.Progress}
+	run := &vectorRun{app: a, store: a.deps.Vectors.Store, result: result, progress: opts.Progress,
+		textLimit: MaxEmbedTextRunes}
 	if err := run.prune(ctx, candidates); err != nil {
 		return run.result, err
 	}
@@ -356,12 +370,17 @@ func vectorKeys(candidates []vectorCandidate) []ports.VectorKey {
 // to MaxEmbedTextRunes on a rune boundary.
 func embedText(doc ports.Document) string {
 	text := strings.TrimSpace(strings.TrimSpace(doc.Title) + "\n" + strings.TrimSpace(doc.Body))
-	if utf8.RuneCountInString(text) <= MaxEmbedTextRunes {
+	return cutRunes(text, MaxEmbedTextRunes)
+}
+
+// cutRunes returns the first limit runes of text, cut on a rune boundary.
+func cutRunes(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
 		return text
 	}
 	runes := 0
 	for index := range text {
-		if runes == MaxEmbedTextRunes {
+		if runes == limit {
 			return text[:index]
 		}
 		runes++

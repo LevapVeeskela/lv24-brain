@@ -254,9 +254,13 @@ hybrid stays off by default. Two limits of this measurement:
 - The model is English-first, and part of the corpus is Russian. A
   multilingual model was not measured.
 - 3,321 of 5,152 record texts were cut to 600 runes by a proxy in front of the
-  server. Without it the run stops: the engine sends up to 2,000 runes for a
-  record, and llama.cpp rejects an input above the model's 512-token window
-  instead of truncating it (see [embeddings.md](embeddings.md#limits)).
+  server. The measurement was taken before the engine handled this case: it
+  sent up to 2,000 runes for a record, and llama.cpp rejects an input above the
+  model's 512-token window with HTTP 500 instead of truncating it, which
+  stopped the run. The engine now shortens and retries such a text (see
+  [embeddings.md](embeddings.md#limits)), so without the proxy the run no
+  longer stops at the first long record. It was not measured again without the
+  proxy.
 
 ## A question set against a real corpus
 
