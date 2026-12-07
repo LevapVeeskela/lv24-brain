@@ -32,6 +32,8 @@ type bulkFixtureOptions struct {
 	config func(*config.BrainConfig)
 	// proposals wraps the proposal store the application uses.
 	proposals func(*fsstore.Store) ports.ProposalStore
+	// store wraps the record store the application uses.
+	store func(*fsstore.Store) ports.Store
 	// memoryFile is the memory file the connection reads; empty uses a new
 	// temporary file. Two fixtures on one file share external ids.
 	memoryFile string
@@ -72,8 +74,12 @@ func newBulkFixture(t *testing.T, opts bulkFixtureOptions) *memoryFixture {
 	if opts.proposals != nil {
 		proposals = opts.proposals(store)
 	}
+	var records ports.Store = store
+	if opts.store != nil {
+		records = opts.store(store)
+	}
 	application := app.New(cfg, app.Dependencies{
-		Store: store, Connections: connections, Items: store.Items(), Proposals: proposals,
+		Store: records, Connections: connections, Items: store.Items(), Proposals: proposals,
 		Index: index, Journal: journal.New(dataDir),
 		Now: func() time.Time { return clock },
 	})

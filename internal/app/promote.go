@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,7 @@ func (a *App) Promote(ctx context.Context, opts PromoteOptions) (PromoteResult, 
 	if err != nil {
 		return PromoteResult{}, err
 	}
-	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil)
+	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil, nil)
 	return result, err
 }
 
@@ -130,9 +131,11 @@ const (
 // it takes the per-proposal lock when the store offers one, re-reads the
 // proposal under it and runs promoteLocked. admit, when set, sees the re-read
 // proposal first and may decline it (bulk promotion declines a proposal that
-// another writer finished while the run waited for its lock).
+// another writer finished while the run waited for its lock). records is the
+// caller's promoted-record index of the proposal's project (bulk promotion
+// keeps one per run); nil builds one for this call only.
 func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
-	admit promoteAdmit) (PromoteResult, promoteLockOutcome, error) {
+	admit promoteAdmit, records *promotedRecordIndex) (PromoteResult, promoteLockOutcome, error) {
 	decide := func(current domain.Proposal) (PromoteResult, promoteLockOutcome, error) {
 		var health *proposalSourceHealth
 		if admit != nil {
@@ -142,7 +145,7 @@ func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposa
 			}
 			health = admitted
 		}
-		result, err := a.promoteLocked(ctx, opts, current, health)
+		result, err := a.promoteLocked(ctx, opts, current, health, records)
 		return result, promoteLockRan, err
 	}
 	locker, locked := a.deps.Proposals.(ports.ProposalLocker)
@@ -170,12 +173,16 @@ func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposa
 // Callers that hold the proposal lock pass the proposal as re-read under it;
 // the record-first repair and idempotent rerun semantics live here. known is
 // the source health of that same proposal when the caller already computed
-// it; nil computes it here.
+// it; nil computes it here. records answers the record-first lookups and
+// learns the record this call writes; nil builds a one-call index.
 func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
-	known *proposalSourceHealth) (PromoteResult, error) {
+	known *proposalSourceHealth, records *promotedRecordIndex) (PromoteResult, error) {
 	targetKind, status, err := promoteTarget(proposal, opts)
 	if err != nil {
 		return PromoteResult{}, err
+	}
+	if records == nil {
+		records = newPromotedRecordIndex(proposal.ProjectID)
 	}
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
@@ -184,7 +191,7 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 
 	proposalStatus := proposal.StatusOrPending()
 	if proposalStatus == domain.ProposalPromoted {
-		record, found, err := a.findProposalRecord(ctx, proposal)
+		record, found, err := a.findProposalRecordIn(ctx, proposal, records)
 		if err != nil {
 			return PromoteResult{}, err
 		}
@@ -214,7 +221,7 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 
 	// Record-first repair: a crash after AppendDecision but before SetStatus
 	// leaves a pending proposal whose record already exists.
-	record, found, err := a.findProposalRecord(ctx, proposal)
+	record, found, err := a.findProposalRecordIn(ctx, proposal, records)
 	if err != nil {
 		return PromoteResult{}, err
 	}
@@ -304,6 +311,11 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 	default:
 		return PromoteResult{}, domain.NewValidationError("proposal.kind",
 			fmt.Sprintf("unknown target kind %q", targetKind))
+	}
+	if targetKind != domain.ProposalIdea {
+		// The record exists from here on, whether or not the status update
+		// below succeeds: later lookups of the same index must see it.
+		records.remember(proposal.ID, planned)
 	}
 
 	updated, err := a.deps.Proposals.SetStatus(ctx, proposal.ProjectID, proposal.ID, domain.ProposalPromoted, planned.ID)
@@ -533,44 +545,136 @@ func (a *App) loadProposal(ctx context.Context, projectID, proposalID string) (d
 // findProposalRecord finds the record an earlier promotion of proposal created:
 // an idea for an idea proposal, otherwise a decision, attempt or note.
 func (a *App) findProposalRecord(ctx context.Context, proposal domain.Proposal) (PromoteRecord, bool, error) {
+	return a.findProposalRecordIn(ctx, proposal, nil)
+}
+
+// findProposalRecordIn is findProposalRecord answered from records, an index
+// of the proposal's project that the caller keeps across lookups (nil builds
+// a one-call index). Idea proposals are not indexed: they scan the ideas.
+func (a *App) findProposalRecordIn(ctx context.Context, proposal domain.Proposal,
+	records *promotedRecordIndex) (PromoteRecord, bool, error) {
 	if proposal.Kind == domain.ProposalIdea {
 		return a.findPromotedIdea(ctx, proposal.ProjectID, proposal.ID)
 	}
-	return a.findPromotedRecord(ctx, proposal.ProjectID, proposal.ID)
+	if records == nil {
+		records = newPromotedRecordIndex(proposal.ProjectID)
+	}
+	return records.lookup(ctx, a, proposal.ProjectID, proposal.ID)
 }
 
 // findPromotedRecord scans curated records for source.proposal_id. The scan is
 // what makes promotion idempotent across a crash between the record write and
-// the proposal status update.
+// the proposal status update. It is a one-call promotedRecordIndex, so the
+// match rule has a single implementation.
 func (a *App) findPromotedRecord(ctx context.Context, projectID, proposalID string) (PromoteRecord, bool, error) {
-	decisions, err := a.listDecisions(ctx, projectID)
-	if err != nil {
-		return PromoteRecord{}, false, err
+	return newPromotedRecordIndex(projectID).lookup(ctx, a, projectID, proposalID)
+}
+
+// promotedRecordStages is the scan order of the match rule: decisions, then
+// attempts, then notes. The first record in that order (and in listing order
+// within a kind) whose source.proposal_id equals the proposal id wins.
+var promotedRecordStages = [...]domain.ProposalKind{domain.ProposalDecision, domain.ProposalAttempt, domain.ProposalNote}
+
+// promotedRecordIndex maps source.proposal_id to the curated decision, attempt
+// or note that carries it, for one project. It replaces a full scan per
+// proposal with one listing per kind per index: bulk promotion keeps one index
+// for its whole run, a single promotion builds one for its call.
+//
+// The index is built lazily, one kind at a time in promotedRecordStages order,
+// and a lookup stops at the first kind that holds the id, so it lists exactly
+// what the former scan listed for that lookup (including which listing error
+// it surfaces). A failed listing leaves the kinds before it in place; the next
+// lookup retries the failed kind. It holds ids and titles only, never bodies.
+// Only live records are listed (the stores' List* contract), so a trashed
+// record is not found, exactly as before.
+type promotedRecordIndex struct {
+	projectID string
+	// stages is the number of kinds of promotedRecordStages already listed.
+	stages  int
+	records map[string]PromoteRecord
+}
+
+func newPromotedRecordIndex(projectID string) *promotedRecordIndex {
+	return &promotedRecordIndex{projectID: projectID, records: map[string]PromoteRecord{}}
+}
+
+// lookup returns the record holding proposalID in projectID. A project other
+// than the index's own resets it (bulk runs are single-project; this keeps a
+// misuse correct rather than wrong).
+func (x *promotedRecordIndex) lookup(ctx context.Context, a *App, projectID, proposalID string) (PromoteRecord, bool, error) {
+	if projectID != x.projectID {
+		*x = *newPromotedRecordIndex(projectID)
 	}
-	for _, decision := range decisions {
-		if decision.Source != nil && decision.Source.ProposalID == proposalID {
-			return PromoteRecord{Kind: domain.ProposalDecision, ID: decision.ID, Title: decision.Title}, true, nil
+	for {
+		if record, ok := x.records[proposalID]; ok {
+			return record, true, nil
+		}
+		if x.stages == len(promotedRecordStages) {
+			return PromoteRecord{}, false, nil
+		}
+		if err := x.listStage(ctx, a); err != nil {
+			return PromoteRecord{}, false, err
 		}
 	}
-	attempts, err := a.listAttempts(ctx, projectID)
-	if err != nil {
-		return PromoteRecord{}, false, err
-	}
-	for _, attempt := range attempts {
-		if attempt.Source != nil && attempt.Source.ProposalID == proposalID {
-			return PromoteRecord{Kind: domain.ProposalAttempt, ID: attempt.ID, Title: attempt.Title}, true, nil
+}
+
+// listStage lists the next kind of promotedRecordStages into the index. A
+// proposal id already held by an earlier kind keeps that record.
+func (x *promotedRecordIndex) listStage(ctx context.Context, a *App) error {
+	kind := promotedRecordStages[x.stages]
+	switch kind {
+	case domain.ProposalDecision:
+		decisions, err := a.listDecisions(ctx, x.projectID)
+		if err != nil {
+			return err
+		}
+		for _, decision := range decisions {
+			x.add(decision.Source, PromoteRecord{Kind: kind, ID: decision.ID, Title: decision.Title})
+		}
+	case domain.ProposalAttempt:
+		attempts, err := a.listAttempts(ctx, x.projectID)
+		if err != nil {
+			return err
+		}
+		for _, attempt := range attempts {
+			x.add(attempt.Source, PromoteRecord{Kind: kind, ID: attempt.ID, Title: attempt.Title})
+		}
+	case domain.ProposalNote:
+		notes, err := a.listNotes(ctx, x.projectID)
+		if err != nil {
+			return err
+		}
+		for _, note := range notes {
+			x.add(note.Source, PromoteRecord{Kind: kind, ID: note.ID, Title: note.Title})
 		}
 	}
-	notes, err := a.listNotes(ctx, projectID)
-	if err != nil {
-		return PromoteRecord{}, false, err
+	x.stages++
+	return nil
+}
+
+// add keeps the first record of a proposal id (a record without a source
+// carries no proposal id and is skipped, as the scan skipped it).
+func (x *promotedRecordIndex) add(source *domain.SourceRef, record PromoteRecord) {
+	if source == nil {
+		return
 	}
-	for _, note := range notes {
-		if note.Source != nil && note.Source.ProposalID == proposalID {
-			return PromoteRecord{Kind: domain.ProposalNote, ID: note.ID, Title: note.Title}, true, nil
-		}
+	if _, held := x.records[source.ProposalID]; !held {
+		x.records[source.ProposalID] = record
 	}
-	return PromoteRecord{}, false, nil
+}
+
+// remember records a decision, attempt or note this process just wrote for
+// proposalID. A record of a kind the index has not listed yet is skipped: that
+// later listing returns it from the store, and adding it early could let it
+// shadow a record of an earlier kind that is not listed yet either.
+func (x *promotedRecordIndex) remember(proposalID string, record PromoteRecord) {
+	stage := slices.Index(promotedRecordStages[:], record.Kind)
+	if stage < 0 || stage >= x.stages {
+		return
+	}
+	if _, held := x.records[proposalID]; !held {
+		x.records[proposalID] = record
+	}
 }
 
 // plannedRecordID previews the id of the record a promotion would create. The

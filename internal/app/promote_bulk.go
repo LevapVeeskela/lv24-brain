@@ -170,7 +170,8 @@ func (a *App) BulkPromote(ctx context.Context, opts BulkPromoteOptions) (BulkPro
 		return BulkPromoteResult{}, err
 	}
 	result.Selected = len(selected)
-	run := &bulkRun{app: a, opts: opts, result: &result, connection: connection}
+	run := &bulkRun{app: a, opts: opts, result: &result, connection: connection,
+		records: newPromotedRecordIndex(projectID)}
 	if opts.DryRun {
 		if run.seen, err = a.bulkDedupSeen(setup, projectID); err != nil {
 			return BulkPromoteResult{}, err
@@ -341,6 +342,15 @@ type bulkRun struct {
 	// duplicate check would compare per kind, including the records the run
 	// itself would have written so far.
 	seen map[string]map[string]bool
+	// records is the run's promoted-record index of the project: the
+	// record-first lookup of every proposal reads it instead of listing every
+	// decision, attempt and note again, and a real run adds each record it
+	// writes. A dry run writes nothing, so its index stays the store's view.
+	// A record another process writes during the run without marking its
+	// proposal (a crashed `brain promote`) is not in the index; the record
+	// write's own same-source retry and exact-duplicate checks still stop a
+	// second copy of the same text, and a rerun repairs the status.
+	records *promotedRecordIndex
 }
 
 // one processes one proposal. It returns false when the context was cancelled
@@ -414,7 +424,7 @@ func (r *bulkRun) promote(ctx context.Context, proposal domain.Proposal) bool {
 		}
 		return health, true
 	}
-	promoted, outcome, err := r.app.promoteUnderLock(ctx, r.promoteOptions(proposal), proposal, admit)
+	promoted, outcome, err := r.app.promoteUnderLock(ctx, r.promoteOptions(proposal), proposal, admit, r.records)
 	switch {
 	case (err != nil || admitErr != nil) && ctx.Err() != nil:
 		// Not counted: a record written before the cancel is found by the
@@ -460,7 +470,7 @@ func (r *bulkRun) dryRun(ctx context.Context, proposal domain.Proposal) bool {
 		r.fail(proposal.ID, bulkFailureReason(err, PromoteResult{}, promoteLockRan))
 		return true
 	}
-	_, found, err := r.app.findProposalRecord(ctx, proposal)
+	_, found, err := r.app.findProposalRecordIn(ctx, proposal, r.records)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return false
