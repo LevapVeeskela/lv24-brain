@@ -94,12 +94,17 @@ func TestPreferencePairsCaseASkipRules(t *testing.T) {
 	// Act
 	examples, skips := collect(t, preferencePairs{}, src, nil)
 
-	// Assert: only dec-mid -> dec-last survives.
-	if len(examples) != 1 || examples[0].Sources[1].ID != "dec-mid" {
+	// Assert: dec-mid -> dec-last survives, and so does dec-leak -> dec-leaky
+	// (version 2): the rejected title in the prompt is text of the chosen
+	// record, so it reveals nothing new.
+	if len(examples) != 2 || examples[0].Sources[1].ID != "dec-leak" || examples[1].Sources[1].ID != "dec-mid" {
 		t.Fatalf("examples = %+v", examples)
 	}
 	assertSkips(t, skips, map[string]int{SkipNoReplacement: 1, SkipAmbiguousReplacement: 1,
-		SkipReplacementNotAccepted: 1, SkipNoContext: 1, SkipRejectedTextOverlap: 1})
+		SkipReplacementNotAccepted: 1, SkipNoContext: 1})
+	if _, res := fullBuild(t, src, preferencePairs{}, dataset.BuildOptions{}); res.Manifest.Counts.Examples != 2 {
+		t.Errorf("the core refused a pair: %+v", res.Manifest.Counts)
+	}
 }
 
 func TestPreferencePairsCaseBLinks(t *testing.T) {

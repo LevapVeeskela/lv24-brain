@@ -25,8 +25,11 @@ import (
 const (
 	preferencePairsName = "preference-pairs"
 	// preferencePairsVersion is bumped by hand whenever a case is added or a
-	// case's pairs change. The case versions are listed in Info.
-	preferencePairsVersion = 1
+	// case's pairs change. The case versions are listed in Info. Version 2:
+	// cases c and d, and a rejected text that is also text of the chosen
+	// record no longer counts as a leak (a pair of cases a and b that used to
+	// be skipped as rejected_text_overlap can now emit).
+	preferencePairsVersion = 2
 
 	pairDecisionInstruction = "Decide how to handle this situation in the project."
 	pairTakeawayInstruction = "Recommend how to handle this situation in the project."
@@ -190,7 +193,7 @@ func (p *pairEmitter) Emit(pr pair) error {
 		return nil
 	}
 	meta := map[string]string{metaPairCase: p.caseName, metaPairLink: pr.Link, metaProject: pr.ChosenRef.ProjectID}
-	if leaks(recordTexts(p.snap, pr.RejectedRef), pr.Prompt, pr.Chosen, meta[metaProject]) {
+	if leaks(recordTexts(p.snap, pr.RejectedRef), recordTexts(p.snap, pr.ChosenRef), pr.Prompt, pr.Chosen, meta[metaProject]) {
 		p.snap.Skip(SkipRejectedTextOverlap)
 		return nil
 	}
@@ -215,20 +218,34 @@ func (p *pairEmitter) Emit(pr pair) error {
 }
 
 // leaks reports whether a rejected text of leakMinRunes or more runes
-// appears in one of the visible fields.
-func leaks(texts []string, visible ...string) bool {
+// appears in one of the visible fields. A rejected text contained in a
+// primary text is not a leak: the primary record may appear anywhere, the
+// same exemption the core applies.
+func leaks(texts, primary []string, visible ...string) bool {
 	for i := range visible {
 		visible[i] = normalizeNewlines(visible[i])
 	}
+	for i := range primary {
+		primary[i] = normalizeNewlines(primary[i])
+	}
 	for _, text := range texts {
 		text = strings.TrimSpace(normalizeNewlines(text))
-		if utf8.RuneCountInString(text) < leakMinRunes {
+		if utf8.RuneCountInString(text) < leakMinRunes || containedInAny(text, primary) {
 			continue
 		}
 		for _, field := range visible {
 			if strings.Contains(field, text) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func containedInAny(text string, texts []string) bool {
+	for _, t := range texts {
+		if strings.Contains(t, text) {
+			return true
 		}
 	}
 	return false

@@ -61,6 +61,45 @@ func TestRejectedRoleCannotLeakPairOnlyText(t *testing.T) {
 	}
 }
 
+// A rejected text that is also text of a primary source of the same example
+// reveals nothing new; a rejected text only partly covered by it still fails.
+func TestRejectedTextContainedInAPrimarySource(t *testing.T) {
+	s := qualitySource()
+	s.decisions[0].Context = "run the integration packages one at a time on the build agent"
+	s.decisions[4].Context = "run the integration packages one at a time"
+	rejected := domain.DatasetSourceRef{Kind: domain.DatasetKindDecision, ProjectID: "alpha", ID: "d0", Role: domain.DatasetSourceRejected}
+	pairFor := func(primary, prompt string) domain.DatasetExample {
+		return domain.DatasetExample{Sources: []domain.DatasetSourceRef{src(primary)[0], rejected},
+			Prompt: prompt, Chosen: "the new one", Rejected: "the old one"}
+	}
+	tests := []struct {
+		name    string
+		example domain.DatasetExample
+		wantErr bool
+	}{
+		{"equal to a primary text in the prompt", pairFor("d1", "Given "+s.decisions[0].Context+", which?"), false},
+		{"in no primary source", pairFor("d2", "Given "+s.decisions[4].Context+", which?"), true},
+		{"partly overlapping a primary text", func() domain.DatasetExample {
+			s.decisions[2].Context = "run the integration packages in parallel"
+			return pairFor("d3", "Given "+s.decisions[4].Context+", which?")
+		}(), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Act
+			err := buildErr(t, s, listRecipe(domain.DatasetShapePreference, tt.example), dataset.BuildOptions{})
+
+			// Assert
+			if tt.wantErr != errors.Is(err, dataset.ErrRecipeContract) || (!tt.wantErr && err != nil) {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), "appears outside the rejected field") {
+				t.Fatalf("err = %v, want the rejected-text error", err)
+			}
+		})
+	}
+}
+
 // Item 2: meta keys are static identifiers and never reserved.
 func TestMetaKeysAreChecked(t *testing.T) {
 	for _, key := range []string{"alice@example.com", `C:\Users\alice-dev`, "Upper", "id", "group", "tokens", strings.Repeat("k", 33)} {

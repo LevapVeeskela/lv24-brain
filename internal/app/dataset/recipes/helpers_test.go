@@ -333,3 +333,90 @@ func assertNearLinear(t *testing.T, build func(n int)) {
 		t.Errorf("%d records took %s, %d took %s: growth above %.0fx", scaleSmall, small, scaleLarge, large, scaleMaxGrowth)
 	}
 }
+
+// Fixtures of the WP4 recipes (takeaways, handoffs, sessions, events).
+
+// fakeCredential joins its parts so no scanner mistakes the fixture for a
+// real secret.
+func fakeCredential(parts ...string) string { return strings.Join(parts, "") }
+
+// plantedToken is a provider-token-shaped fake credential.
+var plantedToken = fakeCredential("ghp_", "FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000")
+
+func negativeTakeaway(project, id, trigger, recommendation string, evidence ...string) domain.Takeaway {
+	t := positiveTakeaway(project, id, trigger, recommendation, evidence...)
+	t.Polarity = domain.TakeawayNegative
+	return t
+}
+
+// withSession sets the producing session of a takeaway.
+func withSession(t domain.Takeaway, native string) domain.Takeaway {
+	t.Session = native
+	return t
+}
+
+func handoff(project, id, native, summary, next string, created time.Time) domain.Handoff {
+	h := domain.Handoff{ID: id, ProjectID: project, Summary: summary, NextAction: next, CreatedAt: created, UpdatedAt: created}
+	h.Session = native
+	return h
+}
+
+func session(project, id, native string, capture domain.CaptureLevel, outcome domain.SessionOutcome) domain.Session {
+	return domain.Session{ID: id, ProjectID: project, SchemaVersion: domain.SessionSchemaVersion, Harness: "claude",
+		NativeID: native, Machine: "box-7", Status: domain.SessionClosed, StartedAt: baseTime, EndedAt: baseTime.Add(time.Hour),
+		Capture: capture, Outcome: string(outcome), UpdatedAt: baseTime}
+}
+
+func promptEvent(minute int, text string) domain.SessionEvent {
+	return domain.SessionEvent{At: baseTime.Add(time.Duration(minute) * time.Minute), Kind: domain.SessionEventPrompt, Text: text}
+}
+
+func toolEvent(minute int, tool, target string, ok bool, output string) domain.SessionEvent {
+	e := domain.SessionEvent{At: baseTime.Add(time.Duration(minute) * time.Minute), Kind: domain.SessionEventTool,
+		Tool: tool, Target: target, OK: &ok}
+	if !ok {
+		e.Output = output
+	}
+	return e
+}
+
+// splitOf returns the split file an example landed in, or "" when the build
+// wrote none.
+func splitOf(out *memDir) string {
+	train := strings.TrimSpace(string(out.files[dataset.PathTrain]))
+	validation := strings.TrimSpace(string(out.files[dataset.PathValidation]))
+	switch {
+	case train != "" && validation == "":
+		return "train"
+	case validation != "" && train == "":
+		return "validation"
+	default:
+		return ""
+	}
+}
+
+// straddle returns text whose secret starts at rune offset start (a filler
+// word and a space before it, more words after it), so a budget cut near
+// start falls inside the secret.
+func straddle(start int, secret string) string {
+	return strings.Repeat("f", start-1) + " " + secret + " and more words after it"
+}
+
+// straddleSecrets are the secrets the straddle tests plant at a cut.
+// plantedPhone is a fake phone number written over several words.
+const plantedPhone = "+375 29 123 45 67"
+
+func straddleSecrets() map[string]string {
+	return map[string]string{"token": plantedToken, "email": plantedEmail, "phone": plantedPhone}
+}
+
+// assertNoSecretPart fails when any part of a planted token or address
+// survived in text.
+func assertNoSecretPart(t *testing.T, text string) {
+	t.Helper()
+	for _, part := range []string{"ghp_", "FAKEFAKE", "dana.rowe", "@example", "+375", "375 29"} {
+		if strings.Contains(text, part) {
+			t.Errorf("a part of a planted secret (%q) survived: %s", part, text)
+		}
+	}
+}

@@ -364,8 +364,16 @@ func (r *run) checkSources(index int, ex domain.DatasetExample) (pairOnly, stric
 // checkRejectedText refuses an example in which the text of a rejected-role
 // source appears outside Rejected: the record may be admitted only as the
 // rejected side of a pair, so its words must not become a prompt or an
-// answer.
+// answer. A rejected text contained in a text of a non-rejected source of the
+// same example reveals nothing new and is allowed: that source's text may
+// appear anywhere.
 func (r *run) checkRejectedText(index int, ex domain.DatasetExample) error {
+	var primary []string
+	for _, src := range ex.Sources {
+		if src.Role != domain.DatasetSourceRejected {
+			primary = append(primary, r.snap.texts(src)...)
+		}
+	}
 	var outside []string
 	for _, f := range contentFields(ex, r.recipe.Shape()) {
 		if f.name != "rejected" {
@@ -382,7 +390,7 @@ func (r *run) checkRejectedText(index int, ex domain.DatasetExample) error {
 		}
 		for _, text := range r.snap.texts(src) {
 			text = strings.TrimSpace(text)
-			if utf8.RuneCountInString(text) < minLeakRunes {
+			if utf8.RuneCountInString(text) < minLeakRunes || containedIn(text, primary) {
 				continue
 			}
 			for _, field := range outside {
@@ -393,6 +401,16 @@ func (r *run) checkRejectedText(index int, ex domain.DatasetExample) error {
 		}
 	}
 	return nil
+}
+
+// containedIn reports whether text is a substring of one of texts.
+func containedIn(text string, texts []string) bool {
+	for _, t := range texts {
+		if strings.Contains(t, text) {
+			return true
+		}
+	}
+	return false
 }
 
 // groupsOf collects the split keys of the primary and rejected sources and
