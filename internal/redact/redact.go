@@ -4,7 +4,11 @@
 // patterns here means the CLI and the server can never drift apart.
 package redact
 
-import "regexp"
+import (
+	"regexp"
+	"sort"
+	"strings"
+)
 
 // Marker replaces a secret found in text.
 const Marker = "[redacted]"
@@ -74,6 +78,115 @@ var ingestSecretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`()\bgl(?:dt|rt|ptt|ft|soat|cbt|imt|oas|agent)-[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`()\bnpm_[A-Za-z0-9]{36}\b`),
 	regexp.MustCompile(`()\b(?:sk|rk)_live_[A-Za-z0-9]{16,}`),
+}
+
+// Span is the byte range [Start, End) of one credential value in a text: the
+// part Apply or ApplyIngest replaces, without the label they keep.
+type Span struct {
+	Start int
+	End   int
+}
+
+// Find reports where the curated and the ingest patterns match in text, as
+// value spans on the original text, sorted by Start. Spans of different
+// patterns may overlap; callers that rewrite text resolve overlaps. Find never
+// returns the matched text, so a caller cannot log a secret by accident.
+func Find(text string) []Span {
+	if text == "" {
+		return nil
+	}
+	lower := hintFold(text)
+	var spans []Span
+	for i, pattern := range findPatterns {
+		if !containsAny(lower, findHints[i]) {
+			continue
+		}
+		for _, loc := range pattern.FindAllStringSubmatchIndex(text, -1) {
+			span := Span{Start: loc[0], End: loc[1]}
+			if len(loc) >= 4 && loc[3] >= 0 {
+				span.Start = loc[3]
+			}
+			if len(loc) >= 6 && loc[4] >= 0 {
+				span.End = loc[4]
+			}
+			if span.End > span.Start {
+				spans = append(spans, span)
+			}
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].Start != spans[j].Start {
+			return spans[i].Start < spans[j].Start
+		}
+		return spans[i].End > spans[j].End
+	})
+	return spans
+}
+
+// findPatterns is secretPatterns followed by ingestSecretPatterns, and
+// findHints holds, per pattern, lowercase literals of which at least one must
+// occur in a text the pattern can match. Skipping a pattern whose hints are
+// absent keeps Find fast on long prose; the hints are a superset filter, never
+// a narrower one; the text is case-folded first (hintFold).
+// TestFindHintsAlignWithPatterns keeps both slices in step.
+var (
+	findPatterns = append(append([]*regexp.Regexp{}, secretPatterns...), ingestSecretPatterns...)
+	findHints    = [][]string{
+		// secretPatterns
+		{"private key"},
+		{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"},
+		{"glpat-"},
+		{"sk-"},
+		{"xox"},
+		{"akia", "asia"},
+		{"aiza"},
+		{"eyj"},
+		{"://"},
+		{"pass", "secret", "token", "key"},
+		// ingestSecretPatterns
+		{"private key"},
+		{"authorization"},
+		{"bearer"},
+		{"?", "&"},
+		{"xox"},
+		{"xapp-"},
+		{"hooks.slack.com/services/"},
+		{"gldt-", "glrt-", "glptt-", "glft-", "glsoat-", "glcbt-", "glimt-", "gloas-", "glagent-"},
+		{"npm_"},
+		{"_live_"},
+	}
+)
+
+// foldToASCII maps the only non-ASCII runes that case folding under (?i)
+// matches to an ASCII letter: U+017F long s (s) and U+212A Kelvin sign (k).
+// TestFoldToASCIIIsComplete checks the list against unicode.SimpleFold.
+var foldToASCII = strings.NewReplacer("ſ", "s", "K", "k")
+
+// hintFold lowercases text for the hint check so that every text a (?i)
+// pattern can match contains one of its ASCII hints.
+func hintFold(text string) string {
+	if isASCII(text) {
+		return strings.ToLower(text)
+	}
+	return strings.ToLower(foldToASCII.Replace(text))
+}
+
+func isASCII(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func containsAny(text string, literals []string) bool {
+	for _, literal := range literals {
+		if strings.Contains(text, literal) {
+			return true
+		}
+	}
+	return false
 }
 
 // ApplyIngest is Apply for ingested external text: the curated patterns plus

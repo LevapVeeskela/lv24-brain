@@ -15,6 +15,7 @@ import (
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
+	"github.com/levapveeskela/lv24-brain/internal/scrub"
 )
 
 // Export writes a bundle to opts.Out (directory or .zip).
@@ -238,6 +239,12 @@ func exportBundle(ctx context.Context, src Source, opts ExportOptions) (Manifest
 		pe.Key = projectKey(pe.ID)
 		projectEntries = append(projectEntries, pe)
 	}
+	var scrubReport *scrub.Report
+	if opts.Scrub != nil {
+		var report scrub.Report
+		records, projectEntries, report = scrubBundle(records, projectEntries, *opts.Scrub)
+		scrubReport = &report
+	}
 
 	// write bundle
 	zipMode := strings.HasSuffix(strings.ToLower(out), ".zip")
@@ -285,6 +292,7 @@ func exportBundle(ctx context.Context, src Source, opts ExportOptions) (Manifest
 	manifest.Layout.Compression = "deflate"
 	manifest.Counts.Projects = len(projectEntries)
 	manifest.Counts.Records = len(records)
+	manifest.Scrub = scrubReport
 
 	// files list
 	files := []string{"records.jsonl", "projects.jsonl", "tombstones.jsonl"}

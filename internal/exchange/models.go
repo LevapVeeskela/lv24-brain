@@ -11,6 +11,7 @@ import (
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
+	"github.com/levapveeskela/lv24-brain/internal/scrub"
 )
 
 const (
@@ -65,6 +66,10 @@ type Manifest struct {
 		Records  int `json:"records"`
 	} `json:"counts"`
 	Files []FileEntry `json:"files"`
+	// Scrub is the scrub report of a bundle exported with --scrub: counts per
+	// detector, record kind and field, never the replaced text. Absent on a
+	// default export.
+	Scrub *scrub.Report `json:"scrub,omitempty"`
 }
 
 // RecordEntry is one curated record line.
@@ -220,6 +225,10 @@ type ExportOptions struct {
 	// IncludeSessions adds the session records (opt-in like memos). Event
 	// logs and transcripts are never exported.
 	IncludeSessions bool
+	// Scrub, when set, replaces credentials and personal data in every
+	// exported text (brain export --scrub). Nil keeps the default export,
+	// which must round-trip and is byte-for-byte unchanged.
+	Scrub *scrub.Options
 }
 
 // ImportOptions controls import.

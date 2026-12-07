@@ -3,6 +3,7 @@ package redact
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // fake assembles a synthetic credential at runtime from fragments so that no
@@ -99,5 +100,114 @@ func TestApplyIngestIsStable(t *testing.T) {
 	}
 	if got, count := ApplyIngest(""); got != "" || count != 0 {
 		t.Fatalf("ApplyIngest(\"\") = %q (%d)", got, count)
+	}
+}
+
+// TestFindLocatesEveryApplyIngestValue asserts that Find covers the same
+// corpus as ApplyIngest: every case yields a span, and cutting the spans out
+// removes the credential while the kept label survives.
+func TestFindLocatesEveryApplyIngestValue(t *testing.T) {
+	for _, tc := range secretCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Act
+			spans := Find(tc.text)
+
+			// Assert
+			if len(spans) == 0 {
+				t.Fatalf("Find(%q) found nothing", tc.text)
+			}
+			cut := []byte(tc.text)
+			for _, span := range spans {
+				if span.Start < 0 || span.End > len(tc.text) || span.Start >= span.End {
+					t.Fatalf("Find(%q) bad span %+v", tc.text, span)
+				}
+				for i := span.Start; i < span.End; i++ {
+					cut[i] = '#'
+				}
+			}
+			for _, secret := range []string{fake("hunter", "2"), fake("s3cr3t", "Passw0rd"), fake("abcdefghijklmnop", "qrst"), "0123456789abcdefghij"} {
+				if strings.Contains(string(cut), secret) {
+					t.Fatalf("Find(%q) left %q", tc.text, secret)
+				}
+			}
+		})
+	}
+}
+
+// TestFindIgnoresCleanText mirrors the false-positive guard of Apply.
+func TestFindIgnoresCleanText(t *testing.T) {
+	for _, text := range []string{"", "Rotate the GitHub token monthly; see docs.", "password: yes", "ask alice@example.test"} {
+		if spans := Find(text); len(spans) != 0 {
+			t.Errorf("Find(%q) = %v, want none", text, spans)
+		}
+	}
+}
+
+// TestFindKeepsLabels checks that the label Apply keeps is outside the span.
+func TestFindKeepsLabels(t *testing.T) {
+	text := fake("DB_PASSWORD=", "hunter2hunter2", " next")
+	spans := Find(text)
+	if len(spans) != 1 || text[:spans[0].Start] != "DB_PASSWORD=" || text[spans[0].Start:spans[0].End] != fake("hunter2", "hunter2") {
+		t.Fatalf("Find(%q) = %v", text, spans)
+	}
+}
+
+// TestFindHintsAlignWithPatterns keeps the prefilter in step with the
+// patterns: one hint list per pattern, no corpus case a pattern matches is
+// skipped by its hints, and every input Apply or ApplyIngest changes yields at
+// least one Find span, including case-folded non-ASCII spellings.
+func TestFindHintsAlignWithPatterns(t *testing.T) {
+	if len(findHints) != len(findPatterns) || len(findPatterns) != len(secretPatterns)+len(ingestSecretPatterns) {
+		t.Fatalf("hints=%d patterns=%d", len(findHints), len(findPatterns))
+	}
+	for i, pattern := range findPatterns {
+		for _, tc := range secretCases {
+			if pattern.MatchString(tc.text) && !containsAny(strings.ToLower(tc.text), findHints[i]) {
+				t.Errorf("pattern %d matches %q but its hints %v skip it", i, tc.name, findHints[i])
+			}
+		}
+	}
+	inputs := []string{
+		// U+017F (long s) folds to s, U+212A (Kelvin sign) folds to k under (?i).
+		fake("pa\u017f\u017fword=", "hunter2hunter2"),
+		fake("api_\u212Aey: ", "abcd1234efgh5678"),
+		fake("Authorization: Bearer ", "abcdefghijklmnopqrst"),
+		"Rotate the GitHub token monthly; see docs.",
+	}
+	for _, tc := range secretCases {
+		inputs = append(inputs, tc.text)
+	}
+	for _, text := range inputs {
+		applied, _ := Apply(text)
+		ingested, _ := ApplyIngest(text)
+		if (applied != text || ingested != text) && len(Find(text)) == 0 {
+			t.Errorf("Apply/ApplyIngest change %q but Find reports no span", text)
+		}
+	}
+}
+
+func TestFindRunsEveryPatternOnNonASCII(t *testing.T) {
+	text := fake("pa\u017f\u017fword=", "hunter2hunter2")
+	if applied, _ := Apply(text); applied == text {
+		t.Fatalf("precondition: Apply should redact %q", text)
+	}
+	if len(Find(text)) == 0 {
+		t.Fatalf("Find(%q) found nothing", text)
+	}
+}
+
+// TestFoldToASCIIIsComplete pins the premise of hintFold: the only non-ASCII
+// runes whose case-folding orbit contains an ASCII letter are the two it maps.
+func TestFoldToASCIIIsComplete(t *testing.T) {
+	for r := rune(0x80); r <= unicode.MaxRune; r++ {
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f >= 0x80 {
+				continue
+			}
+			got := hintFold(string(r))
+			if got != strings.ToLower(string(f)) {
+				t.Fatalf("rune %U folds to %q, hintFold gives %q", r, f, got)
+			}
+		}
 	}
 }

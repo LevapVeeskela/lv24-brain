@@ -53,6 +53,7 @@ brain sync --outbox [--json]                # server mode: replay queued hook wr
 brain record list --as-of 2026-11-01         # historical view
 brain record show <id> [--json]             # one record; prints its external origins when it has any
 brain graph export --format json --project P # knowledge graph (json|graphml|dot|mermaid), see graph-export.md
+brain export --out <dir> --scrub [--strict]  # bundle with credentials and personal data replaced, report printed; see exchange.md
 ```
 
 `brain record show` prints an `origins:` block (one `system  id  first_seen` line per origin, the
