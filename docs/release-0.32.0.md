@@ -94,10 +94,29 @@ off the engine behaves as before.
 
 ### Hybrid search
 
-<!-- HYBRID-GATE: numbers and verdict are filled in at integration -->
+Hybrid search is optional and off by default. `search.hybrid: on` in `brain.yaml`, or
+`brain search --hybrid` for one call, adds the nearest vectors of the sidecar to the lexical
+candidates; `brain context`, the session hooks and the similar-record hints after a write stay
+lexical. A record found only by its vector passes the same filters as a lexical hit, needs a
+cosine of at least `search.min_similarity` (default 0.50) and is shown as `related` at most.
+Any failure of the vector side returns the lexical result with a notice. The query text is sent
+to the configured embedder only in hybrid mode. See [search.md](search.md#hybrid-search).
 
-Whether `brain search` reads the sidecar by default depends on the gate in
-[eval.md](eval.md); the result is recorded here when the release is cut.
+Gate, measured on 2026-12-07 on the repository fixtures (52 records, 63 tasks) with a local
+`all-minilm` model (384 dimensions) through `brain eval --hybrid --config`:
+
+| | lexical | hybrid |
+| --- | --- | --- |
+| recall@5 | 0.968 | 0.968 |
+| MRR | 0.948 | 0.948 |
+| superseded leak | 0/13 | 0/13 |
+| search p95 (query vector apart) | 7.0 ms | 10.7 ms |
+| search p95 at 10,000 records, synthetic | 14.7 ms | 56.2 ms |
+
+Verdict: pass, with one check not exercised (no fixture task expects an empty answer). On
+these fixtures hybrid returns the same first five records as lexical search: the measurement
+shows that it does no harm, not yet that it helps. The real-query set was not measured. That is
+why the default stays `off`.
 
 ## Compatibility and upgrade notes
 

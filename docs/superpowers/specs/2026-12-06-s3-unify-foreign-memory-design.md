@@ -306,9 +306,17 @@ Decisions (2026-12-06, before WP6; they replace the wording of 6.4 and 6.5 where
 - **Where fusion lives.** In `internal/app`, not in the index adapter. A hybrid search asks the
   lexical index for `max(limit, 50)` candidates (never above the index maximum) with `explain` on,
   and the sidecar for 50 nearest vectors of the active space, filtered by project and kind.
-- **Score.** `relevance = (1/(60+lexical_rank) + 1/(60+vector_rank)) / (2/61)`, a missing list
-  adds nothing. `score = lexical_score - bm25_contribution + 0.55 * relevance`, so recency, pin,
-  importance and trust keep their value and weight. Order: score, then lexical rank, then id.
+- **Score (amended 2026-12-07 after the gate measurement; see 11.7).** The first formula,
+  reciprocal-rank fusion divided by its maximum, failed the gate with a real model (recall@5
+  0.905 against 0.968, MRR 0.782 against 0.948): it compressed relevance until pin and recency
+  filled the page. In force: `relevance = max(0.7 * bm25_norm + 0.3 * cos_norm, bm25_norm)`,
+  where `bm25_norm` is the lexical relevance exactly as lexical mode computes it (0 for a
+  vector-only hit) and `cos_norm` is the cosine, min-max normalised over the nearest vectors at
+  or above the floor (0 without a vector hit). A vector signal can add to the lexical relevance
+  and never subtracts from it. `score = lexical_score - bm25_contribution + 0.55 * relevance`, so
+  recency, pin, importance and trust keep their value and weight. Strict-pass hits stay ahead of
+  relaxed and vector-only hits. The support gate runs before the page cut, every supported hit
+  of the lexical page keeps its slot, and the page tier is never below the lexical tier.
 - **Vector-only candidates.** A document the lexical pass did not return is loaded through a new
   optional index port that takes document keys and the same `ports.Query` and applies the same
   filters as search (validity, stubs, kinds, project, scope, since) with a zero lexical term.
