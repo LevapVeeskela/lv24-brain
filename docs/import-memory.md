@@ -9,6 +9,9 @@ digest would do with it, what was promoted and where the vectors came from.
 Imported memory is untrusted text. It stays in the raw zone until you promote
 it, and a promoted import is a quarantined record until you review it.
 
+To move a whole store, stage by stage with a rehearsal on a copy, checks and a
+cutover, follow the runbook [migrate-rag.md](migrate-rag.md).
+
 The path is always the same:
 
 ```sh
@@ -678,6 +681,11 @@ The digest window (default 30 days) applies to the memory's own dates
 older memories needs `--all`. Other item kinds keep their rules and are never
 deduplicated by the digest.
 
+One digest run scans at most 500 stored items unless `--limit` is given, and
+the next run starts again from the first item: for a store of more than 500
+memories pass `--limit` of at least its live count (`items_live` of
+`brain unify verify`) and check that the digest prints `truncated: false`.
+
 ### Deduplication
 
 Before proposing, each memory candidate is compared with the project's current
@@ -918,7 +926,8 @@ brain unify verify --source old-memory --expect-fingerprint <hex> --json
 store read completely, and did nothing change on the way to records? It is
 read-only like the report: the digest is a dry run, the store is opened the
 same way a run opens it, and nothing in the data directory or next to the
-store is written. Command tests run every mode (checks, `--sample`,
+store is written. The runbook [migrate-rag.md](migrate-rag.md#reading-the-results)
+says what to do when a check fails. Command tests run every mode (checks, `--sample`,
 `--fingerprint`, `--expect-fingerprint`) and compare a hash of every file and
 directory name and every file's bytes before and after, for the data
 directory and for the store's directory: over a `memory-jsonl` store, over an

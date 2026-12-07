@@ -48,6 +48,7 @@ Chinese). This page indexes the repository docs by audience.
 | [deploy.md](deploy.md) | Single-node server: Docker Compose, Postgres, environment, health |
 | [security.md](security.md) | Threat model, secret handling, redaction, roles and privacy |
 | [runbook.md](runbook.md) | Day-two team operations, backup and recovery |
+| [migrate-rag.md](migrate-rag.md) | Moving one memory or RAG store into the brain: stages M0–M7, rehearsal on a copy, checks, parity set, cutover, rollback, checklist |
 | [localapi-v1.md](localapi-v1.md) | Frozen loopback contract used by the desktop app |
 | [publishing-plan.md](publishing-plan.md) | npm, PyPI and release distribution plan |
 | [audit-2026-11-17.md](audit-2026-11-17.md) | Point-in-time audit of engine 0.24.0 and desktop 1.6.1 (Russian) |

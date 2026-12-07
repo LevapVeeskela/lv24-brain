@@ -479,6 +479,84 @@ Known limits:
 - The interrupt cleanup relies on the process exiting through the runner's deferred removal; a
   hard kill leaves the work directory in the system temp folder (never in the corpus).
 
+### 7.5 WP7 notes
+
+Delivered 2026-12-07: `docs/migrate-rag.md`, the operator runbook (stages M0–M7 for one store with
+gates and the way back, rehearsal comparison table, tables for every `brain unify verify` check
+and every counter of bulk promotion, bulk review and `unify relations`, measured timing, the eight
+sources, known limits, a checklist per store). Linked from `docs/README.md`, `import-memory.md`
+and `release-0.32.0.md`. The docs site (en, ru, zh) is not updated in this package.
+
+Executed: every command block of M1–M4 and M7, with a test build of the branch, against a
+throwaway git-mode data directory with a local bare repository as its remote, a rehearsal copy of
+it with the remote removed, and a synthetic Engram SQLite store (7 observations, one deleted, one
+too short; 5 relations: judged, judged `supersedes`, pending, one with an unpromoted end, orphaned).
+Observed: verify passes A–C before the digest and all five checks after promotion with
+`--sample 20 --expect-fingerprint`; promote dry run = real run (5), second run 0; relations 3
+written, 1 unresolved, 1 orphaned, second run 0 written and 3 already; review 5 then 0; parity
+pass; the snapshot's SHA-256 and fingerprint unchanged at the end, also after making it read-only.
+Also executed: the refusal of a store with a `-wal` side file, the duplicate-connection refusal,
+`brain sync` on the copy (commits locally, fails at fetch, exit 1), trash and restore of a promoted
+record, the PowerShell variants of the copy and hash steps. Not executed: M0, M5 and M6 (owner
+steps; `brain agents sync` not run), `brain index --vectors` with an embedder (only the disabled
+answer), `eval --hybrid --config` with a real embedder, network sources.
+
+Deviations from §4 forced by the real commands:
+
+- M2 includes promotion, relations and review, and M3 runs at the end of the rehearsal: a parity
+  label must name a record id, and records exist only after promotion.
+- Record ids carry a time-based suffix, so the rehearsal and the real run give different ids. The
+  task file must be labelled again after M4; `--baseline` then compares metrics with a "baseline
+  was produced from different fixtures" warning (the digest covers the task file).
+- Rollback after M4: no command lists records by connection (`brain record list --json` has no
+  `source`). The runbook keeps the `record_ids` of `brain promote --source --yes --json` (at most
+  1,000 per run, so `--limit 1000` batches) and trashes them with `brain record trash`.
+- M1 records the file SHA-256; `brain unify verify --fingerprint` is a different value (names,
+  sizes and contents) and is recorded in M2.
+- A copied data directory's `brain.yaml` names the original `data_dir`; the copy must be edited to
+  `data_dir: .` before any command, or the rehearsal writes to the real directory.
+- A second store of the same provider in one data directory needs its own `--account`: connection
+  identity is provider, base URL and account.
+- Promotion makes no git commit, and `brain sync` without `--push` only commits (observed
+  `ahead: 1`); M4 and the rollback end with `brain sync --push`, gated on `ahead: 0`.
+
+Second round (review of the runbook: 1 blocker, 5 important, 7 minor), executed with the test
+build called by absolute path and a temporary home, on new throwaway directories:
+
+- **Digest cap (blocker).** `brain digest --source` scans `DefaultProposalDigestLimit` = 500 items
+  unless `--limit` is given; the CLI has no upper bound (`--limit 1000000` over 620 items scanned
+  620). On a synthetic Engram store of 620 live memories: a digest without `--limit` printed
+  `scanned: 500`, `truncated: true`; a rerun scanned the same 500 (after promotion all `skipped`);
+  bulk promotion of the 500 then left `unify report` at `SKIP 500 WOULD 120`, and `unify verify`
+  printed `digest_reconciles pass … would_propose=120` and `result: pass`. With `--limit 620`:
+  120 more proposals, promoted in two `--limit 100` batches (100 + 20), then `would_propose=0`,
+  report `PROMOTED 620`, and verify with `--sample 20` passed. The runbook now passes `--limit` of
+  at least `items_live`, gates on `truncated: false`, and adds a gate after promotion: report
+  `WOULD` and `PENDING` 0, verify `would_propose` 0. Engine defect: `unify verify` passes while
+  memories were never proposed.
+- **Rollback.** On a fixture: promote 5 (`--json`), trash all 5 ids, then `brain promote --source
+  --yes` printed "no pending proposals", `brain promote <proposal-id> --yes` (also `--force`)
+  printed "already promoted: … -> note …", a new digest counted the 5 items `skipped`, and
+  `verify --sample` failed with "no promoted record of this connection exists in the project".
+  A rolled-back M4 cannot be redone with the engine's commands; `brain record restore` of the same
+  ids brought every record back and the sample check passed. The trash loop was executed in
+  PowerShell 7 (`ConvertFrom-Json`) and, in sh, with a stand-in for `jq` (jq is not installed on
+  the test machine), followed by `brain sync --push` (`ahead: 0`).
+- **Snapshot.** `sqlite3 -readonly` on a WAL-mode copy created `-wal` and `-shm`; the
+  `file:…?immutable=1` URI created none (sh and PowerShell). `PRAGMA wal_checkpoint(TRUNCATE)` on
+  a copy with side files left the database file only; the hash after it is the reference.
+- **Rehearsal safety.** Every M2/M3 command now carries `--config`; each one was run that way.
+  `brain eval --corpus` is the exception (its `--config` is the embedder); run on the real
+  directory it left every file and directory name and byte unchanged. The PowerShell 7 copy block
+  (folder-exists guard, `git remote -v`, `Set-Content -Encoding utf8NoBOM`, `brain status`) was run
+  on 7.6.2; the written `brain.yaml` has no BOM.
+- **Other fixes.** Version gate by `brain version` (a source build prints 0.1.0); `brain record
+  list --limit 100000 --json` (the default is 50) and confirmation through `origins` of
+  `brain record show --json`; baseline checks named and latency left to the owner; M4 compares the
+  sum of `promoted` over batches (2 + 2 + 1 observed); parity on the real directory without a copy.
+- **Timing.** The figures are from the Go benchmark of the use case, not from the CLI: 9.6
+  records/s at 300 proposals and 5.7 records/s at 2,000 (5 min 50 s), as in §7.2.
+
 ## 8. Acceptance
 
 1. Every store of the inventory has a class, a decision and the owner's approval.

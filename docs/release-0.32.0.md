@@ -147,6 +147,13 @@ off the engine behaves as before.
   ([schema-compat.md](schema-compat.md#imported-relations)). CLI only. See
   [import-memory.md](import-memory.md#relations-between-memories).
 
+### Migration runbook
+
+- [migrate-rag.md](migrate-rag.md) walks one store through the stages of the S8 migration
+  (inventory, snapshot, rehearsal on a copy without a git remote, parity set, import, parallel
+  run, cutover, archive) with the commands above in order, the gate of each stage, how to go back,
+  and a checklist per store.
+
 ### Evaluate a real corpus
 
 - `brain eval --corpus <data-dir> --tasks <file> [--project <id>] [--limit N]
