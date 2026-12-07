@@ -54,6 +54,24 @@ off the engine behaves as before.
 - A promoted memory is `origin: import`, `trust: stated`, `reviewed: false`:
   quarantined until `brain record review`.
 
+### Bulk promotion and review
+
+- `brain promote --source <connection> --yes` promotes the pending proposals
+  of one memory connection through the same steps as `brain promote <id>`;
+  other connections are refused. Stale, snoozed, near-duplicate,
+  low-confidence (`--min-confidence`), other-kind (`--kind`), other-rule and
+  exact-duplicate proposals are skipped and counted, decided on the proposal
+  as read under its lock; other failures are counted and the run goes on.
+  `--limit`, `--dry-run` (writes nothing and predicts the write-time
+  refusals), `--json`; Ctrl-C prints the summary, exits 130 and a rerun
+  continues. Records stay quarantined.
+- `brain record review --source <connection> --yes` marks reviewed the
+  unreviewed records whose primary origin is that connection, after a sampled
+  check. Records of other origins are never touched.
+- Both are CLI-only: there is no MCP tool and no local API route for them.
+- Time per record grows with the number of records in the project: 2,000
+  proposals took 5 min 50 s on the test machine.
+
 ### Identity map
 
 - `source.external_ids` lists further origins of a record

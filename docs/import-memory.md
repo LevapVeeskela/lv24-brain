@@ -629,6 +629,112 @@ it as quarantined, unless `--include-unreviewed` is passed. Mark it reviewed
 with `brain record review <id>` once you have checked it. Records promoted
 from other connectors keep `origin: connector` and `reviewed: true`.
 
+### Bulk promotion and review
+
+A store of a few thousand memories gives a few thousand proposals. Two
+commands handle them per connection instead of per id:
+
+```sh
+brain promote --source old-memory --dry-run              # counts only, writes nothing
+brain promote --source old-memory --yes                  # promote the pending proposals
+brain record review --source old-memory --dry-run        # counts only
+brain record review --source old-memory --yes            # clear the quarantine
+```
+
+`brain promote --source <connection>` is for memory connections only: a
+connection whose provider does not read a memory store (GitHub, mail and the
+other connectors) is refused with exit 2, because only a memory proposal keeps
+the import quarantine. It takes the pending proposals of that connection in
+one project (`--project`, or the one project that holds them; several projects
+are an error) in proposal id order. Every proposal goes through the same steps
+as `brain promote <id>`: the same lock, the same duplicate check, the same
+provenance (`origin: import`, the connection and the external id in `source`)
+and the same quarantine. Decisions keep the default status `proposed`. Nothing
+is marked reviewed. A protected project refuses the whole run (exit 2) unless
+`--allow-protected` is given.
+
+Every rule is decided on the proposal as read again under its lock, so a
+change another writer made after the listing counts. A proposal is skipped and
+counted, never promoted, when (the first match wins, in this order):
+
+| Count | Reason |
+|---|---|
+| `skipped_gone` | it was deleted after the run listed it |
+| `skipped_locked` | another writer promoted or dismissed it while the run waited for its lock |
+| `skipped_rule` | another digest rule made it (not the memory rule) |
+| `skipped_kind` | its kind is not `--kind` (note, decision or attempt) |
+| `skipped_low_confidence` | its confidence is below `--min-confidence` |
+| `skipped_snoozed` | it is snoozed |
+| `skipped_stale` | it is stale, or its connection or source item is gone |
+| `skipped_near_duplicate` | it is marked `near_duplicate_of` (pass `--include-near-duplicates` to promote it) |
+| `skipped_duplicate` | at write time, a record of the same kind already holds the same text (`brain promote <id> --allow-duplicate` is the single override) |
+
+A proposal whose record already exists (an earlier run stopped between the
+record and the proposal status) is repaired and counted as `promoted`. Any
+other error is counted as `failed` with a reason class and the run goes on:
+
+| Reason | Meaning |
+|---|---|
+| `lock` | the proposal lock could not be taken in time |
+| `read` | the proposal could not be read again under its lock |
+| `protected` | the record path is protected (`limits.protected_globs`) |
+| `limit` | the record exceeds a size cap (`limits.max_*`) |
+| `validation` | the record is not valid |
+| `conflict` | another conflict, for example no free record id |
+| `status` | the record was written but the proposal could not be marked promoted; a rerun repairs it |
+| `write` | any other write error. The record may exist with a later step (index, journal) failed; a rerun finds it by its proposal id and repairs the proposal instead of writing it again |
+
+The summary reports `selected`, `promoted`, every `skipped_*` count, `failed`,
+`remaining` and `dry_run`. `--json` uses the `{"schema":1,"data":...}`
+envelope and adds `interrupted`, up to 1,000 promoted `record_ids`
+(`record_ids_truncated` says when there were more) and up to 1,000
+`failures` (`{id, reason}`, with `failures_truncated`). With nothing selected
+the text output is one line. Exit codes: 0 when nothing failed, 1 when any
+proposal failed, 2 for a usage error, an unknown or non-memory connection, an
+unknown or protected project or server mode, 130 when interrupted.
+
+`--limit N` promotes at most N proposals and reports the rest as `remaining`.
+Ctrl-C stops between two proposals, prints the summary with
+`interrupted: true` and exits 130. Promoted proposals are final, so running
+the same command again continues where the last run stopped; a run with
+nothing left promotes 0. `--yes` is required without `--dry-run`; it also
+confirms a local-only source.
+
+`--dry-run` writes nothing at all (no record, no proposal status, no lock
+file) and predicts the real run: the same skip rules, the record-first repair,
+the write-time refusals (protection, record validation, size caps) and exact
+duplicates, including duplicates inside the run itself. It reads the
+proposals as listed, so a change another writer makes between the dry run and
+the real run is not foreseen.
+
+`brain record review --source <connection>` marks reviewed every unreviewed
+record of the project (`--project`, default the current one) whose primary
+origin is that connection, through the same step as `brain record review <id>`:
+the same reviewer and the same journal line. It accepts any existing
+connection (an unknown one exits 2); records whose primary origin is another
+connection are never touched, even when they list this connection among
+their further origins. It reports `selected`, `reviewed`, `already_reviewed`,
+`skipped_malformed`, `failed` and `remaining`, takes `--limit`, `--dry-run`
+and `--json`, and needs `--yes` to write. A quarantined record whose origin is
+malformed cannot be fixed by a review; it is counted as `skipped_malformed`
+and stays quarantined until a hand edit. Failure reasons are `write` and
+`journal` (the review is stored, its journal line is missing). Exit codes are
+those of bulk promotion; server mode exits 2.
+
+Recommended order for one store:
+
+1. `brain unify report --source <connection>`: raw items, digest dry run and proposals add up.
+2. `brain promote --source <connection> --dry-run`, then `--yes`.
+3. Sample the promoted records: `brain record list --json`, `brain record show <id>`.
+4. `brain record review --source <connection> --yes` once the sample is right.
+
+Time per record grows with the number of records in the project: 2,000
+proposals took 5 min 50 s on the test machine. Use `--limit` to split a large
+store into several runs.
+
+Neither command exists as an MCP tool or a local API route: both are
+decisions a person takes.
+
 ## Vectors
 
 A store's vector is not stored with the item, and a connector run never reads

@@ -73,6 +73,28 @@ unchanged; near duplicates are part of the last three. A promoted memory is `ori
 context until `brain record review <id>`. The digest window uses the memory's own dates, so an
 old store needs `--all`. See [import-memory.md](import-memory.md).
 
+`brain promote --source <connection> [--project <id>] [--kind note|decision|attempt]
+[--min-confidence 0..1] [--limit N] [--include-near-duplicates] [--dry-run] [--allow-protected] --yes
+[--json]` promotes the pending proposals of one memory connection in proposal id order, each
+through the same steps as `brain promote <id>`; the records stay quarantined. It is for memory
+connections only. Each proposal is checked as read again under its lock, first match wins: gone
+(`skipped_gone`), finished by another writer (`skipped_locked`), another digest rule
+(`skipped_rule`), other kind, low confidence, snoozed, stale, near duplicate, then at write time an
+exact duplicate (`skipped_duplicate`); another failure is counted as `failed` with a reason class
+and the run goes on. `--json` adds `interrupted`, `record_ids`, `record_ids_truncated`, `failures`
+and `failures_truncated`. `--yes` is required unless `--dry-run`, which writes nothing and predicts
+the skips, the write-time refusals and the duplicates. A proposal id, `--dismiss`, `--force`,
+`--allow-duplicate`, `--title`, `--as`, `--status`, `--snooze` or `--unsnooze` with `--source`, a
+blank `--source`, an unknown or non-memory connection, an unknown or protected project, or server
+mode exits 2; any failed proposal exits 1; Ctrl-C prints the summary and exits 130, and a rerun
+continues. Time per record grows with the number of records in the project (2,000 proposals took
+5 min 50 s on the test machine).
+`brain record review --source <connection> [--project <id>] [--limit N] [--dry-run] --yes [--json]`
+marks reviewed every unreviewed record whose primary origin is that connection, like
+`brain record review <id>`; other origins are never touched, a malformed origin is counted as
+`skipped_malformed`. An unknown connection or server mode exits 2, Ctrl-C exits 130. Neither is an
+MCP tool. See [import-memory.md](import-memory.md#bulk-promotion-and-review).
+
 `brain unify report [--source <connection>] [--project <id>] [--json]` is a read-only report per
 memory connection: raw items (live, tombstoned) and the last run; a dry run of the memory digest
 (duplicates, too short, skipped, would propose, and the near duplicates among the would-be proposals

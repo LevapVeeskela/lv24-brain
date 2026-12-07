@@ -79,6 +79,15 @@ type proposalSourceHealth struct {
 // proposalSourceHealth inspects the source connection and item of one
 // proposal. Adapters without the raw zone skip the checks they cannot do.
 func (a *App) proposalSourceHealth(ctx context.Context, proposal domain.Proposal) (proposalSourceHealth, error) {
+	return a.proposalSourceHealthWith(ctx, proposal, nil)
+}
+
+// proposalSourceHealthWith is proposalSourceHealth with the proposal's
+// connection already loaded by the caller (bulk promotion loads it once per
+// run). known is used only when its id is the proposal's connection id; nil
+// loads the connection.
+func (a *App) proposalSourceHealthWith(ctx context.Context, proposal domain.Proposal,
+	known *domain.Connection) (proposalSourceHealth, error) {
 	health := proposalSourceHealth{}
 	updated := proposal.UpdatedAt
 	if updated.IsZero() {
@@ -114,7 +123,7 @@ func (a *App) proposalSourceHealth(ctx context.Context, proposal domain.Proposal
 		// the source as local-only.
 		health.LocalOnly = true
 	} else {
-		loaded, err := a.deps.Connections.Get(ctx, proposal.ConnectionID)
+		loaded, err := a.loadProposalConnection(ctx, proposal.ConnectionID, known)
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 			health.Orphan = true
@@ -384,4 +393,13 @@ func proposalNoteBody(proposal domain.Proposal) string {
 		fmt.Fprintf(&out, "## %s\n\n%s", section.Heading, section.Body)
 	}
 	return out.String()
+}
+
+// loadProposalConnection returns known when it is the connection asked for,
+// otherwise it loads the connection.
+func (a *App) loadProposalConnection(ctx context.Context, connectionID string, known *domain.Connection) (domain.Connection, error) {
+	if known != nil && known.ID == connectionID {
+		return *known, nil
+	}
+	return a.deps.Connections.Get(ctx, connectionID)
 }

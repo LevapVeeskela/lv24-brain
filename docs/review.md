@@ -307,6 +307,19 @@ brain promote <id> --unsnooze
 - The local API exposes the same write as
   `POST /v1/proposals/{project}/{id}/snooze` (see
   [localapi-v1.md](localapi-v1.md)); repeating the stored value is idempotent.
+- `brain promote --source <connection>` (bulk promotion) skips snoozed
+  proposals and counts them as `skipped_snoozed`.
+
+### Bulk promotion and review
+
+`brain promote --source <connection> --yes` promotes every pending proposal of
+one memory connection, one at a time through the same steps as
+`brain promote <id>`, and skips stale, snoozed, near-duplicate and
+exact-duplicate proposals with a count for each; other connections are
+refused. `brain record review --source <connection> --yes` then clears
+the quarantine of that connection's imported records after a sampled check.
+Both take `--dry-run`; Ctrl-C prints the summary and exits 130. See
+[import-memory.md](import-memory.md#bulk-promotion-and-review).
 
 ## Deterministic duplicates
 

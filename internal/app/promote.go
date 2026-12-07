@@ -96,29 +96,79 @@ func (a *App) Promote(ctx context.Context, opts PromoteOptions) (PromoteResult, 
 	if err != nil {
 		return PromoteResult{}, err
 	}
+	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil)
+	return result, err
+}
+
+// promoteAdmit sees the proposal as re-read under the lock. It returns false
+// to decline it (nothing is written), or true with the source health it
+// already computed (nil to let promoteLocked compute it).
+type promoteAdmit func(current domain.Proposal) (*proposalSourceHealth, bool)
+
+// promoteLockOutcome says how far promoteUnderLock got.
+type promoteLockOutcome int
+
+const (
+	// promoteLockNotEntered: the lock could not be taken, so promoteLocked
+	// never ran.
+	promoteLockNotEntered promoteLockOutcome = iota
+	// promoteLockReadFailed: the lock was taken but the proposal could not be
+	// re-read under it (for example it was deleted after the listing).
+	promoteLockReadFailed
+	// promoteLockDeclined: admit refused the proposal as re-read under the
+	// lock; nothing was written.
+	promoteLockDeclined
+	// promoteLockRan: promoteLocked ran; its result and error are returned.
+	promoteLockRan
+)
+
+// promoteUnderLock is the shared promotion core of single and bulk promotion:
+// it takes the per-proposal lock when the store offers one, re-reads the
+// proposal under it and runs promoteLocked. admit, when set, sees the re-read
+// proposal first and may decline it (bulk promotion declines a proposal that
+// another writer finished while the run waited for its lock).
+func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
+	admit promoteAdmit) (PromoteResult, promoteLockOutcome, error) {
+	decide := func(current domain.Proposal) (PromoteResult, promoteLockOutcome, error) {
+		var health *proposalSourceHealth
+		if admit != nil {
+			admitted, ok := admit(current)
+			if !ok {
+				return PromoteResult{}, promoteLockDeclined, nil
+			}
+			health = admitted
+		}
+		result, err := a.promoteLocked(ctx, opts, current, health)
+		return result, promoteLockRan, err
+	}
 	locker, locked := a.deps.Proposals.(ports.ProposalLocker)
 	if !locked {
-		return a.promoteLocked(ctx, opts, proposal)
+		return decide(proposal)
 	}
 	var result PromoteResult
+	outcome := promoteLockNotEntered
 	lockErr := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func() error {
 		current, err := a.deps.Proposals.Get(ctx, proposal.ProjectID, proposal.ID)
 		if err != nil {
+			outcome = promoteLockReadFailed
 			return fmt.Errorf("load proposal %s: %w", proposal.ID, err)
 		}
-		result, err = a.promoteLocked(ctx, opts, current)
+		result, outcome, err = decide(current)
 		return err
 	})
 	if lockErr != nil {
-		return result, lockErr
+		return result, outcome, lockErr
 	}
-	return result, nil
+	return result, outcome, nil
 }
 
 // promoteLocked runs the promotion decision for one already loaded proposal.
 // Callers that hold the proposal lock pass the proposal as re-read under it;
-// the record-first repair and idempotent rerun semantics live here.
-func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal domain.Proposal) (PromoteResult, error) {
+// the record-first repair and idempotent rerun semantics live here. known is
+// the source health of that same proposal when the caller already computed
+// it; nil computes it here.
+func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
+	known *proposalSourceHealth) (PromoteResult, error) {
 	targetKind, status, err := promoteTarget(proposal, opts)
 	if err != nil {
 		return PromoteResult{}, err
@@ -173,8 +223,9 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 
 	health := proposalSourceHealth{}
 	if !opts.Dismiss {
-		health, err = a.proposalSourceHealth(ctx, proposal)
-		if err != nil {
+		if known != nil {
+			health = *known
+		} else if health, err = a.proposalSourceHealth(ctx, proposal); err != nil {
 			return PromoteResult{}, err
 		}
 		if health.Orphan || health.Stale {
@@ -216,60 +267,27 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 		return PromoteResult{Proposal: proposal, Record: planned, DryRun: true}, nil
 	}
 
-	source := proposalSourceRef(proposal)
-	provenance := proposalProvenance(proposal)
-	switch targetKind {
-	case domain.ProposalDecision:
-		result, err := a.Decision(ctx, DecisionInput{
-			ProjectID:      proposal.ProjectID,
-			Title:          title,
-			Status:         status,
-			Context:        promoteDecisionContext(proposal),
-			Evidence:       promoteEvidence(proposal),
-			Source:         source,
-			Provenance:     provenance,
-			AllowProtected: opts.AllowProtected,
-			AllowDuplicate: opts.AllowDuplicate,
-		})
+	write := promoteWriteFor(proposal, targetKind, status, title, opts)
+	switch {
+	case write.decision != nil:
+		result, err := a.Decision(ctx, *write.decision)
 		if err != nil {
 			return PromoteResult{}, fmt.Errorf("create decision from proposal %s: %w", proposal.ID, err)
 		}
 		planned = PromoteRecord{Kind: targetKind, ID: result.Decision.ID, Title: result.Decision.Title}
-	case domain.ProposalAttempt:
-		result, err := a.Attempt(ctx, AttemptInput{
-			ProjectID:      proposal.ProjectID,
-			Title:          title,
-			Hypothesis:     promoteAttemptHypothesis(proposal),
-			Result:         proposalSection(proposal, "Result"),
-			Reason:         promoteAttemptReason(proposal),
-			Source:         source,
-			Provenance:     provenance,
-			AllowProtected: opts.AllowProtected,
-			AllowDuplicate: opts.AllowDuplicate,
-		})
+	case write.attempt != nil:
+		result, err := a.Attempt(ctx, *write.attempt)
 		if err != nil {
 			return PromoteResult{}, fmt.Errorf("create attempt from proposal %s: %w", proposal.ID, err)
 		}
 		planned = PromoteRecord{Kind: targetKind, ID: result.Attempt.ID, Title: result.Attempt.Title}
-	case domain.ProposalNote:
-		body := proposalNoteBody(proposal)
-		if strings.TrimSpace(body) == "" {
-			body = title
-		}
-		result, err := a.Note(ctx, NoteInput{
-			ProjectID:      proposal.ProjectID,
-			Title:          title,
-			Body:           body,
-			Source:         source,
-			Provenance:     provenance,
-			AllowProtected: opts.AllowProtected,
-			AllowDuplicate: opts.AllowDuplicate,
-		})
+	case write.note != nil:
+		result, err := a.Note(ctx, *write.note)
 		if err != nil {
 			return PromoteResult{}, fmt.Errorf("create note from proposal %s: %w", proposal.ID, err)
 		}
 		planned = PromoteRecord{Kind: targetKind, ID: result.Note.ID, Title: result.Note.Title}
-	case domain.ProposalIdea:
+	case targetKind == domain.ProposalIdea:
 		// opts.Title overrides only when given: the idea's own Title section
 		// is the default, not the (equal) proposal title.
 		created, err := a.promoteIdea(ctx, proposal, strings.TrimSpace(opts.Title), opts.AllowProtected)
@@ -325,6 +343,154 @@ func promoteTarget(proposal domain.Proposal, opts PromoteOptions) (domain.Propos
 			fmt.Sprintf("unknown status %q (use proposed or accepted)", opts.Status))
 	}
 	return kind, status, nil
+}
+
+// promoteWrite is the input of the record write a promotion performs. Exactly
+// one field is set for a decision, attempt or note; an idea sets none (it goes
+// through promoteIdea).
+type promoteWrite struct {
+	decision *DecisionInput
+	attempt  *AttemptInput
+	note     *NoteInput
+}
+
+// promoteWriteFor builds the write input of one promotion. It is the single
+// place that maps proposal fields to record fields, so single and bulk
+// promotion (and the bulk dry-run duplicate preview) cannot drift apart.
+func promoteWriteFor(proposal domain.Proposal, kind domain.ProposalKind, status domain.DecisionStatus,
+	title string, opts PromoteOptions) promoteWrite {
+	source := proposalSourceRef(proposal)
+	provenance := proposalProvenance(proposal)
+	switch kind {
+	case domain.ProposalDecision:
+		return promoteWrite{decision: &DecisionInput{
+			ProjectID:      proposal.ProjectID,
+			Title:          title,
+			Status:         status,
+			Context:        promoteDecisionContext(proposal),
+			Evidence:       promoteEvidence(proposal),
+			Source:         source,
+			Provenance:     provenance,
+			AllowProtected: opts.AllowProtected,
+			AllowDuplicate: opts.AllowDuplicate,
+		}}
+	case domain.ProposalAttempt:
+		return promoteWrite{attempt: &AttemptInput{
+			ProjectID:      proposal.ProjectID,
+			Title:          title,
+			Hypothesis:     promoteAttemptHypothesis(proposal),
+			Result:         proposalSection(proposal, "Result"),
+			Reason:         promoteAttemptReason(proposal),
+			Source:         source,
+			Provenance:     provenance,
+			AllowProtected: opts.AllowProtected,
+			AllowDuplicate: opts.AllowDuplicate,
+		}}
+	case domain.ProposalNote:
+		body := proposalNoteBody(proposal)
+		if strings.TrimSpace(body) == "" {
+			body = title
+		}
+		return promoteWrite{note: &NoteInput{
+			ProjectID:      proposal.ProjectID,
+			Title:          title,
+			Body:           body,
+			Source:         source,
+			Provenance:     provenance,
+			AllowProtected: opts.AllowProtected,
+			AllowDuplicate: opts.AllowDuplicate,
+		}}
+	}
+	return promoteWrite{}
+}
+
+// dedupKey is the record kind and the normalized-text fingerprint the
+// write-time duplicate check of that kind would compare, computed from the
+// input exactly as Note, Decision and Attempt prepare it (redaction, title
+// fallback, trimming). ok is false for an idea, which has no such check.
+func (w promoteWrite) dedupKey() (kind, fingerprint string, ok bool) {
+	switch {
+	case w.decision != nil:
+		input := *w.decision
+		input.redact()
+		text := decisionDedupText(domain.Decision{Title: strings.TrimSpace(input.Title), Context: input.Context,
+			Alternatives: input.Alternatives, Consequences: input.Consequences})
+		return ports.RecordDecision, domain.BodyFingerprint(text), true
+	case w.attempt != nil:
+		input := *w.attempt
+		input.redact()
+		text := attemptDedupText(domain.Attempt{Title: strings.TrimSpace(input.Title), Hypothesis: input.Hypothesis,
+			Result: input.Result, Reason: input.Reason})
+		return ports.RecordAttempt, domain.BodyFingerprint(text), true
+	case w.note != nil:
+		input := *w.note
+		input.redact()
+		text := recordDedupText(fallbackTitle(input.Title, input.Body), input.Body)
+		return ports.RecordNote, domain.BodyFingerprint(text), true
+	}
+	return "", "", false
+}
+
+// checkPromoteWrite runs, without writing, the refusals the record write of w
+// performs before it touches the store, in the same order: protection, the
+// record's own validation and the configured size caps. The bulk dry run uses
+// it so its prediction matches the real run. Relations and the exact-duplicate
+// check are not part of it (relations are not size-capped; the duplicate
+// check is predicted separately from fingerprints).
+func (a *App) checkPromoteWrite(projectID string, w promoteWrite) error {
+	now := a.now()
+	validity := domain.Validity{ValidFrom: now.UTC()}
+	switch {
+	case w.decision != nil:
+		input := *w.decision
+		input.redact()
+		title := strings.TrimSpace(input.Title)
+		if err := a.checkProtectedSelector(projectID, ports.RecordDecision, title, input.AllowProtected); err != nil {
+			return err
+		}
+		status := input.Status
+		if status == "" {
+			status = domain.DecisionProposed
+		}
+		decision := domain.Decision{ProjectID: projectID, Title: title, Status: status, Context: input.Context,
+			Alternatives: input.Alternatives, Consequences: input.Consequences, Evidence: input.Evidence,
+			Source: input.Source, Provenance: input.Provenance.Normalized(), Validity: validity,
+			ReviewSchedule: a.newWriteSchedule(ports.RecordDecision, validity, now), CreatedAt: now, UpdatedAt: now}
+		if err := decision.Validate(); err != nil {
+			return err
+		}
+		return a.enforceCreateLimits(projectID, ports.RecordDecision, decisionWriteContent(decision), input.AllowProtected)
+	case w.attempt != nil:
+		input := *w.attempt
+		input.redact()
+		title := strings.TrimSpace(input.Title)
+		if err := a.checkProtectedSelector(projectID, ports.RecordAttempt, title, input.AllowProtected); err != nil {
+			return err
+		}
+		attempt := domain.Attempt{ProjectID: projectID, Title: title, Hypothesis: input.Hypothesis,
+			Result: input.Result, Reason: input.Reason, Source: input.Source,
+			Provenance: input.Provenance.Normalized(), Validity: validity,
+			ReviewSchedule: a.newWriteSchedule(ports.RecordAttempt, validity, now), CreatedAt: now, UpdatedAt: now}
+		if err := attempt.Validate(); err != nil {
+			return err
+		}
+		return a.enforceCreateLimits(projectID, ports.RecordAttempt, attemptWriteContent(attempt), input.AllowProtected)
+	case w.note != nil:
+		input := *w.note
+		input.redact()
+		title := fallbackTitle(input.Title, input.Body)
+		if err := a.checkProtectedSelector(projectID, ports.RecordNote, title, input.AllowProtected); err != nil {
+			return err
+		}
+		note := domain.Note{ProjectID: projectID, Title: title, Body: input.Body, Tags: input.Tags,
+			Source: input.Source, Provenance: input.Provenance.Normalized(), Validity: validity,
+			ReviewSchedule: a.newWriteSchedule(ports.RecordNote, validity, now), CreatedAt: now, UpdatedAt: now}
+		if err := note.Validate(); err != nil {
+			return err
+		}
+		return a.enforceCreateLimits(projectID, ports.RecordNote, noteWriteContent(note), input.AllowProtected)
+	}
+	return nil
 }
 
 // loadProposal resolves the proposal's project when --project is omitted by

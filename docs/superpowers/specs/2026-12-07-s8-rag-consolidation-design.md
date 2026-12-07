@@ -241,6 +241,91 @@ Known limits:
 - Chroma's fingerprint covers `chroma.sqlite3`, not the segment directories.
 - No MCP tool or local API route (out of scope).
 
+### 7.2 WP2 notes
+
+Implemented 2026-12-07: `brain promote --source <connection>` and `brain record review --source
+<connection>` (user docs: `docs/import-memory.md`, "Bulk promotion and review").
+
+Decisions:
+
+- Memory connections only (orchestrator decision D1). `brain promote --source` refuses with exit 2 a
+  connection whose provider does not emit `domain.ItemMemory` (the list comes from the connector
+  registry, `ProvidersEmitting`); inside a run a proposal of another digest rule is
+  `skipped_rule`. Reason: a connector proposal is promoted as `origin: connector, reviewed: true`,
+  which would break "every bulk-promoted record stays `reviewed: false`". `brain record review
+  --source` accepts any existing connection (it only lifts the quarantine).
+- One core. Single and bulk promotion share `promoteUnderLock` (per-proposal lock, re-read under
+  the lock, `promoteLocked`) and `promoteWriteFor` (the mapping of proposal fields to record
+  fields). Bulk review shares `reviewOne` with `brain record review <id>` and `--all`. A golden test
+  compares the records (note and decision) of a single and a bulk promotion of the same proposals;
+  the memory rule makes no attempt proposals, so there is no attempt case.
+- Order is by proposal id. Every skip rule is decided on the proposal as re-read under its lock
+  (the admit step of `promoteUnderLock`), first match wins: gone (`skipped_gone`), finished by
+  another writer (`skipped_locked`), other rule, other kind, low confidence, snoozed, stale or
+  orphaned source, near duplicate; the exact-duplicate refusal comes from the write itself. The
+  source health computed there is passed to the write, and the run's connection is loaded once,
+  so the health check runs once per proposal. Bulk promotion never forces, never overrides a
+  duplicate, never marks anything reviewed and keeps the default decision status `proposed`.
+  `--yes` also confirms a local-only source.
+- A protected project (without `--allow-protected`) refuses the whole run with exit 2, dry or real,
+  before any lock or scan. Protected record paths and size caps fail single proposals.
+- Failure classes are content-free: `lock` (lock not taken), `read` (re-read failed for a reason
+  other than not found), `protected`, `limit`, `validation`, `conflict`, `status` (record written,
+  status not set; a rerun repairs) and `write` (any other error; the record may exist with the
+  index or journal step failed, and a rerun finds it by its proposal id and repairs the status).
+- `remaining` counts the selected proposals the run did not reach (limit or Ctrl-C). A proposal
+  whose record was written before a cancel is not counted; the next run repairs its status
+  (record-first repair) and counts it as promoted. The setup reads (connection, project,
+  selection) ignore a cancel, so an interrupted run always prints its summary.
+- Interrupted runs exit 130 (orchestrator decision D2), both commands, with `interrupted: true` in
+  JSON.
+- `--dry-run` takes no lock and writes nothing (a test compares every file of the data directory
+  byte for byte). It applies the same skip rules to the listed proposals, the record-first repair,
+  the write-time refusals of the record (protection, `Validate`, size caps) and predicts the
+  duplicate refusal from the fingerprints of the current records plus the records the run would
+  have written. Tests compare preview and real run for duplicates, an oversized body, a protected
+  record path and a protected project. Not foreseen: changes another writer makes after the
+  listing.
+- Project resolution without `--project`: the one registered project that holds pending proposals
+  of the connection; several are a usage error; none falls back to the connection's only mapped
+  project.
+- Bulk review selects the records whose primary origin system (`source.PrimaryOrigin`, else
+  `source.connection_id`) is the connection; further origins in `source.external_ids` do not
+  count. A record with a malformed origin cannot be cleared by a review and is counted as
+  `skipped_malformed` (orchestrator decision D3), so a rerun exits 0. An unknown connection and
+  server mode exit 2.
+- No git commit: promotion, single or bulk, creates no git commit, so the "one commit" of the WP row
+  does not apply; records reach git with the next sync.
+- CLI-only: a test scans the MCP, local API, HTTP API, server, daemon and agent control sources for
+  a call to either use case.
+
+Cost and measured numbers:
+
+- Single promotion creates no git commit and rebuilds nothing; the bulk run keeps it that way.
+  Its per-record cost is the single path's: three file locks (proposal, daily note file, proposal
+  status), a rewrite of the daily note file, a full revision hash of the curated data after the
+  write, listings of the project's notes (duplicate check, relation candidates, record-first
+  repair scan), a journal read for the retry check, one index upsert and one journal line. Several
+  of these grow with the number of records, so a run is quadratic in the size of the project.
+- Measured on the owner's Windows workstation, temp data directory, memory-jsonl source, index and
+  journal wired like the CLI: 300 proposals 9.6 records/s; 2,000 proposals in 5 min 50 s,
+  5.7 records/s (the digest of the same 2,000 items took 49 s). Profile share of the 2,000 run:
+  note append 32 % (of it the revision hash 12 %), note listings 19 %, relation candidates 19 %,
+  journal retry check 9 %, proposal status write 9 %, record-first repair scan 7 %.
+- Reproduce with `BRAIN_BULK_PROMOTE_BENCH=2000 go test -run TestBulkPromoteThroughput -v
+  ./internal/app/`.
+
+Known limits:
+
+- Time per record grows with the number of records in the project; 2,000 proposals took 5 min 50 s
+  on the test machine (orchestrator decision D4: speed stays as is in this package). For the
+  Engram store of §3.1 expect roughly 20 to 30 minutes; the run is resumable, so
+  `--limit` batches are an option. Making it linear needs changes in `fsstore` (revision hash per
+  write, one daily file for all notes of a day) and in the write use cases (listings per write);
+  that is a separate package.
+- The dry run reads the proposals as listed; a change made between the dry run and the real run is
+  not foreseen. Relations are not size-capped, so they are not part of the prediction.
+
 ## 8. Acceptance
 
 1. Every store of the inventory has a class, a decision and the owner's approval.

@@ -62,10 +62,26 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 	dryRun := fs.Bool("dry-run", false, "show what would happen without writing")
 	snooze := fs.String("snooze", "", "hide the proposal until a time: 7d, 2026-12-01 or an RFC3339 time")
 	unsnooze := fs.Bool("unsnooze", false, "show a snoozed proposal again now")
+	source := fs.String("source", "", "promote every pending proposal of this connection (bulk; needs --yes or --dry-run)")
+	kind := fs.String("kind", "", "bulk: only proposals of this kind: note, decision or attempt")
+	minConfidence := fs.Float64("min-confidence", 0, "bulk: skip proposals below this confidence (0..1)")
+	limit := fs.Int("limit", 0, "bulk: promote at most N proposals (0 = no limit)")
+	includeNear := fs.Bool("include-near-duplicates", false, "bulk: also promote proposals marked as near duplicates")
 	asJSON := fs.Bool("json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
+		return 2
+	}
+	if len(setFlags(fs, "source")) > 0 {
+		return runPromoteBulk(fs, positional, bulkPromoteFlags{
+			source: *source, project: *project, kind: *kind, minConfidence: *minConfidence, limit: *limit,
+			includeNear: *includeNear, allowProtected: *allowProtected, yes: *yes, dryRun: *dryRun,
+			asJSON: *asJSON, cfgPath: *cfgPath,
+		}, stdout, stderr)
+	}
+	if bulkOnly := setFlags(fs, "kind", "min-confidence", "limit", "include-near-duplicates"); len(bulkOnly) > 0 {
+		fmt.Fprintf(stderr, "brain promote: --%s needs --source\n", bulkOnly[0])
 		return 2
 	}
 	if len(positional) != 1 {

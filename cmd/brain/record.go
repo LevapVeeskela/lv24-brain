@@ -34,6 +34,7 @@ func runRecord(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   brain record review <id> [--trust verified|stated|inferred] [--review-after 90d|2027-02-05] [--project p]
   brain record review <id> --clear-review-after [--project p]
   brain record review --all [--trust verified|stated|inferred] [--project p]
+  brain record review --source <connection> [--limit N] [--dry-run] --yes [--project p] [--json]
   brain record trash <id> --yes [--project p]
   brain record restore <id> [--project p]
   brain record merge <survivor> <duplicate>... [--dry-run|--apply] [--json]
@@ -569,9 +570,24 @@ func runRecordReview(args []string, stdout, stderr io.Writer) int {
 	trust := fs.String("trust", "", "set the trust level: verified, stated or inferred")
 	reviewAfter := fs.String("review-after", "", "set the next review date: a duration (90d, 30d) or a date (2027-02-05)")
 	clearReviewAfter := fs.Bool("clear-review-after", false, "remove the review date")
+	source := fs.String("source", "", "review every unreviewed record imported from this connection (needs --yes or --dry-run)")
+	limit := fs.Int("limit", 0, "with --source: review at most N records (0 = no limit)")
+	dryRun := fs.Bool("dry-run", false, "with --source: count what would be reviewed without writing")
+	yes := fs.Bool("yes", false, "with --source: confirm the bulk review")
+	asJSON := fs.Bool("json", false, "with --source: print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
+		return 2
+	}
+	if len(setFlags(fs, "source")) > 0 {
+		return runRecordReviewBySource(fs, positional, recordReviewBySourceFlags{
+			source: *source, project: *project, limit: *limit, dryRun: *dryRun, yes: *yes,
+			asJSON: *asJSON, cfgPath: *cfgPath,
+		}, stdout, stderr)
+	}
+	if bulkOnly := setFlags(fs, "limit", "dry-run", "yes", "json"); len(bulkOnly) > 0 {
+		fmt.Fprintf(stderr, "brain record review: --%s needs --source\n", bulkOnly[0])
 		return 2
 	}
 	if *all && len(positional) > 0 {
