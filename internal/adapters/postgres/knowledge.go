@@ -2,8 +2,11 @@ package postgres
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 // ListOptions narrows a project-scoped knowledge listing. A zero Limit uses
@@ -32,13 +35,22 @@ func collectRows[T any](rows pgx.Rows, scan func(rowScanner) (T, error)) ([]T, e
 }
 
 // knowledgeListQuery builds a parameterized list query. table, columns and
-// orderColumn are package constants, never caller input.
-func knowledgeListQuery(table, columns, orderColumn string, opts ListOptions) (string, []any) {
+// orderColumn are package constants, never caller input. The reader's
+// visibility predicate is part of the WHERE clause, so hidden rows never
+// consume the page and no post-filter is needed.
+func knowledgeListQuery(table, columns, orderColumn string, opts ListOptions, reader domain.RecordReader) (string, []any) {
 	query := "SELECT " + columns + " FROM " + table
-	args := make([]any, 0, 3)
+	args := make([]any, 0, 4)
+	conditions := make([]string, 0, 2)
 	if opts.ProjectID != "" {
 		args = append(args, opts.ProjectID)
-		query += fmt.Sprintf(" WHERE project_id = $%d", len(args))
+		conditions = append(conditions, fmt.Sprintf("project_id = $%d", len(args)))
+	}
+	if clause := visibilityClause(reader, "", &args); clause != "" {
+		conditions = append(conditions, clause)
+	}
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 	args = append(args, clampLimit(opts.Limit))
 	limitPlaceholder := len(args)

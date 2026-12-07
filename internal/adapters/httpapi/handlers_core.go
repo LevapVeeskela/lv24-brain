@@ -423,13 +423,13 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		}
 		query.ExcludeKinds = append(query.ExcludeKinds, searchKindItem)
 	}
-	scope, empty, ok := a.searchScope(w, r, query.ProjectID)
+	scope, ok := a.searchScope(w, r, query.ProjectID)
 	if !ok {
 		return
 	}
-	if empty {
-		writeJSON(w, http.StatusOK, map[string]any{"items": []ports.Hit{}})
-		return
+	var reads []privateRead
+	scope.PrivateRead = func(kind, id, owner string) {
+		reads = append(reads, privateRead{Kind: kind, ID: id, OwnerID: owner})
 	}
 	hits, err := a.store.SearchScoped(r.Context(), query, scope)
 	if err != nil {
@@ -439,6 +439,7 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 	if !rawAllowed {
 		hits = dropRawHits(hits)
 	}
+	a.recordPrivateReads(r, reads)
 	writeJSON(w, http.StatusOK, map[string]any{"items": hits})
 }
 
@@ -516,18 +517,19 @@ func searchKindParams(r *http.Request, name string) ([]string, error) {
 
 func (a *API) listRevisions(w http.ResponseWriter, r *http.Request) {
 	limit, offset := limitOffset(r)
-	records, err := a.store.ListRevisions(r.Context(), RevisionFilter{
-		AfterID:    queryInt64(r, "after"),
-		EntityKind: queryString(r, "entityKind"),
-		EntityID:   queryString(r, "entityId"),
-		Limit:      limit,
-		Offset:     offset,
-	})
+	view, err := a.accessView(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	view, err := a.accessView(r.Context())
+	records, err := a.store.ListRevisions(r.Context(), RevisionFilter{
+		AfterID:    queryInt64(r, "after"),
+		EntityKind: queryString(r, "entityKind"),
+		EntityID:   queryString(r, "entityId"),
+		SkipAccess: a.revisionAccessNotNeeded(view),
+		Limit:      limit,
+		Offset:     offset,
+	})
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -536,10 +538,11 @@ func (a *API) listRevisions(w http.ResponseWriter, r *http.Request) {
 	// project; clients page by revision id (after), not by page length.
 	visible := make([]RevisionRecord, 0, len(records))
 	for _, record := range records {
-		if a.visibleRevision(r.Context(), view, record.EntityKind, record.EntityID, "", record.Detail) {
+		if a.visibleRevision(r.Context(), view, record.EntityKind, record.EntityID, "", record.Detail, record.Visibility) {
 			visible = append(visible, record)
 		}
 	}
+	a.recordPrivateReads(r, revisionPrivateReads(r.Context(), visible))
 	writeJSON(w, http.StatusOK, map[string]any{"items": visible})
 }
 

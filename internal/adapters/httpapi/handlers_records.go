@@ -27,6 +27,8 @@ type reviewRecordShape struct {
 	ProjectID  string
 	Revision   int64
 	Provenance domain.Provenance
+	Visibility domain.Visibility
+	OwnerID    string
 }
 
 // reviewNoteResponse is the reviewed note with the flat shape the HTTP client
@@ -109,7 +111,7 @@ func (a *API) reviewRecord(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, r, err)
 			return
 		}
-		a.publishProject(revision, kind, id, "review", current.ProjectID)
+		a.publishRecord(revision, kind, id, "review", current.ProjectID, current.Visibility, current.OwnerID)
 	}
 	a.writeReviewedRecord(w, r, kind, id, changed)
 }
@@ -151,25 +153,25 @@ func (a *API) loadReviewRecord(ctx context.Context, kind, id string) (reviewReco
 		if err != nil {
 			return reviewRecordShape{}, err
 		}
-		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Note.Provenance}, nil
+		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Note.Provenance, Visibility: record.Visibility, OwnerID: record.CreatedBy}, nil
 	case ports.RecordDecision:
 		record, err := a.store.GetDecision(ctx, id)
 		if err != nil {
 			return reviewRecordShape{}, err
 		}
-		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Decision.Provenance}, nil
+		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Decision.Provenance, Visibility: record.Visibility, OwnerID: record.CreatedBy}, nil
 	case ports.RecordAttempt:
 		record, err := a.store.GetAttempt(ctx, id)
 		if err != nil {
 			return reviewRecordShape{}, err
 		}
-		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Attempt.Provenance}, nil
+		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Attempt.Provenance, Visibility: record.Visibility, OwnerID: record.CreatedBy}, nil
 	case ports.RecordHandoff:
 		record, err := a.store.GetHandoff(ctx, id)
 		if err != nil {
 			return reviewRecordShape{}, err
 		}
-		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Handoff.Provenance}, nil
+		return reviewRecordShape{ProjectID: record.ProjectID, Revision: record.Revision, Provenance: record.Handoff.Provenance, Visibility: record.Visibility, OwnerID: record.CreatedBy}, nil
 	default:
 		return reviewRecordShape{}, domain.NewValidationError("kind",
 			"unknown record kind (note, decision, attempt, handoff)")
@@ -187,6 +189,7 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
+		notePrivateReads(a, r, ports.RecordNote, []NoteRecord{record}, noteAccess)
 		writeJSON(w, http.StatusOK, reviewNoteResponse{NoteRecord: record, Changed: changed})
 	case ports.RecordDecision:
 		record, err := a.store.GetDecision(ctx, id)
@@ -194,6 +197,7 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
+		notePrivateReads(a, r, ports.RecordDecision, []DecisionRecord{record}, decisionAccess)
 		writeJSON(w, http.StatusOK, reviewDecisionResponse{DecisionRecord: record, Changed: changed})
 	case ports.RecordAttempt:
 		record, err := a.store.GetAttempt(ctx, id)
@@ -201,6 +205,7 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
+		notePrivateReads(a, r, ports.RecordAttempt, []AttemptRecord{record}, attemptAccess)
 		writeJSON(w, http.StatusOK, reviewAttemptResponse{AttemptRecord: record, Changed: changed})
 	case ports.RecordHandoff:
 		record, err := a.store.GetHandoff(ctx, id)
@@ -208,6 +213,7 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
+		notePrivateReads(a, r, ports.RecordHandoff, []HandoffRecord{record}, handoffAccess)
 		writeJSON(w, http.StatusOK, reviewHandoffResponse{HandoffRecord: record, Changed: changed})
 	default:
 		a.writeError(w, r, domain.NewValidationError("kind",

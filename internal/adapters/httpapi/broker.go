@@ -3,6 +3,8 @@ package httpapi
 import (
 	"sync"
 	"time"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 // event is one published server revision notification.
@@ -13,6 +15,9 @@ type event struct {
 	ProjectID  string    `json:"projectId,omitempty"`
 	Action     string    `json:"action,omitempty"`
 	At         time.Time `json:"at"`
+	// visibility and owner of a knowledge record (unexported: never sent).
+	visibility domain.Visibility
+	owner      string
 }
 
 type broker struct {

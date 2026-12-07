@@ -8,10 +8,11 @@
 // httpapi.ConflictError (so handlers can return the current revision and merge
 // hint), and fills the few gaps the PostgreSQL store does not cover yet.
 //
-// Gaps covered here instead of in postgres.Store:
+// Gap covered here instead of in postgres.Store:
 //   - Search: postgres.Store has no full-text/substring search.
-//   - Ascending revision listings: postgres.RevisionFilter cannot express
-//     ascending order, which SSE replay requires.
+//
+// Visibility (S4 §5): reads delegated to postgres.Store filter there; the
+// search statement here carries the same predicate (see searchSQL).
 //
 // API tokens and refresh-token rotations are persisted by postgres.Store
 // (migration 0002_auth_tokens.sql) and only converted here.
@@ -99,19 +100,19 @@ func toStateRecord(record postgres.StateRecord) httpapi.StateRecord {
 }
 
 func toNoteRecord(record postgres.NoteRecord) httpapi.NoteRecord {
-	return httpapi.NoteRecord{Note: record.Note, Revision: record.Revision, CreatedBy: record.CreatedBy}
+	return httpapi.NoteRecord{Note: record.Note, Revision: record.Revision, CreatedBy: record.CreatedBy, Visibility: record.Visibility}
 }
 
 func toDecisionRecord(record postgres.DecisionRecord) httpapi.DecisionRecord {
-	return httpapi.DecisionRecord{Decision: record.Decision, Revision: record.Revision, CreatedBy: record.CreatedBy}
+	return httpapi.DecisionRecord{Decision: record.Decision, Revision: record.Revision, CreatedBy: record.CreatedBy, Visibility: record.Visibility}
 }
 
 func toAttemptRecord(record postgres.AttemptRecord) httpapi.AttemptRecord {
-	return httpapi.AttemptRecord{Attempt: record.Attempt, Revision: record.Revision, CreatedBy: record.CreatedBy}
+	return httpapi.AttemptRecord{Attempt: record.Attempt, Revision: record.Revision, CreatedBy: record.CreatedBy, Visibility: record.Visibility}
 }
 
 func toHandoffRecord(record postgres.HandoffRecord) httpapi.HandoffRecord {
-	return httpapi.HandoffRecord{Handoff: record.Handoff, Revision: record.Revision, CreatedBy: record.CreatedBy}
+	return httpapi.HandoffRecord{Handoff: record.Handoff, Revision: record.Revision, CreatedBy: record.CreatedBy, Visibility: record.Visibility}
 }
 
 func toRevisionRecord(record postgres.RevisionRecord) httpapi.RevisionRecord {
@@ -123,6 +124,8 @@ func toRevisionRecord(record postgres.RevisionRecord) httpapi.RevisionRecord {
 		EntityID:   record.EntityID,
 		Detail:     record.Detail,
 		CreatedAt:  record.CreatedAt,
+		Visibility: record.Visibility,
+		Owner:      record.Owner,
 	}
 }
 
@@ -457,6 +460,12 @@ func (s *Store) ListHandoffs(ctx context.Context, opts httpapi.ListOptions) ([]h
 // DeleteHandoff removes a handoff.
 func (s *Store) DeleteHandoff(ctx context.Context, id string, expected int64) (domain.SyncRevision, error) {
 	revision, err := s.pg.DeleteHandoff(ctx, id, expected)
+	return revision, mapError(err)
+}
+
+// SetRecordVisibility changes the visibility of one knowledge record.
+func (s *Store) SetRecordVisibility(ctx context.Context, kind, id string, visibility domain.Visibility, expected int64) (domain.SyncRevision, error) {
+	revision, err := s.pg.SetRecordVisibility(ctx, kind, id, visibility, expected)
 	return revision, mapError(err)
 }
 

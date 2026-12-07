@@ -10,7 +10,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
-const attemptColumns = `id, project_id, title, hypothesis, result, reason, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by`
+const attemptColumns = `id, project_id, title, hypothesis, result, reason, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by, visibility`
 
 // AttemptRecord is an attempt plus its current server revision.
 type AttemptRecord struct {
@@ -19,6 +19,8 @@ type AttemptRecord struct {
 	// CreatedBy is the owning user's ID from ports.ActorIDFromContext at
 	// creation; immutable afterwards.
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5); "" reads as project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // CreateAttempt inserts an attempt record.
@@ -42,11 +44,11 @@ func (s *Store) CreateAttempt(ctx context.Context, attempt domain.Attempt) (Atte
 	}
 	attempt.UpdatedAt = at
 	actor := ActorFromContext(ctx)
-	record := AttemptRecord{Attempt: attempt, CreatedBy: ports.ActorIDFromContext(ctx)}
+	record := AttemptRecord{Attempt: attempt, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "attempt", attempt.ID, projectDetail(attempt.ProjectID, nil), at)
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "attempt", attempt.ID, recordStamp(attempt.ProjectID, record.Visibility, record.CreatedBy, nil), at)
 		if err != nil {
 			return err
 		}
@@ -54,12 +56,12 @@ func (s *Store) CreateAttempt(ctx context.Context, attempt domain.Attempt) (Atte
 		if _, err := tx.Exec(
 			ctx,
 			`INSERT INTO attempts
-			 (id, project_id, title, hypothesis, result, reason, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+			 (id, project_id, title, hypothesis, result, reason, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by, visibility)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 			attempt.ID, attempt.ProjectID, attempt.Title, attempt.Hypothesis, attempt.Result,
 			attempt.Reason, attempt.Permalink, attempt.Provenance.Origin, attempt.Provenance.Reviewed, attempt.Provenance.Trust,
 			attempt.Provenance.Session, attempt.Provenance.Harness, attempt.Provenance.LastSession, attempt.Provenance.LastHarness,
-			revisionID, attempt.CreatedAt, attempt.UpdatedAt, record.CreatedBy,
+			revisionID, attempt.CreatedAt, attempt.UpdatedAt, record.CreatedBy, record.Visibility,
 		); err != nil {
 			return mapPgError("create attempt", err)
 		}
@@ -89,12 +91,12 @@ func (s *Store) GetAttempt(ctx context.Context, id string) (AttemptRecord, error
 	if strings.TrimSpace(id) == "" {
 		return AttemptRecord{}, domain.NewValidationError("attempt.id", "is required")
 	}
-	return getAttempt(ctx, s.pool, id)
+	return getVisibleRow(ctx, s.pool, "attempts", attemptColumns, "get attempt", id, scanAttempt)
 }
 
 // ListAttempts returns attempts, newest first, optionally filtered by project.
 func (s *Store) ListAttempts(ctx context.Context, opts ListOptions) ([]AttemptRecord, error) {
-	query, args := knowledgeListQuery("attempts", attemptColumns, "updated_at", opts)
+	query, args := knowledgeListQuery("attempts", attemptColumns, "updated_at", opts, ports.RecordReaderFromContext(ctx))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPgError("list attempts", err)
@@ -172,11 +174,11 @@ func (s *Store) DeleteAttempt(ctx context.Context, id string, expected int64) (d
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		projectID, err := entityProjectTx(ctx, tx, "attempts", id)
+		access, err := entityAccessTx(ctx, tx, "attempts", id)
 		if err != nil {
 			return err
 		}
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "attempt", id, projectDetail(projectID, nil), at)
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "attempt", id, access.revisionDetail(), at)
 		if err != nil {
 			return err
 		}
@@ -216,7 +218,7 @@ func scanAttempt(row rowScanner) (AttemptRecord, error) {
 		&record.ID, &record.ProjectID, &record.Title, &record.Hypothesis, &record.Result,
 		&record.Reason, &record.Permalink, &record.Origin, &record.Reviewed, &record.Trust,
 		&record.Session, &record.Harness, &record.LastSession, &record.LastHarness,
-		&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.CreatedBy,
+		&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.CreatedBy, &record.Visibility,
 	); err != nil {
 		return AttemptRecord{}, err
 	}

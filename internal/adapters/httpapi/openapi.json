@@ -95,6 +95,11 @@
           "revision": { "type": "integer", "format": "int64" }
         }
       },
+      "Visibility": {
+        "type": "string",
+        "enum": ["private", "project", "org"],
+        "description": "Who may read a knowledge record. private: the owner (createdBy) plus admins and superadmins; project: the global role plus the project ACL; org: any authenticated user regardless of the project ACL (a token's project allow-list still applies). Records written before visibility existed are project. A create without visibility gets the server default (project)."
+      },
       "Note": {
         "type": "object",
         "properties": {
@@ -106,7 +111,9 @@
           "permalink": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
-          "revision": { "type": "integer", "format": "int64" }
+          "revision": { "type": "integer", "format": "int64" },
+          "createdBy": { "type": "string" },
+          "visibility": { "$ref": "#/components/schemas/Visibility" }
         }
       },
       "Decision": {
@@ -123,7 +130,9 @@
           "permalink": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
-          "revision": { "type": "integer", "format": "int64" }
+          "revision": { "type": "integer", "format": "int64" },
+          "createdBy": { "type": "string" },
+          "visibility": { "$ref": "#/components/schemas/Visibility" }
         }
       },
       "Attempt": {
@@ -138,7 +147,9 @@
           "permalink": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
-          "revision": { "type": "integer", "format": "int64" }
+          "revision": { "type": "integer", "format": "int64" },
+          "createdBy": { "type": "string" },
+          "visibility": { "$ref": "#/components/schemas/Visibility" }
         }
       },
       "Handoff": {
@@ -151,7 +162,9 @@
           "nextAction": { "type": "string" },
           "permalink": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
-          "revision": { "type": "integer", "format": "int64" }
+          "revision": { "type": "integer", "format": "int64" },
+          "createdBy": { "type": "string" },
+          "visibility": { "$ref": "#/components/schemas/Visibility" }
         }
       },
       "SearchHit": {
@@ -231,6 +244,34 @@
       "post": {
         "summary": "Review one server record's provenance",
         "responses": { "200": { "description": "Reviewed record" } }
+      }
+    },
+    "/v1/records/{kind}/{id}/share": {
+      "parameters": [
+        { "name": "kind", "in": "path", "required": true, "schema": { "type": "string", "enum": ["note", "decision", "attempt", "handoff"] } },
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "post": {
+        "summary": "Change a record's visibility",
+        "description": "The owner moves its own record between private and project (write access to the project); an admin may set any visibility, including org, and may narrow another user's record. Every change is audited (record.visibility.changed) with the old and new value, never the content. The response is the record plus changed.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["visibility"],
+            "properties": {
+              "visibility": { "$ref": "#/components/schemas/Visibility" },
+              "revision": { "type": "integer", "format": "int64", "description": "Record revision the caller read; 0 uses the current one (still compare-and-swap)." }
+            }
+          } } }
+        },
+        "responses": {
+          "200": { "description": "Record with its new visibility and changed" },
+          "400": { "description": "Invalid visibility, or private for a record without an owner" },
+          "403": { "description": "Not the owner or an admin, or a visibility wider than the caller's role allows" },
+          "404": { "description": "No such record, or one the caller cannot read" },
+          "409": { "description": "Revision conflict" }
+        }
       }
     },
     "/health": {
@@ -503,44 +544,44 @@
     "/v1/projects/{id}/notes": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List notes", "responses": { "200": { "description": "Notes" } } },
-      "post": { "summary": "Create a note", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "403": { "description": "Forbidden" } } }
+      "post": { "summary": "Create a note", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "403": { "description": "Forbidden" } } }
     },
     "/v1/notes/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a note", "responses": { "200": { "description": "Note" }, "404": { "description": "Not found" } } },
-      "patch": { "summary": "Update a note", "responses": { "200": { "description": "Updated" }, "409": { "description": "Revision conflict" } } },
+      "get": { "summary": "Get a note", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Note" }, "404": { "description": "Not found" } } },
+      "patch": { "summary": "Update a note", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/note/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" } } },
       "delete": { "summary": "Delete a note", "responses": { "204": { "description": "Deleted" }, "409": { "description": "Revision conflict" } } }
     },
     "/v1/projects/{id}/decisions": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List decisions", "responses": { "200": { "description": "Decisions" } } },
-      "post": { "summary": "Create a decision", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
+      "post": { "summary": "Create a decision", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/decisions/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a decision", "responses": { "200": { "description": "Decision" } } },
-      "patch": { "summary": "Update a decision", "responses": { "200": { "description": "Updated" }, "409": { "description": "Revision conflict" } } },
+      "get": { "summary": "Get a decision", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Decision" } } },
+      "patch": { "summary": "Update a decision", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/decision/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" } } },
       "delete": { "summary": "Delete a decision", "responses": { "204": { "description": "Deleted" } } }
     },
     "/v1/projects/{id}/attempts": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List attempts", "responses": { "200": { "description": "Attempts" } } },
-      "post": { "summary": "Create an attempt", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
+      "post": { "summary": "Create an attempt", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/attempts/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get an attempt", "responses": { "200": { "description": "Attempt" } } },
-      "patch": { "summary": "Update an attempt", "responses": { "200": { "description": "Updated" }, "409": { "description": "Revision conflict" } } },
+      "get": { "summary": "Get an attempt", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Attempt" } } },
+      "patch": { "summary": "Update an attempt", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/attempt/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" } } },
       "delete": { "summary": "Delete an attempt", "responses": { "204": { "description": "Deleted" } } }
     },
     "/v1/projects/{id}/handoffs": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "summary": "List handoffs", "responses": { "200": { "description": "Handoffs" } } },
-      "post": { "summary": "Create an immutable handoff", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
+      "post": { "summary": "Create an immutable handoff", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/handoffs/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a handoff", "responses": { "200": { "description": "Handoff" } } },
+      "get": { "summary": "Get a handoff", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Handoff" } } },
       "delete": { "summary": "Delete a handoff", "responses": { "204": { "description": "Deleted" } } }
     },
     "/v1/projects/{id}/members": {

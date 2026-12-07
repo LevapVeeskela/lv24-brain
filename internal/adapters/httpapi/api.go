@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,11 @@ type Config struct {
 	// Metrics enables request metrics. Nil disables them.
 	Metrics *Metrics
 	Build   BuildInfo
+
+	// privateReadHook receives the reads of other users' private records
+	// (see API.recordPrivateReads). S4 WP6 wires the access audit here;
+	// package tests set it to record the calls.
+	privateReadHook func(r *http.Request, reads []privateRead)
 }
 
 // API is the brain HTTP surface.
@@ -72,6 +78,12 @@ type API struct {
 	// accountLimit bounds login attempts per account across all clients.
 	accountLimit *loginLimiter
 	sseTickets   *sseTickets
+	// patterns lists every authenticated route pattern in registration order
+	// (route-walking tests enumerate the read routes from it).
+	patterns []string
+	// privateReadHook receives the reads of other users' private records
+	// (see recordPrivateReads). nil until S4 WP6 wires the access audit.
+	privateReadHook func(r *http.Request, reads []privateRead)
 
 	handlerOnce sync.Once
 	handler     http.Handler
@@ -162,6 +174,8 @@ func New(cfg Config, store Store) (*API, error) {
 		limit:         newLoginLimiter(cfg.LoginRateLimit, time.Minute, cfg.Now),
 		accountLimit:  newLoginLimiter(cfg.LoginRateLimit, time.Minute, cfg.Now),
 		sseTickets:    newSSETickets(cfg.Now),
+
+		privateReadHook: cfg.privateReadHook,
 	}
 	if cfg.OIDC != nil {
 		api.flows = newFlowStore(cfg.Now, oidcFlowTTL, 1024)
@@ -185,6 +199,11 @@ func (a *API) Handler() http.Handler {
 	})
 	return a.handler
 }
+
+// Routes returns every authenticated route pattern ("METHOD /path") in
+// registration order. Tests walk it so a new read route cannot skip its
+// visibility decision.
+func (a *API) Routes() []string { return slices.Clone(a.patterns) }
 
 // Close releases long-lived SSE subscribers.
 func (a *API) Close() { a.broker.close() }
@@ -253,6 +272,7 @@ func (a *API) routes() {
 
 	a.authed("POST /v1/projects/{project}/records/{kind}/{id}/review", a.reviewRecord, domain.RoleMember, false)
 	a.authed("POST /v1/records/{kind}/{id}/review", a.reviewRecord, domain.RoleMember, false)
+	a.authed("POST /v1/records/{kind}/{id}/share", a.shareRecord, domain.RoleMember, false)
 
 	a.authed("GET /v1/search", a.search, domain.RoleViewer, false)
 	a.authed("GET /v1/revisions", a.listRevisions, domain.RoleViewer, false)
@@ -271,6 +291,7 @@ func (a *API) routes() {
 // allowTicket additionally accepts a single-use event-stream ticket in the
 // query string (GET /v1/events only); long-lived tokens are header-only.
 func (a *API) authed(pattern string, handler http.HandlerFunc, min domain.Role, allowTicket bool) {
+	a.patterns = append(a.patterns, pattern)
 	check := func(role domain.Role) bool { return role.AtLeast(min) }
 	a.mux.Handle(pattern, a.withAuth(check, requiredScope(pattern, min), allowTicket, handler))
 }
@@ -279,6 +300,7 @@ func (a *API) authed(pattern string, handler http.HandlerFunc, min domain.Role, 
 // the role table (domain.Role.Can). The token scope is the capability's scope,
 // so a scoped API token narrows its owner's capabilities.
 func (a *API) authedCap(pattern string, handler http.HandlerFunc, capability domain.Capability) {
+	a.patterns = append(a.patterns, pattern)
 	check := func(role domain.Role) bool { return role.Can(capability) }
 	a.mux.Handle(pattern, a.withAuth(check, capability.Scope(), false, handler))
 }
@@ -351,6 +373,8 @@ func (a *API) withAuth(allowed func(domain.Role) bool, scope domain.TokenScope, 
 		}
 		ctx = ports.WithActor(ctx, principal.User.Login)
 		ctx = ports.WithActorID(ctx, principal.User.ID)
+		// Every store read below filters by this reader (S4 §5).
+		ctx = ports.WithRecordReader(ctx, recordReader(ctx))
 		if state := requestStateFrom(ctx); state != nil {
 			state.userID = principal.User.ID
 		}
@@ -407,6 +431,13 @@ func (a *API) publish(revision domain.SyncRevision, entityKind, entityID, action
 // publishProject publishes an event that belongs to projectID so the event
 // stream can drop it for subscribers who cannot read that project.
 func (a *API) publishProject(revision domain.SyncRevision, entityKind, entityID, action, projectID string) {
+	a.publishRecord(revision, entityKind, entityID, action, projectID, "", "")
+}
+
+// publishRecord publishes an event about one knowledge record. visibility
+// and owner never leave the server: the event stream uses them to deliver a
+// private record's events only to readers who may see it (S4 §12).
+func (a *API) publishRecord(revision domain.SyncRevision, entityKind, entityID, action, projectID string, visibility domain.Visibility, owner string) {
 	a.broker.publish(event{
 		Revision:   revisionValue(revision),
 		EntityKind: entityKind,
@@ -414,6 +445,8 @@ func (a *API) publishProject(revision domain.SyncRevision, entityKind, entityID,
 		ProjectID:  projectID,
 		Action:     action,
 		At:         revision.At,
+		visibility: visibility,
+		owner:      owner,
 	})
 }
 

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -19,35 +20,36 @@ const (
 	auditEntityProject         = "project"
 )
 
-// searchScope builds the project filter of a search. empty is true when the
-// caller can read no project in the requested range, so the handler answers
-// with no hits without querying. A requested projectId the caller cannot
-// read is 404, like every other project-scoped endpoint.
-func (a *API) searchScope(w http.ResponseWriter, r *http.Request, projectID string) (ProjectScope, bool, bool) {
+// searchScope builds the project filter of a search. Org records (S4 §5)
+// bypass the project part of the scope inside the token's allow-list, so the
+// store always runs, even when no project is readable (NoProjects). A
+// requested projectId the caller cannot read is 404, like every other
+// project-scoped endpoint.
+func (a *API) searchScope(w http.ResponseWriter, r *http.Request, projectID string) (ProjectScope, bool) {
 	if projectID != "" {
 		_, ok := a.requireProject(w, r, projectID, levelRead)
-		return ProjectScope{}, false, ok
+		return ProjectScope{}, ok
 	}
 	view, err := a.accessView(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
-		return ProjectScope{}, false, false
+		return ProjectScope{}, false
 	}
 	if view.readsEverything() {
-		return ProjectScope{}, false, true
+		return ProjectScope{}, true
 	}
 	scope := ProjectScope{Exclude: view.unreadable()}
 	if view.grant.projectLimited() {
+		// Org records bypass the project ACL, never the token allow-list.
+		scope.OrgOnly = slices.Clone(view.grant.projects)
 		for _, id := range view.grant.projects {
 			if view.project(id).level >= levelRead {
 				scope.Only = append(scope.Only, id)
 			}
 		}
-		if len(scope.Only) == 0 {
-			return ProjectScope{}, true, true
-		}
+		scope.NoProjects = len(scope.Only) == 0
 	}
-	return scope, false, true
+	return scope, true
 }
 
 func (a *API) listProjectMembers(w http.ResponseWriter, r *http.Request) {

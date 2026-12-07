@@ -40,31 +40,35 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	for {
-		revisions, err := a.store.ListRevisions(r.Context(), RevisionFilter{
-			AfterID:   lastSent,
-			Ascending: true,
-			Limit:     500,
-		})
-		if err != nil {
-			a.logger.Warn("sse replay failed", "request_id", requestIDFrom(r.Context()), "error", err)
-			break
-		}
 		view, err := a.accessView(r.Context())
 		if err != nil {
 			a.logger.Warn("sse access check failed", "request_id", requestIDFrom(r.Context()), "error", err)
 			return
 		}
+		revisions, err := a.store.ListRevisions(r.Context(), RevisionFilter{
+			AfterID:    lastSent,
+			Ascending:  true,
+			SkipAccess: a.revisionAccessNotNeeded(view),
+			Limit:      500,
+		})
+		if err != nil {
+			a.logger.Warn("sse replay failed", "request_id", requestIDFrom(r.Context()), "error", err)
+			break
+		}
+		sent := make([]RevisionRecord, 0, len(revisions))
 		for _, record := range revisions {
 			// Skipped revisions still advance lastSent so they are never
 			// replayed or delivered later.
 			lastSent = record.ID
-			if !a.visibleRevision(r.Context(), view, record.EntityKind, record.EntityID, "", record.Detail) {
+			if !a.visibleRevision(r.Context(), view, record.EntityKind, record.EntityID, "", record.Detail, record.Visibility) {
 				continue
 			}
 			if err := writeRevisionEvent(w, record); err != nil {
 				return
 			}
+			sent = append(sent, record)
 		}
+		a.recordPrivateReads(r, revisionPrivateReads(r.Context(), sent))
 		if len(revisions) < 500 {
 			break
 		}
@@ -90,9 +94,10 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 				a.logger.Warn("sse access check failed", "request_id", requestIDFrom(r.Context()), "error", err)
 				return
 			}
-			if !a.visibleRevision(r.Context(), view, ev.EntityKind, ev.EntityID, ev.ProjectID, nil) {
+			if !visibleEvent(r.Context(), ev) || !a.visibleRevision(r.Context(), view, ev.EntityKind, ev.EntityID, ev.ProjectID, nil, ev.visibility) {
 				continue
 			}
+			a.recordPrivateReads(r, eventPrivateReads(r.Context(), ev))
 			payload, err := json.Marshal(ev)
 			if err != nil {
 				continue

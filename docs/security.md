@@ -747,7 +747,7 @@ Current limits, stated plainly:
   applies embedded migrations on startup; startup logs redact the database URL.
 - An existing Postgres schema with pending migrations refuses to start until a
   backup is taken and `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. Migrations are
-  forward-only; every upgrade (currently to schema 11) is gated this way.
+  forward-only; every upgrade (currently to schema 13) is gated this way.
 - API tokens and refresh-token families are durable in Postgres (migrations
   `0002_auth_tokens.sql` and `0003_auth_revocations.sql`), so restart no longer
   forces re-authentication.
@@ -761,6 +761,83 @@ Current limits, stated plainly:
   apply yet. Do not add browser sessions without that work.
 - Server auto-update is not implemented. `BRAIN_SERVER_AUTO_UPDATE` is a
   reserved placeholder; container upgrades replace the image.
+
+### Visibility (0.33)
+
+Every knowledge record on the server (note, decision, attempt, handoff) has a
+`visibility`: `private`, `project` or `org`. Project state has no private
+form; it stays project-level.
+
+| Visibility | Who can read it |
+|---|---|
+| `private` | its owner (`createdBy`), and admins with the `admin` token scope |
+| `project` | whoever the project ACL lets read the project (the behaviour before 0.33) |
+| `org` | every signed-in user, past the project ACL, within a token's project allow-list |
+
+- **Enforcement points.** The store applies the rule to every stored read:
+  get by id, project lists, search, the revision trail and the event-stream
+  replay. In PostgreSQL the predicate is part of each query; the in-memory
+  store applies the same `RecordReader.CanSee` rule. Live events never pass
+  through the store, so the HTTP layer filters them (`visibleEvent`) with the
+  same rule; an event without a visibility is treated as private to its owner
+  (fails closed). A read without a reader in its context sees no private
+  record (fails closed).
+- **Not found, never forbidden.** Another user's private record answers `404`
+  on every route, exactly like a missing id, including `PATCH`, `DELETE`,
+  review and share. A list, search or event stream simply omits it.
+- **Org records** are readable by record id (`GET /v1/notes/{id}` and the
+  other kinds), in search without a `projectId`, in revisions and in events,
+  even by users without access to the project. Routes addressed by project
+  (`/v1/projects/{id}/...`) keep the project gate, so they never list a
+  restricted project. A token limited to projects (`projectIds`) sees org
+  records from those projects only. Two consequences are intended:
+  - a non-member can read an org record by id (`200`) but cannot change it:
+    `PATCH`, `DELETE` and review need project write access and answer `404`
+    (the project gate), like any record of a project the caller cannot read;
+  - an org record carries its `projectId`, so its search hits and its body
+    reveal the id of the restricted project it lives in (not the project's
+    other records or metadata). Do not mark a record `org` when the project
+    id itself is confidential.
+- **Writes.** A create may name `visibility`; without it the record gets the
+  default (`project`). A client may ask for a narrower value, never a wider
+  one than its role allows: members may write `private` or `project`, only an
+  admin may write `org`, a viewer writes nothing (`403`). An unknown value is
+  `400`. An update (`PATCH`) that names `visibility` is refused with `400`
+  pointing to the share route, after the record was found and the caller
+  authorised (a hidden record is still `404`).
+- **Sharing.** `POST /v1/records/{kind}/{id}/share` with `{"visibility": ...}`
+  (optional `revision` for compare-and-swap, `409` on a stale one). The owner
+  may move its own record between `private` and `project` (needs write access
+  to the project). An admin may set any value on any record it can read,
+  including narrowing another user's record. A user who can read the record
+  but may not share it gets `403`; only then is a request to make an ownerless
+  record private refused (`400`).
+- **Narrowing does not recall copies.** Narrowing a record (for example
+  `project` to `private`) hides it from later reads and from later events,
+  but former readers get no event about it: the visibility revision is
+  delivered only to readers who can still see the record. Copies they
+  already synced, exported or cached keep the content. Treat narrowing as
+  "stop sharing from now on", not as deletion of what was shared.
+- **Audit.** Every change is a security audit event `record.visibility.changed`
+  with project, owner, old and new value and `widened`; never the record
+  content. The authoritative trail is the store's own write: in the same
+  transaction as the change, PostgreSQL records a revision stamped with the
+  new visibility and owner and a `<kind>.visibility` audit row (the in-memory
+  store records the same revision). The security event is written after that
+  transaction and is best effort: if it fails, the change stands and the
+  server logs `audit write failed` with the request id, action, entity kind
+  and id. Reads of other users' private records by admins (get, list, search
+  hits, revisions, event replay and live events, and the record returned by
+  share and review) pass through one hook (`recordPrivateReads`) that records
+  nothing yet; the read audit arrives with S4 WP6.
+- **Revision trail.** Creates, deletes and shares stamp the record's
+  visibility and owner on their revision. Each revision is judged by the
+  newest stamp at or before it (else by the live record, for revisions
+  written before 0.33). So a deleted private record's history stays hidden,
+  the revisions of a private period stay hidden after the record is shared
+  or after its id is re-used by a later record (an idempotent re-create),
+  and a record shared to `project` shows its trail from the share on.
+- Older clients send no `visibility` and keep today's behaviour.
 
 ## Update integrity
 

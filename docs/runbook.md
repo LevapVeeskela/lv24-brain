@@ -1345,6 +1345,41 @@ Removing the last member keeps the project restricted (admin-only); reopen it
 explicitly. Before restricting a busy project, add every member who still
 needs it, then check `brain project members <id>`.
 
+### Record visibility
+
+Knowledge records are `private`, `project` (default) or `org`; see
+`docs/security.md`, section Visibility. Change one with
+`POST /v1/records/{kind}/{id}/share` (`{"visibility": "project"}`): the owner
+between `private` and `project`, an admin to any value. Every change is in
+`GET /v1/audit?action=record.visibility.changed`.
+
+Upgrading to schema 13 (migration `0013_record_visibility`):
+
+- The migration adds a `visibility` column to `notes`, `decisions`,
+  `attempts` and `handoffs`, default `project`. Every existing row, including
+  rows without an owner, reads `project`, so nobody gains or loses access
+  until someone writes `private` or `org`. Rows without an owner cannot be
+  made private later.
+- Lock and duration: adding a column with a constant default does not rewrite
+  the table (PostgreSQL 11 and newer), so the migration is fast on large
+  tables. It takes an exclusive lock on `notes`, `decisions`, `attempts` and
+  `handoffs` in turn and holds them until it commits; while it waits for or
+  holds a table's lock, every read and write of that table (and of the
+  locks already taken) waits too. The migration sets `lock_timeout = 5s`, so
+  each lock waits at most 5 seconds: on a timeout the whole migration rolls
+  back, releases its locks, and the server refuses to start. Retry the upgrade
+  (restart the server); the file is idempotent. If it keeps timing out, find
+  the long-running session in `pg_stat_activity` that holds one of these
+  tables, wait for it or end it, then restart.
+- The `CHECK` constraints are added `NOT VALID` and are intentionally never
+  validated: validating would scan every row, and every row written before
+  0013 holds the default `project`. New and updated rows are checked. No index
+  is added.
+- The upgrade is gated like every schema change: take a backup and set
+  `BRAIN_DATABASE_BACKUP_CONFIRMED=1`. An older `brain-server` refuses a
+  schema-13 database; rolling the binary back needs that backup.
+- Clients older than 0.33 keep working: their writes get `project`.
+
 ### Login and logout (clients)
 
 ```sh

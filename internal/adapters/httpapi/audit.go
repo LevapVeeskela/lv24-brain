@@ -98,6 +98,8 @@ func (a *API) audit(r *http.Request, actor string, event SecurityEvent) {
 		a.logger.Error("audit write failed",
 			"request_id", requestIDFrom(ctx),
 			"action", event.Action,
+			"entity_kind", event.EntityKind,
+			"entity_id", event.EntityID,
 			"error", err,
 		)
 	}

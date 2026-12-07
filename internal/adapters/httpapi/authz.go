@@ -10,6 +10,7 @@ import (
 
 	"github.com/levapveeskela/lv24-brain/internal/auth"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // Authorization model (server mode). A request passes, in order:
@@ -313,9 +314,13 @@ func (a *API) lookupEntityProject(ctx context.Context, kind, id string) (string,
 	return "", errors.New("unknown entity kind")
 }
 
-// visibleRevision reports whether the caller may see a revision or event.
-// Non-project entries (users, connector runs) keep their previous visibility.
-func (a *API) visibleRevision(ctx context.Context, view accessView, kind, entityID, hinted string, detail map[string]any) bool {
+// visibleRevision reports whether the caller may see a revision or event by
+// project access. Non-project entries (users, connector runs) keep their
+// previous visibility. visibility is the knowledge record's effective
+// visibility: an org record bypasses the project ACL but not a token's
+// project allow-list (S4 §5). Private records are filtered before this: by
+// the store for revisions, by visibleEvent for live events.
+func (a *API) visibleRevision(ctx context.Context, view accessView, kind, entityID, hinted string, detail map[string]any, visibility domain.Visibility) bool {
 	if view.readsEverything() {
 		return true
 	}
@@ -326,7 +331,27 @@ func (a *API) visibleRevision(ctx context.Context, view accessView, kind, entity
 	if !known {
 		return false
 	}
+	if knowledgeKinds[kind] && visibility == domain.VisibilityOrg {
+		return view.grant.allowsProject(projectID)
+	}
 	return view.project(projectID).level >= levelRead
+}
+
+// visibleEvent applies the reader of ctx to a live event: a private record's
+// events reach only its owner and readers of other users' private records.
+// Live events do not pass through the store, so this mirrors its predicate
+// (the same domain.RecordReader.CanSee). It fails closed: a knowledge event
+// published without a visibility is judged as private to its owner, so an
+// event whose owner is unknown reaches only readers of every private record.
+func visibleEvent(ctx context.Context, ev event) bool {
+	if !knowledgeKinds[ev.EntityKind] {
+		return true
+	}
+	visibility := ev.visibility
+	if visibility == "" {
+		visibility = domain.VisibilityPrivate
+	}
+	return ports.RecordReaderFromContext(ctx).CanSee(visibility, ev.owner)
 }
 
 // maxTokenProjects bounds a token's project allow-list.

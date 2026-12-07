@@ -26,6 +26,10 @@ type RevisionFilter struct {
 	EntityKind string
 	EntityID   string
 	Ascending  bool
+	// SkipAccess: the caller reads every record and needs neither the org
+	// rule nor revision owners, so the store may skip resolving them. Ignored
+	// when the reader of ctx filters private records.
+	SkipAccess bool
 	Limit      int
 	Offset     int
 }
@@ -40,6 +44,13 @@ type RevisionRecord struct {
 	Action     string          `json:"action,omitempty"`
 	Detail     map[string]any  `json:"detail,omitempty"`
 	CreatedAt  time.Time       `json:"createdAt"`
+	// Visibility is the effective visibility of the knowledge record the
+	// revision belongs to, resolved by the store ("" for other entities). It
+	// lets the org rule bypass the project ACL; it is never serialized.
+	Visibility domain.Visibility `json:"-"`
+	// Owner is the owner that Visibility was judged with ("" when unknown);
+	// the private-read audit hook needs it. Never serialized.
+	Owner string `json:"-"`
 }
 
 // UserRecord is the persisted principal. Auth fields never appear in JSON.
@@ -102,9 +113,22 @@ type ProjectAccessRecord struct {
 
 // ProjectScope limits a search to readable projects. Only (when non-empty)
 // keeps hits from these projects; Exclude drops hits from these projects.
+// Records with visibility org bypass Only, Exclude and NoProjects (S4 §5)
+// but stay inside OrgOnly, the caller's token project allow-list.
 type ProjectScope struct {
 	Only    []string
 	Exclude []string
+	// NoProjects means the project ACL admits no project at all (a
+	// project-limited token none of whose projects is readable): only org
+	// records can match.
+	NoProjects bool
+	// OrgOnly (when non-empty) keeps org records from these projects only.
+	OrgOnly []string
+	// PrivateRead, when set, is called once for every returned hit that is
+	// another user's private record (an admin read), with the record owner,
+	// so the HTTP layer can pass it to the private-read audit hook. It never
+	// receives record content.
+	PrivateRead func(kind, id, owner string)
 }
 
 // StateRecord is project state plus its current server revision.
@@ -120,6 +144,9 @@ type NoteRecord struct {
 	// CreatedBy is the owning user's ID ("" for records created before
 	// ownership was tracked; only admins may change those).
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5): private, project or
+	// org. Records written before visibility existed are project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // DecisionRecord is a decision plus its current server revision.
@@ -129,6 +156,9 @@ type DecisionRecord struct {
 	// CreatedBy is the owning user's ID ("" for records created before
 	// ownership was tracked; only admins may change those).
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5): private, project or
+	// org. Records written before visibility existed are project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // AttemptRecord is an attempt plus its current server revision.
@@ -138,6 +168,9 @@ type AttemptRecord struct {
 	// CreatedBy is the owning user's ID ("" for records created before
 	// ownership was tracked; only admins may change those).
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5): private, project or
+	// org. Records written before visibility existed are project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // HandoffRecord is a handoff plus its server revision.
@@ -147,6 +180,9 @@ type HandoffRecord struct {
 	// CreatedBy is the owning user's ID ("" for records created before
 	// ownership was tracked; only admins may change those).
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5): private, project or
+	// org. Records written before visibility existed are project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // ConnectorRunRecord is a connector run plus its current server revision.
@@ -209,6 +245,12 @@ func (e *ConflictError) Unwrap() error { return domain.ErrConflict }
 // Store is the persistence contract required by the HTTP API. The in-memory
 // implementation serves single-node deployments; a Postgres adapter can
 // implement the same contract later without touching handlers.
+//
+// Visibility (S4 §5): every read of knowledge records (Get*, List*,
+// Search*, ListRevisions) applies ports.RecordReaderFromContext itself, so a
+// private record the reader may not see is absent (domain.ErrNotFound for a
+// get), with or without the HTTP layer. Creates store
+// ports.WriteVisibilityFromContext.
 type Store interface {
 	auth.SessionStore
 
@@ -271,6 +313,10 @@ type Store interface {
 	// and bumps its revision. expected is the callers last seen revision;
 	// zero skips the optimistic check.
 	UpdateRecordProvenance(ctx context.Context, kind, id string, provenance domain.Provenance, expected int64) (domain.SyncRevision, error)
+	// SetRecordVisibility changes the visibility of one knowledge record and
+	// bumps its revision; expected zero skips the optimistic check. The
+	// revision keeps the new visibility so a later trail filter still knows it.
+	SetRecordVisibility(ctx context.Context, kind, id string, visibility domain.Visibility, expected int64) (domain.SyncRevision, error)
 
 	Search(ctx context.Context, query ports.Query) ([]ports.Hit, error)
 	// SearchScoped is Search limited by a project scope, applied before the

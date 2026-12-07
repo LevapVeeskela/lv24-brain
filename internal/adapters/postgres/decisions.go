@@ -10,7 +10,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
-const decisionColumns = `id, project_id, title, status, decision_context, alternatives, consequences, evidence, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by`
+const decisionColumns = `id, project_id, title, status, decision_context, alternatives, consequences, evidence, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by, visibility`
 
 // DecisionRecord is a decision plus its current server revision.
 type DecisionRecord struct {
@@ -19,6 +19,8 @@ type DecisionRecord struct {
 	// CreatedBy is the owning user's ID from ports.ActorIDFromContext at
 	// creation; immutable afterwards.
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5); "" reads as project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // CreateDecision inserts a decision. An empty status defaults to proposed.
@@ -48,11 +50,11 @@ func (s *Store) CreateDecision(ctx context.Context, decision domain.Decision) (D
 	}
 	decision.UpdatedAt = at
 	actor := ActorFromContext(ctx)
-	record := DecisionRecord{Decision: decision, CreatedBy: ports.ActorIDFromContext(ctx)}
+	record := DecisionRecord{Decision: decision, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", decision.ID, projectDetail(decision.ProjectID, map[string]any{"status": string(decision.Status)}), at)
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", decision.ID, recordStamp(decision.ProjectID, record.Visibility, record.CreatedBy, map[string]any{"status": string(decision.Status)}), at)
 		if err != nil {
 			return err
 		}
@@ -60,13 +62,13 @@ func (s *Store) CreateDecision(ctx context.Context, decision domain.Decision) (D
 		if _, err := tx.Exec(
 			ctx,
 			`INSERT INTO decisions
-			 (id, project_id, title, status, decision_context, alternatives, consequences, evidence, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+			 (id, project_id, title, status, decision_context, alternatives, consequences, evidence, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by, visibility)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 			decision.ID, decision.ProjectID, decision.Title, string(decision.Status), decision.Context,
 			decision.Alternatives, decision.Consequences, decision.Evidence, decision.Permalink,
 			decision.Provenance.Origin, decision.Provenance.Reviewed, decision.Provenance.Trust,
 			decision.Provenance.Session, decision.Provenance.Harness, decision.Provenance.LastSession, decision.Provenance.LastHarness,
-			revisionID, decision.CreatedAt, decision.UpdatedAt, record.CreatedBy,
+			revisionID, decision.CreatedAt, decision.UpdatedAt, record.CreatedBy, record.Visibility,
 		); err != nil {
 			return mapPgError("create decision", err)
 		}
@@ -97,13 +99,13 @@ func (s *Store) GetDecision(ctx context.Context, id string) (DecisionRecord, err
 	if strings.TrimSpace(id) == "" {
 		return DecisionRecord{}, domain.NewValidationError("decision.id", "is required")
 	}
-	return getDecision(ctx, s.pool, id)
+	return getVisibleRow(ctx, s.pool, "decisions", decisionColumns, "get decision", id, scanDecision)
 }
 
 // ListDecisions returns decisions, newest first, optionally filtered by
 // project.
 func (s *Store) ListDecisions(ctx context.Context, opts ListOptions) ([]DecisionRecord, error) {
-	query, args := knowledgeListQuery("decisions", decisionColumns, "updated_at", opts)
+	query, args := knowledgeListQuery("decisions", decisionColumns, "updated_at", opts, ports.RecordReaderFromContext(ctx))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPgError("list decisions", err)
@@ -192,11 +194,11 @@ func (s *Store) DeleteDecision(ctx context.Context, id string, expected int64) (
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		projectID, err := entityProjectTx(ctx, tx, "decisions", id)
+		access, err := entityAccessTx(ctx, tx, "decisions", id)
 		if err != nil {
 			return err
 		}
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", id, projectDetail(projectID, nil), at)
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", id, access.revisionDetail(), at)
 		if err != nil {
 			return err
 		}
@@ -238,7 +240,7 @@ func scanDecision(row rowScanner) (DecisionRecord, error) {
 		&record.Alternatives, &record.Consequences, &record.Evidence, &record.Permalink,
 		&record.Origin, &record.Reviewed, &record.Trust,
 		&record.Session, &record.Harness, &record.LastSession, &record.LastHarness,
-		&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.CreatedBy,
+		&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.CreatedBy, &record.Visibility,
 	); err != nil {
 		return DecisionRecord{}, err
 	}

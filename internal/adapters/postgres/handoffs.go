@@ -10,7 +10,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
-const handoffColumns = `id, project_id, summary, git_context, next_action, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, created_by`
+const handoffColumns = `id, project_id, summary, git_context, next_action, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, created_by, visibility`
 
 // HandoffRecord is a handoff plus its server revision.
 type HandoffRecord struct {
@@ -19,6 +19,8 @@ type HandoffRecord struct {
 	// CreatedBy is the owning user's ID from ports.ActorIDFromContext at
 	// creation; immutable afterwards.
 	CreatedBy string `json:"createdBy,omitempty"`
+	// Visibility is who may read the record (S4 §5); "" reads as project.
+	Visibility domain.Visibility `json:"visibility,omitempty"`
 }
 
 // CreateHandoff inserts an immutable handoff snapshot.
@@ -41,11 +43,11 @@ func (s *Store) CreateHandoff(ctx context.Context, handoff domain.Handoff) (Hand
 		handoff.CreatedAt = databaseTime(handoff.CreatedAt)
 	}
 	actor := ActorFromContext(ctx)
-	record := HandoffRecord{Handoff: handoff, CreatedBy: ports.ActorIDFromContext(ctx)}
+	record := HandoffRecord{Handoff: handoff, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "handoff", handoff.ID, projectDetail(handoff.ProjectID, nil), at)
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "handoff", handoff.ID, recordStamp(handoff.ProjectID, record.Visibility, record.CreatedBy, nil), at)
 		if err != nil {
 			return err
 		}
@@ -53,12 +55,12 @@ func (s *Store) CreateHandoff(ctx context.Context, handoff domain.Handoff) (Hand
 		if _, err := tx.Exec(
 			ctx,
 			`INSERT INTO handoffs
-			 (id, project_id, summary, git_context, next_action, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, created_by)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+			 (id, project_id, summary, git_context, next_action, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, created_by, visibility)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 			handoff.ID, handoff.ProjectID, handoff.Summary, handoff.GitContext,
 			handoff.NextAction, handoff.Permalink, handoff.Provenance.Origin, handoff.Provenance.Reviewed, handoff.Provenance.Trust,
 			handoff.Provenance.Session, handoff.Provenance.Harness, handoff.Provenance.LastSession, handoff.Provenance.LastHarness,
-			revisionID, handoff.CreatedAt, record.CreatedBy,
+			revisionID, handoff.CreatedAt, record.CreatedBy, record.Visibility,
 		); err != nil {
 			return mapPgError("create handoff", err)
 		}
@@ -88,12 +90,12 @@ func (s *Store) GetHandoff(ctx context.Context, id string) (HandoffRecord, error
 	if strings.TrimSpace(id) == "" {
 		return HandoffRecord{}, domain.NewValidationError("handoff.id", "is required")
 	}
-	return getHandoff(ctx, s.pool, id)
+	return getVisibleRow(ctx, s.pool, "handoffs", handoffColumns, "get handoff", id, scanHandoff)
 }
 
 // ListHandoffs returns handoffs, newest first, optionally filtered by project.
 func (s *Store) ListHandoffs(ctx context.Context, opts ListOptions) ([]HandoffRecord, error) {
-	query, args := knowledgeListQuery("handoffs", handoffColumns, "created_at", opts)
+	query, args := knowledgeListQuery("handoffs", handoffColumns, "created_at", opts, ports.RecordReaderFromContext(ctx))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPgError("list handoffs", err)
@@ -111,11 +113,11 @@ func (s *Store) DeleteHandoff(ctx context.Context, id string, expected int64) (d
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		projectID, err := entityProjectTx(ctx, tx, "handoffs", id)
+		access, err := entityAccessTx(ctx, tx, "handoffs", id)
 		if err != nil {
 			return err
 		}
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "handoff", id, projectDetail(projectID, nil), at)
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "handoff", id, access.revisionDetail(), at)
 		if err != nil {
 			return err
 		}
@@ -155,7 +157,7 @@ func scanHandoff(row rowScanner) (HandoffRecord, error) {
 		&record.ID, &record.ProjectID, &record.Summary, &record.GitContext,
 		&record.NextAction, &record.Permalink, &record.Origin, &record.Reviewed, &record.Trust,
 		&record.Session, &record.Harness, &record.LastSession, &record.LastHarness,
-		&record.Revision, &record.CreatedAt, &record.CreatedBy,
+		&record.Revision, &record.CreatedAt, &record.CreatedBy, &record.Visibility,
 	); err != nil {
 		return HandoffRecord{}, err
 	}

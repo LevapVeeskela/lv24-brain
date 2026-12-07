@@ -367,7 +367,7 @@ func TestRevisionKeyColumn(t *testing.T) {
 }
 
 func TestKnowledgeListQuery(t *testing.T) {
-	query, args := knowledgeListQuery("notes", noteColumns, "updated_at", ListOptions{})
+	query, args := knowledgeListQuery("notes", noteColumns, "updated_at", ListOptions{}, domain.SystemReader())
 	if strings.Contains(query, "WHERE") {
 		t.Fatalf("unfiltered query has WHERE: %s", query)
 	}
@@ -378,7 +378,7 @@ func TestKnowledgeListQuery(t *testing.T) {
 		t.Fatalf("args = %#v", args)
 	}
 
-	query, args = knowledgeListQuery("notes", noteColumns, "updated_at", ListOptions{ProjectID: "p1", Limit: 10, Offset: 5})
+	query, args = knowledgeListQuery("notes", noteColumns, "updated_at", ListOptions{ProjectID: "p1", Limit: 10, Offset: 5}, domain.SystemReader())
 	if !strings.Contains(query, "WHERE project_id = $1") {
 		t.Fatalf("project filter missing: %s", query)
 	}
@@ -389,7 +389,7 @@ func TestKnowledgeListQuery(t *testing.T) {
 		t.Fatalf("args = %#v", args)
 	}
 
-	_, args = knowledgeListQuery("notes", noteColumns, "updated_at", ListOptions{Limit: maxListLimit + 100, Offset: -1})
+	_, args = knowledgeListQuery("notes", noteColumns, "updated_at", ListOptions{Limit: maxListLimit + 100, Offset: -1}, domain.SystemReader())
 	if args[0] != maxListLimit || args[1] != 0 {
 		t.Fatalf("clamped args = %#v", args)
 	}

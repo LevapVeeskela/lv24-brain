@@ -25,7 +25,14 @@ type aclFixture struct {
 
 func newACLFixture(t *testing.T) aclFixture {
 	t.Helper()
-	ts, _, store := newTestServer(t, nil)
+	return newACLFixtureWith(t, nil)
+}
+
+// newACLFixtureWith is newACLFixture with a Config mutation applied before
+// the server starts.
+func newACLFixtureWith(t *testing.T, mutate func(*Config)) aclFixture {
+	t.Helper()
+	ts, _, store := newTestServer(t, mutate)
 	f := aclFixture{
 		url: ts.URL, store: store,
 		admin:  loginAs(t, ts.URL, adminLogin, adminPassword).AccessToken,

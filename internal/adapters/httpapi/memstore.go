@@ -802,33 +802,36 @@ func (m *MemoryStore) CreateNote(ctx context.Context, note domain.Note) (NoteRec
 	note.Tags = nonNilStrings(note.Tags)
 	note.CreatedAt = at
 	note.UpdatedAt = at
-	revision := m.nextRevisionLocked(ctx, "note", note.ID, "create", projectDetail(note.ProjectID, nil))
-	record := NoteRecord{Note: note, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx)}
+	revision := m.nextRevisionLocked(ctx, "note", note.ID, "create", recordStamp(note.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), nil))
+	record := NoteRecord{Note: note, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	m.notes[note.ID] = record
 	return record, revision, nil
 }
 
 // GetNote loads a note.
-func (m *MemoryStore) GetNote(_ context.Context, id string) (NoteRecord, error) {
+func (m *MemoryStore) GetNote(ctx context.Context, id string) (NoteRecord, error) {
 	if strings.TrimSpace(id) == "" {
 		return NoteRecord{}, domain.NewValidationError("note.id", "is required")
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	record, ok := m.notes[id]
-	if !ok {
+	if !ok || !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 		return NoteRecord{}, domain.ErrNotFound
 	}
 	return record, nil
 }
 
 // ListNotes returns notes newest first.
-func (m *MemoryStore) ListNotes(_ context.Context, opts ListOptions) ([]NoteRecord, error) {
+func (m *MemoryStore) ListNotes(ctx context.Context, opts ListOptions) ([]NoteRecord, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	records := make([]NoteRecord, 0, len(m.notes))
 	for _, record := range m.notes {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 			continue
 		}
 		records = append(records, record)
@@ -883,7 +886,7 @@ func (m *MemoryStore) DeleteNote(ctx context.Context, id string, expected int64)
 			Entity: "note", ID: id, Expected: expected, Current: current.Revision,
 		}
 	}
-	revision := m.nextRevisionLocked(ctx, "note", id, "delete", projectDetail(current.ProjectID, nil))
+	revision := m.nextRevisionLocked(ctx, "note", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.notes, id)
 	return revision, nil
 }
@@ -917,33 +920,36 @@ func (m *MemoryStore) CreateDecision(ctx context.Context, decision domain.Decisi
 	decision.Evidence = nonNilStrings(decision.Evidence)
 	decision.CreatedAt = at
 	decision.UpdatedAt = at
-	revision := m.nextRevisionLocked(ctx, "decision", decision.ID, "create", projectDetail(decision.ProjectID, map[string]any{"status": string(decision.Status)}))
-	record := DecisionRecord{Decision: decision, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx)}
+	revision := m.nextRevisionLocked(ctx, "decision", decision.ID, "create", recordStamp(decision.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), map[string]any{"status": string(decision.Status)}))
+	record := DecisionRecord{Decision: decision, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	m.decisions[decision.ID] = record
 	return record, revision, nil
 }
 
 // GetDecision loads a decision.
-func (m *MemoryStore) GetDecision(_ context.Context, id string) (DecisionRecord, error) {
+func (m *MemoryStore) GetDecision(ctx context.Context, id string) (DecisionRecord, error) {
 	if strings.TrimSpace(id) == "" {
 		return DecisionRecord{}, domain.NewValidationError("decision.id", "is required")
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	record, ok := m.decisions[id]
-	if !ok {
+	if !ok || !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 		return DecisionRecord{}, domain.ErrNotFound
 	}
 	return record, nil
 }
 
 // ListDecisions returns decisions newest first.
-func (m *MemoryStore) ListDecisions(_ context.Context, opts ListOptions) ([]DecisionRecord, error) {
+func (m *MemoryStore) ListDecisions(ctx context.Context, opts ListOptions) ([]DecisionRecord, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	records := make([]DecisionRecord, 0, len(m.decisions))
 	for _, record := range m.decisions {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 			continue
 		}
 		records = append(records, record)
@@ -1009,7 +1015,7 @@ func (m *MemoryStore) DeleteDecision(ctx context.Context, id string, expected in
 			Entity: "decision", ID: id, Expected: expected, Current: current.Revision,
 		}
 	}
-	revision := m.nextRevisionLocked(ctx, "decision", id, "delete", projectDetail(current.ProjectID, nil))
+	revision := m.nextRevisionLocked(ctx, "decision", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.decisions, id)
 	return revision, nil
 }
@@ -1037,33 +1043,36 @@ func (m *MemoryStore) CreateAttempt(ctx context.Context, attempt domain.Attempt)
 	at := m.nowUTC()
 	attempt.CreatedAt = at
 	attempt.UpdatedAt = at
-	revision := m.nextRevisionLocked(ctx, "attempt", attempt.ID, "create", projectDetail(attempt.ProjectID, nil))
-	record := AttemptRecord{Attempt: attempt, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx)}
+	revision := m.nextRevisionLocked(ctx, "attempt", attempt.ID, "create", recordStamp(attempt.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), nil))
+	record := AttemptRecord{Attempt: attempt, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	m.attempts[attempt.ID] = record
 	return record, revision, nil
 }
 
 // GetAttempt loads an attempt.
-func (m *MemoryStore) GetAttempt(_ context.Context, id string) (AttemptRecord, error) {
+func (m *MemoryStore) GetAttempt(ctx context.Context, id string) (AttemptRecord, error) {
 	if strings.TrimSpace(id) == "" {
 		return AttemptRecord{}, domain.NewValidationError("attempt.id", "is required")
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	record, ok := m.attempts[id]
-	if !ok {
+	if !ok || !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 		return AttemptRecord{}, domain.ErrNotFound
 	}
 	return record, nil
 }
 
 // ListAttempts returns attempts newest first.
-func (m *MemoryStore) ListAttempts(_ context.Context, opts ListOptions) ([]AttemptRecord, error) {
+func (m *MemoryStore) ListAttempts(ctx context.Context, opts ListOptions) ([]AttemptRecord, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	records := make([]AttemptRecord, 0, len(m.attempts))
 	for _, record := range m.attempts {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 			continue
 		}
 		records = append(records, record)
@@ -1124,7 +1133,7 @@ func (m *MemoryStore) DeleteAttempt(ctx context.Context, id string, expected int
 			Entity: "attempt", ID: id, Expected: expected, Current: current.Revision,
 		}
 	}
-	revision := m.nextRevisionLocked(ctx, "attempt", id, "delete", projectDetail(current.ProjectID, nil))
+	revision := m.nextRevisionLocked(ctx, "attempt", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.attempts, id)
 	return revision, nil
 }
@@ -1150,33 +1159,36 @@ func (m *MemoryStore) CreateHandoff(ctx context.Context, handoff domain.Handoff)
 		return HandoffRecord{}, domain.SyncRevision{}, domain.ErrConflict
 	}
 	handoff.CreatedAt = m.nowUTC()
-	revision := m.nextRevisionLocked(ctx, "handoff", handoff.ID, "create", projectDetail(handoff.ProjectID, nil))
-	record := HandoffRecord{Handoff: handoff, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx)}
+	revision := m.nextRevisionLocked(ctx, "handoff", handoff.ID, "create", recordStamp(handoff.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), nil))
+	record := HandoffRecord{Handoff: handoff, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	m.handoffs[handoff.ID] = record
 	return record, revision, nil
 }
 
 // GetHandoff loads a handoff.
-func (m *MemoryStore) GetHandoff(_ context.Context, id string) (HandoffRecord, error) {
+func (m *MemoryStore) GetHandoff(ctx context.Context, id string) (HandoffRecord, error) {
 	if strings.TrimSpace(id) == "" {
 		return HandoffRecord{}, domain.NewValidationError("handoff.id", "is required")
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	record, ok := m.handoffs[id]
-	if !ok {
+	if !ok || !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 		return HandoffRecord{}, domain.ErrNotFound
 	}
 	return record, nil
 }
 
 // ListHandoffs returns handoffs newest first.
-func (m *MemoryStore) ListHandoffs(_ context.Context, opts ListOptions) ([]HandoffRecord, error) {
+func (m *MemoryStore) ListHandoffs(ctx context.Context, opts ListOptions) ([]HandoffRecord, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	records := make([]HandoffRecord, 0, len(m.handoffs))
 	for _, record := range m.handoffs {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
 			continue
 		}
 		records = append(records, record)
@@ -1206,7 +1218,7 @@ func (m *MemoryStore) DeleteHandoff(ctx context.Context, id string, expected int
 			Entity: "handoff", ID: id, Expected: expected, Current: current.Revision,
 		}
 	}
-	revision := m.nextRevisionLocked(ctx, "handoff", id, "delete", projectDetail(current.ProjectID, nil))
+	revision := m.nextRevisionLocked(ctx, "handoff", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.handoffs, id)
 	return revision, nil
 }
@@ -1338,7 +1350,7 @@ func (m *MemoryStore) Search(ctx context.Context, query ports.Query) ([]ports.Hi
 }
 
 // SearchScoped is Search restricted to readable projects before the limit.
-func (m *MemoryStore) SearchScoped(_ context.Context, query ports.Query, scope ProjectScope) ([]ports.Hit, error) {
+func (m *MemoryStore) SearchScoped(ctx context.Context, query ports.Query, scope ProjectScope) ([]ports.Hit, error) {
 	text := strings.ToLower(strings.TrimSpace(query.Text))
 	if text == "" {
 		return nil, domain.NewValidationError("search.text", "is required")
@@ -1354,14 +1366,15 @@ func (m *MemoryStore) SearchScoped(_ context.Context, query ports.Query, scope P
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	hits := make([]ports.Hit, 0)
-	appendHit := func(id, projectID, kind string, updatedAt time.Time, title, body string, content ...string) {
+	accessOf := map[string]recordAccess{}
+	appendHit := func(access recordAccess, id, projectID, kind string, updatedAt time.Time, title, body string, content ...string) {
 		if query.ProjectID != "" && projectID != query.ProjectID {
 			return
 		}
 		if !query.AllowsSince(updatedAt) {
 			return
 		}
-		if !scope.allows(projectID) {
+		if !scope.allowsRecord(projectID, access.visibility) || !visibleTo(ctx, access.visibility, access.owner) {
 			return
 		}
 		if !query.AllowsKind(kind) {
@@ -1375,6 +1388,7 @@ func (m *MemoryStore) SearchScoped(_ context.Context, query ports.Query, scope P
 		if strings.Contains(strings.ToLower(title), text) {
 			score = 2.0
 		}
+		accessOf[entityKey(kind, id)] = access
 		hits = append(hits, ports.Hit{
 			ID:        id,
 			ProjectID: projectID,
@@ -1388,27 +1402,27 @@ func (m *MemoryStore) SearchScoped(_ context.Context, query ports.Query, scope P
 		if record.Note.Provenance.Quarantined() {
 			continue
 		}
-		appendHit(record.ID, record.ProjectID, "note", record.UpdatedAt, record.Title, record.Body)
+		appendHit(recordAccess{record.Visibility, record.CreatedBy}, record.ID, record.ProjectID, "note", record.UpdatedAt, record.Title, record.Body)
 	}
 	for _, record := range m.decisions {
 		if record.Decision.Provenance.Quarantined() {
 			continue
 		}
-		appendHit(record.ID, record.ProjectID, "decision", record.UpdatedAt, record.Title, record.Context,
+		appendHit(recordAccess{record.Visibility, record.CreatedBy}, record.ID, record.ProjectID, "decision", record.UpdatedAt, record.Title, record.Context,
 			strings.Join(record.Alternatives, "\n"), strings.Join(record.Consequences, "\n"), strings.Join(record.Evidence, "\n"))
 	}
 	for _, record := range m.attempts {
 		if record.Attempt.Provenance.Quarantined() {
 			continue
 		}
-		appendHit(record.ID, record.ProjectID, "attempt", record.UpdatedAt, record.Title,
+		appendHit(recordAccess{record.Visibility, record.CreatedBy}, record.ID, record.ProjectID, "attempt", record.UpdatedAt, record.Title,
 			record.Hypothesis+"\n"+record.Result+"\n"+record.Reason)
 	}
 	for _, record := range m.handoffs {
 		if record.Handoff.Provenance.Quarantined() {
 			continue
 		}
-		appendHit(record.ID, record.ProjectID, "handoff", record.CreatedAt, record.Summary,
+		appendHit(recordAccess{record.Visibility, record.CreatedBy}, record.ID, record.ProjectID, "handoff", record.CreatedAt, record.Summary,
 			record.GitContext+"\n"+record.NextAction)
 	}
 	sort.Slice(hits, func(i, j int) bool {
@@ -1419,6 +1433,14 @@ func (m *MemoryStore) SearchScoped(_ context.Context, query ports.Query, scope P
 	})
 	if len(hits) > limit {
 		hits = hits[:limit]
+	}
+	if scope.PrivateRead != nil {
+		reader := ports.RecordReaderFromContext(ctx)
+		for _, hit := range hits {
+			if access := accessOf[entityKey(hit.Kind, hit.ID)]; reader.ReadsOthersPrivate(access.visibility, access.owner) {
+				scope.PrivateRead(hit.Kind, hit.ID, access.owner)
+			}
+		}
 	}
 	return hits, nil
 }
@@ -1439,11 +1461,13 @@ func (m *MemoryStore) CurrentRevision(context.Context) (domain.SyncRevision, err
 }
 
 // ListRevisions returns revisions with optional filters.
-func (m *MemoryStore) ListRevisions(_ context.Context, filter RevisionFilter) ([]RevisionRecord, error) {
+func (m *MemoryStore) ListRevisions(ctx context.Context, filter RevisionFilter) ([]RevisionRecord, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	records := make([]RevisionRecord, 0, len(m.revisions))
+	trail := m.newRevisionAccessLocked()
 	for _, record := range m.revisions {
+		trail.observe(record)
 		if record.ID <= filter.AfterID {
 			continue
 		}
@@ -1452,6 +1476,12 @@ func (m *MemoryStore) ListRevisions(_ context.Context, filter RevisionFilter) ([
 		}
 		if filter.EntityID != "" && record.EntityID != filter.EntityID {
 			continue
+		}
+		if access, ok := trail.access(record); ok {
+			if !visibleTo(ctx, access.visibility, access.owner) {
+				continue
+			}
+			record.Visibility, record.Owner = access.visibility.Effective(), access.owner
 		}
 		records = append(records, record)
 	}

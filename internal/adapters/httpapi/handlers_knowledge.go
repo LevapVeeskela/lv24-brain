@@ -65,6 +65,10 @@ type noteRequest struct {
 	// Provenance is accepted on create only: an update keeps the provenance
 	// stored on the record, so the field is parsed and ignored there.
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
+	// Visibility is accepted on create only (private, project, org; absent
+	// takes the default). An update that names it is refused with 400; use
+	// POST /v1/records/{kind}/{id}/share to change it.
+	Visibility *string `json:"visibility,omitempty"`
 }
 
 func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +93,7 @@ func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record NoteRecord) domain.Provenance {
 		return record.Note.Provenance
 	})
+	notePrivateReads(a, r, "note", items, noteAccess)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -111,13 +116,17 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	if !ok {
+		return
+	}
 	id := idempotentRecordID(r.Context(), "note", projectID, key)
 	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetNote, noteProject); ok {
 		writeReplay(w, stored)
 		return
 	}
 	a.redactWrite(r, "note", projectID, redactTexts(&body.Title, &body.Body)+redactList(body.Tags))
-	record, revision, err := a.store.CreateNote(r.Context(), domain.Note{
+	record, revision, err := a.store.CreateNote(ctx, domain.Note{
 		ID:         id,
 		ProjectID:  projectID,
 		Title:      body.Title,
@@ -134,7 +143,7 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "note", record.ID, "create", record.ProjectID)
+	a.publishRecord(revision, "note", record.ID, "create", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusCreated, record)
 }
 
@@ -144,9 +153,10 @@ func (a *API) getNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, record.ProjectID, levelRead); !ok {
+	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
+	notePrivateReads(a, r, "note", []NoteRecord{record}, noteAccess)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -164,6 +174,9 @@ func (a *API) updateNote(w http.ResponseWriter, r *http.Request) {
 	if !a.requireOwner(w, r, existing.ProjectID, existing.CreatedBy) {
 		return
 	}
+	if !a.rejectUpdateVisibility(w, r, "note", body.Visibility) {
+		return
+	}
 	a.redactWrite(r, "note", existing.ProjectID, redactTexts(&body.Title, &body.Body)+redactList(body.Tags))
 	record, revision, err := a.store.UpdateNote(r.Context(), domain.Note{
 		ID:        existing.ID,
@@ -177,7 +190,7 @@ func (a *API) updateNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "note", record.ID, "update", existing.ProjectID)
+	a.publishRecord(revision, "note", record.ID, "update", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -195,7 +208,7 @@ func (a *API) deleteNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "note", existing.ID, "delete", existing.ProjectID)
+	a.publishRecord(revision, "note", existing.ID, "delete", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -211,6 +224,8 @@ type decisionRequest struct {
 	// Provenance is accepted on create only: an update keeps the provenance
 	// stored on the record, so the field is parsed and ignored there.
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
+	// Visibility is accepted on create only; see noteRequest.
+	Visibility *string `json:"visibility,omitempty"`
 }
 
 func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +250,7 @@ func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record DecisionRecord) domain.Provenance {
 		return record.Decision.Provenance
 	})
+	notePrivateReads(a, r, "decision", items, decisionAccess)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -257,6 +273,10 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	if !ok {
+		return
+	}
 	id := idempotentRecordID(r.Context(), "decision", projectID, key)
 	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetDecision, decisionProject); ok {
 		writeReplay(w, stored)
@@ -265,7 +285,7 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 	redactions := redactTexts(&body.Title, &body.Context)
 	redactions += redactList(body.Alternatives) + redactList(body.Consequences) + redactList(body.Evidence)
 	a.redactWrite(r, "decision", projectID, redactions)
-	record, revision, err := a.store.CreateDecision(r.Context(), domain.Decision{
+	record, revision, err := a.store.CreateDecision(ctx, domain.Decision{
 		ID:           id,
 		ProjectID:    projectID,
 		Title:        body.Title,
@@ -285,7 +305,7 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "decision", record.ID, "create", record.ProjectID)
+	a.publishRecord(revision, "decision", record.ID, "create", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusCreated, record)
 }
 
@@ -295,9 +315,10 @@ func (a *API) getDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, record.ProjectID, levelRead); !ok {
+	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
+	notePrivateReads(a, r, "decision", []DecisionRecord{record}, decisionAccess)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -313,6 +334,9 @@ func (a *API) updateDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.requireOwner(w, r, existing.ProjectID, existing.CreatedBy) {
+		return
+	}
+	if !a.rejectUpdateVisibility(w, r, "decision", body.Visibility) {
 		return
 	}
 	redactions := redactTexts(&body.Title, &body.Context)
@@ -333,7 +357,7 @@ func (a *API) updateDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "decision", record.ID, "update", existing.ProjectID)
+	a.publishRecord(revision, "decision", record.ID, "update", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -351,7 +375,7 @@ func (a *API) deleteDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "decision", existing.ID, "delete", existing.ProjectID)
+	a.publishRecord(revision, "decision", existing.ID, "delete", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -363,6 +387,8 @@ type attemptRequest struct {
 	Permalink  string             `json:"permalink"`
 	Revision   int64              `json:"revision"`
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
+	// Visibility is accepted on create only; see noteRequest.
+	Visibility *string `json:"visibility,omitempty"`
 }
 
 func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
@@ -387,6 +413,7 @@ func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record AttemptRecord) domain.Provenance {
 		return record.Attempt.Provenance
 	})
+	notePrivateReads(a, r, "attempt", items, attemptAccess)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -409,6 +436,10 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	if !ok {
+		return
+	}
 	id := idempotentRecordID(r.Context(), "attempt", projectID, key)
 	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetAttempt, attemptProject); ok {
 		writeReplay(w, stored)
@@ -416,7 +447,7 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 	}
 	a.redactWrite(r, "attempt", projectID,
 		redactTexts(&body.Title, &body.Hypothesis, &body.Result, &body.Reason))
-	record, revision, err := a.store.CreateAttempt(r.Context(), domain.Attempt{
+	record, revision, err := a.store.CreateAttempt(ctx, domain.Attempt{
 		ID:         id,
 		ProjectID:  projectID,
 		Title:      body.Title,
@@ -434,7 +465,7 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "attempt", record.ID, "create", record.ProjectID)
+	a.publishRecord(revision, "attempt", record.ID, "create", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusCreated, record)
 }
 
@@ -444,9 +475,10 @@ func (a *API) getAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, record.ProjectID, levelRead); !ok {
+	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
+	notePrivateReads(a, r, "attempt", []AttemptRecord{record}, attemptAccess)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -464,6 +496,9 @@ func (a *API) updateAttempt(w http.ResponseWriter, r *http.Request) {
 	if !a.requireOwner(w, r, existing.ProjectID, existing.CreatedBy) {
 		return
 	}
+	if !a.rejectUpdateVisibility(w, r, "attempt", body.Visibility) {
+		return
+	}
 	a.redactWrite(r, "attempt", existing.ProjectID,
 		redactTexts(&body.Title, &body.Hypothesis, &body.Result, &body.Reason))
 	record, revision, err := a.store.UpdateAttempt(r.Context(), domain.Attempt{
@@ -479,7 +514,7 @@ func (a *API) updateAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "attempt", record.ID, "update", existing.ProjectID)
+	a.publishRecord(revision, "attempt", record.ID, "update", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -497,7 +532,7 @@ func (a *API) deleteAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "attempt", existing.ID, "delete", existing.ProjectID)
+	a.publishRecord(revision, "attempt", existing.ID, "delete", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -507,6 +542,8 @@ type handoffRequest struct {
 	NextAction string             `json:"nextAction"`
 	Permalink  string             `json:"permalink"`
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
+	// Visibility is accepted on create only; see noteRequest.
+	Visibility *string `json:"visibility,omitempty"`
 }
 
 func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
@@ -531,6 +568,7 @@ func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record HandoffRecord) domain.Provenance {
 		return record.Handoff.Provenance
 	})
+	notePrivateReads(a, r, "handoff", items, handoffAccess)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -553,6 +591,10 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	if !ok {
+		return
+	}
 	id := idempotentRecordID(r.Context(), "handoff", projectID, key)
 	if stored, ok := storedReplay(r.Context(), id, projectID, a.store.GetHandoff, handoffProject); ok {
 		writeReplay(w, stored)
@@ -560,7 +602,7 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 	a.redactWrite(r, "handoff", projectID,
 		redactTexts(&body.Summary, &body.GitContext, &body.NextAction))
-	record, revision, err := a.store.CreateHandoff(r.Context(), domain.Handoff{
+	record, revision, err := a.store.CreateHandoff(ctx, domain.Handoff{
 		ID:         id,
 		ProjectID:  projectID,
 		Summary:    body.Summary,
@@ -577,7 +619,7 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "handoff", record.ID, "create", record.ProjectID)
+	a.publishRecord(revision, "handoff", record.ID, "create", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusCreated, record)
 }
 
@@ -587,9 +629,10 @@ func (a *API) getHandoff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, record.ProjectID, levelRead); !ok {
+	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
+	notePrivateReads(a, r, "handoff", []HandoffRecord{record}, handoffAccess)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -607,7 +650,7 @@ func (a *API) deleteHandoff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishProject(revision, "handoff", existing.ID, "delete", existing.ProjectID)
+	a.publishRecord(revision, "handoff", existing.ID, "delete", existing.ProjectID, existing.Visibility, existing.CreatedBy)
 	w.WriteHeader(http.StatusNoContent)
 }
 
