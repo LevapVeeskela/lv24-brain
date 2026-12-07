@@ -517,12 +517,16 @@ For a machine coming from 0.29.0:
 
 ## Validation
 
-Local verification on Windows (Go 1.27) on the release commit, 2026-12-07:
+Local verification on the release tree, 2026-12-07, on Windows and in a Linux
+container (Go 1.27):
 
 | Check | Result |
 |---|---|
-| `go vet ./...` | clean |
-| `go test ./...` | pass, 78 of 78 packages |
+| `gofmt -l .` | clean |
+| `go vet ./...` | clean (Windows and Linux) |
+| `go test ./...` | pass, 78 of 78 packages (Windows); pass (Linux) |
+| `go test -race -count=1 ./...` (Linux) | pass |
+| Postgres integration tests (Postgres in a container) | pass, 3 packages, none skipped |
 | Hybrid search gate (`brain eval --hybrid --config`, fixtures) | pass, one check not exercised; real-query set: no gain, so `search.hybrid` stays `off` by default (see [Hybrid search](#hybrid-search)) |
 
 ## Upgrade
