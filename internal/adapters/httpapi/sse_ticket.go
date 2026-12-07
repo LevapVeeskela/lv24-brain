@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/auth"
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 const (
@@ -127,5 +128,39 @@ func (a *API) eventStreamPrincipal(r *http.Request) (auth.Principal, *tokenGrant
 	if !ok {
 		return auth.Principal{}, nil, auth.ErrInvalidToken
 	}
+	if err := a.ticketCredentialLive(r, principal, grant); err != nil {
+		return auth.Principal{}, nil, err
+	}
 	return principal, grant, nil
+}
+
+// ticketCredentialLive re-checks, at redeem, the credential a ticket was
+// issued for: a token revoked (alone or with its machine) or expired since,
+// or a login session logged out or revoked since, makes the ticket useless.
+func (a *API) ticketCredentialLive(r *http.Request, principal auth.Principal, grant *tokenGrant) error {
+	if grant != nil && grant.tokenID != "" {
+		record, err := a.store.GetAPIToken(r.Context(), grant.tokenID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return auth.ErrInvalidToken
+		}
+		if err != nil {
+			return err
+		}
+		if record.RevokedAt != nil || (record.ExpiresAt != nil && !a.cfg.Now().Before(*record.ExpiresAt)) {
+			return auth.ErrInvalidToken
+		}
+		return nil
+	}
+	checker, ok := a.store.(auth.RevocationChecker)
+	if !ok || principal.FamilyID == "" {
+		return nil
+	}
+	revoked, err := checker.IsRevoked(r.Context(), principal.FamilyID, principal.SessionID)
+	if err != nil {
+		return err
+	}
+	if revoked {
+		return auth.ErrInvalidToken
+	}
+	return nil
 }

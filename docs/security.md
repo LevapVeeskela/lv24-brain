@@ -692,6 +692,8 @@ token narrows its owner.
 | Read shared records where the project ACL allows | yes | yes | yes | yes | read |
 | Read own private records and sessions (WP2/WP4) | no | yes | yes | yes | read |
 | Write records, own sessions, own takeaways | no | yes | yes | yes | write |
+| List own enrolled machines (`machines.read_own`) | yes | yes | yes | yes | read |
+| Enrol, rename and revoke own machines (`machines.manage_own`) | yes | yes | yes | yes | write |
 | Share own private record (WP2) | no | yes | yes | yes | write |
 | Read other users' private records, audited (WP2/WP6) | no | no | yes | yes | admin |
 | Manage viewer and member accounts, their sessions and tokens | no | no | yes | yes | admin |
@@ -747,20 +749,154 @@ Current limits, stated plainly:
   applies embedded migrations on startup; startup logs redact the database URL.
 - An existing Postgres schema with pending migrations refuses to start until a
   backup is taken and `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. Migrations are
-  forward-only; every upgrade (currently to schema 13) is gated this way.
+  forward-only; every upgrade (currently to schema 14) is gated this way.
 - API tokens and refresh-token families are durable in Postgres (migrations
   `0002_auth_tokens.sql` and `0003_auth_revocations.sql`), so restart no longer
   forces re-authentication.
 - Multi-replica deployment is still unsupported: the SSE broker and login rate
   limiter are per-process, so events and throttling are not shared between
   instances. Durable tokens do not fix that.
-- `brain login` supports local accounts. There is no CLI OIDC flow; OIDC uses
-  the browser callback. A static API token can still be supplied through
-  `BRAIN_TOKEN` or `brain secret set server-token`.
+- `brain login` supports local accounts. An OIDC user enrols a machine with
+  `brain login --device` (below), which needs a browser login session to
+  approve; there is no other CLI OIDC flow. A static API token can still be
+  supplied through `BRAIN_TOKEN` or `brain secret set server-token`.
 - There is no browser session/cookie flow, so CSRF-safe cookie settings do not
   apply yet. Do not add browser sessions without that work.
 - Server auto-update is not implemented. `BRAIN_SERVER_AUTO_UPDATE` is a
   reserved placeholder; container upgrades replace the image.
+
+### Machines (0.33)
+
+`brain login --server <url>` signs the user in and enrols this machine in one
+step (S4 §6.1, migration `0014_machines.sql`). The server keeps a `machines`
+row (owner, name, OS, architecture, engine version, status, first and last
+seen) and mints an API token bound to the machine (`api_tokens.machine_id`).
+The CLI stores that token in the OS secret store, in the same `server-session`
+bundle as a password login, with the machine and token ids and no refresh
+token.
+
+- **Identity.** The machine id is the client's ULID from `machine.json`. The
+  server takes the machine of a request only from the token binding, never
+  from a header. `X-Brain-Engine-Version` is informational.
+- **Ownership.** A machine id belongs to the first user who enrols it. Another
+  user presenting it gets `409 machine_owned`, audited as
+  `machine.owned_refused`; nothing is stored for them. Concurrent first
+  enrolments of one id end with exactly one owner.
+- **Enrolment needs a login session.** `POST /v1/machines` and the device
+  approval refuse API tokens, so a leaked token cannot mint machine tokens.
+  The password path logs in, enrols, then ends the login session; the
+  password is sent once and never stored or logged.
+- **Token power.** A machine token carries the `read` and `write` scopes. It
+  gets `admin` only when asked for (`brain login --server --scope admin`) and
+  only if the account's role allows it; it never gets `superadmin`, so
+  superadmin actions need a login session. Scopes never widen the role: a
+  viewer's machine token still writes nothing.
+- **A machine token mints nothing.** A request authenticated by a
+  machine-bound token cannot create API tokens (`POST /v1/tokens`), revoke
+  any token but itself (`DELETE /v1/tokens/{id}`) or create accounts
+  (`POST /v1/users`): `403 machine_token_forbidden`. Token management needs a
+  login session or a token that is not machine-bound. An event-stream ticket
+  issued for a token is re-checked when redeemed, so revoking the machine (or
+  the token) also kills its unused tickets. Every credential route and its
+  rule:
+
+  | Route | Rule |
+  |---|---|
+  | `POST /v1/tokens` | login session or a non-machine token |
+  | `DELETE /v1/tokens/{id}` | a machine token only for itself |
+  | `POST /v1/users` (creates a password) | login session or a non-machine token |
+  | `POST /v1/machines` (enrol) | login session |
+  | `POST /v1/auth/device/approve`, `/lookup` | login session |
+  | `POST /v1/auth/password` | login session |
+  | `POST /v1/auth/sessions/revoke-all` | login session |
+  | `POST /v1/auth/refresh` | a refresh token (machine tokens have none) |
+  | `POST /v1/events/ticket` | any; the ticket dies with its credential |
+  | `POST /v1/auth/device/token` | the device code; approval re-checked |
+
+- **Idle expiry.** A machine whose `last_seen` is older than
+  `BRAIN_MACHINE_IDLE_EXPIRY` (default 90 days, `0` disables) has its token
+  refused with `401 machine_expired`; the CLI tells the user to run
+  `brain login --server` again. `last_seen` comes with the token lookup, so
+  the check adds no query and no write.
+- **Residual risk.** Until it is revoked or idles out, a machine token is a
+  bearer credential with no expiry of its own: whoever copies it from the OS
+  secret store acts as the user with `read` and `write` (and `admin` if it
+  was asked for) from any address. It can also rename or revoke the owner's
+  other machines (`machines.manage_own`), so a stolen laptop's token can lock
+  the owner out of their other machines until they sign in again. Revoke a
+  lost machine at once (`POST /v1/machines/{id}/revoke` with a login session).
+- **Device flow (RFC 8628).** `POST /v1/auth/device` (anonymous, rate limited
+  per address, at most 5 pending flows per IPv4 address or IPv6 /64 and 1024
+  in all) returns a 256-bit device code and an 8-letter user code
+  (`XXXX-XXXX`, no vowels), valid for 10 minutes. The CLI polls
+  `POST /v1/auth/device/token` no faster than every 5 seconds (`slow_down`
+  adds 5 s); approval returns the token once, a reused code is
+  `invalid_grant`. Codes are held only as SHA-256 digests, in process memory:
+  a server restart drops pending flows.
+- **Approving a code.** The verification link names `<server>/device`, the
+  console page that ships with S5; until then that page does not exist and
+  the code is approved by an authenticated API call with a login session
+  (see `docs/cli.md`). Before approving, `POST /v1/auth/device/lookup` shows
+  the pending request (machine name, OS, architecture, engine version, the
+  requester's address as seen through `BRAIN_TRUSTED_PROXIES`, start and
+  expiry), so a code read out by someone else can be recognised as foreign.
+  Lookup, approve and deny need a login session and share the per-account
+  login rate limit; unknown, expired and already decided codes all answer the
+  same `404`, each audited with its reason. The flow is bound to the approving
+  user and login session.
+- **Redeem re-check.** When the CLI collects the token, the server checks the
+  approval again: the approving session must not be logged out or revoked
+  (`brain logout`, revoke-all) and the account must be unchanged since
+  approval (same revision: no password change, no role change, not removed).
+  Otherwise the answer is `access_denied`, the flow is dropped and the refusal
+  audited. Any account edit in between fails closed this way.
+- **Verification link.** The server builds it from `BRAIN_PUBLIC_URL` when
+  set, otherwise from the request, trusting `X-Forwarded-Proto` and
+  `X-Forwarded-Host` only from `BRAIN_TRUSTED_PROXIES`. The CLI refuses a link
+  whose scheme, host or port differs from `server_url`.
+- **Machine names** are at most 255 bytes and refuse control characters and
+  Unicode format characters (bidi overrides such as U+202E, zero-width
+  characters such as U+200B). Markup is allowed and stored as is; the API
+  returns it JSON-escaped. Clients must HTML-escape names when rendering them.
+- **Who may change a machine.** The owner lists, renames and revokes their
+  machines (`machines.read_own` / `machines.manage_own`; renaming and revoking
+  need the `write` scope, which a machine token has: see residual risk). An
+  admin with `users.manage` (the `admin` scope) lists everyone's machines and
+  may change a viewer's or member's machine; an admin's or superadmin's
+  machine needs a superadmin. Another user's machine answers `404` to a
+  non-admin. An admin's revoke is pinned to the owner's account revision; an
+  admin's rename is not.
+- **Revocation.** Revoking a machine revokes every token bound to it in the
+  same transaction and records who revoked it; the next request with such a
+  token is `401`. An admin's revoke is pinned to the owner's account revision
+  (row share lock), so a role change in between is a `409 conflict`.
+- **Reactivation.** The owner may re-enrol a machine they revoked themselves
+  (audited with `reactivated`). A machine revoked by someone else (an admin)
+  is refused with `409 machine_revoked`, audited as
+  `machine.revoked_refused`; give that machine a new identity (remove its
+  `machine.json`) to enrol it again. Every enrolment revokes the machine's
+  earlier tokens, so a machine has one live credential.
+- **Stale credentials.** `brain login` after `brain login --server` revokes the
+  replaced machine token; `brain login --server` after `brain login` logs out
+  the replaced login session. Both are best effort: a failure is printed as a
+  warning with the command to finish it. `brain logout` with an unreachable
+  server keeps the local credential for a retry and names the token and the
+  `brain token revoke <id>` command to revoke it from elsewhere. Deleting a
+  user deletes their machines and tokens.
+- **Last seen.** `last_seen` and the engine version are written at most once a
+  minute per machine (in-process throttle plus a bound in the SQL update);
+  revoked machines are never touched.
+- **Audit.** `machine.enrolled` (method `password` or `device`, scopes, and
+  for the device flow the requester address), `machine.owned_refused`,
+  `machine.revoked_refused`, `machine.renamed`, `machine.revoked` (with the
+  number of tokens revoked), `auth.device.approved`, `auth.device.denied`,
+  `auth.device.lookup`, `auth.device.unknown_code` (with the reason:
+  unknown, expired, decided) and `auth.device.redeem_refused`. Events carry
+  ids and addresses only: no password, token, device code or user code.
+- **Not closed here.** Revoking another user's login sessions and tokens
+  (`/v1/users/{id}/sessions/revoke`, `DELETE /v1/tokens/{id}`) still checks
+  the owner's role and then acts without a lock on the owner row; only the
+  machine revoke is pinned.
 
 ### Visibility (0.33)
 
@@ -831,12 +967,20 @@ form; it stays project-level.
   share and review) pass through one hook (`recordPrivateReads`) that records
   nothing yet; the read audit arrives with S4 WP6.
 - **Revision trail.** Creates, deletes and shares stamp the record's
-  visibility and owner on their revision. Each revision is judged by the
-  newest stamp at or before it (else by the live record, for revisions
-  written before 0.33). So a deleted private record's history stays hidden,
-  the revisions of a private period stay hidden after the record is shared
-  or after its id is re-used by a later record (an idempotent re-create),
-  and a record shared to `project` shows its trail from the share on.
+  visibility and owner on their revision; updates and reviews do not. Each
+  revision is judged by the newest stamp at or before it. A revision with no
+  stamp at or before it is judged by the live record: that covers revisions
+  written before 0.33 and also updates and reviews written after the upgrade
+  for records created before it. So once such a record is made private,
+  members lose its earlier history too (fails closed). A deleted private
+  record's history stays hidden, and the revisions of a private period stay
+  hidden after the record is shared or after its id is re-used by a later
+  record (an idempotent re-create).
+- **Update ordering.** An update locks the record row before it writes its
+  revision, so a concurrent share either commits first or waits; the update
+  event goes out with the visibility the update saw under that lock.
+- **`"visibility": null`** on an update is refused with `400`, like any other
+  value; on a create it means "use the default".
 - Older clients send no `visibility` and keep today's behaviour.
 
 ## Update integrity

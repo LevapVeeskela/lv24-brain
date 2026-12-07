@@ -80,10 +80,16 @@ var (
 // sessionBundle is the single secret value written by login and refresh. The
 // server URL is part of the value, so binding and tokens always change
 // together.
+//
+// A machine enrolment (S4 §6.1) stores a machine-bound API token as the
+// access token, no refresh token, and the machine and token ids, so logout
+// can revoke exactly that token.
 type sessionBundle struct {
 	ServerURL    string `json:"serverUrl"`
 	AccessToken  string `json:"accessToken"`
 	RefreshToken string `json:"refreshToken"`
+	MachineID    string `json:"machineId,omitempty"`
+	TokenID      string `json:"tokenId,omitempty"`
 }
 
 type sessionPayload struct {
@@ -168,13 +174,22 @@ func (a *Auth) Login(ctx context.Context, credentials ports.Credentials) (ports.
 	if err != nil {
 		return ports.Session{}, err
 	}
-	defer release()
-	if err := a.persistBundle(ctx, access, refresh); err != nil {
+	previous, _ := a.readBundle(ctx)
+	err = a.persistBundle(ctx, access, refresh)
+	release()
+	if err != nil {
 		return ports.Session{}, err
 	}
 	session := payload.session()
 	session.AccessToken = access
 	session.RefreshToken = refresh
+	// A machine token this login replaces would stay valid on the server:
+	// revoke it, best effort.
+	if previous != nil && previous.TokenID != "" && a.checkBundleServer(previous) == nil {
+		if err := a.revokeOwnToken(ctx, previous); err != nil {
+			session.Notices = append(session.Notices, previousTokenNotice(previous, err))
+		}
+	}
 	return session, nil
 }
 
@@ -370,6 +385,9 @@ func (a *Auth) logoutStatic(ctx context.Context, access string) error {
 // logoutBundle handles the normal login-managed bundle without a legacy static
 // token.
 func (a *Auth) logoutBundle(ctx context.Context, bundle *sessionBundle) error {
+	if bundle.TokenID != "" {
+		return a.logoutMachine(ctx, bundle)
+	}
 	access := bundle.AccessToken
 	rotated := false
 	me, err := a.me(ctx, access)
@@ -543,6 +561,8 @@ func (a *Auth) readBundle(ctx context.Context) (*sessionBundle, error) {
 	bundle.ServerURL = strings.TrimSpace(bundle.ServerURL)
 	bundle.AccessToken = strings.TrimSpace(bundle.AccessToken)
 	bundle.RefreshToken = strings.TrimSpace(bundle.RefreshToken)
+	bundle.MachineID = strings.TrimSpace(bundle.MachineID)
+	bundle.TokenID = strings.TrimSpace(bundle.TokenID)
 	if bundle.AccessToken == "" {
 		return nil, errInvalidBundle
 	}

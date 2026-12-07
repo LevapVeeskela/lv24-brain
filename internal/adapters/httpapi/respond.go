@@ -57,6 +57,8 @@ func (a *API) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_argument", err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		writeErrorCode(w, http.StatusNotFound, "not_found", "resource not found")
+	case errors.Is(err, domain.ErrMachineOwned):
+		writeErrorCode(w, http.StatusConflict, "machine_owned", "this machine id is enrolled by another user")
 	case errors.Is(err, domain.ErrConflict):
 		writeErrorCode(w, http.StatusConflict, "conflict", "resource already exists")
 	case errors.Is(err, domain.ErrLastSuperadmin):

@@ -305,7 +305,7 @@ var completionTable = []completionCmd{
 		cmdLeaf("stop", valueFlag("config")),
 	),
 	cmdGroup("secret", cmdLeaf("set"), cmdLeaf("list"), cmdLeaf("remove")),
-	cmdLeaf("login", valueFlag("login"), boolFlag("password-stdin"), valueFlag("config")),
+	cmdLeaf("login", valueFlag("login"), boolFlag("password-stdin"), valueFlag("server"), boolFlag("device"), valueFlag("scope"), valueFlag("config")),
 	cmdLeaf("logout", boolFlag("all"), valueFlag("config")),
 	cmdLeaf("password", valueFlag("config")),
 	cmdGroup("token",

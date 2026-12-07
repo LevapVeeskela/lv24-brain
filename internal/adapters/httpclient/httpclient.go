@@ -70,7 +70,14 @@ type Config struct {
 	Timeout time.Duration
 	// MaxResponseBytes bounds a successful response body.
 	MaxResponseBytes int64
+	// EngineVersion, when set, is sent as X-Brain-Engine-Version so the
+	// server can record the version of an enrolled machine. It is not an
+	// identity: the server takes the machine from the token only.
+	EngineVersion string
 }
+
+// EngineVersionHeader carries Config.EngineVersion.
+const EngineVersionHeader = "X-Brain-Engine-Version"
 
 // APIError reports a non-2xx response that has no more specific mapping.
 type APIError struct {
@@ -84,6 +91,41 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("httpclient: server returned status %d", e.StatusCode)
 	}
 	return fmt.Sprintf("httpclient: server returned status %d: %s", e.StatusCode, e.Message)
+}
+
+// codedError keeps the server's error code on a 400 or 403 without changing
+// the error text or what it unwraps to.
+type codedError struct {
+	err  error
+	code string
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+func withCode(err error, code string) error {
+	if code == "" {
+		return err
+	}
+	return &codedError{err: err, code: code}
+}
+
+// ErrorCode returns the server's error code carried by err: the code of a
+// 400 or 403 envelope, of a ConflictError or of an APIError; "" when none.
+func ErrorCode(err error) string {
+	var coded *codedError
+	if errors.As(err, &coded) {
+		return coded.code
+	}
+	var conflict *ConflictError
+	if errors.As(err, &conflict) {
+		return conflict.Code
+	}
+	var api *APIError
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	return ""
 }
 
 // ConflictError reports an HTTP 409. It unwraps to domain.ErrConflict.
@@ -117,6 +159,7 @@ type Client struct {
 	httpClient          *http.Client
 	connectorHTTPClient *http.Client
 	maxBody             int64
+	engineVersion       string
 	// outbox stores queued requests (spec S1 §6.6). queueFailedCreates
 	// makes a record create that fails with a retryable error land there
 	// instead of failing (server-mode hooks).
@@ -157,6 +200,7 @@ func New(cfg Config) (*Client, error) {
 		httpClient:          httpClient,
 		connectorHTTPClient: connectorHTTPClient,
 		maxBody:             maxBody,
+		engineVersion:       strings.TrimSpace(cfg.EngineVersion),
 	}, nil
 }
 
@@ -260,6 +304,9 @@ func (c *Client) executeKeyed(ctx context.Context, method, path string, query ur
 		return fmt.Errorf("httpclient: build request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
+	if c.engineVersion != "" {
+		request.Header.Set(EngineVersionHeader, c.engineVersion)
+	}
 	if idempotencyKey != "" {
 		request.Header.Set(idempotencyKeyHeader, idempotencyKey)
 	}
@@ -410,14 +457,14 @@ func (c *Client) responseError(method, path string, status int, payload []byte, 
 	case http.StatusUnauthorized:
 		return fmt.Errorf("httpclient: %s %s: %w", method, path, ErrUnauthorized)
 	case http.StatusForbidden:
-		return fmt.Errorf("httpclient: %s %s: %w", method, path, ErrForbidden)
+		return withCode(fmt.Errorf("httpclient: %s %s: %w", method, path, ErrForbidden), code)
 	case http.StatusNotFound:
 		return fmt.Errorf("httpclient: %s %s: %w", method, path, domain.ErrNotFound)
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		if message == "" {
-			return fmt.Errorf("httpclient: %s %s: %w", method, path, domain.ErrValidation)
+			return withCode(fmt.Errorf("httpclient: %s %s: %w", method, path, domain.ErrValidation), code)
 		}
-		return fmt.Errorf("httpclient: %s %s: %w: %s", method, path, domain.ErrValidation, message)
+		return withCode(fmt.Errorf("httpclient: %s %s: %w: %s", method, path, domain.ErrValidation, message), code)
 	case http.StatusConflict:
 		current := int64(0)
 		if envelope.Error.CurrentRevision != nil {

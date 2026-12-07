@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -104,13 +105,27 @@ func (a *API) createVisibility(w http.ResponseWriter, r *http.Request, raw *stri
 // it hid a record. It runs after the record was loaded and the caller was
 // authorised, so a record the caller cannot see is still 404 first. It
 // writes 400 and returns false when the field is present.
-func (a *API) rejectUpdateVisibility(w http.ResponseWriter, r *http.Request, kind string, raw *string) bool {
-	if raw == nil {
+func (a *API) rejectUpdateVisibility(w http.ResponseWriter, r *http.Request, kind string, field visibilityField) bool {
+	if !field.present {
 		return true
 	}
 	a.writeError(w, r, domain.NewValidationError("visibility",
 		"cannot be changed by an update; use POST /v1/records/"+kind+"/{id}/share"))
 	return false
+}
+
+// visibilityField is the optional "visibility" of a knowledge request. It
+// tells an absent key from an explicit null: an update refuses both null and
+// a value, while a create treats null like an absent key.
+type visibilityField struct {
+	present bool
+	value   *string
+}
+
+// UnmarshalJSON runs for every present key, null included.
+func (f *visibilityField) UnmarshalJSON(data []byte) error {
+	f.present = true
+	return json.Unmarshal(data, &f.value)
 }
 
 func derefString(value *string) string {

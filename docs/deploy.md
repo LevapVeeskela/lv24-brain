@@ -112,6 +112,8 @@ runs as UID/GID `10001` and drops new privileges.
 | `BRAIN_OIDC_ALLOW_SIGNUP` | no | `false` refuses the first OIDC login of a user unknown locally; default `true`. |
 | `BRAIN_LOGIN_RATE_LIMIT` | no | Login attempts per minute, applied per client address and per account; default `20`, `0` disables. |
 | `BRAIN_TRUSTED_PROXIES` | no | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Under Compose the peer is the Docker network gateway (for example `172.16.0.0/12`). Empty ignores the header. |
+| `BRAIN_PUBLIC_URL` | no | External origin (`https://host[:port]`, no path) for links the server hands out, such as the device verification link. Set it behind a reverse proxy; empty derives the origin from the request (forwarded headers only from trusted proxies). |
+| `BRAIN_MACHINE_IDLE_EXPIRY` | no | Refuse a machine token whose machine was not seen for longer (`401 machine_expired`); Go duration, default `2160h` (90 days), `0` disables, otherwise at least `1h`. |
 | `BRAIN_ADDR` | no | In-container listen address; Compose sets `0.0.0.0:8080`. |
 | `BRAIN_BIND_ADDR` | no | Host bind address, default `127.0.0.1`. |
 | `BRAIN_PORT` | no | Host port, default `8080`. |

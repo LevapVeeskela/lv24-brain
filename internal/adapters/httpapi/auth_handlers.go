@@ -34,6 +34,10 @@ type meResponse struct {
 	User       domain.User `json:"user"`
 	AuthSource string      `json:"authSource"`
 	ExpiresAt  *time.Time  `json:"expiresAt,omitempty"`
+	// TokenID and MachineID identify the API token of the request and the
+	// machine it is bound to, so a CLI can revoke its own token on logout.
+	TokenID   string `json:"tokenId,omitempty"`
+	MachineID string `json:"machineId,omitempty"`
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +138,10 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := meResponse{User: principal.User, AuthSource: principal.AuthSource}
+	if grant := grantFrom(r.Context()); grant != nil {
+		response.TokenID = grant.tokenID
+		response.MachineID = grant.machineID
+	}
 	if !principal.ExpiresAt.IsZero() {
 		expires := principal.ExpiresAt
 		response.ExpiresAt = &expires
@@ -526,6 +534,11 @@ type createTokenResponse struct {
 }
 
 func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
+	// A machine-bound token cannot mint credentials: a token it created
+	// would outlive the machine's revocation.
+	if refuseMachineToken(w, r) {
+		return
+	}
 	principal, _ := principalFrom(r.Context())
 	var body createTokenRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
@@ -647,6 +660,11 @@ func (a *API) listTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
+	// A machine-bound token may revoke only itself (brain logout).
+	if grant := grantFrom(r.Context()); grant != nil && grant.machineID != "" && r.PathValue("id") != grant.tokenID {
+		refuseMachineToken(w, r)
+		return
+	}
 	principal, _ := principalFrom(r.Context())
 	record, err := a.store.GetAPIToken(r.Context(), r.PathValue("id"))
 	if err != nil {

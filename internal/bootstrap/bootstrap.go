@@ -23,6 +23,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/machineid"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 	"github.com/levapveeskela/lv24-brain/internal/update"
+	"github.com/levapveeskela/lv24-brain/internal/version"
 )
 
 const (
@@ -130,8 +131,9 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 	case config.ModeServer:
 		if strings.TrimSpace(cfg.ServerURL) != "" {
 			client, clientErr := httpclient.New(httpclient.Config{
-				BaseURL: cfg.ServerURL,
-				Token:   resolveServerToken(secretStore),
+				BaseURL:       cfg.ServerURL,
+				Token:         resolveServerToken(secretStore),
+				EngineVersion: version.Version,
 			})
 			if clientErr == nil {
 				deps.Outbox = wireOutbox(client, opts)

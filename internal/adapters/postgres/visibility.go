@@ -133,6 +133,23 @@ func entityAccessTx(ctx context.Context, tx pgx.Tx, table, id string) (entityAcc
 	return access, nil
 }
 
+// lockEntityAccessTx is entityAccessTx with the row locked (FOR UPDATE)
+// until the transaction ends, so an update and a concurrent share are
+// serialised and the update sees the visibility its revision belongs to.
+func lockEntityAccessTx(ctx context.Context, tx pgx.Tx, table, id string) (entityAccess, error) {
+	var access entityAccess
+	err := tx.QueryRow(ctx,
+		`SELECT project_id, visibility, created_by FROM `+pgx.Identifier{table}.Sanitize()+` WHERE id = $1 FOR UPDATE`, id,
+	).Scan(&access.ProjectID, &access.Visibility, &access.CreatedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return entityAccess{}, nil
+	}
+	if err != nil {
+		return entityAccess{}, mapPgError("lock "+table+" access", err)
+	}
+	return access, nil
+}
+
 // revisionDetail is the revision detail of a delete or share; see
 // recordStamp.
 func (a entityAccess) revisionDetail() map[string]any {

@@ -372,7 +372,32 @@ required `session_id`/`harness` arguments of the four MCP record writes
   stored); `brain session prune [--json]` removes event logs older than `capture.retention_days`.
   Records stay. `brain export --include-sessions` adds session records (never event logs) to a bundle.
 - Server client: `brain login` stores one OS-secret-store bundle bound to `server_url`; `BRAIN_TOKEN`
-  overrides stored credentials for automation.
+  overrides stored credentials for automation. `brain login --server <url>` (password, `--login` and
+  `--password-stdin`) or `brain login --device` (approve a code) also enrols this machine and stores a
+  token bound to it with the `read` and `write` scopes; `--scope admin` (repeatable, like `brain token
+  create --scope`) adds `admin` when your role allows it, `superadmin` is refused. `<url>` must match
+  `server_url`. Each login replaces the previous credential of this machine: a plain `brain login`
+  revokes the machine token, `brain login --server` logs out the plain login session (a failure is a
+  warning with the command to finish it). `brain logout` revokes the machine token; with the server
+  unreachable it keeps the local credential, exits 1 and names `brain token revoke <id>` to revoke it
+  later from another signed-in machine. A machine idle for longer than the server's limit (90 days by
+  default) is told to run `brain login --server` again. See runbook, section Machines.
+- `brain login --device` prints a user code and the link `<server>/device`. That console page ships
+  with S5; until then, approve the code from a machine with a login session (`brain login`, not
+  `--server`) through the API, reading the code from stdin so it stays out of shell history:
+
+  ```sh
+  read -r CODE   # type the code, then Enter
+  BODY=$(printf '{"userCode": "%s"}' "$CODE")
+  curl -sS -X POST "$SERVER/v1/auth/device/lookup" -H "Authorization: Bearer $ACCESS" \
+    -H 'Content-Type: application/json' -d "$BODY"
+  curl -sS -X POST "$SERVER/v1/auth/device/approve" -H "Authorization: Bearer $ACCESS" \
+    -H 'Content-Type: application/json' -d "$BODY"
+  ```
+
+  `$ACCESS` is a login-session access token (a JWT from `POST /v1/auth/login`), never an API token:
+  machine tokens are refused. Check the lookup (machine name, OS, requester address) before
+  approving; add `"deny": true` to refuse. Unknown, expired and already decided codes answer `404`.
 
 ## See also
 

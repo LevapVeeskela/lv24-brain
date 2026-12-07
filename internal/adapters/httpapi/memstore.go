@@ -33,6 +33,7 @@ type MemoryStore struct {
 	userLogins map[string]string
 	userOIDC   map[string]string
 	apiTokens  map[string]APITokenRecord
+	machines   map[string]domain.EnrolledMachine
 
 	projects  map[string]ProjectRecord
 	states    map[string]StateRecord
@@ -69,6 +70,7 @@ func NewMemoryStore() *MemoryStore {
 		userLogins:      make(map[string]string),
 		userOIDC:        make(map[string]string),
 		apiTokens:       make(map[string]APITokenRecord),
+		machines:        make(map[string]domain.EnrolledMachine),
 		projects:        make(map[string]ProjectRecord),
 		states:          make(map[string]StateRecord),
 		notes:           make(map[string]NoteRecord),
@@ -325,6 +327,12 @@ func (m *MemoryStore) DeleteUser(ctx context.Context, id string, expected int64)
 	}
 	revision := m.nextRevisionLocked(ctx, "user", id, "delete", nil)
 	delete(m.users, id)
+	// Like the PostgreSQL cascade: a deleted user's machines go too.
+	for machineID, machine := range m.machines {
+		if machine.UserID == id {
+			delete(m.machines, machineID)
+		}
+	}
 	for _, byUser := range m.members {
 		delete(byUser, id)
 	}
@@ -595,6 +603,10 @@ func (m *MemoryStore) FindAPITokenByHash(_ context.Context, hash string, now tim
 		at := now.UTC()
 		record.LastUsedAt = &at
 		m.apiTokens[id] = record
+		if machine, ok := m.machines[record.MachineID]; ok && record.MachineID != "" {
+			seen := machine.LastSeen
+			record.MachineLastSeen = &seen
+		}
 		return record, nil
 	}
 	return APITokenRecord{}, domain.ErrNotFound

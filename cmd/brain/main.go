@@ -3492,12 +3492,26 @@ func runLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("login", stderr)
 	login := fs.String("login", strings.TrimSpace(os.Getenv("BRAIN_LOGIN")), "user login (default: $BRAIN_LOGIN)")
 	passwordStdin := fs.Bool("password-stdin", false, "read the password from one stdin line (or set BRAIN_PASSWORD)")
+	server := fs.String("server", "", "enrol this machine with the server at this URL (must match server_url in brain.yaml)")
+	device := fs.Bool("device", false, "enrol this machine by approving a code in the browser (RFC 8628 device flow)")
+	var scopes repeatedFlag
+	fs.Var(&scopes, "scope", "extra machine token scope with --server or --device: admin (read and write are always granted)")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "brain login: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+	if strings.TrimSpace(*server) != "" || *device {
+		return runMachineLogin(machineLoginFlags{
+			server: *server, device: *device, login: *login,
+			passwordStdin: *passwordStdin, cfgPath: *cfgPath, scopes: scopes,
+		}, stdin, stdout, stderr)
+	}
+	if len(scopes) > 0 {
+		fmt.Fprintln(stderr, "brain login: --scope applies to a machine login; use it with --server or --device")
 		return 2
 	}
 	var secret string
@@ -3560,6 +3574,7 @@ func runLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		expires = result.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	fmt.Fprintf(stdout, "logged in as %s (%s), expires %s\n", result.User.Login, result.Role, expires)
+	printLoginNotices(stderr, result.Notices)
 	return 0
 }
 

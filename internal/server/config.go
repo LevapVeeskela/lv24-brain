@@ -49,6 +49,13 @@ type Config struct {
 	// TrustedProxies lists reverse proxies (BRAIN_TRUSTED_PROXIES) whose
 	// X-Forwarded-For is used to attribute login attempts to clients.
 	TrustedProxies []netip.Prefix
+	// PublicURL (BRAIN_PUBLIC_URL) is the external origin used for links
+	// the server hands out, such as the device verification URI. Empty
+	// derives it from the request.
+	PublicURL string
+	// MachineIdleExpiry (BRAIN_MACHINE_IDLE_EXPIRY) refuses machine tokens
+	// whose machine was not seen for longer; 0 disables the check.
+	MachineIdleExpiry time.Duration
 	// ConnectorTimeout bounds one server-side connector run.
 	ConnectorTimeout time.Duration
 
@@ -102,19 +109,20 @@ type Config struct {
 // signing key. Production callers must set BRAIN_JWT_SECRET via LoadConfig.
 func DefaultConfig() Config {
 	return Config{
-		Addr:             defaultAddr,
-		JWTSecret:        randomSecret(),
-		Issuer:           defaultIssuer,
-		Audience:         defaultAudience,
-		AccessTTL:        15 * time.Minute,
-		RefreshTTL:       30 * 24 * time.Hour,
-		MaxBodyBytes:     1 << 20,
-		SSEHeartbeat:     15 * time.Second,
-		SSERetry:         3 * time.Second,
-		ShutdownTimeout:  10 * time.Second,
-		LoginRateLimit:   20,
-		ConnectorTimeout: 5 * time.Minute,
-		DatabaseTimeout:  30 * time.Second,
+		Addr:              defaultAddr,
+		JWTSecret:         randomSecret(),
+		Issuer:            defaultIssuer,
+		Audience:          defaultAudience,
+		AccessTTL:         15 * time.Minute,
+		RefreshTTL:        30 * 24 * time.Hour,
+		MaxBodyBytes:      1 << 20,
+		SSEHeartbeat:      15 * time.Second,
+		SSERetry:          3 * time.Second,
+		ShutdownTimeout:   10 * time.Second,
+		LoginRateLimit:    20,
+		MachineIdleExpiry: domain.DefaultMachineIdleExpiry,
+		ConnectorTimeout:  5 * time.Minute,
+		DatabaseTimeout:   30 * time.Second,
 		// Sized for a small team; raise together with the Postgres max_connections.
 		DatabaseMaxConns:         defaultDatabaseMaxConns,
 		DatabaseStatementTimeout: defaultDatabaseStatementTimeout,
@@ -211,6 +219,15 @@ func (c Config) Validate() error {
 	}
 	if c.LoginRateLimit < 0 || c.LoginRateLimit > 10000 {
 		return errors.New("server: login rate limit must be between 0 and 10000")
+	}
+	if c.MachineIdleExpiry < 0 {
+		return errors.New("server: machine idle expiry must not be negative (0 disables it)")
+	}
+	if c.MachineIdleExpiry > 0 && c.MachineIdleExpiry < time.Hour {
+		return errors.New("server: machine idle expiry must be 0 (disabled) or at least 1h")
+	}
+	if err := validatePublicURL(c.PublicURL); err != nil {
+		return err
 	}
 	if c.ConnectorTimeout < 10*time.Second || c.ConnectorTimeout > time.Hour {
 		return errors.New("server: connector timeout must be between 10s and 1h")
@@ -348,6 +365,12 @@ func applyEnvironment(cfg *Config, getenv func(string) string) error {
 	if cfg.TrustedProxies, err = httpapi.ParseTrustedProxies(getenv("BRAIN_TRUSTED_PROXIES")); err != nil {
 		return fmt.Errorf("server: BRAIN_TRUSTED_PROXIES: %w", err)
 	}
+	if cfg.MachineIdleExpiry, err = envDuration(getenv, "BRAIN_MACHINE_IDLE_EXPIRY", cfg.MachineIdleExpiry); err != nil {
+		return err
+	}
+	if value := strings.TrimSpace(getenv("BRAIN_PUBLIC_URL")); value != "" {
+		cfg.PublicURL = strings.TrimRight(value, "/")
+	}
 	if cfg.ConnectorTimeout, err = envDuration(getenv, "BRAIN_CONNECTOR_TIMEOUT", cfg.ConnectorTimeout); err != nil {
 		return err
 	}
@@ -401,6 +424,20 @@ func applyEnvironment(cfg *Config, getenv func(string) string) error {
 			return fmt.Errorf("server: BRAIN_OIDC_ALLOW_SIGNUP: %w", boolErr)
 		}
 		cfg.OIDCAllowSignup = allow
+	}
+	return nil
+}
+
+// validatePublicURL accepts an empty value or an absolute http(s) origin
+// without path, query or credentials.
+func validatePublicURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || strings.Trim(parsed.Path, "/") != "" {
+		return errors.New("server: public url must be an http(s) origin such as https://brain.example.com")
 	}
 	return nil
 }

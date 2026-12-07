@@ -35,18 +35,33 @@ type tokenGrant struct {
 	scopes    []domain.TokenScope
 	projects  []string
 	expiresAt *time.Time
+	// machineID is the enrolled machine the token is bound to ("" when not
+	// machine-bound). It is the only trusted source of a request's machine.
+	machineID string
 }
 
 func newTokenGrant(record APITokenRecord) *tokenGrant {
 	if len(record.Scopes) == 0 && len(record.ProjectIDs) == 0 {
-		return &tokenGrant{tokenID: record.ID, expiresAt: record.ExpiresAt}
+		return &tokenGrant{tokenID: record.ID, expiresAt: record.ExpiresAt, machineID: record.MachineID}
 	}
 	return &tokenGrant{
 		tokenID:   record.ID,
 		scopes:    slices.Clone(record.Scopes),
 		projects:  slices.Clone(record.ProjectIDs),
 		expiresAt: record.ExpiresAt,
+		machineID: record.MachineID,
 	}
+}
+
+// MachineFromContext returns the enrolled machine of an authenticated
+// request: the machine its API token is bound to, or "" for login sessions
+// and unbound tokens. Handlers that attribute writes to a machine (S4 WP4
+// work sessions) must use it instead of any client-supplied machine id.
+func MachineFromContext(ctx context.Context) string {
+	if grant := grantFrom(ctx); grant != nil {
+		return grant.machineID
+	}
+	return ""
 }
 
 // scoped reports whether the token carries explicit scopes.

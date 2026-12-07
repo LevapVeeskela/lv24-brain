@@ -139,10 +139,14 @@ func (s *Store) UpdateDecision(ctx context.Context, decision domain.Decision, ex
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		projectID, err := entityProjectTx(ctx, tx, "decisions", decision.ID)
+		// Lock the row first: the project (and the visibility the caller
+		// publishes the event with, read back below) cannot change under a
+		// concurrent share before this revision is written.
+		access, err := lockEntityAccessTx(ctx, tx, "decisions", decision.ID)
 		if err != nil {
 			return err
 		}
+		projectID := access.ProjectID
 		revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", decision.ID, projectDetail(projectID, map[string]any{"status": string(decision.Status)}), at)
 		if err != nil {
 			return err

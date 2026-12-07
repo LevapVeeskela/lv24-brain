@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
@@ -421,5 +422,93 @@ func TestRevisionAccessResolution(t *testing.T) {
 	filtered, err := f.store.ListRevisions(f.other, RevisionFilter{EntityKind: "note", EntityID: f.private.ID, SkipAccess: true})
 	if err != nil || len(filtered) != 0 {
 		t.Fatalf("SkipAccess bypassed the filter: %+v, %v", filtered, err)
+	}
+}
+
+// TestUpdateReadsVisibilityUnderTheRowLock is WP2 leftover A: an update
+// locks the row before it writes its revision, so a share that holds the row
+// makes the update wait and the update then reports the visibility the share
+// committed (the HTTP layer publishes the event with it).
+func TestUpdateReadsVisibilityUnderTheRowLock(t *testing.T) {
+	for _, kind := range []string{"note", "decision", "attempt"} {
+		t.Run(kind, func(t *testing.T) {
+			// Arrange
+			f := newVisibilityFixture(t)
+			id, table := lockOrderingRecord(t, f, kind)
+			share, err := f.store.Pool().Begin(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = share.Rollback(f.ctx) }()
+			if _, err := share.Exec(f.ctx, `UPDATE `+table+` SET visibility = 'private' WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+			// Act
+			done := make(chan domain.Visibility, 1)
+			failed := make(chan error, 1)
+			go func() {
+				visibility, err := lockOrderingUpdate(f, kind, id)
+				if err != nil {
+					failed <- err
+					return
+				}
+				done <- visibility
+			}()
+			select {
+			case <-done:
+				t.Fatal("the update did not wait for the row lock")
+			case err := <-failed:
+				t.Fatal(err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := share.Commit(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			// Assert
+			select {
+			case visibility := <-done:
+				if visibility != domain.VisibilityPrivate {
+					t.Fatalf("update reported visibility %q, want private", visibility)
+				}
+			case err := <-failed:
+				t.Fatal(err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the update never finished")
+			}
+		})
+	}
+}
+
+func lockOrderingRecord(t *testing.T, f visibilityFixture, kind string) (string, string) {
+	t.Helper()
+	switch kind {
+	case "decision":
+		record, _, err := f.store.CreateDecision(f.owner, domain.Decision{ProjectID: "vis", Title: "d"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record.ID, "decisions"
+	case "attempt":
+		record, _, err := f.store.CreateAttempt(f.owner, domain.Attempt{ProjectID: "vis", Title: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record.ID, "attempts"
+	default:
+		return f.shared.ID, "notes"
+	}
+}
+
+func lockOrderingUpdate(f visibilityFixture, kind, id string) (domain.Visibility, error) {
+	switch kind {
+	case "decision":
+		record, _, err := f.store.UpdateDecision(f.owner, domain.Decision{ID: id, ProjectID: "vis", Title: "d2"}, 0)
+		return record.Visibility, err
+	case "attempt":
+		record, _, err := f.store.UpdateAttempt(f.owner, domain.Attempt{ID: id, ProjectID: "vis", Title: "a2"}, 0)
+		return record.Visibility, err
+	default:
+		record, _, err := f.store.UpdateNote(f.owner, domain.Note{ID: id, ProjectID: "vis", Title: "t2", Body: "b2"}, 0)
+		return record.Visibility, err
 	}
 }

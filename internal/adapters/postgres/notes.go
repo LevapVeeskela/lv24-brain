@@ -123,10 +123,14 @@ func (s *Store) UpdateNote(ctx context.Context, note domain.Note, expected int64
 	var revision domain.SyncRevision
 
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		projectID, err := entityProjectTx(ctx, tx, "notes", note.ID)
+		// Lock the row first: the project (and the visibility the caller
+		// publishes the event with, read back below) cannot change under a
+		// concurrent share before this revision is written.
+		access, err := lockEntityAccessTx(ctx, tx, "notes", note.ID)
 		if err != nil {
 			return err
 		}
+		projectID := access.ProjectID
 		revisionID, err := insertRevisionTx(ctx, tx, actor, "note", note.ID, projectDetail(projectID, nil), at)
 		if err != nil {
 			return err

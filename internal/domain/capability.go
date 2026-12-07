@@ -40,6 +40,14 @@ const (
 	CapRunDatasetJobs Capability = "datasets.run"
 	// CapDeleteUserData deletes a user's data and sets legal holds.
 	CapDeleteUserData Capability = "userdata.delete"
+	// CapReadOwnMachines lists the caller's own enrolled machines (S4 §6.1).
+	// Every role holds it: a viewer may sign in from a machine too.
+	CapReadOwnMachines Capability = "machines.read_own"
+	// CapManageOwnMachines enrols, renames and revokes the caller's own
+	// machines. It changes only the caller's credentials, so every role holds
+	// it, but a token needs the write scope: a read-only token cannot mint or
+	// revoke machine tokens.
+	CapManageOwnMachines Capability = "machines.manage_own"
 )
 
 // allCapabilities lists every capability in table order.
@@ -47,7 +55,7 @@ var allCapabilities = []Capability{
 	CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 	CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
 	CapReadAudit, CapManageAdmins, CapManageSettings, CapRunDatasetJobs,
-	CapDeleteUserData,
+	CapDeleteUserData, CapReadOwnMachines, CapManageOwnMachines,
 }
 
 // capabilityScope is the API token scope a capability needs: a scoped token
@@ -66,18 +74,23 @@ var capabilityScope = map[Capability]TokenScope{
 	CapManageSettings:    TokenScopeSuperadmin,
 	CapRunDatasetJobs:    TokenScopeSuperadmin,
 	CapDeleteUserData:    TokenScopeSuperadmin,
+	CapReadOwnMachines:   TokenScopeRead,
+	CapManageOwnMachines: TokenScopeWrite,
 }
 
 // roleCapabilities is the S4 §4 table. A viewer writes nothing and has no
 // private space (Q-S4-3); admins hold every user-facing power except the
 // superadmin row group.
 var roleCapabilities = map[Role][]Capability{
-	RoleViewer: {CapReadShared},
-	RoleMember: {CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn},
+	RoleViewer: {CapReadShared, CapReadOwnMachines, CapManageOwnMachines},
+	RoleMember: {
+		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
+		CapReadOwnMachines, CapManageOwnMachines,
+	},
 	RoleAdmin: {
 		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 		CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
-		CapReadAudit,
+		CapReadAudit, CapReadOwnMachines, CapManageOwnMachines,
 	},
 	RoleSuperadmin: slices.Clone(allCapabilities),
 }

@@ -68,7 +68,7 @@ type noteRequest struct {
 	// Visibility is accepted on create only (private, project, org; absent
 	// takes the default). An update that names it is refused with 400; use
 	// POST /v1/records/{kind}/{id}/share to change it.
-	Visibility *string `json:"visibility,omitempty"`
+	Visibility visibilityField `json:"visibility"`
 }
 
 func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +116,7 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
 	if !ok {
 		return
 	}
@@ -190,7 +190,10 @@ func (a *API) updateNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishRecord(revision, "note", record.ID, "update", existing.ProjectID, existing.Visibility, existing.CreatedBy)
+	// The visibility and owner come from the row as the update
+	// wrote it (read under its lock), not from the read before it: a
+	// concurrent share cannot send this event to the wrong readers.
+	a.publishRecord(revision, "note", record.ID, "update", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -225,7 +228,7 @@ type decisionRequest struct {
 	// stored on the record, so the field is parsed and ignored there.
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
 	// Visibility is accepted on create only; see noteRequest.
-	Visibility *string `json:"visibility,omitempty"`
+	Visibility visibilityField `json:"visibility"`
 }
 
 func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +276,7 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
 	if !ok {
 		return
 	}
@@ -357,7 +360,10 @@ func (a *API) updateDecision(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishRecord(revision, "decision", record.ID, "update", existing.ProjectID, existing.Visibility, existing.CreatedBy)
+	// The visibility and owner come from the row as the update
+	// wrote it (read under its lock), not from the read before it: a
+	// concurrent share cannot send this event to the wrong readers.
+	a.publishRecord(revision, "decision", record.ID, "update", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -388,7 +394,7 @@ type attemptRequest struct {
 	Revision   int64              `json:"revision"`
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
 	// Visibility is accepted on create only; see noteRequest.
-	Visibility *string `json:"visibility,omitempty"`
+	Visibility visibilityField `json:"visibility"`
 }
 
 func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
@@ -436,7 +442,7 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
 	if !ok {
 		return
 	}
@@ -514,7 +520,10 @@ func (a *API) updateAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	a.publishRecord(revision, "attempt", record.ID, "update", existing.ProjectID, existing.Visibility, existing.CreatedBy)
+	// The visibility and owner come from the row as the update
+	// wrote it (read under its lock), not from the read before it: a
+	// concurrent share cannot send this event to the wrong readers.
+	a.publishRecord(revision, "attempt", record.ID, "update", record.ProjectID, record.Visibility, record.CreatedBy)
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -543,7 +552,7 @@ type handoffRequest struct {
 	Permalink  string             `json:"permalink"`
 	Provenance *domain.Provenance `json:"provenance,omitempty"`
 	// Visibility is accepted on create only; see noteRequest.
-	Visibility *string `json:"visibility,omitempty"`
+	Visibility visibilityField `json:"visibility"`
 }
 
 func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
@@ -591,7 +600,7 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	ctx, ok := a.createVisibility(w, r, body.Visibility)
+	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
 	if !ok {
 		return
 	}

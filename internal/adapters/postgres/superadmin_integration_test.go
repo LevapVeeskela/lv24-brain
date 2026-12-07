@@ -53,12 +53,14 @@ func TestMigration12UpgradeKeepsRowsAndPromotesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := store.CreateAPIToken(ctx, APITokenRecord{
-		UserID: newer.ID, Name: "ci", Role: domain.RoleAdmin, Prefix: "brn_test",
-		TokenHash: "hash-upgrade-1", CreatedAt: time.Now().UTC(), Scopes: []string{"admin", "read"},
-	})
-	if err != nil {
-		t.Fatal(err)
+	// Raw SQL: the store's token queries target the current schema (0014
+	// adds machine_id), so schema-11 rows are written with schema-11 columns.
+	token := APITokenRecord{ID: "token_upgrade_1"}
+	if _, err := store.Pool().Exec(ctx,
+		`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, role, created_at, scopes)
+		 VALUES ($1, $2, 'ci', 'brn_test', 'hash-upgrade-1', 'admin', now(), $3)`,
+		token.ID, newer.ID, []string{"admin", "read"}); err != nil {
+		t.Fatalf("insert schema-11 token: %v", err)
 	}
 
 	// Act

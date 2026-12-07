@@ -9,6 +9,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/version"
 )
 
 // RunServerConnector asks the configured brain server to run one read-only
@@ -24,8 +25,9 @@ func RunServerConnector(ctx context.Context, cfg config.BrainConfig, opts Connec
 	}
 	secretStore := secrets.Default()
 	client, err := httpclient.New(httpclient.Config{
-		BaseURL: serverURL,
-		Token:   resolveServerToken(secretStore),
+		BaseURL:       serverURL,
+		Token:         resolveServerToken(secretStore),
+		EngineVersion: version.Version,
 	})
 	if err != nil {
 		return domain.ConnectorRun{}, err

@@ -20,6 +20,8 @@ type LoginResult struct {
 	User      domain.User
 	Role      domain.Role
 	ExpiresAt time.Time
+	// Notices are warnings about best-effort cleanup of earlier credentials.
+	Notices []string
 }
 
 // Login authenticates against a server-mode brain and persists the issued
@@ -46,6 +48,7 @@ func (a *App) Login(ctx context.Context, opts LoginOptions) (LoginResult, error)
 		User:      session.User,
 		Role:      session.User.Role,
 		ExpiresAt: session.ExpiresAt,
+		Notices:   session.Notices,
 	}, nil
 }
 

@@ -29,9 +29,15 @@ type APITokenRecord struct {
 	Scopes []string
 	// ProjectIDs restricts the token to these projects; empty means all.
 	ProjectIDs []string
+	// MachineID binds the token to an enrolled machine (migration 0014);
+	// empty for ordinary tokens.
+	MachineID string
+	// MachineLastSeen is the bound machine's last_seen, filled only by
+	// FindAPITokenByHash for the idle-expiry check; nil otherwise.
+	MachineLastSeen *time.Time
 }
 
-const apiTokenColumns = `id, user_id, name, prefix, token_hash, role, created_at, expires_at, last_used_at, revoked_at, scopes, project_ids`
+const apiTokenColumns = `id, user_id, name, prefix, token_hash, role, created_at, expires_at, last_used_at, revoked_at, scopes, project_ids, COALESCE(machine_id, '')`
 
 // CreateAPIToken validates and stores a hashed API token. A user id that does
 // not exist is reported as domain.ErrNotFound, matching the in-memory adapter
@@ -40,6 +46,18 @@ func (s *Store) CreateAPIToken(ctx context.Context, token APITokenRecord) (APITo
 	if err := ctx.Err(); err != nil {
 		return APITokenRecord{}, err
 	}
+	token, err := s.prepareAPIToken(token)
+	if err != nil {
+		return APITokenRecord{}, err
+	}
+	if _, err := s.GetUser(ctx, token.UserID); err != nil {
+		return APITokenRecord{}, err
+	}
+	return insertAPIToken(ctx, s.pool, token)
+}
+
+// prepareAPIToken validates a new token and fills its id and creation time.
+func (s *Store) prepareAPIToken(token APITokenRecord) (APITokenRecord, error) {
 	if strings.TrimSpace(token.UserID) == "" {
 		return APITokenRecord{}, domain.NewValidationError("token.userId", "is required")
 	}
@@ -59,19 +77,25 @@ func (s *Store) CreateAPIToken(ctx context.Context, token APITokenRecord) (APITo
 		}
 		token.ID = id
 	}
-	if _, err := s.GetUser(ctx, token.UserID); err != nil {
-		return APITokenRecord{}, err
-	}
 	if token.CreatedAt.IsZero() {
 		token.CreatedAt = s.nowUTC()
 	}
+	return token, nil
+}
 
-	record, err := scanAPIToken(s.pool.QueryRow(ctx, `
-		INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, role, created_at, expires_at, scopes, project_ids)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+// insertAPIToken writes a prepared token through q (the pool or a
+// transaction). An empty MachineID stores NULL.
+func insertAPIToken(ctx context.Context, q dbQuerier, token APITokenRecord) (APITokenRecord, error) {
+	var machineID *string
+	if token.MachineID != "" {
+		machineID = &token.MachineID
+	}
+	record, err := scanAPIToken(q.QueryRow(ctx, `
+		INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, role, created_at, expires_at, scopes, project_ids, machine_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING `+apiTokenColumns,
 		token.ID, token.UserID, token.Name, token.Prefix, token.TokenHash, string(token.Role), token.CreatedAt,
-		databaseTimePtr(token.ExpiresAt), nonNilStrings(token.Scopes), nonNilStrings(token.ProjectIDs),
+		databaseTimePtr(token.ExpiresAt), nonNilStrings(token.Scopes), nonNilStrings(token.ProjectIDs), machineID,
 	))
 	if err != nil {
 		return APITokenRecord{}, mapPgError("insert api token", err)
@@ -151,9 +175,17 @@ func (s *Store) FindAPITokenByHash(ctx context.Context, hash string, now time.Ti
 		return APITokenRecord{}, err
 	}
 	nowDB := databaseTime(now)
-	record, err := scanAPIToken(s.pool.QueryRow(ctx,
-		`SELECT `+apiTokenColumns+` FROM api_tokens
-		WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)`, hash, nowDB))
+	// The bound machine's last_seen comes in the same statement (a scalar
+	// subquery), so the idle-expiry check costs no extra round trip.
+	var lastSeen *time.Time
+	record, err := scanAPITokenWith(s.pool.QueryRow(ctx,
+		`SELECT `+apiTokenColumns+`, (SELECT m.last_seen FROM machines m WHERE m.id = api_tokens.machine_id)
+		FROM api_tokens
+		WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)`, hash, nowDB), &lastSeen)
+	if lastSeen != nil {
+		seen := lastSeen.UTC()
+		record.MachineLastSeen = &seen
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return APITokenRecord{}, domain.ErrNotFound
@@ -171,15 +203,21 @@ func (s *Store) FindAPITokenByHash(ctx context.Context, hash string, now time.Ti
 }
 
 func scanAPIToken(row rowScanner) (APITokenRecord, error) {
+	return scanAPITokenWith(row)
+}
+
+// scanAPITokenWith scans apiTokenColumns followed by extra destinations.
+func scanAPITokenWith(row rowScanner, extra ...any) (APITokenRecord, error) {
 	var (
 		record APITokenRecord
 		role   string
 	)
-	err := row.Scan(
+	dest := []any{
 		&record.ID, &record.UserID, &record.Name, &record.Prefix, &record.TokenHash,
 		&role, &record.CreatedAt, &record.ExpiresAt, &record.LastUsedAt, &record.RevokedAt,
-		&record.Scopes, &record.ProjectIDs,
-	)
+		&record.Scopes, &record.ProjectIDs, &record.MachineID,
+	}
+	err := row.Scan(append(dest, extra...)...)
 	if err != nil {
 		return APITokenRecord{}, err
 	}

@@ -22,7 +22,8 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "JWT or brain API token"
+        "bearerFormat": "JWT or brain API token",
+        "description": "A machine-bound API token (from brain login --server) whose machine was not seen for longer than the server's idle limit (BRAIN_MACHINE_IDLE_EXPIRY, 90 days by default) answers 401 with code machine_expired: run brain login --server again."
       }
     },
     "schemas": {
@@ -63,6 +64,55 @@
           "refreshToken": { "type": "string" },
           "expiresAt": { "type": "string", "format": "date-time" },
           "user": { "$ref": "#/components/schemas/User" }
+        }
+      },
+      "MachineIdentity": {
+        "type": "object",
+        "required": ["id", "name", "os", "arch"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[0-9a-hjkmnp-tv-z]{26}$", "description": "Lowercase ULID from the client's machine.json" },
+          "name": { "type": "string", "description": "At most 255 bytes" },
+          "os": { "type": "string" },
+          "arch": { "type": "string" }
+        }
+      },
+      "Machine": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "userId": { "type": "string" },
+          "name": { "type": "string" },
+          "os": { "type": "string" },
+          "arch": { "type": "string" },
+          "engineVersion": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "revoked"] },
+          "firstSeen": { "type": "string", "format": "date-time" },
+          "lastSeen": { "type": "string", "format": "date-time", "description": "Updated at most once a minute from authenticated requests with the machine's token" },
+          "revision": { "type": "integer", "format": "int64" },
+          "revokedBy": { "type": "string", "description": "User id that revoked the machine; present while revoked. Only that machine's owner may re-enrol a machine they revoked themselves." }
+        }
+      },
+      "MachineEnrolment": {
+        "type": "object",
+        "required": ["token", "apiToken", "machine", "user"],
+        "properties": {
+          "token": { "type": "string", "description": "Raw API token, returned once" },
+          "apiToken": { "type": "object", "description": "Token metadata; machineId names the bound machine" },
+          "machine": { "$ref": "#/components/schemas/Machine" },
+          "user": { "$ref": "#/components/schemas/User" },
+          "reactivated": { "type": "boolean" }
+        }
+      },
+      "DeviceAuthorization": {
+        "type": "object",
+        "required": ["deviceCode", "userCode", "verificationUri", "expiresIn", "interval"],
+        "properties": {
+          "deviceCode": { "type": "string" },
+          "userCode": { "type": "string", "example": "BCDF-GHJK" },
+          "verificationUri": { "type": "string" },
+          "verificationUriComplete": { "type": "string" },
+          "expiresIn": { "type": "integer", "description": "Seconds" },
+          "interval": { "type": "integer", "description": "Minimum seconds between polls" }
         }
       },
       "Project": {
@@ -388,7 +438,7 @@
       "get": {
         "summary": "Current principal",
         "responses": {
-          "200": { "description": "Principal" },
+          "200": { "description": "Principal; an API-token caller also gets tokenId and, for a machine-bound token, machineId" },
           "401": { "description": "Unauthenticated" }
         }
       }
@@ -418,6 +468,84 @@
         }
       }
     },
+    "/v1/auth/device": {
+      "post": {
+        "summary": "Start a device authorization for machine enrolment (RFC 8628)",
+        "description": "Anonymous and rate limited per client address. The device code is a secret for the polling client; the user code is shown to the user, who approves it in a browser holding a login session. Codes are stored only as digests and expire after 10 minutes.",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["machine"],
+          "properties": {
+            "machine": { "$ref": "#/components/schemas/MachineIdentity" },
+            "engineVersion": { "type": "string", "maxLength": 64 },
+            "scopes": { "type": "array", "items": { "type": "string", "enum": ["read", "write", "admin"] }, "description": "Extra token scopes. read and write are always granted; admin needs an approver whose role allows it (checked at redeem); superadmin is refused." }
+          }
+        } } } },
+        "responses": {
+          "200": { "description": "Device authorization. verificationUri is built from BRAIN_PUBLIC_URL when set, otherwise from the request (X-Forwarded-Proto and X-Forwarded-Host only from trusted proxies). The page it names ships with the console; until then approve with POST /v1/auth/device/approve.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeviceAuthorization" } } } },
+          "400": { "description": "Invalid machine identity or scope" },
+          "429": { "description": "Rate limited, or too many pending authorizations from this address (5 per IPv4 address or IPv6 /64; 1024 in all) (code rate_limited)" }
+        }
+      }
+    },
+    "/v1/auth/device/approve": {
+      "post": {
+        "summary": "Approve or deny a device authorization by user code",
+        "description": "Needs a login session (not an API token). The flow is bound to the approving user and login session. Approve and deny share the per-account login rate limit. Unknown, expired and already decided codes answer the same 404, each audited.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["userCode"],
+          "properties": { "userCode": { "type": "string", "example": "BCDF-GHJK" }, "deny": { "type": "boolean" } }
+        } } } },
+        "responses": {
+          "200": { "description": "Decision recorded", "content": { "application/json": { "schema": {
+            "type": "object", "properties": { "status": { "type": "string", "enum": ["approved", "denied"] }, "machine": { "$ref": "#/components/schemas/MachineIdentity" } }
+          } } } },
+          "403": { "description": "Not a login session (code forbidden)" },
+          "404": { "description": "Unknown, expired or already decided user code (code not_found)" },
+          "429": { "description": "Rate limited" }
+        }
+      }
+    },
+    "/v1/auth/device/lookup": {
+      "post": {
+        "summary": "Show a pending device authorization by user code before approving it",
+        "description": "Read-only; needs a login session and shares the per-account rate limit of approve. The code travels in the body. Unknown, expired and already decided codes answer the same 404, each audited.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["userCode"], "properties": { "userCode": { "type": "string", "example": "BCDF-GHJK" } }
+        } } } },
+        "responses": {
+          "200": { "description": "The pending request", "content": { "application/json": { "schema": {
+            "type": "object",
+            "properties": {
+              "machine": { "$ref": "#/components/schemas/MachineIdentity" },
+              "engineVersion": { "type": "string" },
+              "scopes": { "type": "array", "items": { "type": "string" } },
+              "requesterAddress": { "type": "string", "description": "Client address that started the flow (through trusted proxies)" },
+              "startedAt": { "type": "string", "format": "date-time" },
+              "expiresAt": { "type": "string", "format": "date-time" }
+            }
+          } } } },
+          "403": { "description": "Not a login session (code forbidden)" },
+          "404": { "description": "Unknown, expired or already decided user code (code not_found)" },
+          "429": { "description": "Rate limited" }
+        }
+      }
+    },
+    "/v1/auth/device/token": {
+      "post": {
+        "summary": "Poll a device authorization; returns a machine-bound API token once approved",
+        "description": "Anonymous; the device code is the credential. Errors are 400 with an RFC 8628 code: authorization_pending, slow_down (add 5 s to the interval), expired_token, access_denied, invalid_grant (unknown or already used). Approval is re-checked here: a logged-out or revoked approving session, or an approving account that changed (password, role) or was removed, ends the flow with access_denied. The token is returned exactly once.",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["deviceCode"], "properties": { "deviceCode": { "type": "string" } }
+        } } } },
+        "responses": {
+          "200": { "description": "Enrolled", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachineEnrolment" } } } },
+          "400": { "description": "RFC 8628 error code, or a scope the approver may not grant" },
+          "409": { "description": "The machine id is enrolled by another user (code machine_owned), or an administrator revoked it (code machine_revoked)" }
+        }
+      }
+    },
     "/v1/users": {
       "get": {
         "summary": "List users (admin)",
@@ -425,6 +553,7 @@
       },
       "post": {
         "summary": "Create a user (admin; creating an admin or superadmin needs a superadmin)",
+        "description": "Needs a login session or a token that is not machine-bound; a machine-bound token answers 403 machine_token_forbidden.",
         "requestBody": {
           "required": true,
           "content": {
@@ -501,7 +630,7 @@
         "responses": {
           "201": { "description": "Created token. The response is {token, apiToken}; apiToken.expiresAt is present only when the token expires, apiToken.scopes and apiToken.projectIds only when set." },
           "400": { "description": "Validation error, for example both expiry fields set, an expiry out of range, an unknown scope or project" },
-          "403": { "description": "Forbidden. A token minted with an API token may only narrow it: scopes, project allow-list and expiry must be a subset of the calling token's." }
+          "403": { "description": "Forbidden. A token minted with an API token may only narrow it: scopes, project allow-list and expiry must be a subset of the calling token's. A machine-bound token cannot mint tokens (code machine_token_forbidden)." }
         }
       }
     },
@@ -509,7 +638,72 @@
       "delete": {
         "summary": "Revoke an API token",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "204": { "description": "Revoked" }, "404": { "description": "Not found" } }
+        "responses": { "204": { "description": "Revoked" }, "403": { "description": "A machine-bound token may revoke only itself (code machine_token_forbidden)" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/v1/machines": {
+      "get": {
+        "summary": "List enrolled machines",
+        "description": "Members see their own machines. A caller with users.manage (admin scope) sees every machine, or one user's with userId; for others userId is ignored.",
+        "parameters": [
+          { "name": "userId", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Machines", "content": { "application/json": { "schema": {
+            "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Machine" } } }
+          } } } }
+        }
+      },
+      "post": {
+        "summary": "Enrol this machine with a login session and mint a machine-bound API token",
+        "description": "Needs a login session (not an API token). The token gets the read and write scopes, plus admin when asked for and the role allows it; never superadmin. Re-enrolment by the owner refreshes the machine, revokes its earlier tokens and reactivates it if the owner revoked it; a machine id enrolled by another user, or revoked by someone else, is refused.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "allOf": [ { "$ref": "#/components/schemas/MachineIdentity" } ],
+          "properties": {
+            "engineVersion": { "type": "string", "maxLength": 64 },
+            "scopes": { "type": "array", "items": { "type": "string", "enum": ["read", "write", "admin"] } }
+          }
+        } } } },
+        "responses": {
+          "201": { "description": "Enrolled; the raw token is returned once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachineEnrolment" } } } },
+          "400": { "description": "Invalid machine identity or scope (names refuse control and Unicode format characters)" },
+          "403": { "description": "Not a login session" },
+          "409": { "description": "The machine id is enrolled by another user (code machine_owned), or someone other than the owner revoked it (code machine_revoked)" }
+        }
+      }
+    },
+    "/v1/machines/{id}": {
+      "patch": {
+        "summary": "Rename a machine",
+        "description": "The owner (write scope) or an admin (admin scope; an admin's or superadmin's machine needs a superadmin). Another user's machine is 404 to a non-admin.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "description": "At most 255 bytes" }, "revision": { "type": "integer", "format": "int64" } }
+        } } } },
+        "responses": {
+          "200": { "description": "Renamed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Machine" } } } },
+          "403": { "description": "Insufficient scope or role" },
+          "404": { "description": "Not found" },
+          "409": { "description": "Revision conflict" }
+        }
+      }
+    },
+    "/v1/machines/{id}/revoke": {
+      "post": {
+        "summary": "Revoke a machine and every token bound to it, in one transaction",
+        "description": "Same authorisation as rename. The next request with a revoked machine's token is 401. Re-enrolment by the owner reactivates the machine with a new token.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "revision", "in": "query", "schema": { "type": "integer", "format": "int64" } }
+        ],
+        "responses": {
+          "200": { "description": "Revoked", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Machine" } } } },
+          "403": { "description": "Insufficient scope or role" },
+          "404": { "description": "Not found" },
+          "409": { "description": "Revision conflict (machine or, for an admin, the owner's account)" }
+        }
       }
     },
     "/v1/projects": {

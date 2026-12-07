@@ -20,6 +20,11 @@ type createUserRequest struct {
 }
 
 func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
+	// A new account carries a password credential; a machine token cannot
+	// create one.
+	if refuseMachineToken(w, r) {
+		return
+	}
 	var body createUserRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)

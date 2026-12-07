@@ -36,6 +36,7 @@ var visibilityExemptRoutes = map[string]string{
 	"GET /v1/users":                         "accounts, admin only",
 	"GET /v1/users/{id}":                    "accounts, admin only",
 	"GET /v1/tokens":                        "the caller's API tokens",
+	"GET /v1/machines":                      "enrolled machines are credentials, not knowledge records; a member is filtered to self",
 	"GET /v1/projects":                      "project metadata, filtered by the project ACL",
 	"GET /v1/projects/{id}":                 "project metadata, gated by the project ACL",
 	"GET /v1/projects/{id}/members":         "project ACL, admin only",

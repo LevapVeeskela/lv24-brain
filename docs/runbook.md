@@ -1380,6 +1380,71 @@ Upgrading to schema 13 (migration `0013_record_visibility`):
   schema-13 database; rolling the binary back needs that backup.
 - Clients older than 0.33 keep working: their writes get `project`.
 
+### Machines
+
+Each `brain login --server` enrols the machine it runs on (see
+`docs/security.md`, section Machines). List and manage machines through the
+API:
+
+- `GET /v1/machines` lists the caller's machines; an admin (admin scope) sees
+  all, or one user's with `?userId=`.
+- `PATCH /v1/machines/{id}` with `{"name": "..."}` renames one.
+- `POST /v1/machines/{id}/revoke` revokes the machine and every token bound to
+  it; the next request with such a token is `401`. Use it for a lost or
+  retired laptop, with a login session. The owner can enrol a machine they
+  revoked themselves again with `brain login --server`; a machine an admin
+  revoked answers `409 machine_revoked` and needs a new identity (below).
+- `GET /v1/audit?action=machine.revoked` (or `machine.enrolled`,
+  `machine.owned_refused`, `machine.revoked_refused`, `auth.device.approved`,
+  `auth.device.lookup`, `auth.device.unknown_code`,
+  `auth.device.redeem_refused`) shows the history.
+- `409 machine_owned` on login means another user enrolled this machine id
+  (for example a copied home directory with the same `machine.json`). An admin
+  revokes nothing in that case; give the second machine its own identity by
+  removing its `machine.json` (the next `brain` command creates a new one).
+- Machine tokens carry `read` and `write` (plus `admin` with
+  `brain login --server --scope admin` for an admin account) and cannot mint
+  or revoke other tokens (`403 machine_token_forbidden`): manage tokens with a
+  login session.
+- Idle machines: `BRAIN_MACHINE_IDLE_EXPIRY` (Go duration, default `2160h` =
+  90 days, `0` disables, otherwise at least `1h`) refuses a machine token
+  whose machine was not seen for longer, with `401 machine_expired`; the user
+  runs `brain login --server` again.
+- `BRAIN_PUBLIC_URL` (an `https://host[:port]` origin, no path) is the origin
+  of links the server hands out, such as the device verification link. Set it
+  behind a reverse proxy; without it the server uses the request's host and
+  trusts `X-Forwarded-Proto` / `X-Forwarded-Host` only from
+  `BRAIN_TRUSTED_PROXIES`. The CLI refuses a link whose scheme, host or port
+  differs from its `server_url`.
+- `brain login --device`: the link `<server>/device` is the console page that
+  ships with S5. Until then the page does not exist; approve the code with a
+  login session through `POST /v1/auth/device/lookup` (check machine and
+  requester address) and `POST /v1/auth/device/approve`, reading the code
+  from stdin (exact commands: `docs/cli.md`, server client). At most 5
+  pending codes per client address (IPv6 /64) and 1024 in all.
+
+Upgrading to schema 14 (migration `0014_machines`):
+
+- The migration creates the `machines` table and adds a nullable
+  `machine_id` column (foreign key, `ON DELETE CASCADE`) to `api_tokens`, with
+  a partial index on it. Existing tokens keep `machine_id` NULL and work as
+  before; nothing is backfilled.
+- Lock and duration: the nullable column without a default does not rewrite
+  `api_tokens`, but the statement takes an `ACCESS EXCLUSIVE` lock on it (the
+  foreign key check scans its rows, all NULL) and the partial index is built
+  under that lock until commit; the new table's foreign key also locks
+  `users` briefly. Token authentication and user changes wait meanwhile;
+  `api_tokens` holds one row per token, so this is short. The migration sets
+  `lock_timeout = 5s`; on a timeout it rolls back and the server refuses to
+  start. Restart to retry; the file is idempotent.
+- The upgrade is gated like every schema change: take a backup and set
+  `BRAIN_DATABASE_BACKUP_CONFIRMED=1`. An older `brain-server` refuses a
+  schema-14 database; rolling the binary back needs that backup.
+- Clients older than 0.33 keep working with `brain login` (no machine row is
+  created); `brain login --server` needs a 0.33 server.
+- Pending device authorizations live in server memory; a restart during a
+  `brain login --device` makes the CLI report an expired code. Run it again.
+
 ### Login and logout (clients)
 
 ```sh
@@ -1400,6 +1465,12 @@ brain logout --config ~/brain-server.yaml
 - `brain logout` revokes the session and its refresh-token family, then clears
   the stored bundle. An access token already issued stays valid until it
   expires (`BRAIN_ACCESS_TTL`, 15 minutes by default).
+- `brain login --server <url> --login <login> --password-stdin` also enrols
+  this machine and stores a machine-bound API token instead of a session pair.
+  `<url>` must equal `server_url` in the config. `brain login --device`
+  (with or without `--server`) prints a code and a URL to approve in a browser
+  that is signed in to the server, then waits; use it for OIDC accounts.
+  `brain logout` then revokes the machine token on the server.
 
 ### Static tokens and BRAIN_TOKEN
 
@@ -1878,10 +1949,10 @@ break installed binaries:
 
 ## 6. Database migrations and the upgrade gate
 
-- Server schema version: **11** (`SchemaVersion` in
+- Server schema version: **14** (`SchemaVersion` in
   `internal/adapters/postgres/postgres.go`). Migrations are embedded from
   `internal/adapters/postgres/migrations/`, from `0001_init.sql` to
-  `0011_record_attribution.sql`.
+  `0014_machines.sql`.
 - On startup the server applies embedded migrations to an empty database.
 - For an existing schema with pending migrations, the server refuses to start
   unless `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. The message names the

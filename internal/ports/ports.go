@@ -612,6 +612,9 @@ type Session struct {
 	RefreshToken string
 	ExpiresAt    time.Time
 	User         domain.User
+	// Notices are best-effort cleanups that failed (for example a previous
+	// machine token that could not be revoked); the CLI prints them.
+	Notices []string
 }
 
 // AuthProvider authenticates users in server mode.

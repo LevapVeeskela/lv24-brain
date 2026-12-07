@@ -17,18 +17,20 @@ import (
 
 func toHTTPAPIToken(record postgres.APITokenRecord) httpapi.APITokenRecord {
 	return httpapi.APITokenRecord{
-		ID:         record.ID,
-		UserID:     record.UserID,
-		Name:       record.Name,
-		Role:       record.Role,
-		Prefix:     record.Prefix,
-		TokenHash:  record.TokenHash,
-		CreatedAt:  record.CreatedAt,
-		ExpiresAt:  record.ExpiresAt,
-		LastUsedAt: record.LastUsedAt,
-		RevokedAt:  record.RevokedAt,
-		Scopes:     toTokenScopes(record.Scopes),
-		ProjectIDs: emptyAsNil(record.ProjectIDs),
+		ID:              record.ID,
+		UserID:          record.UserID,
+		Name:            record.Name,
+		Role:            record.Role,
+		Prefix:          record.Prefix,
+		TokenHash:       record.TokenHash,
+		CreatedAt:       record.CreatedAt,
+		ExpiresAt:       record.ExpiresAt,
+		LastUsedAt:      record.LastUsedAt,
+		RevokedAt:       record.RevokedAt,
+		Scopes:          toTokenScopes(record.Scopes),
+		ProjectIDs:      emptyAsNil(record.ProjectIDs),
+		MachineID:       record.MachineID,
+		MachineLastSeen: record.MachineLastSeen,
 	}
 }
 
@@ -46,6 +48,7 @@ func fromHTTPAPIToken(record httpapi.APITokenRecord) postgres.APITokenRecord {
 		RevokedAt:  record.RevokedAt,
 		Scopes:     fromTokenScopes(record.Scopes),
 		ProjectIDs: record.ProjectIDs,
+		MachineID:  record.MachineID,
 	}
 }
 

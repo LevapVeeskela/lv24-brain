@@ -41,13 +41,22 @@ type Config struct {
 	LoginRateLimit int
 	// TrustedProxies are peers whose X-Forwarded-For is honoured when
 	// attributing requests to clients for rate limiting.
-	TrustedProxies  []netip.Prefix
-	PasswordParams  auth.Argon2Params
-	OIDC            auth.OIDCProvider
-	OIDCAllowSignup bool
-	ConnectorRunner ConnectorRunner
-	Now             func() time.Time
-	Logger          *slog.Logger
+	TrustedProxies []netip.Prefix
+	// PublicURL is the external origin (scheme://host[:port]) used for
+	// links the server hands out, such as the device verification URI.
+	// Empty derives it from the request (forwarded headers only from
+	// TrustedProxies).
+	PublicURL string
+	// MachineIdleExpiry refuses a machine-bound token whose machine was not
+	// seen for longer than this (401 machine_expired). 0 disables the check;
+	// the server sets domain.DefaultMachineIdleExpiry unless configured.
+	MachineIdleExpiry time.Duration
+	PasswordParams    auth.Argon2Params
+	OIDC              auth.OIDCProvider
+	OIDCAllowSignup   bool
+	ConnectorRunner   ConnectorRunner
+	Now               func() time.Time
+	Logger            *slog.Logger
 	// RequestLogger receives one structured record per HTTP request. Nil uses
 	// Logger.
 	RequestLogger *slog.Logger
@@ -78,6 +87,12 @@ type API struct {
 	// accountLimit bounds login attempts per account across all clients.
 	accountLimit *loginLimiter
 	sseTickets   *sseTickets
+	// devices holds pending device authorizations; deviceLimit bounds their
+	// anonymous starts per client address.
+	devices     *deviceFlows
+	deviceLimit *loginLimiter
+	// machinesSeen throttles last_seen writes of machine-bound tokens.
+	machinesSeen *machineSeen
 	// patterns lists every authenticated route pattern in registration order
 	// (route-walking tests enumerate the read routes from it).
 	patterns []string
@@ -174,6 +189,9 @@ func New(cfg Config, store Store) (*API, error) {
 		limit:         newLoginLimiter(cfg.LoginRateLimit, time.Minute, cfg.Now),
 		accountLimit:  newLoginLimiter(cfg.LoginRateLimit, time.Minute, cfg.Now),
 		sseTickets:    newSSETickets(cfg.Now),
+		devices:       newDeviceFlows(cfg.Now),
+		deviceLimit:   newLoginLimiter(cfg.LoginRateLimit, time.Minute, cfg.Now),
+		machinesSeen:  newMachineSeen(cfg.Now),
 
 		privateReadHook: cfg.privateReadHook,
 	}
@@ -222,6 +240,15 @@ func (a *API) routes() {
 	a.authed("POST /v1/auth/sessions/revoke-all", a.revokeOwnSessions, domain.RoleViewer, false)
 	a.mux.HandleFunc("GET /v1/auth/oidc/login", a.oidcLogin)
 	a.mux.HandleFunc("GET /v1/auth/oidc/callback", a.oidcCallback)
+	a.mux.HandleFunc("POST /v1/auth/device", a.startDeviceAuthorization)
+	a.mux.HandleFunc("POST /v1/auth/device/token", a.redeemDeviceAuthorization)
+	a.authedCap("POST /v1/auth/device/approve", a.approveDeviceAuthorization, domain.CapManageOwnMachines)
+	a.authedCap("POST /v1/auth/device/lookup", a.lookupDeviceAuthorization, domain.CapManageOwnMachines)
+
+	a.authedCap("GET /v1/machines", a.listMachines, domain.CapReadOwnMachines)
+	a.authedCap("POST /v1/machines", a.enrollMachine, domain.CapManageOwnMachines)
+	a.authedCapScopeInHandler("PATCH /v1/machines/{id}", a.renameMachine, domain.CapManageOwnMachines)
+	a.authedCapScopeInHandler("POST /v1/machines/{id}/revoke", a.revokeMachine, domain.CapManageOwnMachines)
 
 	a.authedCap("GET /v1/users", a.listUsers, domain.CapManageUsers)
 	a.authedCap("POST /v1/users", a.createUser, domain.CapManageUsers)
@@ -296,6 +323,17 @@ func (a *API) authed(pattern string, handler http.HandlerFunc, min domain.Role, 
 	a.mux.Handle(pattern, a.withAuth(check, requiredScope(pattern, min), allowTicket, handler))
 }
 
+// authedCapScopeInHandler registers a handler that admits every role holding
+// capability but leaves the token scope to the handler (read is the floor):
+// for routes whose capability depends on the target, such as an own machine
+// (machines.manage_own, write scope) versus another user's (users.manage,
+// admin scope). The handler must call requireCapability.
+func (a *API) authedCapScopeInHandler(pattern string, handler http.HandlerFunc, capability domain.Capability) {
+	a.patterns = append(a.patterns, pattern)
+	check := func(role domain.Role) bool { return role.Can(capability) }
+	a.mux.Handle(pattern, a.withAuth(check, domain.TokenScopeRead, false, handler))
+}
+
 // authedCap registers a handler behind authentication and one capability of
 // the role table (domain.Role.Can). The token scope is the capability's scope,
 // so a scoped API token narrows its owner's capabilities.
@@ -354,6 +392,11 @@ func (a *API) withAuth(allowed func(domain.Role) bool, scope domain.TokenScope, 
 				writeErrorCode(w, http.StatusInternalServerError, "internal", "internal server error")
 				return
 			}
+			if errors.Is(err, errMachineIdle) {
+				writeErrorCode(w, http.StatusUnauthorized, machineExpiredCode,
+					"this machine was not seen for too long; run brain login --server again")
+				return
+			}
 			writeAuthError(w)
 			return
 		}
@@ -402,10 +445,32 @@ func (a *API) authenticate(r *http.Request) (auth.Principal, *tokenGrant, error)
 		if err != nil {
 			return auth.Principal{}, nil, err
 		}
+		if a.machineIdle(record) {
+			return auth.Principal{}, nil, errMachineIdle
+		}
+		a.noteMachineSeen(r, record.MachineID)
 		return auth.Principal{User: user, AuthSource: "api_token"}, newTokenGrant(record), nil
 	}
 	principal, err := a.auth.AuthenticateJWT(r.Context(), raw)
 	return principal, nil, err
+}
+
+// machineExpiredCode answers a machine-bound token whose machine was idle
+// longer than Config.MachineIdleExpiry; the CLI tells the user to enrol again.
+const machineExpiredCode = "machine_expired"
+
+// errMachineIdle is a credential error: the token is unusable until the
+// machine enrols again.
+var errMachineIdle = fmt.Errorf("%w: machine idle", auth.ErrInvalidToken)
+
+// machineIdle reports a machine-bound token whose machine was last seen
+// before the idle limit. last_seen comes with the token lookup, so the check
+// adds no query and no write.
+func (a *API) machineIdle(record APITokenRecord) bool {
+	if a.cfg.MachineIdleExpiry <= 0 || record.MachineID == "" || record.MachineLastSeen == nil {
+		return false
+	}
+	return a.cfg.Now().Sub(*record.MachineLastSeen) > a.cfg.MachineIdleExpiry
 }
 
 func bearerToken(r *http.Request) string {

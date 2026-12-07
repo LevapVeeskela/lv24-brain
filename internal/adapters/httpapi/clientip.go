@@ -81,3 +81,13 @@ func remoteHost(r *http.Request) string {
 	}
 	return host
 }
+
+// fromTrustedProxy reports whether the direct peer is a trusted proxy, so
+// its X-Forwarded-* headers may describe the original request.
+func fromTrustedProxy(r *http.Request, trusted []netip.Prefix) bool {
+	if len(trusted) == 0 {
+		return false
+	}
+	addr, err := netip.ParseAddr(remoteHost(r))
+	return err == nil && isTrustedProxy(addr, trusted)
+}

@@ -7,6 +7,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/version"
 )
 
 // NewServerClient builds an authenticated HTTP client for server-only admin
@@ -21,7 +22,7 @@ func NewServerClient(cfg config.BrainConfig) (*httpclient.Client, error) {
 		return nil, domain.NewValidationError("config.server_url", "is required in server mode")
 	}
 	secretStore := secrets.Default()
-	client, err := httpclient.New(httpclient.Config{BaseURL: serverURL, Token: resolveServerToken(secretStore)})
+	client, err := httpclient.New(httpclient.Config{BaseURL: serverURL, Token: resolveServerToken(secretStore), EngineVersion: version.Version})
 	if err != nil {
 		return nil, err
 	}

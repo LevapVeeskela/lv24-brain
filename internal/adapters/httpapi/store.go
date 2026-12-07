@@ -92,6 +92,50 @@ type APITokenRecord struct {
 	Scopes []domain.TokenScope `json:"scopes,omitempty"`
 	// ProjectIDs restricts the token to these projects. Empty means all.
 	ProjectIDs []string `json:"projectIds,omitempty"`
+	// MachineID binds the token to one enrolled machine (S4 §6.1); empty for
+	// tokens minted through POST /v1/tokens. Revoking the machine revokes
+	// the token, and requests with it keep the machine's last_seen current.
+	MachineID string `json:"machineId,omitempty"`
+	// MachineLastSeen is the bound machine's last_seen, set only by
+	// FindAPITokenByHash for the idle-expiry check. Never serialized.
+	MachineLastSeen *time.Time `json:"-"`
+}
+
+// MachineFilter narrows a machine listing. An empty UserID lists every
+// machine (admins only; the HTTP layer decides).
+type MachineFilter struct {
+	UserID string
+	Limit  int
+	Offset int
+}
+
+// MachineStore persists enrolled machines (S4 §6.1). Machine revisions are
+// per machine and never enter the server revision trail or the event
+// stream: machines are credentials, not knowledge.
+type MachineStore interface {
+	// EnrollMachine registers machine for machine.UserID and stores token
+	// bound to it, in one transaction. A machine id enrolled by another user
+	// is domain.ErrMachineOwned. Enrolling an existing machine of the same
+	// user keeps its name, refreshes its platform, engine version and
+	// last_seen and reactivates it when revoked (reactivated is then true).
+	EnrollMachine(ctx context.Context, machine domain.EnrolledMachine, token APITokenRecord, now time.Time) (enrolled domain.EnrolledMachine, stored APITokenRecord, reactivated bool, err error)
+	GetMachine(ctx context.Context, id string) (domain.EnrolledMachine, error)
+	// ListMachines returns machines newest-seen first.
+	ListMachines(ctx context.Context, filter MachineFilter) ([]domain.EnrolledMachine, error)
+	// RenameMachine changes the display name; expected zero skips the
+	// revision check.
+	RenameMachine(ctx context.Context, id, name string, expected int64) (domain.EnrolledMachine, error)
+	// RevokeMachine marks the machine revoked and revokes every token bound
+	// to it in the same transaction, returning how many tokens it revoked.
+	// expected pins the machine revision (zero skips). ownerRevision, when
+	// positive, pins the owner's account revision: a role change between
+	// the caller's authorisation check and this write is a conflict, so an
+	// admin cannot revoke a machine of a user promoted meanwhile.
+	RevokeMachine(ctx context.Context, id string, expected, ownerRevision int64, revokedBy string, now time.Time) (domain.EnrolledMachine, int, error)
+	// TouchMachine records last_seen and, when non-empty, the engine version
+	// of an active machine, unless last_seen is already within
+	// domain.MachineSeenInterval of now.
+	TouchMachine(ctx context.Context, id, engineVersion string, now time.Time) error
 }
 
 // ProjectRecord is a project plus its current server revision.
@@ -253,6 +297,7 @@ func (e *ConflictError) Unwrap() error { return domain.ErrConflict }
 // ports.WriteVisibilityFromContext.
 type Store interface {
 	auth.SessionStore
+	MachineStore
 
 	Ping(ctx context.Context) error
 
