@@ -303,9 +303,15 @@ func TestEndpointOriginDropsCredentialsAndPath(t *testing.T) {
 // numbers, keeping every ranking-derived number. Tokens vary between runs:
 // the fixture records have no updated_at, so the store stamps wall-clock time
 // and the recency term can shift a tie across a second boundary
-// (docs/eval.md).
+// (docs/eval.md). The gate verdict word is masked too, because the gate has
+// a latency check (search p95 under 100 ms) that a slow run fails, for example
+// under the race detector; every ranking-derived check keeps its own status
+// row. Runs of spaces are collapsed, since the dropped row can be the widest
+// of its table.
 func evalGoldenMask(output string) string {
 	categoryRow := regexp.MustCompile(`^(\S+\s+\d+\s+[\d.]+\s+[\d.]+\s+[\d.]+)\s+[\d.]+$`)
+	gateVerdict := regexp.MustCompile(`^gate: (PASS|FAIL)`)
+	spaces := regexp.MustCompile(` {2,}`)
 	lines := make([]string, 0, 32)
 	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
 		if strings.Contains(line, "latency") || strings.Contains(line, "tokens/answer") ||
@@ -315,6 +321,8 @@ func evalGoldenMask(output string) string {
 		if match := categoryRow.FindStringSubmatch(line); match != nil {
 			line = match[1]
 		}
+		line = gateVerdict.ReplaceAllString(line, "gate: *")
+		line = spaces.ReplaceAllString(line, "  ")
 		lines = append(lines, strings.TrimRight(line, " "))
 	}
 	return strings.Join(lines, "\n")

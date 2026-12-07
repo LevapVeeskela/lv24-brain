@@ -377,7 +377,7 @@ Gate, measured on 2026-12-07 on the repository fixtures (52 records, 63 tasks) w
 | recall@5 | 0.968 | 0.968 |
 | MRR | 0.948 | 0.948 |
 | superseded leak | 0/13 | 0/13 |
-| search p95 (query vector apart) | 7.0 ms | 10.7 ms |
+| search p95 (query vector apart) | 4.7 ms | 8.5 ms |
 | search p95 at 10,000 records, synthetic | 14.7 ms | 56.2 ms |
 
 Verdict: pass, with one check not exercised (no fixture task expects an empty answer). On
