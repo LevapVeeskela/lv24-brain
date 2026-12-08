@@ -124,12 +124,21 @@ type Dir struct {
 // directory. Files are written into a staging directory next to root until
 // Commit.
 func Create(root string) (*Dir, error) {
-	entries, err := os.ReadDir(root)
+	info, err := os.Lstat(root)
 	switch {
-	case err == nil && len(entries) > 0:
-		return nil, ErrNotEmpty
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("datasetdir: read %s: %w", root, err)
+	case err == nil:
+		if !info.IsDir() {
+			return nil, fmt.Errorf("datasetdir: %s exists and is not a directory", root)
+		}
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			return nil, fmt.Errorf("datasetdir: read %s: %w", root, readErr)
+		}
+		if len(entries) > 0 {
+			return nil, ErrNotEmpty
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("datasetdir: stat %s: %w", root, err)
 	}
 	parent := filepath.Dir(filepath.Clean(root))
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -150,8 +159,17 @@ func (d *Dir) Commit() error {
 	if d.staging == "" {
 		return errors.New("datasetdir: nothing staged")
 	}
-	if err := os.Remove(d.root); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("datasetdir: replace %s: %w", d.root, err)
+	info, err := os.Lstat(d.root)
+	switch {
+	case err == nil:
+		if !info.IsDir() {
+			return fmt.Errorf("datasetdir: %s exists and is not a directory", d.root)
+		}
+		if err := os.Remove(d.root); err != nil {
+			return fmt.Errorf("datasetdir: replace %s: %w", d.root, err)
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("datasetdir: stat %s: %w", d.root, err)
 	}
 	if err := os.Rename(d.staging, d.root); err != nil {
 		return fmt.Errorf("datasetdir: publish %s: %w", d.root, err)

@@ -442,3 +442,164 @@ func TestMergedStateFrontmatterStaysReadable(t *testing.T) {
 		t.Fatalf("merged body misses a list item:\n%s", body)
 	}
 }
+
+func registryProjectWithDataset(id, dataset string, updated time.Time) map[string]any {
+	project := registryProject(id, id, nil, updated)
+	if dataset != "" {
+		project["dataset"] = dataset
+	}
+	return project
+}
+
+func decodeMergedRegistryProjects(t *testing.T, merged []byte) map[string]string {
+	t.Helper()
+	var doc struct {
+		Projects []struct {
+			ID      string `json:"id"`
+			Dataset string `json:"dataset"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(merged, &doc); err != nil {
+		t.Fatalf("merged registry is not JSON: %v\n%s", err, merged)
+	}
+	out := make(map[string]string, len(doc.Projects))
+	for _, p := range doc.Projects {
+		out[p.ID] = p.Dataset
+	}
+	return out
+}
+
+func TestMergeRegistryDatasetConsent(t *testing.T) {
+	at := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+
+	t.Run("preserves allow when both agree", func(t *testing.T) {
+		base := registryDoc(t, registryProjectWithDataset("alpha", "allow", at))
+		ours := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(time.Minute)))
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(2*time.Minute)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 0 {
+			t.Fatalf("conflicts = %+v, want none", res.Conflicts)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "allow" {
+			t.Fatalf("dataset = %q, want allow", got)
+		}
+	})
+
+	t.Run("change from base wins even when older engine drops key", func(t *testing.T) {
+		// Base allowed; ours kept allow with a newer timestamp while editing another
+		// field; theirs was rewritten by an older engine that dropped "dataset".
+		base := registryDoc(t, registryProjectWithDataset("alpha", "allow", at))
+		oursProj := registryProjectWithDataset("alpha", "allow", at.Add(2*time.Hour))
+		oursProj["name"] = "Alpha Edited"
+		ours := registryDoc(t, oursProj)
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "", at.Add(time.Hour)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 0 {
+			t.Fatalf("conflicts = %+v, want none", res.Conflicts)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "deny" {
+			t.Fatalf("dataset = %q, want deny (fail closed when other side dropped key)", got)
+		}
+	})
+
+	t.Run("one side enables allow from absent base", func(t *testing.T) {
+		base := registryDoc(t, registryProjectWithDataset("alpha", "", at))
+		ours := registryDoc(t, registryProjectWithDataset("alpha", "", at))
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(time.Hour)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 0 {
+			t.Fatalf("conflicts = %+v, want none", res.Conflicts)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "allow" {
+			t.Fatalf("dataset = %q, want allow", got)
+		}
+	})
+
+	t.Run("allow vs deny without base resolves to deny and reports conflict", func(t *testing.T) {
+		base := registryDoc(t)
+		ours := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(2*time.Hour)))
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "deny", at.Add(time.Hour)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 1 || res.Conflicts[0].Field != "alpha-dataset" {
+			t.Fatalf("conflicts = %+v, want alpha-dataset conflict", res.Conflicts)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "deny" {
+			t.Fatalf("dataset = %q, want deny", got)
+		}
+	})
+
+	t.Run("allow vs absent without base resolves to deny and reports conflict", func(t *testing.T) {
+		base := registryDoc(t)
+		ours := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(time.Hour)))
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "", at.Add(2*time.Hour)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 1 || res.Conflicts[0].Field != "alpha-dataset" || res.Conflicts[0].Theirs != "(absent: deny)" {
+			t.Fatalf("conflicts = %+v, want alpha-dataset conflict naming absent deny", res.Conflicts)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "deny" {
+			t.Fatalf("dataset = %q, want deny", got)
+		}
+	})
+
+	t.Run("absent base with ours=deny and theirs=allow resolves to deny and reports conflict", func(t *testing.T) {
+		base := registryDoc(t, registryProjectWithDataset("alpha", "", at))
+		ours := registryDoc(t, registryProjectWithDataset("alpha", "deny", at.Add(time.Hour)))
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(2*time.Hour)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 1 {
+			t.Fatalf("conflicts = %+v, want 1 conflict", res.Conflicts)
+		}
+		c := res.Conflicts[0]
+		if c.Field != "alpha-dataset" || c.Base != "(absent: deny)" || c.Ours != "deny" || c.Theirs != "allow" {
+			t.Fatalf("conflict = %+v", c)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "deny" {
+			t.Fatalf("dataset = %q, want deny", got)
+		}
+	})
+
+	t.Run("absent base with ours=allow and theirs=deny resolves to deny and reports conflict", func(t *testing.T) {
+		base := registryDoc(t, registryProjectWithDataset("alpha", "", at))
+		ours := registryDoc(t, registryProjectWithDataset("alpha", "allow", at.Add(2*time.Hour)))
+		theirs := registryDoc(t, registryProjectWithDataset("alpha", "deny", at.Add(time.Hour)))
+
+		res, err := mergedriver.MergeRegistry(base, ours, theirs, mergedriver.Options{Path: "registry.json"})
+		if err != nil {
+			t.Fatalf("MergeRegistry: %v", err)
+		}
+		if len(res.Conflicts) != 1 {
+			t.Fatalf("conflicts = %+v, want 1 conflict", res.Conflicts)
+		}
+		c := res.Conflicts[0]
+		if c.Field != "alpha-dataset" || c.Base != "(absent: deny)" || c.Ours != "allow" || c.Theirs != "deny" {
+			t.Fatalf("conflict = %+v", c)
+		}
+		if got := decodeMergedRegistryProjects(t, res.Merged)["alpha"]; got != "deny" {
+			t.Fatalf("dataset = %q, want deny", got)
+		}
+	})
+}

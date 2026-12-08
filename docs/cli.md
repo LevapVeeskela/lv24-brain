@@ -31,7 +31,7 @@ brain status
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
 | Connectors | `connection`, `connector`, `agent`, `secret` |
 | Server mode | `login`, `logout`, `password`, `token`, `serve` |
-| Portability | `migrate`, `export`, `import` |
+| Portability | `migrate`, `export`, `import`, `dataset` (`recipes`, `build`, `inspect`) |
 | Maintenance | `update`, `eval`, `completion`, `version`, `help` |
 
 `brain help` is authoritative for flags. Common task-shaped entry points:
@@ -54,6 +54,7 @@ brain record list --as-of 2026-11-01         # historical view
 brain record show <id> [--json]             # one record; prints its external origins when it has any
 brain graph export --format json --project P # knowledge graph (json|graphml|dot|mermaid), see graph-export.md
 brain export --out <dir> --scrub [--strict]  # bundle with credentials and personal data replaced, report printed; see exchange.md
+brain dataset build --recipe decision-rationale --out <dir>  # training dataset from consented projects; see datasets.md
 ```
 
 `brain record show` prints an `origins:` block (one `system  id  first_seen` line per origin, the
@@ -347,6 +348,32 @@ brain takeaway promote <tk-id> --global [--json]
   given only to the background worker, which `reflect submit` never is), printed as
   `brain <command>: <code>: <message>`.
 
+## Datasets
+
+`brain dataset` builds and verifies deterministic training datasets in `local` and `git` modes. There
+is no MCP tool. The full guide is [datasets.md](datasets.md).
+
+```sh
+brain project set <id> --dataset allow|deny      # local/git consent in registry.json (default deny)
+brain dataset recipes [--json]                   # list built-in recipes, formats, labels, limits
+brain dataset build --recipe <name> --out <dir> [--project <id>]... [--since <t>] [--until <t>]
+                    [--kinds <k,...>] [--min-trust verified|stated|inferred] [--harness <h>] [--model <m>]
+                    [--include-unreviewed] [--include-proposed] [--format chat|alpaca|sharegpt|dpo|triplets]
+                    [--seed <n>] [--validation-percent <0..100>] [--strict] [--keep-rejected] [--dry-run]
+                    [--queries <file>] [--include-failed] [--max-examples <n>] [--max-bytes <n>] [--json]
+brain dataset inspect <dir> [--samples <n>] [--json]
+```
+
+- Consent is per project in `registry.json` (`dataset: allow | deny`, absent means `deny`).
+  `brain project list` and `brain project show` display the effective value (`dataset` in `--json`).
+  `build` refuses any named `--project` without `allow` and prints `brain project set <id> --dataset allow`;
+  without `--project` it builds from consented projects and lists excluded ones. No flag or env var bypasses consent.
+- `--out` must be outside the data directory (and outside the git data repo work tree) and empty or new;
+  `--dry-run` omits `--out` (or checks it without creating it), prints counts (`skipped` per reason) and the scrub report, and writes nothing.
+- `--queries <file>` loads labelled queries for `retrieval-triplets` (reports line numbers on bad JSON or query entries); `--include-failed` includes failed sessions (`meta.set=failed`) in `session-trajectories`.
+- Server mode refuses `brain dataset build` and `brain project set --dataset` (server jobs and per-user consent come in a later release); `recipes` and `inspect` work in every mode.
+- `brain dataset inspect` exits `1` when any file hash, size, file list, line count, or `chat` split group check fails.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -430,4 +457,5 @@ required `session_id`/`harness` arguments of the four MCP record writes
 - [Architecture](ARCHITECTURE.md) — how commands map to use cases and adapters.
 - [MCP](mcp.md) — the 21-tool agent surface.
 - [Reflection](reflection.md) — takeaways: reflect, review, promote, feedback.
+- [Datasets](datasets.md) — recipes, formats, consent, scrubbing, and integrity checks.
 - [Status](status.md) — what is shipped and what is still a gap.

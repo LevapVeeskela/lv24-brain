@@ -462,3 +462,64 @@ func TestSaveProjectStampsPathProvenance(t *testing.T) {
 		t.Fatalf("stored provenance = %+v, want the registry to keep both owners", stored.PathProvenance)
 	}
 }
+
+func TestSaveProjectDatasetConsent(t *testing.T) {
+	useCase, _ := newProjectTestApp(t)
+	ctx := context.Background()
+
+	// New project has empty (deny) consent by default.
+	created, err := useCase.SaveProject(ctx, app.ProjectInput{ID: "demo"})
+	if err != nil {
+		t.Fatalf("SaveProject(create): %v", err)
+	}
+	if created.Dataset != "" || created.AllowsDataset() {
+		t.Fatalf("default Dataset = %q (allows=%v), want empty/deny", created.Dataset, created.AllowsDataset())
+	}
+
+	// Setting allow persists and survives an unrelated update with Dataset == nil.
+	allowed, err := useCase.SaveProject(ctx, app.ProjectInput{
+		ID:      "demo",
+		Dataset: projectValue(domain.DatasetConsentAllow),
+	})
+	if err != nil {
+		t.Fatalf("SaveProject(allow): %v", err)
+	}
+	if allowed.Dataset != domain.DatasetConsentAllow || !allowed.AllowsDataset() {
+		t.Fatalf("allowed = %+v", allowed)
+	}
+
+	unchanged, err := useCase.SaveProject(ctx, app.ProjectInput{
+		ID:            "demo",
+		DefaultBranch: projectValue("main"),
+	})
+	if err != nil {
+		t.Fatalf("SaveProject(branch): %v", err)
+	}
+	if unchanged.Dataset != domain.DatasetConsentAllow || !unchanged.AllowsDataset() {
+		t.Fatalf("unrelated update dropped Dataset consent: %+v", unchanged)
+	}
+
+	// Invalid consent is rejected without changing the stored value.
+	if _, err := useCase.SaveProject(ctx, app.ProjectInput{
+		ID:      "demo",
+		Dataset: projectValue(domain.ProjectDatasetConsent("invalid")),
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("SaveProject(invalid) err = %v, want ErrValidation", err)
+	}
+	stored, err := useCase.GetProject(ctx, "demo")
+	if err != nil || stored.Dataset != domain.DatasetConsentAllow {
+		t.Fatalf("stored after invalid write = %+v, err = %v", stored, err)
+	}
+
+	// Setting deny revokes consent.
+	denied, err := useCase.SaveProject(ctx, app.ProjectInput{
+		ID:      "demo",
+		Dataset: projectValue(domain.DatasetConsentDeny),
+	})
+	if err != nil {
+		t.Fatalf("SaveProject(deny): %v", err)
+	}
+	if denied.Dataset != domain.DatasetConsentDeny || denied.AllowsDataset() {
+		t.Fatalf("denied = %+v", denied)
+	}
+}

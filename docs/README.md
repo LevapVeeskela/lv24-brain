@@ -29,6 +29,7 @@ Chinese). This page indexes the repository docs by audience.
 | [embeddings.md](embeddings.md) | Embedding sidecar: what is sent where, `brain index --vectors`, foreign vectors, vector dedup signal, unify report columns, rebuild |
 | [memos.md](memos.md) | Memos: personal scratch notes, limits, trash, CAS and agent rules (0.29) |
 | [reflection.md](reflection.md) | Reflection and takeaways: reflect flow, review, promotion, feedback, trust rules, config |
+| [datasets.md](datasets.md) | Training datasets: `brain dataset`, recipes, formats, project consent, scrubbing, `inspect` |
 | [exchange.md](exchange.md) | LV24 Exchange Format (LvEF v1) for portable knowledge |
 | [mcp.md](mcp.md) | MCP contract: 21 tools, resources, refusal codes, pagination |
 | [hooks.md](hooks.md) | Agent session hooks: per-harness events, capture levels, subsets, status, candidate harnesses |

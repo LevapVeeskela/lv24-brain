@@ -36,8 +36,12 @@ type registryProject struct {
 	// PathProvenance is the machine id that registered each path. Optional:
 	// registries written by older engines have no such key.
 	PathProvenance map[string]string `json:"path_provenance,omitempty"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
+	// Dataset is the dataset consent (allow | deny). Optional: absent means
+	// deny, and an engine that does not know the key drops it on rewrite,
+	// which also reads as deny (fail closed; docs/schema-compat.md).
+	Dataset   domain.ProjectDatasetConsent `json:"dataset,omitempty"`
+	CreatedAt time.Time                    `json:"created_at"`
+	UpdatedAt time.Time                    `json:"updated_at"`
 }
 
 // PutProject inserts or replaces one project in the root registry.json. The
@@ -234,6 +238,7 @@ func registryProjectFromDomain(project domain.Project) registryProject {
 		RepoURL:        project.RepoURL,
 		DefaultBranch:  project.DefaultBranch,
 		PathProvenance: project.PathProvenance,
+		Dataset:        project.Dataset,
 		CreatedAt:      project.CreatedAt.UTC(),
 		UpdatedAt:      project.UpdatedAt.UTC(),
 	}
@@ -256,9 +261,20 @@ func (record registryProject) project() domain.Project {
 		RepoURL:        record.RepoURL,
 		DefaultBranch:  record.DefaultBranch,
 		PathProvenance: record.PathProvenance,
+		Dataset:        readDatasetConsent(record.Dataset),
 		CreatedAt:      record.CreatedAt.UTC(),
 		UpdatedAt:      record.UpdatedAt.UTC(),
 	}
+}
+
+// readDatasetConsent keeps allow and deny and reads any other non-empty value
+// (written by a newer engine or by hand) as deny, so consent fails closed and
+// an unrelated project edit is not blocked by validation.
+func readDatasetConsent(value domain.ProjectDatasetConsent) domain.ProjectDatasetConsent {
+	if value == "" || value.Valid() {
+		return value
+	}
+	return domain.DatasetConsentDeny
 }
 
 func nonNilStrings(values []string) []string {

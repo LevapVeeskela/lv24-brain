@@ -207,6 +207,8 @@ func runCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runMigrate(rest, stdout, stderr)
 	case "export":
 		return runExport(rest, stdout, stderr)
+	case "dataset":
+		return runDataset(rest, stdout, stderr)
 	case "import":
 		return runImport(rest, stdout, stderr)
 	case "secret":
@@ -299,6 +301,7 @@ Commands:
   migrate    Import a legacy .brain data directory or engram; --rollback reverts an import
   export     Export curated records to an LV24 Exchange bundle (directory or .zip)
   import     Import curated records from an LV24 Exchange bundle
+  dataset    Build training datasets from consented projects (dataset recipes|build|inspect)
   secret     Manage OS-backed secrets (set, list, remove)
   login      Authenticate against a server-mode brain
   logout     Revoke the server session and clear stored tokens (--all: every session)
@@ -334,7 +337,7 @@ Projects:
   brain project set <id> [--name <name>] [--path <p>]... [--add-path <p>]... [--alias <a>]...
                     [--kind app|service|repository|infra|other]
                     [--repo <url>] [--branch <b>]
-                    [--clear-paths] [--clear-aliases] [--json]
+                    [--clear-paths] [--clear-aliases] [--dataset allow|deny] [--json]
 
 Update:
   brain update --check      Check for a newer release
@@ -811,6 +814,7 @@ var projectValueFlags = map[string]bool{
 	"name":     true,
 	"path":     true,
 	"add-path": true,
+	"dataset":  true,
 	"alias":    true,
 	"kind":     true,
 	"repo":     true,
@@ -864,6 +868,7 @@ func runProjectList(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "project list", err)
 	}
+	showDatasetConsent(*cfgPath, projects)
 	if *asJSON {
 		if projects == nil {
 			projects = []domain.Project{}
@@ -904,6 +909,7 @@ func runProjectShow(args []string, stdout, stderr io.Writer) int {
 		}
 		return reportError(stderr, "project show", err)
 	}
+	project = showProjectDataset(*cfgPath, project)
 	if err := printProject(stdout, project, *asJSON); err != nil {
 		return reportError(stderr, "project show", err)
 	}
@@ -959,6 +965,7 @@ func runProjectSet(args []string, stdout, stderr io.Writer) int {
 	branch := fs.String("branch", "", "default branch")
 	clearPaths := fs.Bool("clear-paths", false, "clear all paths")
 	clearAliases := fs.Bool("clear-aliases", false, "clear all aliases")
+	datasetConsent := fs.String("dataset", "", "dataset consent: allow or deny (local and git modes)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	var paths, aliases []string
 	seenPaths := map[string]bool{}
@@ -1053,6 +1060,13 @@ func runProjectSet(args []string, stdout, stderr io.Writer) int {
 		value := strings.TrimSpace(*branch)
 		input.DefaultBranch = &value
 	}
+	if seen["dataset"] {
+		value, code := projectDatasetFlag(*cfgPath, *datasetConsent, stderr)
+		if code != 0 {
+			return code
+		}
+		input.Dataset = &value
+	}
 
 	useCase, closeRuntime, err := projectRuntime(*cfgPath)
 	if err != nil {
@@ -1086,6 +1100,7 @@ func runProjectSet(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "project set", err)
 	}
+	project = showProjectDataset(*cfgPath, project)
 	if err := printProject(stdout, project, *asJSON); err != nil {
 		return reportError(stderr, "project set", err)
 	}
@@ -1113,13 +1128,14 @@ func printProject(w io.Writer, project domain.Project, asJSON bool) error {
 }
 
 func printProjectLine(w io.Writer, project domain.Project) {
-	fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s\n",
+	fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n",
 		project.ID,
 		valueOr(string(project.Kind), "-"),
 		valueOr(project.Name, "-"),
 		joinValues(project.Paths),
 		valueOr(project.RepoURL, "-"),
 		valueOr(project.DefaultBranch, "-"),
+		"dataset:"+valueOr(string(project.Dataset), "-"),
 	)
 }
 
@@ -1131,6 +1147,9 @@ func printProjectDetail(w io.Writer, project domain.Project) {
 	fmt.Fprintf(w, "aliases: %s\n", joinValues(project.Aliases))
 	fmt.Fprintf(w, "repo: %s\n", valueOr(project.RepoURL, "-"))
 	fmt.Fprintf(w, "branch: %s\n", valueOr(project.DefaultBranch, "-"))
+	if project.Dataset != "" {
+		fmt.Fprintf(w, "dataset: %s\n", project.Dataset)
+	}
 	if project.CreatedAt.IsZero() {
 		fmt.Fprintln(w, "created_at: unknown")
 	} else {
@@ -1157,7 +1176,7 @@ func printProjectUsage(w io.Writer) {
   brain project set <id> [--name <name>] [--path <p>]... [--add-path <p>]... [--alias <a>]...
                     [--kind app|service|repository|infra|other]
                     [--repo <url>] [--branch <b>]
-                    [--clear-paths] [--clear-aliases] [--json]
+                    [--clear-paths] [--clear-aliases] [--dataset allow|deny] [--json]
   brain project add <id> ...   (synonym of set)
   brain project members <id> [add <login> --role viewer|member|maintainer | remove <login> | restrict | open]
   brain project adopt [--apply] [--json]
@@ -1167,7 +1186,8 @@ stored paths (one checkout per machine, e.g. Windows and macOS). --clear-paths a
 --clear-aliases store an explicitly empty list and cannot be combined with the
 corresponding repeatable flag. Creating a project without --name uses the id
 as its name. Omitted flags keep their stored values. A retired checkout path is
-refused; see retired_paths in brain.yaml.
+refused; see retired_paths in brain.yaml. --dataset sets the training-dataset
+consent of the project (default deny; local and git modes; see docs/datasets.md).
 `)
 }
 

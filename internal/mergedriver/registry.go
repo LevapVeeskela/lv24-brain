@@ -24,7 +24,10 @@ type registryProject struct {
 	aliases        []string
 	paths          []string
 	pathProvenance map[string]string
-	updatedAt      time.Time
+	// dataset is the raw dataset consent ("allow", "deny", empty when the
+	// key is absent); anything but "allow" means deny.
+	dataset   string
+	updatedAt time.Time
 }
 
 func parseRegistry(data []byte) (registryDocument, error) {
@@ -91,6 +94,12 @@ func decodeRegistryProject(raw map[string]json.RawMessage) (registryProject, err
 			return registryProject{}, fmt.Errorf("project %q path_provenance: %w", project.id, err)
 		}
 	}
+	if value, ok := raw["dataset"]; ok {
+		if err := json.Unmarshal(value, &project.dataset); err != nil {
+			// A value that is not a string is no allow: it reads as deny.
+			project.dataset = "invalid"
+		}
+	}
 	if value, ok := raw["updated_at"]; ok {
 		var timestamp time.Time
 		if err := json.Unmarshal(value, &timestamp); err == nil {
@@ -111,7 +120,11 @@ func mergeRegistryProjects(base, ours, theirs registryDocument, opts Options) (m
 		switch {
 		case inOurs && inTheirs:
 			winner, loser := pickRegistryWinner(baseProject, inBase, ourProject, theirProject)
-			merged[id] = mergeRegistryRecord(winner, loser)
+			record := mergeRegistryRecord(winner, loser)
+			if conflict, ok := mergeDatasetConsent(&record, baseProject, inBase, ourProject, theirProject, opts); ok {
+				conflicts = append(conflicts, conflict)
+			}
+			merged[id] = record
 		case inOurs:
 			if inBase && sameRecord(ourProject, baseProject) {
 				// Deleted on the incoming side while we kept it unchanged.
@@ -227,6 +240,65 @@ func mergeRegistryRecord(winner, loser registryProject) registryProject {
 		delete(record.raw, "path_provenance")
 	}
 	return record
+}
+
+// mergeDatasetConsent settles the dataset consent of a record both sides
+// kept. Only "allow" allows; an absent key and any other value deny. When the
+// two sides agree on allow vs deny, the merged record keeps that decision. When
+// they differ, a side whose raw dataset field equals the base did not change
+// consent, so the other side's change wins (including an older engine dropping
+// the key from "allow" to absent/deny). If both sides changed the field from
+// base (or there is no base) and diverge on allow/deny, the conflict resolves
+// strictly to deny and is reported. The merged record always carries an
+// explicit value then, so the loser's "allow" is never kept by the unknown-key
+// preservation of mergeRegistryRecord.
+func mergeDatasetConsent(record *registryProject, base registryProject, inBase bool, ours, theirs registryProject, opts Options) (Conflict, bool) {
+	ourAllow, theirAllow := ours.dataset == datasetAllow, theirs.dataset == datasetAllow
+	if ourAllow == theirAllow {
+		return Conflict{}, false
+	}
+	allow := false
+	reported := false
+	switch {
+	case inBase && ours.dataset == base.dataset:
+		allow = theirAllow
+	case inBase && theirs.dataset == base.dataset:
+		allow = ourAllow
+	default:
+		reported = true
+	}
+	value := datasetDeny
+	if allow {
+		value = datasetAllow
+	}
+	record.dataset = value
+	if raw, err := json.Marshal(value); err == nil {
+		record.raw["dataset"] = raw
+	}
+	if !reported {
+		return Conflict{}, false
+	}
+	return Conflict{
+		Kind:   "registry",
+		Field:  record.id + "-dataset",
+		Base:   datasetText(base.dataset),
+		Ours:   datasetText(ours.dataset),
+		Theirs: datasetText(theirs.dataset),
+		Path:   opts.Path,
+	}, true
+}
+
+const (
+	datasetAllow = "allow"
+	datasetDeny  = "deny"
+)
+
+// datasetText names a side's consent for a conflict report.
+func datasetText(value string) string {
+	if value == "" {
+		return "(absent: deny)"
+	}
+	return value
 }
 
 // unionStrings merges two claim lists without duplicates. Keys are

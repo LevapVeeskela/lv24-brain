@@ -23,6 +23,9 @@ type ProjectInput struct {
 	Kind          *domain.ProjectKind
 	RepoURL       *string
 	DefaultBranch *string
+	// Dataset sets the dataset consent (allow or deny). Only the CLI sets
+	// it; MCP tools have no way to change consent.
+	Dataset *domain.ProjectDatasetConsent
 }
 
 // ListProjects returns the project registry sorted by ID.
@@ -117,6 +120,14 @@ func (a *App) SaveProject(ctx context.Context, input ProjectInput) (domain.Proje
 	}
 	if input.DefaultBranch != nil {
 		project.DefaultBranch = strings.TrimSpace(*input.DefaultBranch)
+	}
+	if input.Dataset != nil {
+		consent := *input.Dataset
+		if !consent.Valid() {
+			return domain.Project{}, domain.NewValidationError("project.dataset",
+				fmt.Sprintf("unknown dataset consent %q (allow or deny)", consent))
+		}
+		project.Dataset = consent
 	}
 
 	if project.Kind == "" {

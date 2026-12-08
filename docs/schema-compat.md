@@ -221,3 +221,24 @@ Privacy guarantees:
 
 The prompt zone exists only in local and git mode. Server mode has no prompt
 store, so the commands report that the feature is unavailable.
+
+## Project registry consent
+
+Each entry in `registry.json` (`version: 1`) accepts an optional `dataset` key:
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `dataset` | `allow` \| `deny` | omitted (`deny`) | Whether `brain dataset build` may read the project's data in `local` and `git` modes (`brain project set <id> --dataset allow\|deny`). |
+
+Compatibility guarantees when a data repository is shared across machines:
+
+1. **Fail closed on read.** An absent `dataset` key or any unknown non-empty value reads as `deny`.
+2. **Older engines still read the registry.** An older engine ignores the unknown `dataset` key when
+   loading `registry.json`. If an older engine rewrites a project entry (for example during an
+   unrelated `brain project set`), it drops the `dataset` key, which reads back as `deny` — acceptable
+   because consent fails closed; re-run `brain project set <id> --dataset allow` if needed.
+3. **Merge driver (`lv24-registry`).** Keeps `dataset` on merges. When both sides agree, the value
+   stays; when one side changed consent relative to the common base (including an older engine
+   dropping the key), that side wins; when two branches created the same project with `allow` vs
+   `deny` (or absent) and no common base, the merge resolves to `deny` and writes a conflict record
+   (`<id>-dataset`). See [datasets.md](datasets.md).

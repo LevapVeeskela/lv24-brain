@@ -275,3 +275,40 @@ func TestInspectReportsUnlistedFiles(t *testing.T) {
 		t.Fatalf("findings = %+v", res.Findings)
 	}
 }
+
+func TestCreateAndCommitRefuseRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "existing.txt")
+	const sentinel = "keep-me-intact\n"
+	if err := os.WriteFile(filePath, []byte(sentinel), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := datasetdir.Create(filePath); err == nil {
+		t.Fatal("Create(regular file) succeeded, want error")
+	}
+	got, err := os.ReadFile(filePath)
+	if err != nil || string(got) != sentinel {
+		t.Fatalf("file after Create: %q, err=%v", got, err)
+	}
+
+	// Even if root becomes a regular file after Create, Commit refuses without
+	// removing or overwriting the file.
+	raceTarget := filepath.Join(dir, "race-target")
+	d, err := datasetdir.Create(raceTarget)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	defer func() { _ = d.Abort() }()
+	write(t, d, "data/train.jsonl", "{}\n")
+	if err := os.WriteFile(raceTarget, []byte(sentinel), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Commit(); err == nil {
+		t.Fatal("Commit over regular file succeeded, want error")
+	}
+	got, err = os.ReadFile(raceTarget)
+	if err != nil || string(got) != sentinel {
+		t.Fatalf("file after Commit: %q, err=%v", got, err)
+	}
+}
