@@ -613,3 +613,22 @@ func TestUpdateRefusesNullVisibility(t *testing.T) {
 	resp, payload = jsonRequest(t, http.MethodPatch, ts.URL+"/v1/notes/"+note.ID, map[string]any{"body": "c"}, admin.AccessToken)
 	requireStatus(t, resp, payload, http.StatusOK)
 }
+
+// TestDeviceRedeemRevokeAllWithPastClock checks PRE-1: store.now uses the
+// fixture clock so revoke-all recheck passes even with a 2020-01-01 clock.
+func TestDeviceRedeemRevokeAllWithPastClock(t *testing.T) {
+	f := newMachineFixtureAt(t, time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC), nil)
+	started := f.startDevice(t, machineA)
+	f.approve(t, "member", started.UserCode, http.StatusOK)
+	f.do(t, http.MethodPost, "/v1/auth/sessions/revoke-all", nil, f.sessions["member"].AccessToken, http.StatusNoContent)
+	f.clock.Advance(6 * time.Second)
+	status, body := f.pollDevice(t, started.DeviceCode)
+	requireDeviceError(t, status, body, deviceErrDenied)
+	if _, err := f.store.GetMachine(context.Background(), machineA); err == nil {
+		t.Fatal("a refused redeem enrolled the machine")
+	}
+	events := listAuditForTest(t, f.ts.URL, f.sessions["super"].AccessToken, "?action="+AuditDeviceRedeemRefused)
+	if len(events) != 1 || events[0].Detail["reason"] != "session_revoked" {
+		t.Fatalf("audit = %+v", events)
+	}
+}

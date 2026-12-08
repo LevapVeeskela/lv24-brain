@@ -77,9 +77,15 @@ func newMachineFixture(t *testing.T) *machineFixture {
 // newMachineFixtureWith applies mutate to the API config before start.
 func newMachineFixtureWith(t *testing.T, mutate func(*Config)) *machineFixture {
 	t.Helper()
-	clock := &manualClock{now: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
+	return newMachineFixtureAt(t, time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC), mutate)
+}
+
+func newMachineFixtureAt(t *testing.T, start time.Time, mutate func(*Config)) *machineFixture {
+	t.Helper()
+	clock := &manualClock{now: start}
 	logs := &lockedBuffer{}
 	store := &touchCountingStore{MemoryStore: NewMemoryStore()}
+	store.now = clock.Now
 	f := &machineFixture{store: store, clock: clock, logs: logs, sessions: map[string]sessionResponse{}, users: map[string]UserRecord{}}
 	accounts := []struct {
 		key, login, password string
