@@ -153,7 +153,7 @@ func runSessionShow(args []string, stdout, stderr io.Writer) int {
 		stored  []domain.SessionEvent
 	)
 	if *events {
-		result, readErr := application.ReadSessionEvents(ctx, fsstore.NewSessionLog(cfg.DataDir),
+		result, readErr := application.ReadSessionEvents(ctx, fsstore.NewSessionLog(sessionHookLogDir(cfg)),
 			app.SessionEventsOptions{ProjectID: selector, ID: positional[0], Limit: *limit})
 		session, stored, err = result.Session, result.Events, readErr
 	} else {
@@ -194,7 +194,7 @@ func runSessionPrune(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer closeApp()
-	removed, err := application.PruneSessionEvents(context.Background(), fsstore.NewSessionLog(cfg.DataDir))
+	removed, err := application.PruneSessionEvents(context.Background(), fsstore.NewSessionLog(sessionHookLogDir(cfg)))
 	if err != nil {
 		return reportError(stderr, "session prune", err)
 	}

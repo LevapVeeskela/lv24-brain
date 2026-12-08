@@ -168,6 +168,16 @@ func (a *API) recordPrivateReads(r *http.Request, reads []privateRead) {
 	if a.privateReadHook == nil || len(reads) == 0 {
 		return
 	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			a.logger.Error("private read hook panicked",
+				"request_id", requestIDFrom(r.Context()),
+				"method", r.Method,
+				"path", r.URL.Path,
+				"panic", rec,
+			)
+		}
+	}()
 	a.privateReadHook(r, reads)
 }
 

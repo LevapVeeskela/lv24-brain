@@ -76,6 +76,41 @@
           "arch": { "type": "string" }
         }
       },
+      "WorkSession": {
+        "type": "object",
+        "description": "A harness work session (S1 session record plus server ownership). visibility is private or project.",
+        "required": ["id", "harness", "session", "machineId", "status", "startedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "projectId": { "type": "string" },
+          "schemaVersion": { "type": "integer" },
+          "harness": { "type": "string" },
+          "session": { "type": "string", "description": "Native harness session id" },
+          "machine": { "type": "string" },
+          "machineId": { "type": "string" },
+          "status": { "type": "string", "enum": ["open", "closed", "abandoned"] },
+          "startedAt": { "type": "string", "format": "date-time" },
+          "endedAt": { "type": "string", "format": "date-time" },
+          "capture": { "type": "string", "enum": ["metadata", "prompts", "excerpt", "full"] },
+          "visibility": { "type": "string", "enum": ["private", "project"] },
+          "userId": { "type": "string" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "WorkSessionPutResult": {
+        "type": "object",
+        "properties": { "session": { "$ref": "#/components/schemas/WorkSession" }, "created": { "type": "boolean" } }
+      },
+      "WorkSessionEvent": {
+        "type": "object",
+        "required": ["seq", "t", "e"],
+        "properties": {
+          "seq": { "type": "integer", "format": "int64" },
+          "t": { "type": "string", "format": "date-time" },
+          "e": { "type": "string", "description": "Event kind (S1 §4.3)" }
+        },
+        "additionalProperties": true
+      },
       "Machine": {
         "type": "object",
         "properties": {
@@ -703,6 +738,113 @@
           "403": { "description": "Insufficient scope or role" },
           "404": { "description": "Not found" },
           "409": { "description": "Revision conflict (machine or, for an admin, the owner's account)" }
+        }
+      }
+    },
+    "/v1/sessions": {
+      "get": {
+        "summary": "List work sessions (S4 §6.2)",
+        "description": "A member is always filtered to their own sessions; the user filter is honoured for an admin only. An admin reading another user's private session is recorded by the private-read hook.",
+        "parameters": [
+          { "name": "user", "in": "query", "schema": { "type": "string" } },
+          { "name": "machine", "in": "query", "schema": { "type": "string" } },
+          { "name": "project", "in": "query", "schema": { "type": "string" } },
+          { "name": "harness", "in": "query", "schema": { "type": "string" } },
+          { "name": "key", "in": "query", "description": "Session key (16 hex characters); needs harness", "schema": { "type": "string" } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "closed", "abandoned"] } },
+          { "name": "since", "in": "query", "description": "RFC 3339; sessions started at or after it", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Sessions, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/WorkSession" } } } } } } },
+          "400": { "description": "Invalid filter (code invalid_argument)" }
+        }
+      }
+    },
+    "/v1/sessions/{id}": {
+      "get": {
+        "summary": "Read one work session",
+        "description": "The owner and an admin read it; another member reads it only when its visibility is project and they can read the project. An invisible session is 404.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "responses": {
+          "200": { "description": "Session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSession" } } } },
+          "404": { "description": "Not found or not visible" }
+        }
+      },
+      "put": {
+        "summary": "Create or update a work session (idempotent upsert)",
+        "description": "Needs a machine-bound token; the body machineId must be the token's machine. user and machine never change after creation. expectedUpdatedAt makes the write a compare-and-set; createOnly returns the stored session unchanged when it exists. A closed or abandoned session is not reopened. Visibility is private (default) or project.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "allOf": [ { "$ref": "#/components/schemas/WorkSession" } ], "properties": { "expectedUpdatedAt": { "type": "string", "format": "date-time" }, "createOnly": { "type": "boolean" } } } } } },
+        "responses": {
+          "200": { "description": "Updated (or createOnly hit an existing session)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSessionPutResult" } } } },
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSessionPutResult" } } } },
+          "400": { "description": "Invalid session (code invalid_argument), or the id does not derive from the body" },
+          "403": { "description": "Not a machine-bound token (code machine_token_required), or no write access to the project" },
+          "404": { "description": "The id belongs to another user" },
+          "409": { "description": "Another machine of the same user (code session_machine_mismatch), stale expectedUpdatedAt (code session_stale), or reopening a closed session (code session_status_conflict)" }
+        }
+      }
+    },
+    "/v1/sessions/{id}/events": {
+      "get": {
+        "summary": "Read the events of a work session, ordered by seq",
+        "description": "Same visibility as the session. seq may have gaps.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } },
+          { "name": "after", "in": "query", "description": "Return events with seq greater than this", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "limit", "in": "query", "description": "Default 500", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Events", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/WorkSessionEvent" } } } } } } },
+          "404": { "description": "Not found or not visible" }
+        }
+      },
+      "post": {
+        "summary": "Append a batch of session events",
+        "description": "Needs a machine-bound token of the session's machine and an Idempotency-Key header; a replayed key returns the stored response with Idempotent-Replay: true (a different body with the same key returns 409 idempotency_conflict), and a repeated seq is a no-op. At most 100 events and 2 MiB per batch, 2000 events and 2 MiB per session (later events are dropped and counted), 600 events per minute per machine. An event above the server capturePolicy is refused.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["events"], "properties": { "events": { "type": "array", "maxItems": 100, "items": { "$ref": "#/components/schemas/WorkSessionEvent" } } } } } } },
+        "responses": {
+          "200": { "description": "Appended", "content": { "application/json": { "schema": { "type": "object", "properties": { "inserted": { "type": "integer" }, "duplicates": { "type": "integer" }, "dropped": { "type": "integer" } } } } } },
+          "400": { "description": "Invalid batch (code invalid_argument), missing key (code idempotency_key_required), or an event above capturePolicy (code capture_level_exceeded)" },
+          "403": { "description": "Not a machine-bound token (code machine_token_required)" },
+          "404": { "description": "Unknown session or another user's" },
+          "409": { "description": "Another machine of the same user (code session_machine_mismatch) or Idempotency-Key reused with a different body (code idempotency_conflict)" },
+          "413": { "description": "Batch above 2 MiB" },
+          "429": { "description": "More than 600 events per minute from this machine; see Retry-After" }
+        }
+      }
+    },
+    "/v1/sessions/{id}/records": {
+      "get": {
+        "summary": "Records attributed to a work session",
+        "description": "Notes, decisions, attempts and handoffs whose session column matches, filtered by the caller's record visibility; at most 500.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "responses": {
+          "200": { "description": "Records" },
+          "404": { "description": "Not found or not visible" }
+        }
+      }
+    },
+    "/v1/sessions/{id}/transcript": {
+      "post": {
+        "summary": "Upload or replace the session transcript (gzip)",
+        "description": "Needs a machine-bound token of the session's machine, session capture full and a server policy that allows transcripts. The body is streamed to a temporary file under BRAIN_DATA_DIR/transcripts and renamed into place; at most 20 MiB compressed and 200 MiB decompressed. There is no read or delete route.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "requestBody": { "required": true, "content": { "application/gzip": { "schema": { "type": "string", "format": "binary" } } } },
+        "responses": {
+          "201": { "description": "Stored", "content": { "application/json": { "schema": { "type": "object", "properties": { "sessionId": { "type": "string" }, "bytes": { "type": "integer" }, "decompressedBytes": { "type": "integer" }, "replaced": { "type": "boolean" } } } } } },
+          "400": { "description": "Not gzip (code transcript_not_gzip) or session capture below full (code capture_level_exceeded)" },
+          "403": { "description": "Not a machine-bound token (code machine_token_required) or transcripts not allowed (code transcript_upload_disabled)" },
+          "404": { "description": "Unknown session or another user's" },
+          "409": { "description": "Another machine of the same user (code session_machine_mismatch)" },
+          "413": { "description": "Above the compressed or decompressed cap" },
+          "503": { "description": "BRAIN_DATA_DIR is not set" }
         }
       }
     },

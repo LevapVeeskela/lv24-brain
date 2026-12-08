@@ -61,8 +61,8 @@ func TestMachinesMigratorUpgradesSchema13(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if len(result.Applied) != 1 || result.Applied[0] != 14 || result.Version != SchemaVersion || SchemaVersion != 14 {
-		t.Fatalf("migration result = %+v, want [14] applied", result)
+	if len(result.Applied) == 0 || result.Applied[0] != 14 || result.Version != SchemaVersion {
+		t.Fatalf("migration result = %+v, want 14 first", result)
 	}
 	legacy, err := store.FindAPITokenByHash(ctx, "hash-legacy", time.Now())
 	if err != nil || legacy.MachineID != "" {

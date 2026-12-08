@@ -114,6 +114,7 @@ runs as UID/GID `10001` and drops new privileges.
 | `BRAIN_TRUSTED_PROXIES` | no | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Under Compose the peer is the Docker network gateway (for example `172.16.0.0/12`). Empty ignores the header. |
 | `BRAIN_PUBLIC_URL` | no | External origin (`https://host[:port]`, no path) for links the server hands out, such as the device verification link. Set it behind a reverse proxy; empty derives the origin from the request (forwarded headers only from trusted proxies). |
 | `BRAIN_MACHINE_IDLE_EXPIRY` | no | Refuse a machine token whose machine was not seen for longer (`401 machine_expired`); Go duration, default `2160h` (90 days), `0` disables, otherwise at least `1h`. |
+| `BRAIN_DATA_DIR` | no | Server file storage. Work-session transcripts go to its `transcripts/` subdirectory. Compose sets `/var/lib/lv24-brain` on the `brain_data` volume; empty disables transcript uploads (`503`). |
 | `BRAIN_ADDR` | no | In-container listen address; Compose sets `0.0.0.0:8080`. |
 | `BRAIN_BIND_ADDR` | no | Host bind address, default `127.0.0.1`. |
 | `BRAIN_PORT` | no | Host port, default `8080`. |
@@ -126,6 +127,30 @@ The Compose file always supplies `BRAIN_DATABASE_URL`, so the stack uses
 Postgres. Running `brain-server` without that URL (or `DATABASE_URL`) uses the
 in-memory store, which is development-only and loses data on restart. See
 [quickstart.md](quickstart.md) for the standalone server path.
+
+## Work sessions
+
+Clients in server mode upload their harness work sessions to
+`/v1/sessions` (schema 15). Writes need a machine-bound token
+(`brain login --server` enrols the machine); a plain API token or
+`BRAIN_TOKEN` gets `403 machine_token_required`, and the client keeps the
+session and its events locally.
+
+- Sessions are private to their owner by default; an admin read of another
+  user's private session is recorded like other private reads. A session with
+  `visibility: project` is readable by project readers.
+- Events are uploaded at the metadata level (no prompt text or tool targets).
+  Limits: 100 events and 2 MiB per batch, 2000 events and 2 MiB per session
+  (later events are dropped and counted), 600 events per minute per machine
+  (`429` with `Retry-After`). Events that cannot be delivered (network error,
+  `5xx`, `429`, `401`) wait in the client outbox; replay them with
+  `brain sync --outbox`.
+- Transcripts are off: uploads answer `403 transcript_upload_disabled` until
+  the server capture-policy setting ships. When allowed, each session's gzip transcript is stored as one file in
+  `$BRAIN_DATA_DIR/transcripts/`, at most 20 MiB compressed and 200 MiB
+  decompressed. The owning machine may replace it; there is no read or delete
+  route. Include the `brain_data` volume in host backups if transcripts are
+  enabled; they can hold prompt text and tool output.
 
 ## Reverse proxy and TLS
 

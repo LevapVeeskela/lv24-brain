@@ -25,27 +25,39 @@ const (
 	OutboxDecision OutboxKind = "decision"
 	OutboxNote     OutboxKind = "note"
 	OutboxAttempt  OutboxKind = "attempt"
-	// OutboxEvents is reserved for the session event batches of S4. It is the
-	// first kind dropped when the queue is full.
+	// OutboxEvents is a session event batch (S4 §6.2): a POST to
+	// /v1/sessions/<id>/events. It is the first kind dropped when the queue
+	// is full.
 	OutboxEvents OutboxKind = "events"
+	// OutboxSessionPut is a work-session upsert (S4 §6.2): a PUT to
+	// /v1/sessions/<id>. It is kept longer than OutboxEvents when full.
+	OutboxSessionPut OutboxKind = "session_put"
 )
 
 // Valid reports whether k is a known kind.
 func (k OutboxKind) Valid() bool {
 	switch k {
-	case OutboxHandoff, OutboxDecision, OutboxNote, OutboxAttempt, OutboxEvents:
+	case OutboxHandoff, OutboxDecision, OutboxNote, OutboxAttempt, OutboxEvents, OutboxSessionPut:
 		return true
 	}
 	return false
 }
 
 // outboxCollections maps each record kind to the API collection its create
-// posts to. OutboxEvents has no collection yet: S4 adds its upload route.
+// posts to. OutboxEvents posts to a session instead (outboxEventsPattern).
 var outboxCollections = map[OutboxKind]string{
 	OutboxHandoff: "handoffs", OutboxDecision: "decisions", OutboxNote: "notes", OutboxAttempt: "attempts",
 }
 
 var outboxPathPattern = regexp.MustCompile(`^/v1/projects/([^/?#\\\s]+)/(notes|decisions|attempts|handoffs)$`)
+
+// outboxEventsPattern is the only path an OutboxEvents entry may post to; the
+// segment must also be a session id (domain.IsSessionID).
+var outboxEventsPattern = regexp.MustCompile(`^/v1/sessions/([^/]+)/events$`)
+
+// outboxSessionPutPattern is the only path an OutboxSessionPut entry may put to;
+// the segment must also be a session id (domain.IsSessionID).
+var outboxSessionPutPattern = regexp.MustCompile(`^/v1/sessions/([^/]+)$`)
 
 // ErrOutboxRequest marks a queued request that is not a record create this
 // client may send: it is never sent.
@@ -54,11 +66,30 @@ var ErrOutboxRequest = errors.New("outbox: not an allowed record create")
 // ValidateOutboxRequest is the allow-list of what an outbox entry may send: a
 // POST to /v1/projects/<project>/<collection>, where the collection matches
 // kind and the project segment is one escaped path segment (no "." or "..",
-// no encoded "/" or "\"). Enqueue and replay both apply it, so a tampered
+// no encoded "/" or "\"); for OutboxEvents, a POST to
+// /v1/sessions/<session id>/events; or for OutboxSessionPut, a PUT to
+// /v1/sessions/<session id>. Enqueue and replay both apply it, so a tampered
 // file can never send anything else.
 func ValidateOutboxRequest(method, path string, kind OutboxKind) error {
+	if kind == OutboxSessionPut {
+		if method != "PUT" {
+			return fmt.Errorf("%w: method %q", ErrOutboxRequest, method)
+		}
+		session := outboxSessionPutPattern.FindStringSubmatch(path)
+		if session == nil || !domain.IsSessionID(session[1]) {
+			return fmt.Errorf("%w: path is not a session upsert", ErrOutboxRequest)
+		}
+		return nil
+	}
 	if method != "POST" {
 		return fmt.Errorf("%w: method %q", ErrOutboxRequest, method)
+	}
+	if kind == OutboxEvents {
+		events := outboxEventsPattern.FindStringSubmatch(path)
+		if events == nil || !domain.IsSessionID(events[1]) {
+			return fmt.Errorf("%w: path is not a session event upload", ErrOutboxRequest)
+		}
+		return nil
 	}
 	match := outboxPathPattern.FindStringSubmatch(path)
 	if match == nil {

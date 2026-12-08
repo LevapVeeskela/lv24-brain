@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,10 @@ type Config struct {
 	// MachineIdleExpiry (BRAIN_MACHINE_IDLE_EXPIRY) refuses machine tokens
 	// whose machine was not seen for longer; 0 disables the check.
 	MachineIdleExpiry time.Duration
+	// DataDir (BRAIN_DATA_DIR) is the server's file storage directory;
+	// uploaded session transcripts live in its transcripts/ subdirectory.
+	// Empty disables transcript uploads (503).
+	DataDir string
 	// ConnectorTimeout bounds one server-side connector run.
 	ConnectorTimeout time.Duration
 
@@ -371,6 +376,9 @@ func applyEnvironment(cfg *Config, getenv func(string) string) error {
 	if value := strings.TrimSpace(getenv("BRAIN_PUBLIC_URL")); value != "" {
 		cfg.PublicURL = strings.TrimRight(value, "/")
 	}
+	if value := strings.TrimSpace(getenv("BRAIN_DATA_DIR")); value != "" {
+		cfg.DataDir = filepath.Clean(value)
+	}
 	if cfg.ConnectorTimeout, err = envDuration(getenv, "BRAIN_CONNECTOR_TIMEOUT", cfg.ConnectorTimeout); err != nil {
 		return err
 	}
@@ -531,4 +539,14 @@ func randomSecret() string {
 		panic("server: generate signing key: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// transcriptDir is where uploaded session transcripts are stored: the
+// transcripts/ subdirectory of the data directory, or empty (uploads refused)
+// when no data directory is configured.
+func transcriptDir(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "transcripts")
 }

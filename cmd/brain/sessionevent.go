@@ -4,20 +4,25 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/httpclient"
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/machineid"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 const sessionUsage = "usage: brain session start|end [--hook claude|codex|opencode] [--cwd <dir>]\n" +
@@ -376,7 +381,13 @@ func runSlowSessionEvent(ctx context.Context, kind domain.SessionEventKind, opts
 		if opts.hook == "codex" {
 			flushStaleCodexCheckpoints(ctx, opts)
 		}
-		return sessionStart(ctx, opts, stdout)
+		err := sessionStart(ctx, opts, stdout)
+		if err != nil {
+			if handled, offlineErr := sessionStartOffline(ctx, opts, stdout, err); handled {
+				return offlineErr
+			}
+		}
+		return err
 	case domain.SessionEventEnd:
 		if opts.hook == "codex" {
 			return codexSessionEnd(ctx, opts, stdout)
@@ -416,7 +427,7 @@ func recordFastSessionEvent(ctx context.Context, opts sessionOptions, event doma
 		return err
 	}
 	capture := cfg.EffectiveCapture()
-	if cfg.Mode == config.ModeServer || strings.TrimSpace(cfg.DataDir) == "" || !capture.Level.RecordsSession() {
+	if !capture.Level.RecordsSession() {
 		return nil
 	}
 	harness, ok := app.SessionHarnessSlug(opts.hook)
@@ -424,15 +435,235 @@ func recordFastSessionEvent(ctx context.Context, opts sessionOptions, event doma
 	if !ok || nativeID == "" {
 		return nil
 	}
-	log := fsstore.NewSessionLog(cfg.DataDir)
-	pointer, err := log.ReadSessionPointer(ctx, harness, nativeID)
+	events, pointers, err := fastSessionEventLog(cfg, opts)
+	if err != nil || events == nil {
+		return err
+	}
+	pointer, err := pointers.ReadSessionPointer(ctx, harness, nativeID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return app.NewSessionEvents(log, nil, capture, nil).Record(ctx, pointer.SessionID, event)
+	if cfg.Mode == config.ModeServer {
+		if dir, dirErr := sessionMachineDir(); dirErr == nil {
+			events = wrapServerSessionEvents(events, dir, harness, nativeID)
+		}
+	}
+	err = app.NewSessionEvents(events, sessionEventNow, capture, nil).Record(ctx, pointer.SessionID, event)
+	return reportQueuedEvent(opts, err)
+}
+
+// sessionEventNow overrides the event timestamp clock in tests.
+var sessionEventNow func() time.Time
+
+type serverSessionMeta struct {
+	ProjectID     string              `json:"project_id"`
+	SchemaVersion int                 `json:"schema_version"`
+	Harness       string              `json:"harness"`
+	NativeID      string              `json:"native_id"`
+	Machine       string              `json:"machine"`
+	MachineID     string              `json:"machine_id"`
+	User          string              `json:"user,omitempty"`
+	StartedAt     time.Time           `json:"started_at"`
+	Git           domain.SessionGit   `json:"git,omitempty"`
+	Model         string              `json:"model,omitempty"`
+	Capture       domain.CaptureLevel `json:"capture"`
+}
+
+func (m serverSessionMeta) toDomain(sessionID string) domain.Session {
+	return domain.Session{
+		ID:            sessionID,
+		ProjectID:     m.ProjectID,
+		SchemaVersion: m.SchemaVersion,
+		Harness:       m.Harness,
+		NativeID:      m.NativeID,
+		Machine:       m.Machine,
+		MachineID:     m.MachineID,
+		User:          m.User,
+		StartedAt:     m.StartedAt,
+		Git:           m.Git,
+		Model:         m.Model,
+		Capture:       m.Capture,
+	}
+}
+
+type serverSessionPointer struct {
+	SessionID string             `json:"session_id"`
+	ProjectID string             `json:"project_id"`
+	LastSeq   int64              `json:"last_seq,omitempty"`
+	Session   *serverSessionMeta `json:"session,omitempty"`
+}
+
+func serverSessionPointerPath(dir, harness, nativeID string) string {
+	sum := sha256.Sum256([]byte(harness + "\x00" + nativeID))
+	return filepath.Join(dir, "ptr-"+hex.EncodeToString(sum[:16])+".json")
+}
+
+func readServerSessionPointer(dir, harness, nativeID string) (serverSessionPointer, bool) {
+	if dir == "" || harness == "" || nativeID == "" {
+		return serverSessionPointer{}, false
+	}
+	raw, err := os.ReadFile(serverSessionPointerPath(dir, harness, nativeID))
+	if err != nil {
+		return serverSessionPointer{}, false
+	}
+	var ptr serverSessionPointer
+	if json.Unmarshal(raw, &ptr) != nil || !domain.IsSessionID(ptr.SessionID) {
+		return serverSessionPointer{}, false
+	}
+	return ptr, true
+}
+
+func writeServerSessionPointer(dir, harness, nativeID string, ptr serverSessionPointer) error {
+	if dir == "" || harness == "" || nativeID == "" || !domain.IsSessionID(ptr.SessionID) {
+		return nil
+	}
+	raw, err := json.Marshal(ptr)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".ptr-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, serverSessionPointerPath(dir, harness, nativeID)); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func saveServerSessionMeta(opts sessionOptions, session domain.Session) {
+	harness, ok := app.SessionHarnessSlug(opts.hook)
+	nativeID := strings.TrimSpace(opts.input.SessionID)
+	if !ok || nativeID == "" || !domain.IsSessionID(session.ID) {
+		return
+	}
+	dir, err := sessionMachineDir()
+	if err != nil {
+		return
+	}
+	ptr, found := readServerSessionPointer(dir, harness, nativeID)
+	if !found {
+		ptr = serverSessionPointer{SessionID: session.ID, ProjectID: session.ProjectID}
+	}
+	ptr.SessionID = session.ID
+	if session.ProjectID != "" {
+		ptr.ProjectID = session.ProjectID
+	}
+	ptr.Session = &serverSessionMeta{
+		ProjectID:     session.ProjectID,
+		SchemaVersion: session.SchemaVersion,
+		Harness:       session.Harness,
+		NativeID:      session.NativeID,
+		Machine:       session.Machine,
+		MachineID:     session.MachineID,
+		User:          session.User,
+		StartedAt:     session.StartedAt,
+		Git:           session.Git,
+		Model:         session.Model,
+		Capture:       session.Capture,
+	}
+	_ = writeServerSessionPointer(dir, harness, nativeID, ptr)
+}
+
+type serverPointerSeqLog struct {
+	uploader *httpclient.SessionEventUploader
+	dir      string
+	harness  string
+	nativeID string
+}
+
+func wrapServerSessionEvents(events ports.SessionEventLog, dir, harness, nativeID string) ports.SessionEventLog {
+	uploader, ok := events.(*httpclient.SessionEventUploader)
+	if !ok || dir == "" || harness == "" || nativeID == "" {
+		return events
+	}
+	return &serverPointerSeqLog{uploader: uploader, dir: dir, harness: harness, nativeID: nativeID}
+}
+
+func (l *serverPointerSeqLog) AppendSessionEvent(ctx context.Context, sessionID string, event domain.SessionEvent) error {
+	var ptr serverSessionPointer
+	var found bool
+	if event.Kind.IsHookEvent() {
+		ptr, found = readServerSessionPointer(l.dir, l.harness, l.nativeID)
+		if found && ptr.LastSeq > 0 {
+			l.uploader.SetLastSeq(sessionID, ptr.LastSeq)
+		}
+	}
+	err := l.uploader.AppendSessionEvent(ctx, sessionID, event)
+	if event.Kind.IsHookEvent() {
+		nextSeq := l.uploader.LastSeq(sessionID)
+		if nextSeq > 0 && (!found || nextSeq > ptr.LastSeq) {
+			if !found {
+				ptr.SessionID = sessionID
+			}
+			ptr.LastSeq = nextSeq
+			_ = writeServerSessionPointer(l.dir, l.harness, l.nativeID, ptr)
+		}
+	}
+	return err
+}
+
+func (l *serverPointerSeqLog) ReadSessionEvents(ctx context.Context, sessionID string, limit int) ([]domain.SessionEvent, error) {
+	return l.uploader.ReadSessionEvents(ctx, sessionID, limit)
+}
+
+func (l *serverPointerSeqLog) SessionEventCounters(ctx context.Context, sessionID string) (domain.SessionCounters, error) {
+	return l.uploader.SessionEventCounters(ctx, sessionID)
+}
+
+func (l *serverPointerSeqLog) PruneSessionLogs(ctx context.Context, cutoff time.Time) (int, error) {
+	return l.uploader.PruneSessionLogs(ctx, cutoff)
+}
+
+func (l *serverPointerSeqLog) DeleteSessionLog(ctx context.Context, sessionID string) error {
+	return l.uploader.DeleteSessionLog(ctx, sessionID)
+}
+
+// fastSessionEventLog is the event log and pointer store of the fast path:
+// the data directory in local and git mode, the per-user config directory
+// with the server upload in server mode (S4 §6.2). nil means no log.
+func fastSessionEventLog(cfg config.BrainConfig, opts sessionOptions) (ports.SessionEventLog, ports.SessionPointerStore, error) {
+	if cfg.Mode == config.ModeServer {
+		return bootstrap.ServerSessionEvents(cfg, sessionBuildOptions(opts))
+	}
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return nil, nil, nil
+	}
+	log := fsstore.NewSessionLog(cfg.DataDir)
+	return log, log, nil
+}
+
+// reportQueuedEvent turns an event upload the client queued in the outbox
+// into a hooks.log line instead of a failure. A 401 also prints the login
+// hint, on stderr only: stdout belongs to the harness protocol.
+func reportQueuedEvent(opts sessionOptions, err error) error {
+	var queued *ports.QueuedError
+	if !errors.As(err, &queued) {
+		return err
+	}
+	logOutbox(opts, "outbox.queued", fmt.Sprintf("%s queued after %s (%s)", queued.Kind, queued.Class, app.OutboxFailureReason(queued.Class)))
+	logOutboxDrops(opts, queued.Dropped)
+	if queued.Class == ports.OutboxClassAuth && opts.warn != nil {
+		fmt.Fprintln(opts.warn, "brain session: session events wait in the outbox; login required: run brain login --server, then brain sync --outbox")
+	}
+	return nil
 }
 
 // logSessionEventFailure writes one hook log line for a failed fast-path
@@ -443,10 +674,14 @@ func logSessionEventFailure(opts sessionOptions, action string, started time.Tim
 		return
 	}
 	cfg, cfgErr := loadRequiredConfig(opts.cfgPath)
-	if cfgErr != nil || strings.TrimSpace(cfg.DataDir) == "" {
+	if cfgErr != nil {
 		return
 	}
-	appendHookLog(cfg.DataDir, hookLogEntry{
+	dir := sessionHookLogDir(cfg)
+	if dir == "" {
+		return
+	}
+	appendHookLog(dir, hookLogEntry{
 		Time:       time.Now().UTC(),
 		Host:       opts.hook,
 		Event:      "session." + action,
@@ -470,11 +705,27 @@ func resolveSessionMachine(configuredName string) (domain.Machine, error) {
 
 // sessionHooksFor wires the session lifecycle use cases with the
 // machine-local event log and pointers of cfg (none in server mode).
-func sessionHooksFor(a *app.App, cfg config.BrainConfig) *app.SessionHooks {
+func sessionHooksFor(a *app.App, cfg config.BrainConfig, opts sessionOptions) *app.SessionHooks {
 	deps := app.SessionHookDeps{Machine: resolveSessionMachine}
-	if cfg.Mode != config.ModeServer && strings.TrimSpace(cfg.DataDir) != "" {
+	switch {
+	case cfg.Mode == config.ModeServer:
+		// Server mode: the session record is on the server; events go to
+		// the per-user config directory and are uploaded (S4 §6.2).
+		if events, pointers, err := bootstrap.ServerSessionEvents(cfg, sessionBuildOptions(opts)); err == nil {
+			var wrapped ports.SessionEventLog = events
+			if harness, ok := app.SessionHarnessSlug(opts.hook); ok {
+				if nativeID := strings.TrimSpace(opts.input.SessionID); nativeID != "" {
+					if dir, dirErr := sessionMachineDir(); dirErr == nil {
+						wrapped = wrapServerSessionEvents(events, dir, harness, nativeID)
+					}
+				}
+			}
+			deps.Events = app.NewSessionEvents(wrapped, sessionEventNow, cfg.EffectiveCapture(), nil)
+			deps.Pointers = pointers
+		}
+	case strings.TrimSpace(cfg.DataDir) != "":
 		log := fsstore.NewSessionLog(cfg.DataDir)
-		deps.Events = app.NewSessionEvents(log, nil, cfg.EffectiveCapture(), nil)
+		deps.Events = app.NewSessionEvents(log, sessionEventNow, cfg.EffectiveCapture(), nil)
 		deps.Pointers = log
 	}
 	return a.SessionHooks(deps)
@@ -505,8 +756,16 @@ func recordSessionStart(ctx context.Context, a *app.App, target app.Resolved, op
 	if err != nil {
 		return ""
 	}
-	result, err := sessionHooksFor(a, cfg).Start(ctx, ref)
-	warnSession(opts, "session record", err)
+	result, err := sessionHooksFor(a, cfg, opts).Start(ctx, ref)
+	if result.Recorded && cfg.Mode == config.ModeServer {
+		saveServerSessionMeta(opts, result.Session)
+	}
+	if err != nil {
+		reportQueued(opts, err)
+		if nonQueued := nonQueuedError(err); nonQueued != nil {
+			warnSession(opts, "session record", nonQueued)
+		}
+	}
 	if !result.Recorded {
 		return ""
 	}
@@ -516,6 +775,26 @@ func recordSessionStart(ctx context.Context, a *app.App, target app.Resolved, op
 	}
 	return fmt.Sprintf("Session: %s on machine %s; previous session of this project here: %s.",
 		result.Session.ID, result.MachineLabel, previous)
+}
+
+func nonQueuedError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var rest []error
+		for _, sub := range joined.Unwrap() {
+			if sub := nonQueuedError(sub); sub != nil {
+				rest = append(rest, sub)
+			}
+		}
+		return errors.Join(rest...)
+	}
+	var q *ports.QueuedError
+	if errors.As(err, &q) {
+		return nil
+	}
+	return err
 }
 
 // closeSessionRecord closes the session record after session end.
@@ -528,10 +807,20 @@ func closeSessionRecord(ctx context.Context, a *app.App, target app.Resolved, op
 	if err != nil {
 		return
 	}
-	_, _, err = sessionHooksFor(a, cfg).End(ctx, ref, app.SessionEndInput{
+	_, recorded, err := sessionHooksFor(a, cfg, opts).End(ctx, ref, app.SessionEndInput{
 		Reason: sessionEndReason(opts.input.Reason), Summary: summary,
 	})
-	warnSession(opts, "session record", err)
+	if err != nil && hookOutbox(opts) && cfg.Mode == config.ModeServer {
+		if retry, _ := a.OutboxRetryable(err); retry {
+			err = closeSessionOffline(ctx, a, cfg, target, opts, summary, err, recorded)
+		}
+	}
+	if err != nil {
+		reportQueued(opts, err)
+		if nonQueued := nonQueuedError(err); nonQueued != nil {
+			warnSession(opts, "session record", nonQueued)
+		}
+	}
 }
 
 func warnSession(opts sessionOptions, what string, err error) {
@@ -601,7 +890,7 @@ func sessionStop(ctx context.Context, opts sessionOptions, stdout io.Writer) err
 	}
 	defer func() { _ = runtime.Close() }()
 	ref, _ := sessionRef(opts, target)
-	session, recorded, err := sessionHooksFor(runtime.App, cfg).Stop(ctx, ref)
+	session, recorded, err := sessionHooksFor(runtime.App, cfg, opts).Stop(ctx, ref)
 	if !recorded || session.ID == "" {
 		return err
 	}
@@ -744,7 +1033,7 @@ func sessionCompact(ctx context.Context, opts sessionOptions, trigger string) er
 		}
 		input.Decisions = decisions
 	}
-	_, err = sessionHooksFor(runtime.App, cfg).Compact(ctx, ref, input)
+	_, err = sessionHooksFor(runtime.App, cfg, opts).Compact(ctx, ref, input)
 	return err
 }
 

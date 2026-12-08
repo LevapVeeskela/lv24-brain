@@ -151,6 +151,12 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 					if authErr == nil {
 						client.SetTokenProvider(auth)
 						deps.Auth = auth
+						// Session records live on the server (S4 §6.2) and
+						// need the machine-bound credential of brain login
+						// --server; without one deps.Sessions stays nil.
+						if auth.EnrolledMachineID(context.Background()) != "" {
+							deps.Sessions = client
+						}
 					}
 				}
 			}

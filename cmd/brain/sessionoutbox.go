@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
 	"github.com/levapveeskela/lv24-brain/internal/config"
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/gitinfo"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
@@ -33,6 +35,9 @@ func hookOutbox(opts sessionOptions) bool {
 	return opts.hook != "" && !opts.noCapture
 }
 
+// sessionSecrets overrides the secret store for session commands in tests.
+var sessionSecrets func() ports.SecretStore
+
 // sessionBuildOptions are the bootstrap options of a session command: hooks
 // queue failed record creates; a manual run fails loudly as before.
 func sessionBuildOptions(opts sessionOptions) bootstrap.Options {
@@ -40,23 +45,24 @@ func sessionBuildOptions(opts sessionOptions) bootstrap.Options {
 	if dir, err := sessionMachineDir(); err == nil {
 		build.ConfigDir = dir
 	}
+	if sessionSecrets != nil {
+		build.Secrets = sessionSecrets()
+	}
 	return build
 }
 
-// sessionHookLogDir is where hooks.log lives: the data directory, or the
-// per-user config directory in server mode, which has no data directory.
+// sessionHookLogDir is where hooks.log lives: the per-user config directory
+// in server mode (matching fastSessionEventLog), or the data directory in
+// local and git modes.
 func sessionHookLogDir(cfg config.BrainConfig) string {
-	if dir := strings.TrimSpace(cfg.DataDir); dir != "" {
+	if cfg.Mode == config.ModeServer {
+		dir, err := sessionMachineDir()
+		if err != nil {
+			return ""
+		}
 		return dir
 	}
-	if cfg.Mode != config.ModeServer {
-		return ""
-	}
-	dir, err := sessionMachineDir()
-	if err != nil {
-		return ""
-	}
-	return dir
+	return strings.TrimSpace(cfg.DataDir)
 }
 
 // logOutbox appends one outbox line to hooks.log. It never fails the hook and
@@ -122,17 +128,36 @@ func countWrites(n int) string {
 	return fmt.Sprintf("%d writes", n)
 }
 
-// reportQueued records a write the client stored in the outbox. It returns
-// false when err is not a queued write.
+// reportQueued records every write the client stored in the outbox. It returns
+// false when err contains no queued write.
 func reportQueued(opts sessionOptions, err error) bool {
-	var queued *ports.QueuedError
-	if !errors.As(err, &queued) {
+	var queued []*ports.QueuedError
+	collectQueuedErrors(err, &queued)
+	if len(queued) == 0 {
 		return false
 	}
-	opts.outbox.add(1, queued.Dropped, queued.Class)
-	logOutbox(opts, "outbox.queued", fmt.Sprintf("%s queued after %s (%s)", queued.Kind, queued.Class, app.OutboxFailureReason(queued.Class)))
-	logOutboxDrops(opts, queued.Dropped)
+	for _, q := range queued {
+		opts.outbox.add(1, q.Dropped, q.Class)
+		logOutbox(opts, "outbox.queued", fmt.Sprintf("%s queued after %s (%s)", q.Kind, q.Class, app.OutboxFailureReason(q.Class)))
+		logOutboxDrops(opts, q.Dropped)
+	}
 	return true
+}
+
+func collectQueuedErrors(err error, out *[]*ports.QueuedError) {
+	if err == nil {
+		return
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, sub := range joined.Unwrap() {
+			collectQueuedErrors(sub, out)
+		}
+		return
+	}
+	var q *ports.QueuedError
+	if errors.As(err, &q) {
+		*out = append(*out, q)
+	}
 }
 
 func logOutboxDrops(opts sessionOptions, dropped int) {
@@ -178,9 +203,57 @@ func recordOfflineQueue(opts sessionOptions, result app.OutboxQueueResult) {
 	logOutboxDrops(opts, result.Dropped)
 }
 
-// sessionEndOffline queues the session-end records when the server could not
-// be reached to resolve the project. It reports handled=false when the
-// failure is not one the outbox covers; the caller then reports cause.
+// sessionStartOffline queues the session start (PUT /v1/sessions/{id} and
+// start event) and writes the local session pointer when the server could not
+// be reached to resolve the project.
+func sessionStartOffline(ctx context.Context, opts sessionOptions, stdout io.Writer, cause error) (bool, error) {
+	if !hookOutbox(opts) {
+		return false, nil
+	}
+	cfg, err := loadRequiredConfig(opts.cfgPath)
+	if err != nil || cfg.Mode != config.ModeServer {
+		return false, nil
+	}
+	runtime, err := bootstrap.BuildWithOptions(cfg, sessionBuildOptions(opts))
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = runtime.Close() }()
+	a := runtime.App
+	retry, class := a.OutboxRetryable(cause)
+	if !retry {
+		return false, nil
+	}
+	dir := opts.cwd
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
+			return true, cause
+		}
+	}
+	target, ok := a.OfflineProject(dir)
+	if !ok {
+		return true, fmt.Errorf("%s (%s) and this checkout was never resolved while the server was reachable; nothing queued: %w", app.OutboxFailureReason(class), class, cause)
+	}
+	opts.outbox = &outboxTally{}
+	defer reportOutboxTally(opts)
+	opts.outbox.add(0, 0, class)
+	opts.sessionLine = recordSessionStart(ctx, a, target, opts)
+	var parts []string
+	if opts.sessionLine != "" {
+		parts = append(parts, opts.sessionLine)
+	}
+	if block := sessionAttributionBlock(opts.hook, opts.input.SessionID); block != "" {
+		parts = append(parts, block)
+	}
+	if len(parts) > 0 {
+		_ = writeStartContext(opts, stdout, strings.Join(parts, "\n\n")+"\n")
+	}
+	return true, nil
+}
+
+// sessionEndOffline queues the session-end records and session close when the
+// server could not be reached to resolve the project. It reports handled=false
+// when the failure is not one the outbox covers; the caller then reports cause.
 func sessionEndOffline(ctx context.Context, opts sessionOptions, cause error) (bool, error) {
 	if !hookOutbox(opts) {
 		return false, nil
@@ -211,12 +284,90 @@ func sessionEndOffline(ctx context.Context, opts sessionOptions, cause error) (b
 		return true, fmt.Errorf("%s (%s) and this checkout was never resolved while the server was reachable; nothing queued: %w", app.OutboxFailureReason(class), class, cause)
 	}
 	decisions, handoff := offlineSessionRecords(ctx, a, target, opts)
-	if len(decisions) == 0 && handoff == nil {
-		return true, nil
+	var errs []error
+	if len(decisions) > 0 || handoff != nil {
+		result, qErr := a.QueueOffline(decisions, handoff)
+		recordOfflineQueue(opts, result)
+		errs = append(errs, qErr)
 	}
-	result, err := a.QueueOffline(decisions, handoff)
-	recordOfflineQueue(opts, result)
-	return true, err
+	summary := ""
+	if handoff != nil {
+		summary = handoff.Summary
+	}
+	if closeErr := closeSessionOffline(ctx, a, cfg, target, opts, summary, cause, false); closeErr != nil {
+		errs = append(errs, closeErr)
+	}
+	return true, errors.Join(errs...)
+}
+
+// closeSessionOffline records the end event locally/in outbox (when
+// eventRecorded is false) and queues the closing PUT /v1/sessions/{id} when
+// the server is unreachable.
+func closeSessionOffline(ctx context.Context, a *app.App, cfg config.BrainConfig, target app.Resolved, opts sessionOptions, summary string, cause error, eventRecorded bool) error {
+	if a == nil || !a.OutboxEnabled() || cfg.Mode != config.ModeServer {
+		return nil
+	}
+	harness, ok := app.SessionHarnessSlug(opts.hook)
+	nativeID := strings.TrimSpace(opts.input.SessionID)
+	if !ok || nativeID == "" {
+		return nil
+	}
+	dir, err := sessionMachineDir()
+	if err != nil {
+		return nil
+	}
+	state, found := readServerSessionPointer(dir, harness, nativeID)
+	if !found || !domain.IsSessionID(state.SessionID) {
+		return nil
+	}
+	events, _, err := fastSessionEventLog(cfg, opts)
+	if err != nil || events == nil {
+		return err
+	}
+	if !eventRecorded {
+		wrapped := wrapServerSessionEvents(events, dir, harness, nativeID)
+		if recErr := app.NewSessionEvents(wrapped, sessionEventNow, cfg.EffectiveCapture(), nil).Record(ctx, state.SessionID, domain.SessionEvent{Kind: domain.SessionEventEnd}); recErr != nil {
+			if !reportQueued(opts, recErr) {
+				_ = reportQueuedEvent(opts, recErr)
+			}
+		}
+	}
+	if state.Session == nil || state.Session.StartedAt.IsZero() {
+		return nil
+	}
+	counters, _ := events.SessionEventCounters(ctx, state.SessionID)
+	now := time.Now().UTC()
+	if sessionEventNow != nil {
+		now = sessionEventNow().UTC()
+	}
+	session := state.Session.toDomain(state.SessionID)
+	session.Status = domain.SessionClosed
+	session.EndedAt = now
+	session.EndReason = sessionEndReason(opts.input.Reason)
+	session.Counters = counters
+	session.UpdatedAt = now
+	if gitPath := gitDir(target); gitPath != "" {
+		if summary := gitinfo.Read(ctx, gitPath); summary.IsRepo && summary.Head != "" {
+			if session.Git.Branch == "" {
+				session.Git.Branch = summary.Branch
+			}
+			session.Git.HeadEnd = summary.Head
+		}
+	}
+	if cleaned := sanitizeOfflineSessionSummary(summary); cleaned != "" {
+		session.Summary = cleaned
+	}
+	putErr := bootstrap.QueueServerSessionPut(cfg, sessionBuildOptions(opts), session, cause)
+	if putErr != nil && !reportQueued(opts, putErr) {
+		return putErr
+	}
+	return nil
+}
+
+func sanitizeOfflineSessionSummary(summary string) string {
+	cleaned := strings.ToValidUTF8(strings.ReplaceAll(summary, "\x00", ""), "")
+	cleaned = app.DropConflictMarkerLines(strings.TrimSpace(cleaned))
+	return domain.TruncateSessionBytes(strings.TrimSpace(cleaned), domain.MaxSessionSummaryBytes)
 }
 
 // offlineSessionRecords builds what session end writes, from what is known

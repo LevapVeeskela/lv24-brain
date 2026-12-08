@@ -158,6 +158,11 @@ func runSessionStartEnd(action string, args []string, stdin io.Reader, stdout, s
 			flushStaleCodexCheckpoints(ctx, opts)
 		}
 		err = sessionStart(ctx, opts, stdout)
+		if err != nil {
+			if handled, offlineErr := sessionStartOffline(ctx, opts, stdout, err); handled {
+				err = offlineErr
+			}
+		}
 	case opts.hook == "codex":
 		err = codexSessionEnd(ctx, opts, stdout)
 		if opts.input.HookEventName == "Stop" {

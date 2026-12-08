@@ -166,6 +166,11 @@ func TestHealthVersionAndOpenAPI(t *testing.T) {
 		"/v1/connectors/runs",
 		"/v1/connectors/runs/{id}",
 		"/v1/connectors/runs/{id}/markdown",
+		"/v1/sessions",
+		"/v1/sessions/{id}",
+		"/v1/sessions/{id}/events",
+		"/v1/sessions/{id}/records",
+		"/v1/sessions/{id}/transcript",
 	} {
 		if _, ok := paths[path]; !ok {
 			t.Fatalf("openapi is missing %s", path)

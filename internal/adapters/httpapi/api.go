@@ -63,11 +63,18 @@ type Config struct {
 	// Metrics enables request metrics. Nil disables them.
 	Metrics *Metrics
 	Build   BuildInfo
+	// TranscriptDir is where session transcripts are stored (S4 §6.2), one
+	// gzip file per session; empty refuses transcript uploads.
+	TranscriptDir string
 
 	// privateReadHook receives the reads of other users' private records
 	// (see API.recordPrivateReads). S4 WP6 wires the access audit here;
 	// package tests set it to record the calls.
 	privateReadHook func(r *http.Request, reads []privateRead)
+	// capturePolicyHook returns the capture policy of a request (see
+	// API.capturePolicy). S4 WP6 wires the settings store here; nil is
+	// metadata without transcripts.
+	capturePolicyHook func(r *http.Request) CapturePolicy
 }
 
 // API is the brain HTTP surface.
@@ -99,6 +106,15 @@ type API struct {
 	// privateReadHook receives the reads of other users' private records
 	// (see recordPrivateReads). nil until S4 WP6 wires the access audit.
 	privateReadHook func(r *http.Request, reads []privateRead)
+	// capturePolicyHook: see Config.capturePolicyHook.
+	capturePolicyHook func(r *http.Request) CapturePolicy
+	// sessionEvents bounds uploaded session events per machine.
+	sessionEvents *eventLimiter
+	// sessionEventIdempotency caches recent event batch responses by
+	// (userID, sessionID, Idempotency-Key).
+	sessionEventIdempotency *sessionEventIdempotencyCache
+	// transcriptLocks serializes concurrent transcript renames per session id.
+	transcriptLocks [64]sync.Mutex
 
 	handlerOnce sync.Once
 	handler     http.Handler
@@ -194,6 +210,10 @@ func New(cfg Config, store Store) (*API, error) {
 		machinesSeen:  newMachineSeen(cfg.Now),
 
 		privateReadHook: cfg.privateReadHook,
+
+		capturePolicyHook:       cfg.capturePolicyHook,
+		sessionEvents:           newEventLimiter(ports.WorkSessionEventRateLimit, time.Minute, cfg.Now),
+		sessionEventIdempotency: newSessionEventIdempotencyCache(cfg.Now),
 	}
 	if cfg.OIDC != nil {
 		api.flows = newFlowStore(cfg.Now, oidcFlowTTL, 1024)
@@ -249,6 +269,14 @@ func (a *API) routes() {
 	a.authedCap("POST /v1/machines", a.enrollMachine, domain.CapManageOwnMachines)
 	a.authedCapScopeInHandler("PATCH /v1/machines/{id}", a.renameMachine, domain.CapManageOwnMachines)
 	a.authedCapScopeInHandler("POST /v1/machines/{id}/revoke", a.revokeMachine, domain.CapManageOwnMachines)
+
+	a.authed("PUT /v1/sessions/{id}", a.putSession, domain.RoleMember, false)
+	a.authed("POST /v1/sessions/{id}/events", a.postSessionEvents, domain.RoleMember, false)
+	a.authed("POST /v1/sessions/{id}/transcript", a.postSessionTranscript, domain.RoleMember, false)
+	a.authed("GET /v1/sessions", a.listSessions, domain.RoleViewer, false)
+	a.authed("GET /v1/sessions/{id}", a.getSession, domain.RoleViewer, false)
+	a.authed("GET /v1/sessions/{id}/events", a.listSessionEvents, domain.RoleViewer, false)
+	a.authed("GET /v1/sessions/{id}/records", a.listSessionRecords, domain.RoleViewer, false)
 
 	a.authedCap("GET /v1/users", a.listUsers, domain.CapManageUsers)
 	a.authedCap("POST /v1/users", a.createUser, domain.CapManageUsers)

@@ -34,6 +34,8 @@ type MemoryStore struct {
 	userOIDC   map[string]string
 	apiTokens  map[string]APITokenRecord
 	machines   map[string]domain.EnrolledMachine
+	// work holds work sessions and their events (memstore_sessions.go).
+	work *memWorkSessions
 
 	projects  map[string]ProjectRecord
 	states    map[string]StateRecord

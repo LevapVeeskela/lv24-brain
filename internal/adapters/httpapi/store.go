@@ -298,6 +298,7 @@ func (e *ConflictError) Unwrap() error { return domain.ErrConflict }
 type Store interface {
 	auth.SessionStore
 	MachineStore
+	WorkSessionStore
 
 	Ping(ctx context.Context) error
 

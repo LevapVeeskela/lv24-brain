@@ -116,6 +116,9 @@ func (a *API) createNote(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	if !a.requireSessionAttribution(w, r, projectID, provenance) {
+		return
+	}
 	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
 	if !ok {
 		return
@@ -274,6 +277,9 @@ func (a *API) createDecision(w http.ResponseWriter, r *http.Request) {
 	provenance, err := requestProvenance(body.Provenance)
 	if err != nil {
 		a.writeError(w, r, err)
+		return
+	}
+	if !a.requireSessionAttribution(w, r, projectID, provenance) {
 		return
 	}
 	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
@@ -442,6 +448,9 @@ func (a *API) createAttempt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	if !a.requireSessionAttribution(w, r, projectID, provenance) {
+		return
+	}
 	ctx, ok := a.createVisibility(w, r, body.Visibility.value)
 	if !ok {
 		return
@@ -598,6 +607,9 @@ func (a *API) createHandoff(w http.ResponseWriter, r *http.Request) {
 	provenance, err := requestProvenance(body.Provenance)
 	if err != nil {
 		a.writeError(w, r, err)
+		return
+	}
+	if !a.requireSessionAttribution(w, r, projectID, provenance) {
 		return
 	}
 	ctx, ok := a.createVisibility(w, r, body.Visibility.value)

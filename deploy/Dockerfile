@@ -36,7 +36,8 @@ LABEL org.opencontainers.image.source="https://github.com/LevapVeeskela/lv24-bra
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 10001 brain \
-    && adduser -S -D -H -u 10001 -G brain brain
+    && adduser -S -D -H -u 10001 -G brain brain \
+    && install -d -m 0700 -o 10001 -g 10001 /var/lib/lv24-brain
 
 COPY --from=build /out/brain-server /usr/local/bin/brain-server
 

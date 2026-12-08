@@ -112,6 +112,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		TrustedProxies:    cfg.TrustedProxies,
 		PublicURL:         cfg.PublicURL,
 		MachineIdleExpiry: cfg.MachineIdleExpiry,
+		TranscriptDir:     transcriptDir(cfg.DataDir),
 		PasswordParams:    cfg.PasswordParams,
 		OIDC:              provider,
 		OIDCAllowSignup:   cfg.OIDCAllowSignup,
