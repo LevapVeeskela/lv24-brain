@@ -71,6 +71,10 @@ func (a *App) linkNewSupersede(ctx context.Context, projectID, supersedes, newID
 
 // Note appends a dated note and indexes it for search.
 func (a *App) Note(ctx context.Context, input NoteInput) (NoteResult, error) {
+	return a.noteWithCandidates(ctx, input, nil)
+}
+
+func (a *App) noteWithCandidates(ctx context.Context, input NoteInput, candidates *writeCandidateIndex) (NoteResult, error) {
 	input.redact()
 	if err := a.requireStore(); err != nil {
 		return NoteResult{}, err
@@ -124,21 +128,21 @@ func (a *App) Note(ctx context.Context, input NoteInput) (NoteResult, error) {
 	if err := note.Validate(); err != nil {
 		return NoteResult{}, err
 	}
-	note.Relations = append(note.Relations, a.candidateRelations(ctx, project.ID, Record{Note: &note}, note.Relations)...)
+	idx, loadErr := candidates.loadNotes(ctx, a, project.ID)
+	if loadErr == nil {
+		note.Relations = append(note.Relations, idx.candidateRelations(Record{Note: &note}, note.Relations)...)
+	}
 	if err := a.enforceCreateLimits(project.ID, ports.RecordNote, noteWriteContent(note), input.AllowProtected); err != nil {
 		return NoteResult{}, err
 	}
-	existing, err := a.listNotes(ctx, project.ID)
-	if err != nil {
-		return NoteResult{}, err
+	if loadErr != nil {
+		return NoteResult{}, loadErr
 	}
-	for _, prior := range existing {
-		if prior.Title == note.Title && prior.Body == note.Body && sameRecordSource(prior.Source, note.Source) && a.isRetry(prior.CreatedAt) {
-			return NoteResult{Note: prior}, a.afterWrite(ctx, JournalNote, prior.ProjectID, prior.ID, prior.Title, noteDocument(prior))
-		}
+	if prior, ok := idx.findRetry(a, noteRetryKey(note.Title, note.Body), note.Source, true); ok {
+		matched := prior.(domain.Note)
+		return NoteResult{Note: matched}, a.afterWrite(ctx, JournalNote, matched.ProjectID, matched.ID, matched.Title, noteDocument(matched))
 	}
-	if err := a.refuseDuplicate(input.AllowDuplicate, validity, ports.RecordNote, project.ID,
-		noteDuplicateCandidates(existing), recordDedupText(note.Title, note.Body)); err != nil {
+	if err := refuseDuplicateFromIndex(input.AllowDuplicate, validity, ports.RecordNote, project.ID, idx, recordDedupText(note.Title, note.Body)); err != nil {
 		return NoteResult{}, err
 	}
 	slug := domain.Slugify(note.Title)
@@ -150,6 +154,7 @@ func (a *App) Note(ctx context.Context, input NoteInput) (NoteResult, error) {
 		note.ID = id
 		revision, appendErr := a.deps.Store.AppendNote(ctx, note)
 		if appendErr == nil {
+			candidates.rememberNote(project.ID, note, a)
 			result, finishErr := a.finishNote(ctx, note, revision)
 			if finishErr != nil {
 				return result, finishErr
@@ -170,6 +175,10 @@ func (a *App) finishNote(ctx context.Context, note domain.Note, revision domain.
 
 // Decision appends a decision record and indexes it for search.
 func (a *App) Decision(ctx context.Context, input DecisionInput) (DecisionResult, error) {
+	return a.decisionWithCandidates(ctx, input, nil)
+}
+
+func (a *App) decisionWithCandidates(ctx context.Context, input DecisionInput, candidates *writeCandidateIndex) (DecisionResult, error) {
 	input.redact()
 	paths, err := domain.NormalizePaths(input.Paths)
 	if err != nil {
@@ -239,21 +248,21 @@ func (a *App) Decision(ctx context.Context, input DecisionInput) (DecisionResult
 	if err := decision.Validate(); err != nil {
 		return DecisionResult{}, err
 	}
-	decision.Relations = append(decision.Relations, a.candidateRelations(ctx, project.ID, Record{Decision: &decision}, decision.Relations)...)
+	idx, loadErr := candidates.loadDecisions(ctx, a, project.ID)
+	if loadErr == nil {
+		decision.Relations = append(decision.Relations, idx.candidateRelations(Record{Decision: &decision}, decision.Relations)...)
+	}
 	if err := a.enforceCreateLimits(project.ID, ports.RecordDecision, decisionWriteContent(decision), input.AllowProtected); err != nil {
 		return DecisionResult{}, err
 	}
-	existing, err := a.listDecisions(ctx, project.ID)
-	if err != nil {
-		return DecisionResult{}, err
+	if loadErr != nil {
+		return DecisionResult{}, loadErr
 	}
-	for _, prior := range existing {
-		if prior.Title == decision.Title && prior.Context == decision.Context && sameRecordSource(prior.Source, decision.Source) && a.isRetry(prior.CreatedAt) {
-			return DecisionResult{Decision: prior}, a.afterWrite(ctx, JournalDecision, prior.ProjectID, prior.ID, prior.Title, decisionDocument(prior))
-		}
+	if prior, ok := idx.findRetry(a, decisionRetryKey(decision.Title, decision.Context), decision.Source, true); ok {
+		matched := prior.(domain.Decision)
+		return DecisionResult{Decision: matched}, a.afterWrite(ctx, JournalDecision, matched.ProjectID, matched.ID, matched.Title, decisionDocument(matched))
 	}
-	if err := a.refuseDuplicate(input.AllowDuplicate, validity, ports.RecordDecision, project.ID,
-		decisionDuplicateCandidates(existing), decisionDedupText(decision)); err != nil {
+	if err := refuseDuplicateFromIndex(input.AllowDuplicate, validity, ports.RecordDecision, project.ID, idx, decisionDedupText(decision)); err != nil {
 		return DecisionResult{}, err
 	}
 	slug := domain.Slugify(decision.Title)
@@ -265,6 +274,7 @@ func (a *App) Decision(ctx context.Context, input DecisionInput) (DecisionResult
 		decision.ID = id
 		revision, appendErr := a.deps.Store.AppendDecision(ctx, decision)
 		if appendErr == nil {
+			candidates.rememberDecision(project.ID, decision, a)
 			result := DecisionResult{Decision: decision, Revision: revision}
 			if err := a.afterWrite(ctx, JournalDecision, decision.ProjectID, decision.ID, decision.Title, decisionDocument(decision)); err != nil {
 				return result, err
@@ -280,6 +290,10 @@ func (a *App) Decision(ctx context.Context, input DecisionInput) (DecisionResult
 
 // Attempt appends an attempt record and indexes it for search.
 func (a *App) Attempt(ctx context.Context, input AttemptInput) (AttemptResult, error) {
+	return a.attemptWithCandidates(ctx, input, nil)
+}
+
+func (a *App) attemptWithCandidates(ctx context.Context, input AttemptInput, candidates *writeCandidateIndex) (AttemptResult, error) {
 	input.redact()
 	if err := a.requireStore(); err != nil {
 		return AttemptResult{}, err
@@ -333,22 +347,21 @@ func (a *App) Attempt(ctx context.Context, input AttemptInput) (AttemptResult, e
 	if err := attempt.Validate(); err != nil {
 		return AttemptResult{}, err
 	}
-	attempt.Relations = append(attempt.Relations, a.candidateRelations(ctx, project.ID, Record{Attempt: &attempt}, attempt.Relations)...)
+	idx, loadErr := candidates.loadAttempts(ctx, a, project.ID)
+	if loadErr == nil {
+		attempt.Relations = append(attempt.Relations, idx.candidateRelations(Record{Attempt: &attempt}, attempt.Relations)...)
+	}
 	if err := a.enforceCreateLimits(project.ID, ports.RecordAttempt, attemptWriteContent(attempt), input.AllowProtected); err != nil {
 		return AttemptResult{}, err
 	}
-	existing, err := a.listAttempts(ctx, project.ID)
-	if err != nil {
-		return AttemptResult{}, err
+	if loadErr != nil {
+		return AttemptResult{}, loadErr
 	}
-	for _, prior := range existing {
-		if prior.Title == attempt.Title && prior.Hypothesis == attempt.Hypothesis && prior.Result == attempt.Result &&
-			prior.Reason == attempt.Reason && sameRecordSource(prior.Source, attempt.Source) && a.isRetry(prior.CreatedAt) {
-			return AttemptResult{Attempt: prior}, a.afterWrite(ctx, JournalAttempt, prior.ProjectID, prior.ID, prior.Title, attemptDocument(prior))
-		}
+	if prior, ok := idx.findRetry(a, attemptRetryKey(attempt.Title, attempt.Hypothesis, attempt.Result, attempt.Reason), attempt.Source, true); ok {
+		matched := prior.(domain.Attempt)
+		return AttemptResult{Attempt: matched}, a.afterWrite(ctx, JournalAttempt, matched.ProjectID, matched.ID, matched.Title, attemptDocument(matched))
 	}
-	if err := a.refuseDuplicate(input.AllowDuplicate, validity, ports.RecordAttempt, project.ID,
-		attemptDuplicateCandidates(existing), attemptDedupText(attempt)); err != nil {
+	if err := refuseDuplicateFromIndex(input.AllowDuplicate, validity, ports.RecordAttempt, project.ID, idx, attemptDedupText(attempt)); err != nil {
 		return AttemptResult{}, err
 	}
 	slug := domain.Slugify(attempt.Title)
@@ -360,6 +373,7 @@ func (a *App) Attempt(ctx context.Context, input AttemptInput) (AttemptResult, e
 		attempt.ID = id
 		revision, appendErr := a.deps.Store.AppendAttempt(ctx, attempt)
 		if appendErr == nil {
+			candidates.rememberAttempt(project.ID, attempt, a)
 			result := AttemptResult{Attempt: attempt, Revision: revision}
 			if err := a.afterWrite(ctx, JournalAttempt, attempt.ProjectID, attempt.ID, attempt.Title, attemptDocument(attempt)); err != nil {
 				return result, err
@@ -375,6 +389,10 @@ func (a *App) Attempt(ctx context.Context, input AttemptInput) (AttemptResult, e
 
 // Handoff appends a session handoff and indexes it for search.
 func (a *App) Handoff(ctx context.Context, input HandoffInput) (HandoffResult, error) {
+	return a.handoffWithCandidates(ctx, input, nil)
+}
+
+func (a *App) handoffWithCandidates(ctx context.Context, input HandoffInput, candidates *writeCandidateIndex) (HandoffResult, error) {
 	input.redact()
 	if err := a.requireStore(); err != nil {
 		return HandoffResult{}, err
@@ -426,21 +444,21 @@ func (a *App) Handoff(ctx context.Context, input HandoffInput) (HandoffResult, e
 	if err := handoff.Validate(); err != nil {
 		return HandoffResult{}, err
 	}
-	handoff.Relations = append(handoff.Relations, a.candidateRelations(ctx, project.ID, Record{Handoff: &handoff}, handoff.Relations)...)
+	idx, loadErr := candidates.loadHandoffs(ctx, a, project.ID)
+	if loadErr == nil {
+		handoff.Relations = append(handoff.Relations, idx.candidateRelations(Record{Handoff: &handoff}, handoff.Relations)...)
+	}
 	if err := a.enforceCreateLimits(project.ID, ports.RecordHandoff, handoffWriteContent(handoff), input.AllowProtected); err != nil {
 		return HandoffResult{}, err
 	}
-	existing, err := a.listHandoffs(ctx, project.ID)
-	if err != nil {
-		return HandoffResult{}, err
+	if loadErr != nil {
+		return HandoffResult{}, loadErr
 	}
-	for _, prior := range existing {
-		if prior.Summary == handoff.Summary && prior.NextAction == handoff.NextAction && a.isRetry(prior.CreatedAt) {
-			return HandoffResult{Handoff: prior}, a.afterWrite(ctx, JournalHandoff, prior.ProjectID, prior.ID, prior.Summary, handoffDocument(prior))
-		}
+	if prior, ok := idx.findRetry(a, handoffRetryKey(handoff.Summary, handoff.NextAction), nil, false); ok {
+		matched := prior.(domain.Handoff)
+		return HandoffResult{Handoff: matched}, a.afterWrite(ctx, JournalHandoff, matched.ProjectID, matched.ID, matched.Summary, handoffDocument(matched))
 	}
-	if err := a.refuseDuplicate(input.AllowDuplicate, validity, ports.RecordHandoff, project.ID,
-		handoffDuplicateCandidates(existing), handoffDedupText(handoff)); err != nil {
+	if err := refuseDuplicateFromIndex(input.AllowDuplicate, validity, ports.RecordHandoff, project.ID, idx, handoffDedupText(handoff)); err != nil {
 		return HandoffResult{}, err
 	}
 	// A handoff has no title, so its id keeps the human readable time segment
@@ -454,6 +472,7 @@ func (a *App) Handoff(ctx context.Context, input HandoffInput) (HandoffResult, e
 		handoff.ID = id
 		revision, appendErr := a.deps.Store.AppendHandoff(ctx, handoff)
 		if appendErr == nil {
+			candidates.rememberHandoff(project.ID, handoff, a)
 			result := HandoffResult{Handoff: handoff, Revision: revision}
 			if err := a.afterWrite(ctx, JournalHandoff, handoff.ProjectID, handoff.ID, handoff.Summary, handoffDocument(handoff)); err != nil {
 				return result, err
@@ -465,20 +484,6 @@ func (a *App) Handoff(ctx context.Context, input HandoffInput) (HandoffResult, e
 		}
 	}
 	return HandoffResult{}, fmt.Errorf("handoff: %w: no free record id", domain.ErrConflict)
-}
-
-// refuseDuplicate stops a write whose normalized text already exists in the
-// same project and kind. A deliberate history write through supersede, or the
-// explicit AllowDuplicate override, passes. The error names the existing
-// record, so the author can read it instead of writing a copy.
-func (a *App) refuseDuplicate(allowDuplicate bool, validity domain.Validity, kind, projectID string, candidates []duplicateCandidate, text string) error {
-	if allowDuplicate || validity.Supersedes != "" || validity.SupersededBy != "" {
-		return nil
-	}
-	if existing, ok := findExactDuplicate(candidates, text); ok {
-		return &domain.DuplicateError{Kind: kind, ID: existing.id, ProjectID: projectID}
-	}
-	return nil
 }
 
 // sameRecordSource scopes the retry heuristic. A plain user write has no

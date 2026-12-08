@@ -106,7 +106,7 @@ func (a *App) Promote(ctx context.Context, opts PromoteOptions) (PromoteResult, 
 	if err != nil {
 		return PromoteResult{}, err
 	}
-	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil, nil, nil)
+	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil, nil, nil, nil)
 	return result, err
 }
 
@@ -145,10 +145,12 @@ const (
 // proposal first and may decline it (bulk promotion declines a proposal that
 // another writer finished while the run waited for its lock). records is the
 // caller's promoted-record index of the proposal's project (bulk promotion
-// keeps one per run); nil builds one for this call only. onDuplicate, when
-// set, runs under the same lock after an exact-duplicate refusal.
+// keeps one per run); nil builds one for this call only. candidates is the
+// caller's per-kind write candidate index (bulk promotion keeps one per run);
+// nil builds a one-call index in the write path. onDuplicate, when set, runs
+// under the same lock after an exact-duplicate refusal.
 func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
-	admit promoteAdmit, records *promotedRecordIndex, onDuplicate promoteDuplicateHook) (PromoteResult, promoteLockOutcome, error) {
+	admit promoteAdmit, records *promotedRecordIndex, candidates *writeCandidateIndex, onDuplicate promoteDuplicateHook) (PromoteResult, promoteLockOutcome, error) {
 	decide := func(current domain.Proposal) (PromoteResult, promoteLockOutcome, error) {
 		var health *proposalSourceHealth
 		if admit != nil {
@@ -158,7 +160,7 @@ func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposa
 			}
 			health = admitted
 		}
-		result, err := a.promoteLocked(ctx, opts, current, health, records)
+		result, err := a.promoteLocked(ctx, opts, current, health, records, candidates)
 		if onDuplicate != nil && (errors.Is(err, domain.ErrDuplicate) || errors.Is(err, ErrImportedElsewhere)) {
 			if hookErr := onDuplicate(current, err); hookErr != nil {
 				return result, promoteLockRan, hookErr
@@ -192,9 +194,11 @@ func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposa
 // the record-first repair and idempotent rerun semantics live here. known is
 // the source health of that same proposal when the caller already computed
 // it; nil computes it here. records answers the record-first lookups and
-// learns the record this call writes; nil builds a one-call index.
+// learns the record this call writes; nil builds a one-call index. candidates
+// is the write candidate index kept across a bulk run; nil uses a one-call
+// listing in the write path.
 func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
-	known *proposalSourceHealth, records *promotedRecordIndex) (PromoteResult, error) {
+	known *proposalSourceHealth, records *promotedRecordIndex, candidates *writeCandidateIndex) (PromoteResult, error) {
 	targetKind, status, err := promoteTarget(proposal, opts)
 	if err != nil {
 		return PromoteResult{}, err
@@ -304,19 +308,19 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 	write := promoteWriteFor(proposal, targetKind, status, title, opts)
 	switch {
 	case write.decision != nil:
-		result, err := a.Decision(ctx, *write.decision)
+		result, err := a.decisionWithCandidates(ctx, *write.decision, candidates)
 		if err != nil {
 			return PromoteResult{}, fmt.Errorf("create decision from proposal %s: %w", proposal.ID, err)
 		}
 		planned = PromoteRecord{Kind: targetKind, ID: result.Decision.ID, Title: result.Decision.Title}
 	case write.attempt != nil:
-		result, err := a.Attempt(ctx, *write.attempt)
+		result, err := a.attemptWithCandidates(ctx, *write.attempt, candidates)
 		if err != nil {
 			return PromoteResult{}, fmt.Errorf("create attempt from proposal %s: %w", proposal.ID, err)
 		}
 		planned = PromoteRecord{Kind: targetKind, ID: result.Attempt.ID, Title: result.Attempt.Title}
 	case write.note != nil:
-		result, err := a.Note(ctx, *write.note)
+		result, err := a.noteWithCandidates(ctx, *write.note, candidates)
 		if err != nil {
 			return PromoteResult{}, fmt.Errorf("create note from proposal %s: %w", proposal.ID, err)
 		}

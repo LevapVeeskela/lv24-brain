@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -534,5 +535,97 @@ func TestMergePlanConflictsAreRefusedByApply(t *testing.T) {
 	}
 	if _, err := app.ParseRelationSpecs([]string{"decision-x:supersedes:reason"}, domain.VerdictByHuman, *fixture.clock); err != nil {
 		t.Fatalf("ParseRelationSpecs: %v", err)
+	}
+}
+
+func TestRelationsPendingListsHundredsAcrossDailyFiles(t *testing.T) {
+	fixture := newRelationFixture(t)
+	ctx := context.Background()
+	base := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	*fixture.clock = base.Add(30 * 24 * time.Hour)
+
+	anchor := fixture.note(t, "Anchor", "target note for pending relations")
+	// Seed >100 accepted decision relations that sort before note-* in the
+	// index, reproducing defect 10 where the index's 100-row cap hid pending
+	// note relations.
+	const acceptedCount = 120
+	for i := 0; i < acceptedCount; i++ {
+		if _, err := fixture.store.AppendDecision(ctx, domain.Decision{
+			ID:        fmt.Sprintf("decision-%03d", i),
+			ProjectID: "p",
+			Title:     fmt.Sprintf("Accepted %d", i),
+			Status:    domain.DecisionAccepted,
+			CreatedAt: base.Add(time.Duration(i) * time.Minute),
+			Relations: domain.RelationList{{
+				Target: anchor, Relation: domain.RelationRelatesTo, Reason: "accepted",
+				Status: domain.RelationAccepted, JudgedAt: base, VerdictBy: domain.VerdictByHuman,
+			}},
+		}); err != nil {
+			t.Fatalf("AppendDecision %d: %v", i, err)
+		}
+	}
+
+	const days = 15
+	const perDay = 18
+	const pendingCount = days * perDay // 270 pending relations across 15 daily files
+	for day := 0; day < days; day++ {
+		dayTime := base.Add(time.Duration(day) * 24 * time.Hour)
+		for i := 0; i < perDay; i++ {
+			id := fmt.Sprintf("note-d%02d-%02d", day, i)
+			if _, err := fixture.store.AppendNote(ctx, domain.Note{
+				ID:        id,
+				ProjectID: "p",
+				Title:     fmt.Sprintf("Note %d-%d", day, i),
+				Body:      fmt.Sprintf("distinct body for day %d item %d", day, i),
+				CreatedAt: dayTime.Add(time.Duration(i) * time.Minute),
+				Relations: domain.RelationList{{
+					Target: anchor, Relation: domain.RelationRelatesTo,
+					Confidence: 0.75, Status: domain.RelationPending,
+				}},
+			}); err != nil {
+				t.Fatalf("AppendNote %s: %v", id, err)
+			}
+		}
+	}
+	if _, err := fixture.app.Reindex(ctx, app.IndexOptions{Rebuild: true}); err != nil {
+		t.Fatalf("Reindex: %v", err)
+	}
+
+	// Default limit is 200 (not 0 or a few from the 100-row index slice).
+	defaultPending, err := fixture.app.Relations(ctx, app.RelationListOptions{
+		ProjectID: "p",
+		Statuses:  []domain.RelationStatus{domain.RelationPending},
+	})
+	if err != nil {
+		t.Fatalf("Relations default pending: %v", err)
+	}
+	if len(defaultPending) != 200 {
+		t.Fatalf("default pending count = %d, want 200", len(defaultPending))
+	}
+
+	// Explicit limit > pendingCount returns every pending relation across all daily files.
+	allPending, err := fixture.app.Relations(ctx, app.RelationListOptions{
+		ProjectID: "p",
+		Statuses:  []domain.RelationStatus{domain.RelationPending},
+		Limit:     500,
+	})
+	if err != nil {
+		t.Fatalf("Relations all pending: %v", err)
+	}
+	if len(allPending) != pendingCount {
+		t.Fatalf("all pending count = %d, want %d", len(allPending), pendingCount)
+	}
+	seen := make(map[string]struct{}, pendingCount)
+	for _, view := range allPending {
+		if view.Relation.Status != domain.RelationPending {
+			t.Fatalf("non-pending relation in --pending list: %+v", view)
+		}
+		if view.TargetID != anchor || view.TargetState != app.RelationTargetFound {
+			t.Fatalf("unexpected target in view: %+v", view)
+		}
+		seen[view.Source.ID] = struct{}{}
+	}
+	if len(seen) != pendingCount {
+		t.Fatalf("distinct pending sources = %d, want %d", len(seen), pendingCount)
 	}
 }

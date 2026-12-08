@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -60,6 +61,16 @@ func (c *countingStore) ListNotes(ctx context.Context, projectID string) ([]doma
 	return c.Store.ListNotes(ctx, projectID)
 }
 
+func (c *countingStore) ListHandoffs(ctx context.Context, projectID string) ([]domain.Handoff, error) {
+	c.add(ports.RecordHandoff)
+	return c.Store.ListHandoffs(ctx, projectID)
+}
+
+func (c *countingStore) AppendNote(ctx context.Context, note domain.Note) (domain.SyncRevision, error) {
+	c.add("append:" + ports.RecordNote)
+	return c.Store.AppendNote(ctx, note)
+}
+
 // countedFixture is a bulk fixture of count distinct note memories whose
 // application reads records through a countingStore.
 func countedFixture(t *testing.T, count int) (*memoryFixture, *countingStore) {
@@ -80,7 +91,7 @@ func countedFixture(t *testing.T, count int) (*memoryFixture, *countingStore) {
 }
 
 // writeListings is what one ordinary note write lists by itself (its own
-// duplicate and relation checks): the per-record cost that is not promotion's.
+// duplicate and relation checks).
 func writeListings(t *testing.T, fixture *memoryFixture, counter *countingStore) map[string]int {
 	t.Helper()
 	counter.reset()
@@ -88,10 +99,10 @@ func writeListings(t *testing.T, fixture *memoryFixture, counter *countingStore)
 	return counter.reset()
 }
 
-// Point 5: the number of full project listings a bulk run makes for its
-// record-first lookups does not grow with the number of proposals. A dry run
-// writes nothing, so its listings are constant per kind; a real run adds per
-// proposal exactly what the record write itself lists and nothing more.
+// Point 5: the number of full project listings a bulk run makes (both for
+// record-first lookups and for write-time candidate/duplicate checks) does not
+// grow with the number of proposals. Both dry and real runs are constant per
+// kind.
 func TestBulkPromoteListingsDoNotGrowWithProposals(t *testing.T) {
 	const small, large = 3, 12
 	type counts struct{ dry, real, write map[string]int }
@@ -113,18 +124,23 @@ func TestBulkPromoteListingsDoNotGrowWithProposals(t *testing.T) {
 	if !reflect.DeepEqual(few.dry, many.dry) {
 		t.Fatalf("dry-run listings grow with proposals: %d proposals %v, %d proposals %v", small, few.dry, large, many.dry)
 	}
+	if !reflect.DeepEqual(few.real, many.real) {
+		t.Fatalf("real-run listings grow with proposals: %d proposals %v, %d proposals %v", small, few.real, large, many.real)
+	}
 	for kind, perWrite := range many.write {
 		if few.write[kind] != perWrite {
 			t.Fatalf("write cost of %s differs between fixtures: %d vs %d", kind, few.write[kind], perWrite)
 		}
-		if grown, allowed := many.real[kind]-few.real[kind], perWrite*(large-small); grown != allowed {
-			t.Fatalf("%s listings grew by %d for %d more proposals; the writes alone account for %d (run %v vs %v, per write %v)",
-				kind, grown, large-small, allowed, few.real, many.real, many.write)
-		}
+	}
+	if many.write[ports.RecordNote] != 1 {
+		t.Fatalf("single note write listed notes %d times, want 1", many.write[ports.RecordNote])
 	}
 	for _, kind := range []string{ports.RecordDecision, ports.RecordAttempt, ports.RecordNote} {
 		if many.dry[kind] > 2 {
 			t.Fatalf("dry run lists %s %d times, want at most the dedup load and the index", kind, many.dry[kind])
+		}
+		if many.real[kind] > 2 {
+			t.Fatalf("real run lists %s %d times, want at most one promoted index and one write candidate index load", kind, many.real[kind])
 		}
 	}
 }
@@ -301,5 +317,152 @@ func TestBulkPromoteIndexAcrossLimitedRuns(t *testing.T) {
 	}
 	if stored := fixture.proposalOf(t, "m-004"); stored.Status != domain.ProposalPromoted {
 		t.Fatalf("repair case = %q, want promoted", stored.Status)
+	}
+}
+
+// TestBulkPromoteWriteCandidateIndexScaleRatio checks that scaling proposals
+// 10x leaves store listing calls constant (ratio 1.0, O(1) per kind) instead of
+// growing linearly/quadratically with N, while still writing all N records.
+func TestBulkPromoteWriteCandidateIndexScaleRatio(t *testing.T) {
+	const small, large = 15, 150
+	measure := func(n int) (listings int, appends int) {
+		fixture, counter := countedFixture(t, n)
+		counter.reset()
+		got := bulkPromote(t, fixture, app.BulkPromoteOptions{Yes: true})
+		if got.Promoted != n || got.Failed != 0 {
+			t.Fatalf("bulkPromote(%d) = %+v", n, summaryOf(got))
+		}
+		counter.mu.Lock()
+		defer counter.mu.Unlock()
+		listings = counter.calls[ports.RecordNote] +
+			counter.calls[ports.RecordDecision] +
+			counter.calls[ports.RecordAttempt] +
+			counter.calls[ports.RecordHandoff]
+		appends = counter.calls["append:"+ports.RecordNote]
+		return listings, appends
+	}
+
+	smallListings, smallAppends := measure(small)
+	largeListings, largeAppends := measure(large)
+	if smallAppends != small || largeAppends != large {
+		t.Fatalf("appends = (%d, %d), want (%d, %d)", smallAppends, largeAppends, small, large)
+	}
+	if smallListings == 0 {
+		t.Fatal("smallListings = 0, countingStore missed listings")
+	}
+	ratio := float64(largeListings) / float64(smallListings)
+	if ratio > 1.5 {
+		t.Fatalf("listing calls grew with 10x proposals: small=%d large=%d ratio=%.2f (want <= 1.5)",
+			smallListings, largeListings, ratio)
+	}
+}
+
+// TestBulkPromoteWriteCandidateIndexMatchesOneByOne checks that bulk promotion
+// using the shared per-kind candidate index finds the exact same exact
+// duplicates, attaches the exact same pending candidate relations, and
+// produces the exact same record outcomes as promoting one by one.
+func TestBulkPromoteWriteCandidateIndexMatchesOneByOne(t *testing.T) {
+	ctx := context.Background()
+	file := filepath.Join(t.TempDir(), "memories.jsonl")
+	bulk := newBulkFixture(t, bulkFixtureOptions{memoryFile: file})
+	single := newBulkFixture(t, bulkFixtureOptions{memoryFile: file})
+
+	// Mix distinct notes, similar notes that generate pending relates_to
+	// candidates, an exact duplicate pair, and decisions (including a pair).
+	memories := []string{
+		"Use SQLite WAL mode with a single writer connection and busy timeout configured for local storage.",
+		"Use SQLite WAL mode with a single writer connection and busy timeout configured for local index.",
+		"Use SQLite WAL mode with a single writer connection and busy timeout configured for local storage.", // exact dup of #0
+		"Decision: keep Markdown files as the authoritative source of truth while rebuilding SQLite derived indexes.",
+		"Decision: keep Markdown files as the authoritative source of truth while rebuilding SQLite derived caches.",
+		"Decision: keep Markdown files as the authoritative source of truth while rebuilding SQLite derived indexes.", // exact dup of #3
+		"Attempt: tried batching journal writes per run and verified crash recovery restores every pending item.",
+	}
+	for _, f := range []*memoryFixture{bulk, single} {
+		f.write(t, memories...)
+		f.run(t)
+		f.digest(t, true)
+	}
+
+	bulkRes := bulkPromote(t, bulk, app.BulkPromoteOptions{Yes: true})
+	selected, err := single.store.List(ctx, "demo", ports.ProposalListOptions{
+		Statuses: []domain.ProposalStatus{domain.ProposalPending, domain.ProposalStale}, ConnectionID: "mem",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
+	singlePromoted := 0
+	singleDups := 0
+	for _, proposal := range selected {
+		_, err := single.app.Promote(ctx, app.PromoteOptions{ProposalID: proposal.ID, ProjectID: "demo", Yes: true})
+		if errors.Is(err, domain.ErrDuplicate) {
+			singleDups++
+			continue
+		}
+		if err != nil {
+			t.Fatalf("single Promote %s: %v", proposal.ID, err)
+		}
+		singlePromoted++
+	}
+	if bulkRes.Promoted != singlePromoted || bulkRes.SkippedDuplicate != singleDups {
+		t.Fatalf("bulk=(promoted=%d dup=%d) != single=(promoted=%d dup=%d)",
+			bulkRes.Promoted, bulkRes.SkippedDuplicate, singlePromoted, singleDups)
+	}
+	if bulkRes.Promoted != 5 || bulkRes.SkippedDuplicate != 2 {
+		t.Fatalf("unexpected counts: %+v", summaryOf(bulkRes))
+	}
+
+	// Compare per-proposal outcomes and candidate relations attached to each written record.
+	type relSig struct {
+		targetProposal string
+		relation       domain.RelationKind
+		status         domain.RelationStatus
+		confidence     float64
+	}
+	collect := func(f *memoryFixture) map[string][]relSig {
+		records := f.importedRecords(t)
+		proposalByRecordID := map[string]string{}
+		for _, r := range records {
+			proposalByRecordID[r.Summary().ID] = r.Source().ProposalID
+		}
+		out := map[string][]relSig{}
+		for _, r := range records {
+			var sigs []relSig
+			for _, rel := range r.Relations() {
+				sigs = append(sigs, relSig{
+					targetProposal: proposalByRecordID[rel.Target],
+					relation:       rel.Relation,
+					status:         rel.Status,
+					confidence:     rel.Confidence,
+				})
+			}
+			out[r.Source().ProposalID] = sigs
+		}
+		return out
+	}
+	bulkRels := collect(bulk)
+	singleRels := collect(single)
+	if !reflect.DeepEqual(bulkRels, singleRels) {
+		t.Fatalf("candidate relations differ between bulk and single:\nbulk:   %+v\nsingle: %+v", bulkRels, singleRels)
+	}
+	// Confirm at least one pending candidate relation was actually proposed across the similar memories.
+	candidatesFound := 0
+	for _, sigs := range bulkRels {
+		candidatesFound += len(sigs)
+	}
+	if candidatesFound == 0 {
+		t.Fatalf("expected pending candidate relations between similar memories, got none: %+v", bulkRels)
+	}
+	// Confirm each proposal has identical status and promoted/pending state.
+	for i := range memories {
+		lineID := fmt.Sprintf("m-%03d", i)
+		bp, sp := bulk.proposalOf(t, lineID), single.proposalOf(t, lineID)
+		if bp.StatusOrPending() != sp.StatusOrPending() {
+			t.Fatalf("%s status bulk=%q single=%q", lineID, bp.StatusOrPending(), sp.StatusOrPending())
+		}
+		if (bp.PromotedRecordID == "") != (sp.PromotedRecordID == "") {
+			t.Fatalf("%s promotedRecordID bulk=%q single=%q", lineID, bp.PromotedRecordID, sp.PromotedRecordID)
+		}
 	}
 }

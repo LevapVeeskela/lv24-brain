@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
+	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/mcpserver"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
@@ -152,7 +155,7 @@ func runRecordList(args []string, stdout, stderr io.Writer) int {
 
 func runRecordShow(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("record show", stderr)
-	project := fs.String("project", "", "project id or alias")
+	project := fs.String("project", "", "project id or alias (default: search all projects)")
 	history := fs.Bool("history", false, "also print the supersede chain the record belongs to")
 	asOfValue := fs.String("as-of", "", "mark whether the record was valid at this instant: RFC3339 time or date (2026-11-01)")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -170,20 +173,43 @@ func runRecordShow(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	ctx := context.Background()
-	runtime, target, code := stateTarget(ctx, *cfgPath, *project, nil, stderr, "record show")
-	if code != 0 {
-		return code
-	}
-	defer func() { _ = runtime.Close() }()
-	links, err := runtime.App.RecordLinks(ctx, target.Project.ID, positional[0])
-	if err != nil {
-		return reportError(stderr, "record show", err)
+	id := positional[0]
+	var (
+		runtime *bootstrap.Runtime
+		links   app.RecordLinks
+		code    int
+	)
+	if strings.TrimSpace(*project) != "" {
+		var target app.Resolved
+		runtime, target, code = stateTarget(ctx, *cfgPath, *project, nil, stderr, "record show")
+		if code != 0 {
+			return code
+		}
+		defer func() { _ = runtime.Close() }()
+		links, err = runtime.App.RecordLinks(ctx, target.Project.ID, id)
+		if err != nil {
+			return reportError(stderr, "record show", err)
+		}
+	} else {
+		cfg, err := loadRequiredConfig(*cfgPath)
+		if err != nil {
+			return reportError(stderr, "record show", err)
+		}
+		runtime, err = bootstrap.Build(cfg)
+		if err != nil {
+			return reportError(stderr, "record show", err)
+		}
+		defer func() { _ = runtime.Close() }()
+		links, err = findRecordLinksAcrossProjects(ctx, runtime.App, id)
+		if err != nil {
+			return reportError(stderr, "record show", err)
+		}
 	}
 	detail := toRecordDetailWithLinks(links)
 	summary := links.Record.Summary()
 	var chain []app.RecordSummary
 	if *history {
-		chain, err = runtime.App.SupersedeChain(ctx, target.Project.ID, positional[0])
+		chain, err = runtime.App.SupersedeChain(ctx, summary.ProjectID, id)
 		if err != nil {
 			return reportError(stderr, "record show", err)
 		}
@@ -223,6 +249,43 @@ func runRecordShow(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// findRecordLinksAcrossProjects resolves one record id across every registered
+// project when --project was omitted. Missing and ambiguous ids fail with a
+// message that names --project.
+func findRecordLinksAcrossProjects(ctx context.Context, a *app.App, id string) (app.RecordLinks, error) {
+	projects, err := a.ListProjects(ctx)
+	if err != nil {
+		return app.RecordLinks{}, err
+	}
+	if len(projects) == 0 {
+		return app.RecordLinks{}, fmt.Errorf("record %q: %w (no projects registered; pass --project)", id, domain.ErrNotFound)
+	}
+	var (
+		matches    []app.RecordLinks
+		projectIDs []string
+	)
+	for _, proj := range projects {
+		found, err := a.RecordLinks(ctx, proj.ID, id)
+		if err == nil {
+			matches = append(matches, found)
+			projectIDs = append(projectIDs, proj.ID)
+			continue
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			return app.RecordLinks{}, err
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return app.RecordLinks{}, fmt.Errorf("record %q: %w in any project; pass --project", id, domain.ErrNotFound)
+	case 1:
+		return matches[0], nil
+	default:
+		sort.Strings(projectIDs)
+		return app.RecordLinks{}, fmt.Errorf("record %q found in multiple projects (%s); pass --project", id, strings.Join(projectIDs, ", "))
+	}
 }
 
 // recordEditInputLimit bounds what the CLI reads from a body file or stdin

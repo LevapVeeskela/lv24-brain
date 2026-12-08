@@ -200,7 +200,8 @@ func (a *App) BulkPromote(ctx context.Context, opts BulkPromoteOptions) (BulkPro
 		}
 	}
 	run := &bulkRun{app: a, opts: opts, result: &result, connection: connection,
-		records: newPromotedRecordIndex(projectID)}
+		records:    newPromotedRecordIndex(projectID),
+		candidates: newWriteCandidateIndex(projectID)}
 	if opts.DryRun {
 		if run.seen, err = a.bulkDedupSeen(setup, projectID); err != nil {
 			return BulkPromoteResult{}, err
@@ -383,6 +384,10 @@ type bulkRun struct {
 	// write's own same-source retry and exact-duplicate checks still stop a
 	// second copy of the same text, and a rerun repairs the status.
 	records *promotedRecordIndex
+	// candidates is the run's per-kind write candidate index (exact duplicate
+	// hashes, relation sketches, and retry records), kept current as records
+	// are written so the write path lists each kind at most once per run.
+	candidates *writeCandidateIndex
 }
 
 // one processes one proposal. It returns false when the context was cancelled
@@ -466,7 +471,7 @@ func (r *bulkRun) promote(ctx context.Context, proposal domain.Proposal) bool {
 			return dismissErr
 		}
 	}
-	promoted, outcome, err := r.app.promoteUnderLock(ctx, r.promoteOptions(proposal), proposal, admit, r.records, onDuplicate)
+	promoted, outcome, err := r.app.promoteUnderLock(ctx, r.promoteOptions(proposal), proposal, admit, r.records, r.candidates, onDuplicate)
 	switch {
 	case (err != nil || admitErr != nil) && ctx.Err() != nil:
 		// Not counted: a record written before the cancel is found by the

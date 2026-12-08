@@ -269,12 +269,13 @@ func (a *App) checkMergeRollbackProposals(ctx context.Context, guard mergeRollba
 	for _, id := range guard.order {
 		merged[id] = true
 	}
+	records := newPromotedRecordIndex(guard.projectID)
 	for _, id := range guard.order {
 		proposalID := guard.duplicates[id]
 		if proposalID == "" {
 			continue
 		}
-		holder, found, err := a.findPromotedRecord(ctx, guard.projectID, proposalID)
+		holder, found, err := records.lookup(ctx, a, guard.projectID, proposalID)
 		if err != nil {
 			return fmt.Errorf("check merge rollback %s: %w", guard.manifest, err)
 		}

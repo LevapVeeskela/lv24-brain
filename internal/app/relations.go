@@ -81,10 +81,10 @@ type RelationListOptions struct {
 }
 
 // Relations lists the typed relations of a project. The Markdown frontmatter is
-// authoritative; the derived index is used when it has rows and a records scan
-// fills in for a project whose index was not built yet. Targets are annotated
-// as live, tombstone or missing, so a dangling relation is visible instead of
-// silently dropped.
+// authoritative: it scans the loaded project records directly, applies the
+// caller's status and verb filters, sorts deterministically (pending first),
+// and bounds the result by Limit. Targets are annotated as live, tombstone or
+// missing, so a dangling relation is visible instead of silently dropped.
 func (a *App) Relations(ctx context.Context, opts RelationListOptions) ([]RelationView, error) {
 	if err := a.requireStore(); err != nil {
 		return nil, err
@@ -115,10 +115,7 @@ func (a *App) Relations(ctx context.Context, opts RelationListOptions) ([]Relati
 	if err != nil {
 		return nil, err
 	}
-	entries := a.indexedRelationEntries(ctx, project.ID, id, targetID)
-	if len(entries) == 0 {
-		entries = scanRelationEntries(records, id, targetID)
-	}
+	entries := scanRelationEntries(records, id, targetID)
 	entries = filterRelationEntries(entries, opts.Statuses, opts.Kinds)
 	byID := make(map[string]RecordSummary, len(records))
 	for _, record := range records {
@@ -177,36 +174,7 @@ type relationEntry struct {
 	relation domain.Relation
 }
 
-// indexedRelationEntries reads the derived relation table. A missing index (or
-// a project not indexed yet) returns nothing, and the caller scans records.
-func (a *App) indexedRelationEntries(ctx context.Context, projectID, sourceID, targetID string) []relationEntry {
-	index, ok := a.deps.Index.(ports.RelationIndex)
-	if !ok {
-		return nil
-	}
-	rows, err := index.Relations(ctx, ports.RelationQuery{ProjectID: projectID, SourceID: sourceID, TargetID: targetID})
-	if err != nil {
-		return nil
-	}
-	entries := make([]relationEntry, 0, len(rows))
-	for _, row := range rows {
-		entries = append(entries, relationEntry{
-			source: RecordSummary{
-				Kind: row.SourceKind, ID: row.SourceID, ProjectID: row.ProjectID, Title: row.SourceTitle,
-			},
-			relation: domain.Relation{
-				Target: row.TargetID, Relation: domain.RelationKind(row.Relation),
-				Reason: row.Reason, Confidence: row.Confidence,
-				Status: domain.RelationStatus(row.Status), JudgedAt: row.JudgedAt,
-				VerdictBy: domain.VerdictBy(row.VerdictBy),
-			},
-		})
-	}
-	return entries
-}
-
-// scanRelationEntries reads relations straight from the records. It is the
-// fallback for a project whose derived index has no relation rows yet.
+// scanRelationEntries reads relations straight from the authoritative records.
 func scanRelationEntries(records []Record, sourceID, targetID string) []relationEntry {
 	var entries []relationEntry
 	for _, record := range records {
@@ -564,96 +532,11 @@ func relationGraph(records []Record) map[string]domain.RelationList {
 	return edges
 }
 
-// candidateRelations proposes pending relates_to links for a record that is
-// about to be written. Candidates are computed before the write, so the record
-// is published once with its pending relations and a save never pays for a
-// second rewrite. A candidate is advisory: it is always pending, never an
-// accepted verdict, and never merges anything.
-func (a *App) candidateRelations(ctx context.Context, projectID string, record Record, existing domain.RelationList) domain.RelationList {
-	candidates := a.relationCandidates(ctx, projectID, record)
-	if len(candidates) == 0 {
-		return nil
-	}
-	var out domain.RelationList
-	for _, candidate := range candidates {
-		if len(existing.ForTarget(candidate.id)) > 0 {
-			continue
-		}
-		out = append(out, domain.Relation{
-			Target: candidate.id, Relation: domain.RelationRelatesTo, Reason: candidate.reason,
-			Confidence: candidate.score, Status: domain.RelationPending,
-		})
-	}
-	return out
-}
-
 // relationCandidate is one proposed pending relation.
 type relationCandidate struct {
 	id     string
 	score  float64
 	reason string
-}
-
-// relationCandidates scores the newer record against the live records of the
-// same kind and project and returns at most relationCandidateLimit of the most
-// similar ones.
-func (a *App) relationCandidates(ctx context.Context, projectID string, record Record) []relationCandidate {
-	var prior []dupRecord
-	var current dupRecord
-	found := false
-	switch {
-	case record.Note != nil:
-		notes, err := a.listNotes(ctx, projectID)
-		if err != nil {
-			return nil
-		}
-		prior = noteDupRecords(liveNotes(notes, record.Note.ID))
-		current, found = relationDupRecord(record)
-	case record.Decision != nil:
-		decisions, err := a.listDecisions(ctx, projectID)
-		if err != nil {
-			return nil
-		}
-		prior = decisionDupRecords(liveDecisions(decisions, record.Decision.ID))
-		current, found = relationDupRecord(record)
-	case record.Attempt != nil:
-		attempts, err := a.listAttempts(ctx, projectID)
-		if err != nil {
-			return nil
-		}
-		prior = attemptDupRecords(liveAttempts(attempts, record.Attempt.ID))
-		current, found = relationDupRecord(record)
-	case record.Handoff != nil:
-		handoffs, err := a.listHandoffs(ctx, projectID)
-		if err != nil {
-			return nil
-		}
-		prior = handoffDupRecords(liveHandoffs(handoffs, record.Handoff.ID))
-		current, found = relationDupRecord(record)
-	}
-	if !found {
-		return nil
-	}
-	var candidates []relationCandidate
-	for _, other := range prior {
-		score, ok := relationSimilarity(current, other)
-		if !ok {
-			continue
-		}
-		candidates = append(candidates, relationCandidate{
-			id: other.id, score: roundRelationScore(score), reason: relationCandidateReason(score),
-		})
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score > candidates[j].score
-		}
-		return candidates[i].id < candidates[j].id
-	})
-	if len(candidates) > relationCandidateLimit {
-		candidates = candidates[:relationCandidateLimit]
-	}
-	return candidates
 }
 
 // relationDupRecord prepares one record for the similarity comparison, using the
@@ -726,54 +609,6 @@ func relationCandidateReason(score float64) string {
 		return "identical normalized text"
 	}
 	return "similar text (" + strconv.Itoa(int(math.Round(score*100))) + "% shingle overlap)"
-}
-
-// liveNotes drops the record being compared and records whose validity ended.
-func liveNotes(notes []domain.Note, excludeID string) []domain.Note {
-	out := make([]domain.Note, 0, len(notes))
-	for _, note := range notes {
-		if note.ID == excludeID || !note.Validity.IsCurrent() {
-			continue
-		}
-		out = append(out, note)
-	}
-	return out
-}
-
-func liveDecisions(decisions []domain.Decision, excludeID string) []domain.Decision {
-	out := make([]domain.Decision, 0, len(decisions))
-	for _, decision := range decisions {
-		if decision.ID == excludeID || !decision.Validity.IsCurrent() {
-			continue
-		}
-		if decision.Status == domain.DecisionRejected || decision.Status == domain.DecisionSuperseded {
-			continue
-		}
-		out = append(out, decision)
-	}
-	return out
-}
-
-func liveAttempts(attempts []domain.Attempt, excludeID string) []domain.Attempt {
-	out := make([]domain.Attempt, 0, len(attempts))
-	for _, attempt := range attempts {
-		if attempt.ID == excludeID || !attempt.Validity.IsCurrent() {
-			continue
-		}
-		out = append(out, attempt)
-	}
-	return out
-}
-
-func liveHandoffs(handoffs []domain.Handoff, excludeID string) []domain.Handoff {
-	out := make([]domain.Handoff, 0, len(handoffs))
-	for _, handoff := range handoffs {
-		if handoff.ID == excludeID || !handoff.Validity.IsCurrent() {
-			continue
-		}
-		out = append(out, handoff)
-	}
-	return out
 }
 
 // relationLinks projects the relation list for the search index.

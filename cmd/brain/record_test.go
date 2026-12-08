@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/config"
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/mcpserver"
 )
 
@@ -354,5 +358,75 @@ func TestPrintRecordDetailProvenance(t *testing.T) {
 		if !strings.Contains(attributed.String(), want) {
 			t.Fatalf("attributed provenance missing %q in:\n%s", want, attributed.String())
 		}
+	}
+}
+
+func TestRecordShowWithoutProject(t *testing.T) {
+	t.Setenv("BRAIN_CONFIG", "")
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "brain")
+	cfg := filepath.Join(dataDir, "brain.yaml")
+	recordCLIOK(t, "init", "--mode", "local", "--data-dir", dataDir)
+
+	alphaDir := filepath.Join(root, "alpha-repo")
+	if err := os.MkdirAll(alphaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recordCLIOK(t, "project", "set", "alpha", "--add-path", alphaDir, "--config", cfg)
+	recordCLIOK(t, "project", "set", "beta", "--config", cfg)
+
+	alphaNote := strings.Fields(recordCLIOK(t, "note", "--config", cfg, "--project", "alpha",
+		"--title", "Alpha note", "--body", "lives in alpha"))[1]
+	betaOld := strings.Fields(recordCLIOK(t, "decision", "--config", cfg, "--project", "beta",
+		"--title", "Beta old", "--context", "old context"))[1]
+	betaNew := strings.Fields(recordCLIOK(t, "decision", "--config", cfg, "--project", "beta",
+		"--title", "Beta new", "--context", "new context", "--supersedes", betaOld))[1]
+
+	// Even when working directory belongs to alpha, `record show <beta-id>` without
+	// --project finds the unique record in beta (including --history and --json).
+	t.Chdir(alphaDir)
+	human := recordCLIOK(t, "record", "show", betaNew, "--config", cfg)
+	if !strings.Contains(human, "project: beta") || !strings.Contains(human, "title: Beta new") {
+		t.Fatalf("show beta without --project:\n%s", human)
+	}
+	shown := recordJSONData(t, recordCLIOK(t, "record", "show", betaOld, "--history", "--json", "--config", cfg)).(map[string]any)
+	record := shown["record"].(map[string]any)
+	if record["project_id"] != "beta" || record["id"] != betaOld {
+		t.Fatalf("show --json without --project = %v", shown)
+	}
+	if hist, ok := shown["history"].([]any); !ok || len(hist) != 2 {
+		t.Fatalf("history = %v, want 2-entry supersede chain", shown["history"])
+	}
+	alphaOut := recordCLIOK(t, "record", "show", alphaNote, "--config", cfg)
+	if !strings.Contains(alphaOut, "project: alpha") {
+		t.Fatalf("show alpha without --project:\n%s", alphaOut)
+	}
+
+	// Missing id without --project fails with a message naming --project.
+	if code, _, stderr := recordCLI(t, "record", "show", "note-does-not-exist", "--config", cfg); code != 1 || !strings.Contains(stderr, "not found") || !strings.Contains(stderr, "--project") {
+		t.Fatalf("missing without --project = exit %d, stderr %q", code, stderr)
+	}
+
+	// Same id in both projects is ambiguous without --project and resolved by --project.
+	store, err := fsstore.New(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	for _, proj := range []string{"alpha", "beta"} {
+		if _, err := store.AppendNote(ctx, domain.Note{
+			ID: "note-shared", ProjectID: proj, Title: "Shared in " + proj, Body: "body " + proj, CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("AppendNote(%s): %v", proj, err)
+		}
+	}
+	code, _, stderr := recordCLI(t, "record", "show", "note-shared", "--config", cfg)
+	if code != 1 || !strings.Contains(stderr, "multiple projects") || !strings.Contains(stderr, "alpha") || !strings.Contains(stderr, "beta") || !strings.Contains(stderr, "--project") {
+		t.Fatalf("ambiguous without --project = exit %d, stderr %q", code, stderr)
+	}
+	resolvedAlpha := recordCLIOK(t, "record", "show", "note-shared", "--project", "alpha", "--config", cfg)
+	if !strings.Contains(resolvedAlpha, "title: Shared in alpha") {
+		t.Fatalf("show --project alpha:\n%s", resolvedAlpha)
 	}
 }
