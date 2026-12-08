@@ -475,7 +475,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("doctor", stderr)
 	cfgPath := configFlag(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
-	fix := fs.Bool("fix", false, "apply safe repairs (register the git merge drivers)")
+	fix := fs.Bool("fix", false, "apply safe repairs (register the git merge drivers, remove relations from a record to itself)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

@@ -64,13 +64,19 @@ func relationsToFrontmatter(relations domain.RelationList) relationsFrontmatter 
 
 // relationsFromFrontmatter reads and validates the relation list. A malformed
 // entry is an error: silently dropping it could turn a rejected conflict into
-// an accepted one.
+// an accepted one. The one exception is a relation from the record to itself
+// (left by a merge of engine 0.32 and older, see rewriteMergeRelations): it
+// carries no meaning, so it is ignored on read instead of hiding the record
+// and the rest of its file; `brain doctor --fix` removes it from the file.
 func relationsFromFrontmatter(relations relationsFrontmatter, field, selfID string) (domain.RelationList, error) {
 	if len(relations.Relations) == 0 {
 		return nil, nil
 	}
 	out := make(domain.RelationList, 0, len(relations.Relations))
 	for i, entry := range relations.Relations {
+		if isSelfRelation(entry, selfID) {
+			continue
+		}
 		judgedAt, err := parseValidityTime(fmt.Sprintf("%s[%d].judged_at", field, i), entry.JudgedAt)
 		if err != nil {
 			return nil, err

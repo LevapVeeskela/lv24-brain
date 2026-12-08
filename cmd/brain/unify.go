@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -82,12 +83,18 @@ func runUnifyReport(args []string, stdout, stderr io.Writer) int {
 	source := flags.String("source", "", "one memory connection (default: every memory connection)")
 	project := flags.String("project", "", "project of the digest dry run and the proposals (default: resolved per connection)")
 	asJSON := flags.Bool("json", false, "print JSON")
+	maxNew := flags.Int("max-new", -1, "gate: exit 1 when the digest would propose more than N items (overlap new = WOULD), "+
+		"or when a listed connection has a problem; 0 for a store imported before")
 	cfgPath := configFlag(flags)
 	positional, err := parseInterspersed(flags, args)
 	if err != nil {
 		return 2
 	}
 	if !expectArgs("unify report", positional, 0, "no arguments", stderr) {
+		return 2
+	}
+	if flagSeen(flags, "max-new") && *maxNew < 0 {
+		fmt.Fprintln(stderr, "brain unify report: --max-new must not be negative")
 		return 2
 	}
 	cfg, err := loadRequiredConfig(*cfgPath)
@@ -122,11 +129,53 @@ func runUnifyReport(args []string, stdout, stderr io.Writer) int {
 		}
 		return reportError(stderr, "unify report", err)
 	}
+	code := 0
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, "unify report", report)
+		code = writeJSONReport(stdout, stderr, "unify report", report)
+	} else {
+		_, _ = io.WriteString(stdout, renderUnifyReport(report))
 	}
-	_, _ = io.WriteString(stdout, renderUnifyReport(report))
-	return 0
+	if code == 0 && *maxNew >= 0 && !maxNewGate(report, *maxNew, stderr) {
+		return 1
+	}
+	return code
+}
+
+// maxNewGate applies --max-new: every listed connection must have run its
+// digest (a connection with a problem has no overlap, so it would pass
+// silently) to the end (a truncated dry run counts only part of the items),
+// and the new items over all of them must be at most maxNew.
+func maxNewGate(report app.UnifyReport, maxNew int, stderr io.Writer) bool {
+	for _, connection := range report.Connections {
+		if connection.Problem != "" {
+			fmt.Fprintf(stderr, "brain unify report: --max-new cannot pass: connection %s has a problem (%s)\n",
+				connection.ConnectionID, connection.Problem)
+			return false
+		}
+		if connection.Digest.Truncated {
+			fmt.Fprintf(stderr, "brain unify report: --max-new cannot pass: the digest dry run of connection %s stopped at its limit, "+
+				"so its new count is only a lower bound; run the report again\n", connection.ConnectionID)
+			return false
+		}
+	}
+	if report.Totals.Digest.Truncated {
+		fmt.Fprint(stderr, "brain unify report: --max-new cannot pass: a digest dry run stopped at its limit, "+
+			"so the new count is only a lower bound; run the report again\n")
+		return false
+	}
+	if report.Totals.Overlap.New > maxNew {
+		fmt.Fprintf(stderr, "brain unify report: %d items are new (the digest would propose them), more than --max-new %d; "+
+			"check the project map before the digest (see docs/migrate-rag.md)\n", report.Totals.Overlap.New, maxNew)
+		return false
+	}
+	return true
+}
+
+// flagSeen reports whether the flag name was set on the command line.
+func flagSeen(flags *flag.FlagSet, name string) bool {
+	seen := false
+	flags.Visit(func(f *flag.Flag) { seen = seen || f.Name == name })
+	return seen
 }
 
 // renderUnifyReport is the text output: one table row per connection, a
@@ -146,7 +195,7 @@ func renderUnifyReport(report app.UnifyReport) string {
 	}
 	b.WriteString("\n")
 	table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "CONNECTION\tPROVIDER\tPROJECT\tREAD\tTOMB\tDUP\tSHORT\tSKIP\tWOULD\tNEAR (VEC)\tPENDING\tPROMOTED\tDISMISSED\tSTALE\tREUSED\tRE-EMB\tNOT-EMB")
+	fmt.Fprintln(table, "CONNECTION\tPROVIDER\tPROJECT\tREAD\tTOMB\tDUP\tELSEWHERE\tREMOVED\tSHORT\tSKIP\tWOULD\tNEAR (VEC)\tPENDING\tPROMOTED\tDISMISSED\tSTALE\tREUSED\tRE-EMB\tNOT-EMB")
 	for _, entry := range report.Connections {
 		reused, reembedded, missing := "off", "off", "off"
 		if entry.Vectors != nil {
@@ -169,9 +218,12 @@ func renderUnifyReport(report app.UnifyReport) string {
 		renderUnifyDetails(&b, entry)
 	}
 	b.WriteString("\nREAD/TOMB: raw items live/tombstoned. DUP, SHORT, SKIP, WOULD: memory digest dry run over the\n" +
-		"live items; DUP + SHORT + SKIP + WOULD = READ (WOULD+ = the dry run hit its limit). NEAR (VEC): the\n" +
+		"live items; DUP + ELSEWHERE + REMOVED + SHORT + SKIP + WOULD = READ (WOULD+ = the dry run hit its\n" +
+		"limit). ELSEWHERE: a live record of another project already carries the memory; REMOVED: only\n" +
+		"trashed records carry it (neither is proposed; digest --propose-removed proposes REMOVED). NEAR (VEC): the\n" +
 		"part of WOULD marked near duplicate (VEC = found by vector). PENDING..STALE: stored proposals.\n" +
-		"REUSED/RE-EMB/NOT-EMB: current vectors of the promoted records in the active space.\n")
+		"REUSED/RE-EMB/NOT-EMB: current vectors of the promoted records in the active space.\n" +
+		"overlap (details): the same dry run by where each memory already is; its new = WOULD.\n")
 	return b.String()
 }
 
@@ -181,9 +233,9 @@ func writeUnifyRow(w io.Writer, connection, provider, project string, items app.
 	if digest.Truncated {
 		would += "+"
 	}
-	fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%d (%d)\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
+	fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d (%d)\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n",
 		connection, provider, project, items.Live, items.Tombstoned,
-		digest.Duplicates, digest.TooShort, digest.Skipped, would, digest.NearDuplicates, digest.VectorNearDuplicates,
+		digest.Duplicates, digest.ImportedElsewhere, digest.RemovedEarlier, digest.TooShort, digest.Skipped, would, digest.NearDuplicates, digest.VectorNearDuplicates,
 		proposals.Pending, proposals.Promoted, proposals.Dismissed, proposals.Stale, reused, reembedded, missing)
 }
 
@@ -207,6 +259,13 @@ func renderUnifyDetails(b *bytes.Buffer, entry app.UnifyConnection) {
 		if vectors.Note != "" {
 			parts = append(parts, vectors.Note)
 		}
+	}
+	if entry.Stage != "" {
+		parts = append(parts, "stage "+entry.Stage)
+	}
+	if o := entry.Overlap; o != nil {
+		parts = append(parts, fmt.Sprintf("overlap: %d live in the project, %d live in other projects, %d only in the trash, "+
+			"%d new, %d too short, %d skipped", o.LiveInProject, o.LiveElsewhere, o.TrashOnly, o.New, o.TooShort, o.Skipped))
 	}
 	if entry.Problem != "" {
 		parts = append(parts, "digest not run: "+entry.Problem)

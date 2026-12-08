@@ -224,6 +224,13 @@ type ExternalIDIndex interface {
 	FindByExternalID(ctx context.Context, system, externalID string) ([]ExternalIDMatch, error)
 }
 
+// ExternalIDProjectIndex is the optional project-scoped form of the lookup:
+// only records of projectID, so a match in the project is never cut off by
+// the MaxExternalIDMatches bound of matches in other projects.
+type ExternalIDProjectIndex interface {
+	FindByExternalIDInProject(ctx context.Context, projectID, system, externalID string) ([]ExternalIDMatch, error)
+}
+
 // Search orders. The zero value keeps the composite score order.
 const (
 	// SearchOrderScore orders hits by composite score, then lexical

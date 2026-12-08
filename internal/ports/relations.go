@@ -75,3 +75,17 @@ type RecordRelationSetter interface {
 	// is the only write path for a relation list.
 	SetRecordRelations(ctx context.Context, projectID, kind, id string, relations domain.RelationList) (changed bool, err error)
 }
+
+// SelfRelationRef names one record by kind and id.
+type SelfRelationRef struct {
+	Kind string
+	ID   string
+}
+
+// SelfRelationScanner is implemented by stores that can find records whose
+// stored relation list still names the record itself. Reads ignore such a
+// relation, so only the stored form shows it. It is optional: doctor skips the
+// check for a store without it.
+type SelfRelationScanner interface {
+	SelfRelations(ctx context.Context, projectID string) ([]SelfRelationRef, error)
+}

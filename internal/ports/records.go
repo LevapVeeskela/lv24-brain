@@ -107,6 +107,12 @@ type TrashedRecord struct {
 	// MergedInto is the survivor a merge absorbed this record into (its
 	// merged_into marker), otherwise empty.
 	MergedInto string
+	// Origins are the external origins the trashed record still carries
+	// (domain.SourceRef.Origins, the primary one first) for a note, decision
+	// or attempt; empty for a handoff and for a record without a source. The
+	// memory digest reads them to recognise an item that was imported and
+	// later removed.
+	Origins []domain.ExternalOrigin
 }
 
 // RecordLocator is implemented by stores that can tell whether one record is

@@ -88,6 +88,17 @@ type ProposalReopener interface {
 	ReopenProposal(ctx context.Context, projectID, id, recordID string) (domain.Proposal, error)
 }
 
+// ProposalDismisser dismisses a pending or stale proposal and records why.
+// It is optional, like ProposalReopener: a store without it cannot record a
+// reason, and bulk promotion refuses --dismiss-duplicates for it.
+type ProposalDismisser interface {
+	// DismissProposal moves a pending or stale proposal to dismissed and
+	// stores reason (content-free: kinds and record ids). A proposal that is
+	// already dismissed is returned unchanged without a write (its reason is
+	// kept); a promoted proposal is domain.ErrConflict.
+	DismissProposal(ctx context.Context, projectID, id, reason string) (domain.Proposal, error)
+}
+
 // ProposalLocker serializes the read-decide-write window of one proposal
 // between processes and goroutines. It is optional: a store without it keeps
 // the plain use-case behavior, which is safe for a single writer but lets two

@@ -75,6 +75,39 @@ type UnifyConnection struct {
 	Digest    UnifyDigest    `json:"digest"`
 	Proposals UnifyProposals `json:"proposals"`
 	Vectors   *UnifyVectors  `json:"vectors,omitempty"`
+	// Overlap sorts the items the memory digest dry run read by where the
+	// memory already is; nil when the digest part could not run.
+	Overlap *UnifyOverlap `json:"overlap,omitempty"`
+	// Stage is the migration stage of the connection (MigrationStage); empty
+	// when the digest part could not run.
+	Stage string `json:"stage,omitempty"`
+}
+
+// UnifyOverlap is the overlap pre-check of follow-up F1, read off the same
+// memory digest dry run as UnifyDigest, so it applies the digest's own
+// filters and order and New always equals UnifyDigest.WouldPropose. Every
+// item the dry run read lands in exactly one bucket: a live record of the
+// mapped project already holds the memory (by external id or by exact text),
+// only live records of other projects carry its id, only trashed records
+// carry it, it is too short, the digest skips it (tombstoned, mapped to
+// another project, out of window, proposal already promoted or dismissed), or
+// it is new (the digest would hold a proposal for it). The buckets add up to
+// UnifyDigest.Scanned.
+type UnifyOverlap struct {
+	LiveInProject int `json:"live_in_project"`
+	LiveElsewhere int `json:"live_in_other_projects"`
+	TrashOnly     int `json:"trash_only"`
+	New           int `json:"new"`
+	TooShort      int `json:"too_short"`
+	Skipped       int `json:"skipped"`
+}
+
+// overlapOf reads the overlap off the digest dry run of one connection.
+func overlapOf(digest UnifyDigest) *UnifyOverlap {
+	return &UnifyOverlap{
+		LiveInProject: digest.Duplicates, LiveElsewhere: digest.ImportedElsewhere, TrashOnly: digest.RemovedEarlier,
+		New: digest.WouldPropose, TooShort: digest.TooShort, Skipped: digest.Skipped,
+	}
 }
 
 // UnifyItems counts the raw items of a connection.
@@ -102,15 +135,21 @@ type UnifyDigest struct {
 	VectorNearDuplicates int `json:"vector_near_duplicates"`
 	TooShort             int `json:"too_short"`
 	// Skipped counts items the digest passes over: proposals already
-	// promoted, dismissed or stale, out-of-window and unmapped items.
+	// promoted or dismissed, out-of-window and unmapped items.
 	Skipped int `json:"skipped"`
 	// WouldPropose counts the pending proposals a digest would hold:
 	// created, updated or unchanged (near duplicates included). Scanned =
-	// Duplicates + TooShort + Skipped + WouldPropose.
+	// Duplicates + ImportedElsewhere + RemovedEarlier + TooShort + Skipped +
+	// WouldPropose.
 	WouldPropose int `json:"would_propose"`
 	// Truncated is set when the dry run stopped at its limit.
 	Truncated    bool                `json:"truncated"`
 	VectorSignal *MemoryVectorSignal `json:"vector_signal,omitempty"`
+	// ImportedElsewhere counts items a live record of another project already
+	// carries; RemovedEarlier items only a trashed record carries. Neither is
+	// proposed.
+	ImportedElsewhere int `json:"imported_elsewhere"`
+	RemovedEarlier    int `json:"removed_earlier"`
 }
 
 // UnifyProposals counts the stored proposals of a connection by status.
@@ -119,6 +158,42 @@ type UnifyProposals struct {
 	Promoted  int `json:"promoted"`
 	Dismissed int `json:"dismissed"`
 	Stale     int `json:"stale"`
+}
+
+// Open is the number of stored proposals still waiting for promote or
+// dismiss: pending and stale. It is the "open" count of MigrationStage.
+func (p UnifyProposals) Open() int { return p.Pending + p.Stale }
+
+// Migration stages of one memory connection.
+const (
+	// StageIncomplete: some memory the digest would propose has no proposal
+	// yet, or the dry run stopped at its limit.
+	StageIncomplete = "incomplete"
+	// StageProposed (VerifyStageProposed): every memory to propose has a
+	// proposal, and some stored proposals are still open.
+	StageProposed = VerifyStageProposed
+	// StagePromoted (VerifyStagePromoted): every memory to propose has a
+	// proposal and no stored proposal of the connection in the project is
+	// open (pending or stale).
+	StagePromoted = VerifyStagePromoted
+)
+
+// MigrationStage is the one definition of the migration stage that
+// `brain unify report` prints and `brain unify verify --expect-stage` gates
+// on. notProposed counts the memories the digest dry run would create a
+// proposal for (no proposal exists yet); open counts the stored pending and
+// stale proposals of the connection in the project (UnifyProposals.Open),
+// whatever the digest thinks of their memories now; truncated is the dry
+// run's own flag.
+func MigrationStage(notProposed, open int, truncated bool) string {
+	switch {
+	case truncated || notProposed > 0:
+		return StageIncomplete
+	case open > 0:
+		return StageProposed
+	default:
+		return StagePromoted
+	}
 }
 
 // UnifyVectors describes the vectors of the connection's records (records of
@@ -146,6 +221,7 @@ type UnifyTotals struct {
 	Digest    UnifyDigest        `json:"digest"`
 	Proposals UnifyProposals     `json:"proposals"`
 	Vectors   *UnifyVectorTotals `json:"vectors,omitempty"`
+	Overlap   UnifyOverlap       `json:"overlap"`
 }
 
 // UnifyVectorTotals sums the vector counts of the connections.
@@ -284,11 +360,13 @@ func (a *App) unifyConnection(ctx context.Context, connection domain.Connection,
 		Scanned: counts.Scanned, Duplicates: counts.Duplicates, NearDuplicates: counts.NearDuplicates,
 		VectorNearDuplicates: counts.VectorNearDuplicates, TooShort: counts.TooShort, Skipped: counts.Skipped,
 		WouldPropose: counts.Created + counts.Updated + counts.Unchanged, Truncated: counts.Truncated,
-		VectorSignal: digest.VectorSignal,
+		VectorSignal: digest.VectorSignal, ImportedElsewhere: counts.ImportedElsewhere, RemovedEarlier: counts.RemovedEarlier,
 	}
 	if entry.Proposals, err = a.countProposals(ctx, digest.ProjectID, connection.ID); err != nil {
 		return entry, err
 	}
+	entry.Stage = MigrationStage(notProposed(counts), entry.Proposals.Open(), counts.Truncated)
+	entry.Overlap = overlapOf(entry.Digest)
 	if vectors.Status == UnifyVectorsOn {
 		if entry.Vectors, err = a.unifyVectors(ctx, connection.ID, digest.ProjectID, *vectors.ActiveSpace, reading); err != nil {
 			return entry, err
@@ -454,6 +532,16 @@ func unifyTotals(report UnifyReport) UnifyTotals {
 		totals.Digest.NearDuplicates += d.NearDuplicates
 		totals.Digest.VectorNearDuplicates += d.VectorNearDuplicates
 		totals.Digest.TooShort += d.TooShort
+		totals.Digest.ImportedElsewhere += d.ImportedElsewhere
+		totals.Digest.RemovedEarlier += d.RemovedEarlier
+		if o := entry.Overlap; o != nil {
+			totals.Overlap.LiveInProject += o.LiveInProject
+			totals.Overlap.LiveElsewhere += o.LiveElsewhere
+			totals.Overlap.TrashOnly += o.TrashOnly
+			totals.Overlap.New += o.New
+			totals.Overlap.TooShort += o.TooShort
+			totals.Overlap.Skipped += o.Skipped
+		}
 		totals.Digest.Skipped += d.Skipped
 		totals.Digest.WouldPropose += d.WouldPropose
 		totals.Digest.Truncated = totals.Digest.Truncated || d.Truncated

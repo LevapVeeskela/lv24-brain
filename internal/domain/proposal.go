@@ -198,7 +198,16 @@ type Proposal struct {
 	// records at digest time, not from the source item, and a proposal written
 	// with it still validates under an engine that predates the field.
 	NearDuplicateOf string `json:"nearDuplicateOf,omitempty"`
+	// DismissReason says why a dismissed proposal was dismissed when a
+	// machine dismissed it (bulk promotion with --dismiss-duplicates names the
+	// record that already holds the text). It is content-free (kinds and
+	// record ids), only valid on a dismissed proposal and excluded from
+	// PayloadHash like the other review fields.
+	DismissReason string `json:"dismissReason,omitempty"`
 }
+
+// MaxProposalDismissReasonBytes bounds Proposal.DismissReason.
+const MaxProposalDismissReasonBytes = 512
 
 // ProposalID returns the deterministic ID for one source item. The hash covers
 // the exact project, connection and external id separated by NUL, so path-like
@@ -382,6 +391,14 @@ func (p Proposal) Validate() error {
 		}
 		if p.NearDuplicateOf != strings.TrimSpace(p.NearDuplicateOf) || strings.ContainsAny(p.NearDuplicateOf, " \t") {
 			return NewValidationError("proposal.nearDuplicateOf", "must be one record id without spaces")
+		}
+	}
+	if p.DismissReason != "" {
+		if p.StatusOrPending() != ProposalDismissed {
+			return NewValidationError("proposal.dismissReason", "is only valid for a dismissed proposal")
+		}
+		if err := validateLabel("proposal.dismissReason", p.DismissReason, MaxProposalDismissReasonBytes); err != nil {
+			return err
 		}
 	}
 	return nil

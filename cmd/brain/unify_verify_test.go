@@ -41,6 +41,8 @@ func newVerifyCLIFixture(t *testing.T) verifyCLIFixture {
 	for _, args := range [][]string{
 		{"init", "--mode", "local", "--data-dir", dataDir},
 		{"project", "set", "demo", "--config", f.cfg},
+		// The memory digest needs a built search index (its identity map).
+		{"index", "--rebuild", "--config", f.cfg},
 		{"connection", "add", "memory-jsonl", "--id", "mem", "--project", "demo", "--setting", "paths=" + f.file, "--config", f.cfg},
 		{"connection", "run", "mem", "--config", f.cfg},
 		{"connection", "run", "mem", "--config", f.cfg},
@@ -125,6 +127,8 @@ func newVerifyEngramFixture(t *testing.T) verifyCLIFixture {
 	for _, args := range [][]string{
 		{"init", "--mode", "local", "--data-dir", dataDir},
 		{"project", "set", "demo", "--config", f.cfg},
+		// The memory digest needs a built search index (its identity map).
+		{"index", "--rebuild", "--config", f.cfg},
 		{"connection", "add", "engram", "--id", "eng", "--project", "demo", "--setting", "path=" + f.file, "--config", f.cfg},
 		{"connection", "run", "eng", "--config", f.cfg},
 		{"connection", "run", "eng", "--config", f.cfg},

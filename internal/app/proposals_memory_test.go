@@ -15,6 +15,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/connectionlock"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/memsource/jsonl"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/sqliteindex"
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/connectorbuild"
@@ -33,6 +34,10 @@ type memoryFixture struct {
 	dataDir string
 	file    string
 	clock   time.Time
+	// index is the fixture's built search index; an application a test
+	// builds over the fixture passes it, so the memory digest can recognise
+	// memories imported earlier.
+	index *sqliteindex.Index
 }
 
 func newMemoryFixture(t *testing.T) *memoryFixture {
@@ -51,18 +56,31 @@ func newMemoryFixture(t *testing.T) *memoryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The memory digest refuses to run without a built search index (the
+	// identity map of follow-up F1), so the fixture builds one like
+	// `brain index --rebuild` after `brain init`.
+	index, err := sqliteindex.Open(filepath.Join(dataDir, "index", "brain.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = index.Close() })
 	clock := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	cfg := config.Default()
 	cfg.Mode = config.ModeGit
+	cfg.DataDir = dataDir
 	cfg.User = "alice"
 	application := app.New(cfg, app.Dependencies{
 		Store:       store,
 		Connections: connections,
 		Items:       store.Items(),
 		Proposals:   store,
+		Index:       index,
 		Now:         func() time.Time { return clock },
 	})
 	if _, err := application.SaveProject(ctx, app.ProjectInput{ID: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.Reindex(ctx, app.IndexOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "memories.jsonl")
@@ -78,7 +96,7 @@ func newMemoryFixture(t *testing.T) *memoryFixture {
 		Items: store.Items(), Checkpoints: store.Checkpoints(), Locker: locker, Runs: store,
 		Now: func() time.Time { return clock },
 	}
-	return &memoryFixture{app: application, host: host, store: store, dataDir: dataDir, file: file, clock: clock}
+	return &memoryFixture{app: application, host: host, store: store, dataDir: dataDir, file: file, clock: clock, index: index}
 }
 
 // id is the external id of a line of the fixture's memory file.

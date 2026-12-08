@@ -3,6 +3,7 @@ package sqliteindex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -245,5 +246,42 @@ func TestFindByExternalIDUsesTheLookupIndex(t *testing.T) {
 		if !strings.Contains(joined, "external_ids_lookup_idx") {
 			t.Fatalf("plan for %q = %s, want the lookup index", query.sql, joined)
 		}
+	}
+}
+
+// More matches than the lookup bound in a project sorted first cannot hide a
+// match in a later project from the project-scoped lookup.
+func TestFindByExternalIDInProjectIsNotCutOffByOtherProjects(t *testing.T) {
+	// Arrange
+	index, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = index.Close() }()
+	ctx := context.Background()
+	for n := range ports.MaxExternalIDMatches + 1 {
+		doc := originDoc("aaa", fmt.Sprintf("note-%03d", n), domain.ExternalOrigin{System: "engram", ID: "shared"})
+		if err := index.Upsert(ctx, doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := index.Upsert(ctx, originDoc("zzz", "note-own", domain.ExternalOrigin{System: "engram", ID: "shared"})); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	all, allErr := index.FindByExternalID(ctx, "", "shared")
+	own, ownErr := index.FindByExternalIDInProject(ctx, "zzz", "", "shared")
+	_, blankErr := index.FindByExternalIDInProject(ctx, " ", "", "shared")
+
+	// Assert
+	if allErr != nil || len(all) != ports.MaxExternalIDMatches || all[len(all)-1].ProjectID != "aaa" {
+		t.Fatalf("unscoped = %d matches, %v", len(all), allErr)
+	}
+	if ownErr != nil || len(own) != 1 || own[0].RecordID != "note-own" {
+		t.Fatalf("scoped = %+v, %v", own, ownErr)
+	}
+	if !errors.Is(blankErr, domain.ErrValidation) {
+		t.Fatalf("blank project err = %v", blankErr)
 	}
 }

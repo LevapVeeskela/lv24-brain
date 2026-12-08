@@ -313,6 +313,14 @@ found, missing or unavailable, with kind, title and status) and `backlinks`.
 
 Both are report-only: `brain review --fix` never touches them.
 
+A relation from a record to itself is a separate case. `brain record merge` of engine 0.32.0
+could write one on the survivor, and it hid the whole daily file from listings and the index.
+Reading now ignores such a relation, `brain doctor` reports it under `self-relations`, and
+`brain doctor --fix` removes it (one journal line per record). Ideas are covered by the
+tolerant read only. After `brain doctor --fix`, run `brain index --rebuild`: the index may still
+miss the other records of the repaired files. A machine on engine 0.32 that shares the data
+repository still hides the whole file until the repaired files are synced to it.
+
 Proposal findings (`proposal-stale`, `proposal-orphan`,
 `proposal-contradicted`) are also report-only and are covered in the curation
 section below. `brain review` additionally lists up to 20 pending proposals

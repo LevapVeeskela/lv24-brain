@@ -71,6 +71,7 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 	minConfidence := fs.Float64("min-confidence", 0, "bulk: skip proposals below this confidence (0..1)")
 	limit := fs.Int("limit", 0, "bulk: promote at most N proposals (0 = no limit)")
 	includeNear := fs.Bool("include-near-duplicates", false, "bulk: also promote proposals marked as near duplicates")
+	dismissDuplicates := fs.Bool("dismiss-duplicates", false, "bulk: dismiss proposals refused as exact duplicates of a live record or as memories already imported in another project, recording the reason on the proposal")
 	reopen := fs.Bool("reopen", false, "put a promoted proposal whose record is not live (trashed or deleted) back to pending; with --source, every such proposal of the connection except merged or archived records (--yes is ignored for a single id)")
 	trashedSince := fs.String("trashed-since", "", "bulk --reopen: only records trashed at or after this time: 2h, 7d, 2026-12-01 (local midnight) or an RFC3339 time; not in the future")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -82,11 +83,11 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 	if len(setFlags(fs, "source")) > 0 {
 		return runPromoteBulk(fs, positional, bulkPromoteFlags{
 			source: *source, project: *project, kind: *kind, minConfidence: *minConfidence, limit: *limit,
-			includeNear: *includeNear, allowProtected: *allowProtected, yes: *yes, dryRun: *dryRun,
+			includeNear: *includeNear, dismissDuplicates: *dismissDuplicates, allowProtected: *allowProtected, yes: *yes, dryRun: *dryRun,
 			reopen: *reopen, trashedSince: *trashedSince, asJSON: *asJSON, cfgPath: *cfgPath,
 		}, stdout, stderr)
 	}
-	if bulkOnly := setFlags(fs, "kind", "min-confidence", "limit", "include-near-duplicates", "trashed-since"); len(bulkOnly) > 0 {
+	if bulkOnly := setFlags(fs, "kind", "min-confidence", "limit", "include-near-duplicates", "trashed-since", "dismiss-duplicates"); len(bulkOnly) > 0 {
 		fmt.Fprintf(stderr, "brain promote: --%s needs --source\n", bulkOnly[0])
 		return 2
 	}

@@ -37,10 +37,15 @@ type PromoteOptions struct {
 	// protected project can still be dismissed: dismissal writes no record.
 	AllowProtected bool
 	// AllowDuplicate promotes even though a curated record already holds the
-	// same normalized text. It is the explicit CLI override.
+	// same normalized text, or a live record of another project already
+	// carries the memory's external id (ErrImportedElsewhere). It is the
+	// explicit CLI override.
 	AllowDuplicate bool
 	// DryRun reports what would happen without writing a record or status.
 	DryRun bool
+	// identityReady is set by a caller that already confirmed the identity
+	// map is usable (bulk promotion checks it once per run).
+	identityReady bool
 }
 
 // PromoteRecord identifies the curated record a promotion created (or would
@@ -101,7 +106,7 @@ func (a *App) Promote(ctx context.Context, opts PromoteOptions) (PromoteResult, 
 	if err != nil {
 		return PromoteResult{}, err
 	}
-	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil, nil)
+	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil, nil, nil)
 	return result, err
 }
 
@@ -109,6 +114,13 @@ func (a *App) Promote(ctx context.Context, opts PromoteOptions) (PromoteResult, 
 // to decline it (nothing is written), or true with the source health it
 // already computed (nil to let promoteLocked compute it).
 type promoteAdmit func(current domain.Proposal) (*proposalSourceHealth, bool)
+
+// promoteDuplicateHook runs under the proposal lock when the promotion of the
+// re-read proposal was refused as an exact duplicate or as imported elsewhere
+// (dup is the refusal: domain.ErrDuplicate or ErrImportedElsewhere). Bulk
+// promotion uses it to dismiss the proposal in the same lock window. An error
+// it returns replaces the refusal.
+type promoteDuplicateHook func(current domain.Proposal, dup error) error
 
 // promoteLockOutcome says how far promoteUnderLock got.
 type promoteLockOutcome int
@@ -133,9 +145,10 @@ const (
 // proposal first and may decline it (bulk promotion declines a proposal that
 // another writer finished while the run waited for its lock). records is the
 // caller's promoted-record index of the proposal's project (bulk promotion
-// keeps one per run); nil builds one for this call only.
+// keeps one per run); nil builds one for this call only. onDuplicate, when
+// set, runs under the same lock after an exact-duplicate refusal.
 func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
-	admit promoteAdmit, records *promotedRecordIndex) (PromoteResult, promoteLockOutcome, error) {
+	admit promoteAdmit, records *promotedRecordIndex, onDuplicate promoteDuplicateHook) (PromoteResult, promoteLockOutcome, error) {
 	decide := func(current domain.Proposal) (PromoteResult, promoteLockOutcome, error) {
 		var health *proposalSourceHealth
 		if admit != nil {
@@ -146,6 +159,11 @@ func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposa
 			health = admitted
 		}
 		result, err := a.promoteLocked(ctx, opts, current, health, records)
+		if onDuplicate != nil && (errors.Is(err, domain.ErrDuplicate) || errors.Is(err, ErrImportedElsewhere)) {
+			if hookErr := onDuplicate(current, err); hookErr != nil {
+				return result, promoteLockRan, hookErr
+			}
+		}
 		return result, promoteLockRan, err
 	}
 	locker, locked := a.deps.Proposals.(ports.ProposalLocker)
@@ -268,6 +286,9 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 		return PromoteResult{Proposal: updated, Dismissed: true}, nil
 	}
 
+	if err := a.checkNotImportedElsewhere(ctx, proposal, opts); err != nil {
+		return PromoteResult{}, err
+	}
 	planned := PromoteRecord{Kind: targetKind, Title: title}
 	if opts.DryRun {
 		// The preview id is informational: the real write allocates its own
@@ -758,4 +779,35 @@ func promoteAttemptReason(proposal domain.Proposal) string {
 		return proposal.Body
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// ErrImportedElsewhere refuses the promotion of a memory proposal whose
+// external id a live record of another project already carries (two
+// connections over one store, mapped to different projects): promoting it
+// would put the same memory into two projects. The error never names the
+// other project or its record.
+var ErrImportedElsewhere = errors.New("a live record of another project already carries this memory")
+
+// checkNotImportedElsewhere applies the identity check of follow-up F1 at
+// promotion time, under the proposal lock: the digest checked the memory when
+// it proposed it, but another connection may have imported it into another
+// project since. AllowDuplicate overrides it.
+func (a *App) checkNotImportedElsewhere(ctx context.Context, proposal domain.Proposal, opts PromoteOptions) error {
+	if opts.AllowDuplicate || proposal.Rule != ProposalRuleMemory || strings.TrimSpace(proposal.ExternalID) == "" {
+		return nil
+	}
+	if !opts.identityReady {
+		if err := a.checkIdentityMap(ctx); err != nil {
+			return err
+		}
+	}
+	live, err := a.liveIdentity(ctx, proposal.ProjectID, identityForms(proposal.ExternalID))
+	if err != nil {
+		return err
+	}
+	if live == identityLiveElsewhere {
+		return fmt.Errorf("%w: %w (proposal %s); dismiss it, or pass --allow-duplicate to promote it anyway",
+			domain.ErrConflict, ErrImportedElsewhere, proposal.ID)
+	}
+	return nil
 }

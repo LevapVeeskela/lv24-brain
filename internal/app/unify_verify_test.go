@@ -117,6 +117,11 @@ func treeDigest(t *testing.T, root string) string {
 		if err != nil || entry.IsDir() {
 			return err
 		}
+		if strings.HasSuffix(entry.Name(), "-shm") {
+			// SQLite's shared-memory file of the search index changes on a
+			// read of a WAL database (the identity lookup); it holds no data.
+			return nil
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err

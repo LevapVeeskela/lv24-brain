@@ -196,6 +196,12 @@ type memoryDedup struct {
 	index      *memoryDedupIndex
 	vectors    *memoryVectorSignal
 	knownSpace *SourceSpaceReading
+	// identity answers the already-imported check across every project and
+	// the trash; nil builds one on first use.
+	identity *identityResolver
+	// proposeRemoved proposes an item whose id only a trashed record carries
+	// (ProposalDigestOptions.ProposeRemoved).
+	proposeRemoved bool
 }
 
 func (d *memoryDedup) load(ctx context.Context) (memoryDedupIndex, error) {
@@ -211,9 +217,13 @@ func (d *memoryDedup) load(ctx context.Context) (memoryDedupIndex, error) {
 }
 
 // apply checks one memory proposal. It reports false when the proposal is an
-// exact duplicate and must not be proposed; a near duplicate is returned with
-// its marker set (the marker is not part of the payload hash).
-func (d *memoryDedup) apply(ctx context.Context, proposal domain.Proposal, counts *ProposalDigestCounts) (domain.Proposal, bool, error) {
+// exact duplicate or already imported and must not be proposed; a near
+// duplicate is returned with its marker set (the marker is not part of the
+// payload hash). open is true when a pending or stale proposal of the item is
+// already stored: such an item is proposed even when only a trashed record
+// carries its id, because a person reopened it (brain promote --reopen) or
+// proposed it before the record was removed.
+func (d *memoryDedup) apply(ctx context.Context, proposal domain.Proposal, open bool, counts *ProposalDigestCounts) (domain.Proposal, bool, error) {
 	index, err := d.load(ctx)
 	if err != nil {
 		return proposal, false, err
@@ -223,12 +233,22 @@ func (d *memoryDedup) apply(ctx context.Context, proposal domain.Proposal, count
 		counts.Duplicates++
 		return proposal, false, nil
 	}
-	imported, err := d.alreadyImported(ctx, proposal.ExternalID)
+	if d.identity == nil {
+		d.identity = newIdentityResolver(d.app, d.projectID)
+	}
+	identity, err := d.identity.classify(ctx, proposal.ExternalID)
 	if err != nil {
 		return proposal, false, err
 	}
-	if imported {
+	switch {
+	case identity == identityLiveInProject:
 		counts.Duplicates++
+		return proposal, false, nil
+	case identity == identityLiveElsewhere:
+		counts.ImportedElsewhere++
+		return proposal, false, nil
+	case identity == identityTrashOnly && !open && !d.proposeRemoved:
+		counts.RemovedEarlier++
 		return proposal, false, nil
 	}
 	if marked, ok := markNearDuplicate(proposal, index.nearDuplicate(text)); ok {
@@ -260,31 +280,6 @@ func markNearDuplicate(proposal domain.Proposal, recordID string) (domain.Propos
 		return proposal, false
 	}
 	return marked, true
-}
-
-// alreadyImported reports whether a curated record of the project already
-// carries the item's external id, or one of its legacy forms
-// (domain.LegacyExternalIDs), in the identity map. Such an item is an exact
-// duplicate even when the record text was edited since.
-func (d *memoryDedup) alreadyImported(ctx context.Context, externalID string) (bool, error) {
-	if strings.TrimSpace(externalID) == "" {
-		return false, nil
-	}
-	for _, id := range append([]string{externalID}, domain.LegacyExternalIDs(externalID)...) {
-		matches, err := d.app.FindByExternalID(ctx, "", id)
-		if errors.Is(err, domain.ErrValidation) {
-			continue
-		}
-		if err != nil {
-			return false, fmt.Errorf("look up imported records: %w", err)
-		}
-		for _, match := range matches {
-			if match.ProjectID == d.projectID {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
 }
 
 // Cosine dedup signal (spec S3 §4.3, decisions before WP8).

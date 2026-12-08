@@ -217,12 +217,17 @@ func (a *App) runVerifyChecks(ctx context.Context, connection domain.Connection,
 	if err != nil {
 		return err
 	}
+	stored, err := a.countProposals(ctx, projectID, connection.ID)
+	if err != nil {
+		return err
+	}
+	open := stored.Open()
 	countCheck, err := a.verifySourceCount(ctx, connection, opts, items)
 	if err != nil {
 		return err
 	}
 	result.ProjectID = projectID
-	result.Checks = append(result.Checks, digestCheck(counts), countCheck, verifyLastRun(connection, run))
+	result.Checks = append(result.Checks, digestCheck(counts, open), countCheck, verifyLastRun(connection, run))
 	if opts.Sample > 0 {
 		sample, err := a.verifySample(ctx, connection, projectID, opts.Sample, opts.Seed)
 		if err != nil {
@@ -234,7 +239,7 @@ func (a *App) runVerifyChecks(ctx context.Context, connection domain.Connection,
 		result.Checks = append(result.Checks, fingerprintCheck(result.Fingerprint, opts.ExpectFingerprint, fingerprintErr))
 	}
 	if opts.ExpectStage != "" {
-		result.Checks = append(result.Checks, stageCheck(counts, opts.ExpectStage))
+		result.Checks = append(result.Checks, stageCheck(counts, open, opts.ExpectStage))
 	}
 	return nil
 }
@@ -261,23 +266,19 @@ func (a *App) verifyDigest(ctx context.Context, connection domain.Connection, pr
 // with its deterministic id exists.
 func notProposed(counts ProposalDigestCounts) int { return counts.Created }
 
-// pendingProposals is the number of written proposals still waiting for
-// promote or dismiss: a dry run counts an existing proposal that is not
-// terminal (pending or stale) as Updated or Unchanged, while a promoted or
-// dismissed one is Skipped.
-func pendingProposals(counts ProposalDigestCounts) int { return counts.Updated + counts.Unchanged }
-
 // digestCheck is check A: it reconciles the counts of a digest dry run. The
-// proposal progress (not_proposed, pending) is reported, not judged; the
-// stage check judges it.
-func digestCheck(counts ProposalDigestCounts) UnifyVerifyCheck {
+// proposal progress (not_proposed, and pending: the stored pending and stale
+// proposals, UnifyProposals.Open) is reported, not judged; the stage check
+// judges it.
+func digestCheck(counts ProposalDigestCounts, pending int) UnifyVerifyCheck {
 	propose := counts.Created + counts.Updated + counts.Unchanged
-	accounted := counts.Duplicates + counts.TooShort + counts.Skipped + propose
+	accounted := counts.Duplicates + counts.ImportedElsewhere + counts.RemovedEarlier + counts.TooShort + counts.Skipped + propose
 	check := UnifyVerifyCheck{ID: VerifyDigestReconciles, Status: VerifyPass, Numbers: map[string]int{
 		"scanned": counts.Scanned, "duplicates": counts.Duplicates, "too_short": counts.TooShort,
 		"skipped": counts.Skipped, "would_propose": propose,
-		"not_proposed": notProposed(counts), "pending": pendingProposals(counts),
-	}, Detail: "every scanned item is a duplicate, too short, skipped or would be proposed"}
+		"imported_elsewhere": counts.ImportedElsewhere, "removed_earlier": counts.RemovedEarlier,
+		"not_proposed": notProposed(counts), "pending": pending,
+	}, Detail: "every scanned item is a duplicate, imported elsewhere, removed earlier, too short, skipped or would be proposed"}
 	switch {
 	case counts.Truncated:
 		check.Status, check.Detail = VerifyFail, "the dry run stopped at its limit, so it did not see every item"
@@ -285,7 +286,7 @@ func digestCheck(counts ProposalDigestCounts) UnifyVerifyCheck {
 		check.Status = VerifyFail
 		check.Detail = fmt.Sprintf("%d scanned items are not accounted for", counts.Scanned-accounted)
 	}
-	if progress := proposalProgress(counts); progress != "" {
+	if progress := proposalProgress(counts, pending); progress != "" {
 		check.Detail += "; " + progress
 	}
 	return check
@@ -293,22 +294,24 @@ func digestCheck(counts ProposalDigestCounts) UnifyVerifyCheck {
 
 // proposalProgress says in words how many items still lack a proposal and
 // how many proposals still wait for promote or dismiss; empty when none.
-func proposalProgress(counts ProposalDigestCounts) string {
+func proposalProgress(counts ProposalDigestCounts, pending int) string {
 	var parts []string
 	if n := notProposed(counts); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d items have no proposal yet", n))
 	}
-	if n := pendingProposals(counts); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d proposals are not promoted or dismissed yet", n))
+	if pending > 0 {
+		parts = append(parts, fmt.Sprintf("%d proposals are not promoted or dismissed yet", pending))
 	}
 	return strings.Join(parts, "; ")
 }
 
 // stageCheck is the opt-in stage check: proposed passes when every item the
-// digest would propose has a proposal; promoted also needs no proposal left
-// pending. A truncated dry run fails it, since it did not see every item.
-func stageCheck(counts ProposalDigestCounts, stage string) UnifyVerifyCheck {
-	missing, pending := notProposed(counts), pendingProposals(counts)
+// digest would propose has a proposal; promoted also needs no stored proposal
+// of the connection left pending or stale (pending, UnifyProposals.Open). It
+// agrees with MigrationStage, which `brain unify report` prints. A truncated
+// dry run fails it, since it did not see every item.
+func stageCheck(counts ProposalDigestCounts, pending int, stage string) UnifyVerifyCheck {
+	missing := notProposed(counts)
 	check := UnifyVerifyCheck{ID: VerifyStage, Status: VerifyFail,
 		Numbers: map[string]int{"not_proposed": missing, "pending": pending}}
 	switch {

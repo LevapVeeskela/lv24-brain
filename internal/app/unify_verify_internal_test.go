@@ -21,11 +21,15 @@ func TestDigestCheckReconcilesOrFails(t *testing.T) {
 		{"reconciles", ProposalDigestCounts{Scanned: 10, Duplicates: 2, TooShort: 1, Skipped: 1, Created: 4, Unchanged: 2}, VerifyPass, "every scanned item"},
 		{"truncated", ProposalDigestCounts{Scanned: 10, Created: 10, Truncated: true}, VerifyFail, "stopped at its limit"},
 		{"unaccounted", ProposalDigestCounts{Scanned: 10, Duplicates: 2, Created: 5}, VerifyFail, "3 scanned items are not accounted for"},
+		// Follow-up F1: items imported in another project or only trashed are
+		// dispositions of their own and still reconcile.
+		{"imported elsewhere and removed earlier", ProposalDigestCounts{Scanned: 10, Duplicates: 1, ImportedElsewhere: 3, RemovedEarlier: 2, Created: 4}, VerifyPass, "imported elsewhere, removed earlier"},
+		{"new counters missing", ProposalDigestCounts{Scanned: 10, Duplicates: 1, Created: 4}, VerifyFail, "5 scanned items are not accounted for"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Act
-			check := digestCheck(tc.counts)
+			check := digestCheck(tc.counts, 0)
 
 			// Assert
 			if check.ID != VerifyDigestReconciles || check.Status != tc.want || !strings.Contains(check.Detail, tc.detail) {

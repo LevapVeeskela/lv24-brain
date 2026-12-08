@@ -42,7 +42,9 @@ type bulkPromoteFlags struct {
 	limit                 int
 	includeNear           bool
 	allowProtected        bool
-	yes, dryRun, asJSON   bool
+	// dismissDuplicates is --dismiss-duplicates (bulk promotion only).
+	dismissDuplicates   bool
+	yes, dryRun, asJSON bool
 	// reopen switches the run to bulk reopen (runPromoteBulkReopen);
 	// trashedSince is its --trashed-since value.
 	reopen       bool
@@ -136,6 +138,7 @@ func runPromoteBulk(fs *flag.FlagSet, positional []string, flags bulkPromoteFlag
 		AllowProtected:        flags.allowProtected,
 		Yes:                   flags.yes,
 		DryRun:                flags.dryRun,
+		DismissDuplicates:     flags.dismissDuplicates,
 	})
 	if err != nil {
 		return bulkError(stderr, "promote", err)
@@ -186,6 +189,14 @@ type jsonBulkPromote struct {
 	RecordIDsTruncated   bool              `json:"record_ids_truncated"`
 	Failures             []jsonBulkFailure `json:"failures"`
 	FailuresTruncated    bool              `json:"failures_truncated"`
+	// DismissedDuplicates is appended (additive): the skipped_duplicate
+	// proposals --dismiss-duplicates dismissed (or, in a dry run, would).
+	DismissedDuplicates int `json:"dismissed_duplicates"`
+	// SkippedImportedElsewhere and DismissedImportedElsewhere are appended
+	// (additive): proposals whose memory a live record of another project
+	// carries, and the ones of them --dismiss-duplicates dismissed.
+	SkippedImportedElsewhere   int `json:"skipped_imported_elsewhere"`
+	DismissedImportedElsewhere int `json:"dismissed_imported_elsewhere"`
 }
 
 // jsonBulkFailure names one failed proposal or record and its reason class.
@@ -204,6 +215,8 @@ func toJSONBulkPromote(result app.BulkPromoteResult) jsonBulkPromote {
 		SkippedNearDuplicate: result.SkippedNearDuplicate, SkippedDuplicate: result.SkippedDuplicate,
 		SkippedLowConfidence: result.SkippedLowConfidence, SkippedKind: result.SkippedKind,
 		SkippedRule: result.SkippedRule, SkippedLocked: result.SkippedLocked, SkippedGone: result.SkippedGone,
+		DismissedDuplicates:      result.DismissedDuplicates,
+		SkippedImportedElsewhere: result.SkippedImportedElsewhere, DismissedImportedElsewhere: result.DismissedImportedElsewhere,
 		Failed: result.Failed, Remaining: result.Remaining,
 		DryRun: result.DryRun, Interrupted: result.Interrupted,
 		RecordIDs: ids, RecordIDsTruncated: idsTruncated,
@@ -256,9 +269,24 @@ func printBulkPromote(w io.Writer, result app.BulkPromoteResult) {
 		{"skipped_near_duplicate", result.SkippedNearDuplicate}, {"skipped_duplicate", result.SkippedDuplicate},
 		{"skipped_low_confidence", result.SkippedLowConfidence}, {"skipped_kind", result.SkippedKind},
 		{"skipped_rule", result.SkippedRule}, {"skipped_locked", result.SkippedLocked},
-		{"skipped_gone", result.SkippedGone}, {"failed", result.Failed}, {"remaining", result.Remaining},
+		{"skipped_gone", result.SkippedGone}, {"skipped_imported_elsewhere", result.SkippedImportedElsewhere},
+		{"failed", result.Failed}, {"remaining", result.Remaining},
 	} {
 		fmt.Fprintf(w, "%s: %d\n", line.name, line.count)
+	}
+	if result.DismissedDuplicates > 0 {
+		label := "dismissed_duplicates"
+		if result.DryRun {
+			label = "would_dismiss_duplicates"
+		}
+		fmt.Fprintf(w, "%s: %d (of skipped_duplicate)\n", label, result.DismissedDuplicates)
+	}
+	if result.DismissedImportedElsewhere > 0 {
+		label := "dismissed_imported_elsewhere"
+		if result.DryRun {
+			label = "would_dismiss_imported_elsewhere"
+		}
+		fmt.Fprintf(w, "%s: %d (of skipped_imported_elsewhere)\n", label, result.DismissedImportedElsewhere)
 	}
 	printBulkFailures(w, result.Failures)
 	if result.Promoted > 0 && !result.DryRun {

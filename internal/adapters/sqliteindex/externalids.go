@@ -38,6 +38,24 @@ func externalIDArgs(doc ports.Document, origin domain.ExternalOrigin) []any {
 // system. Rows are ordered by project, document key and system, and bounded by
 // ports.MaxExternalIDMatches.
 func (i *Index) FindByExternalID(ctx context.Context, system, externalID string) ([]ports.ExternalIDMatch, error) {
+	return i.findByExternalID(ctx, "", system, externalID)
+}
+
+var _ ports.ExternalIDProjectIndex = (*Index)(nil)
+
+// FindByExternalIDInProject is FindByExternalID limited to the records of
+// one project, so more than ports.MaxExternalIDMatches matches in projects
+// sorted before it cannot hide a match in it.
+func (i *Index) FindByExternalIDInProject(ctx context.Context, projectID, system, externalID string) ([]ports.ExternalIDMatch, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, domain.NewValidationError("projectId", "is required")
+	}
+	return i.findByExternalID(ctx, projectID, system, externalID)
+}
+
+// findByExternalID runs the lookup; an empty projectID covers every project.
+func (i *Index) findByExternalID(ctx context.Context, projectID, system, externalID string) ([]ports.ExternalIDMatch, error) {
 	system = strings.TrimSpace(system)
 	if system != "" {
 		if err := domain.ValidateOriginSystem("system", system); err != nil {
@@ -55,6 +73,10 @@ func (i *Index) FindByExternalID(ctx context.Context, system, externalID string)
 	if system != "" {
 		query += ` AND e.system = ?`
 		args = append(args, system)
+	}
+	if projectID != "" {
+		query += ` AND d.project_id = ?`
+		args = append(args, projectID)
 	}
 	query += ` ORDER BY d.project_id, e.record_key, e.system LIMIT ?`
 	args = append(args, ports.MaxExternalIDMatches)

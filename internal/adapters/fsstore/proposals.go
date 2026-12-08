@@ -126,6 +126,8 @@ type proposalFrontmatter struct {
 	SnoozedUntil string `yaml:"snoozed_until,omitempty"`
 	// NearDuplicateOf is the near-duplicate marker of a memory proposal.
 	NearDuplicateOf string `yaml:"near_duplicate_of,omitempty"`
+	// DismissReason says why a machine dismissed the proposal.
+	DismissReason string `yaml:"dismiss_reason,omitempty"`
 }
 
 type proposalSectionFrontmatter struct {
@@ -485,6 +487,63 @@ func (s *Store) ReopenProposal(ctx context.Context, projectID, id, recordID stri
 	return stored, err
 }
 
+var _ ports.ProposalDismisser = (*Store)(nil)
+
+// DismissProposal dismisses a pending or stale proposal and stores reason. See
+// ports.ProposalDismisser. An already dismissed proposal is returned as stored
+// (its first reason is kept), so a rerun writes nothing.
+func (s *Store) DismissProposal(ctx context.Context, projectID, id, reason string) (domain.Proposal, error) {
+	if err := contextError(ctx); err != nil {
+		return domain.Proposal{}, err
+	}
+	if err := domain.ValidateProposalID("proposal.id", id); err != nil {
+		return domain.Proposal{}, err
+	}
+	if err := s.requireProject(projectID); err != nil {
+		return domain.Proposal{}, err
+	}
+	if err := s.ensureProposalsIgnore(); err != nil {
+		return domain.Proposal{}, err
+	}
+	path, err := s.proposalPath(projectID, id)
+	if err != nil {
+		return domain.Proposal{}, err
+	}
+	now := s.nowUTC()
+	var stored domain.Proposal
+	err = withFileLock(ctx, path, func() error {
+		proposal, err := readProposalFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return notFound("proposal", id)
+		}
+		if err != nil {
+			return err
+		}
+		if proposal.ProjectID != projectID {
+			return proposalInvalid(proposalReasonProject, nil)
+		}
+		switch proposal.StatusOrPending() {
+		case domain.ProposalDismissed:
+			stored = proposal
+			return nil
+		case domain.ProposalPromoted:
+			return fmt.Errorf("fsstore: proposal %q is promoted: %w", id, domain.ErrConflict)
+		}
+		proposal.Status = domain.ProposalDismissed
+		proposal.DismissReason = strings.TrimSpace(reason)
+		proposal.PromotedRecordID = ""
+		proposal.PromotedAt = time.Time{}
+		proposal.SnoozedUntil = time.Time{}
+		proposal.CreatedAt, proposal.UpdatedAt = proposalTimes(proposal.CreatedAt, now)
+		if err := proposal.Validate(); err != nil {
+			return err
+		}
+		stored = proposal
+		return writeProposalFile(path, proposal)
+	})
+	return stored, err
+}
+
 // SetSnooze hides a pending or stale proposal until a time; the zero value
 // clears the snooze. Repeating the stored value writes nothing, so a desktop
 // retry with the same expected revision stays idempotent. A terminal proposal
@@ -812,6 +871,7 @@ func encodeProposal(proposal domain.Proposal) ([]byte, error) {
 		CreatedAt:        proposal.CreatedAt,
 		PromotedRecordID: proposal.PromotedRecordID,
 		NearDuplicateOf:  proposal.NearDuplicateOf,
+		DismissReason:    proposal.DismissReason,
 	}
 	if !proposal.PromotedAt.IsZero() {
 		front.PromotedAt = formatItemTime(proposal.PromotedAt)
@@ -923,6 +983,7 @@ func readProposalFile(path string) (domain.Proposal, error) {
 		PromotedAt:       parseOptionalTime(front.PromotedAt),
 		SnoozedUntil:     parseOptionalTime(snoozeUntil),
 		NearDuplicateOf:  front.NearDuplicateOf,
+		DismissReason:    front.DismissReason,
 	}
 	for _, section := range front.Sections {
 		proposal.Sections = append(proposal.Sections, domain.ProposalSection{

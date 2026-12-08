@@ -62,16 +62,23 @@ array of `{system, id, first_seen, primary}`; both are omitted for a record with
 `brain record merge` shows the survivor's resulting origins the same way (`origins` in `--json`).
 See [schema-compat.md](schema-compat.md#identity-map).
 
-`brain digest --source <memory-connection> [--rule memory] [--all]` turns imported memory items
-into proposals: an item under 40 runes is counted as `too_short`; an exact duplicate of a curated
-record, or an item a record already carries as its external id (identity map), is not proposed
-(`duplicates`); a near duplicate by text (simhash) or, with embeddings enabled, by the stored
+`brain digest --source <memory-connection> [--rule memory] [--all] [--propose-removed]` turns
+imported memory items into proposals: an item under 40 runes is counted as `too_short`; an exact
+duplicate of a curated record of the project, or an item a live record of the project already
+carries as its external id (identity map), is not proposed (`duplicates`); an item whose external
+id only live records of other projects carry is not proposed (`imported elsewhere`,
+`imported_elsewhere` in `--json`), nor one only trashed records of any project carry (`removed
+earlier`, `removed_earlier`) unless `--propose-removed` (with `--source` only) is given; only
+counts leave the digest, never the other project or its records. The lookup needs a built,
+current search index: without one (never built, or built before the data directory's git HEAD
+moved) the digest exits 1 with `the identity map cannot recognise memories imported earlier: …;
+run brain index --rebuild`; a near duplicate by text (simhash) or, with embeddings enabled, by the stored
 foreign vector (cosine at least 0.92) is proposed with "near duplicate of <id>"
 (`near_duplicates`, of them `vector_near_duplicates`; `near_duplicate_of` in `--json`). The
 output says whether the vector signal was on (`vector signal: on|off (reason)`, `vector_signal`
 in `--json`); it is bounded per run (2,000 lookups, 20 s, then `off (budget exceeded)`), and
-Ctrl-C stops the digest. Scanned = duplicates + too short + skipped + created + updated +
-unchanged; near duplicates are part of the last three. A promoted memory is `origin: import`, `reviewed: false`, and stays out of agent
+Ctrl-C stops the digest. Scanned = duplicates + imported elsewhere + removed earlier + too short +
+skipped + created + updated + unchanged; near duplicates are part of the last three. A promoted memory is `origin: import`, `reviewed: false`, and stays out of agent
 context until `brain record review <id>`. The digest window uses the memory's own dates, so an
 old store needs `--all`. `--all` without `--limit` scans every stored item; without `--all` a run
 scans at most 500, and `--limit N` caps it at N. A capped run starts again from the first item
@@ -82,15 +89,23 @@ by vector can stop partway on a large store (`vector signal: off (budget exceede
 [import-memory.md](import-memory.md).
 
 `brain promote --source <connection> [--project <id>] [--kind note|decision|attempt]
-[--min-confidence 0..1] [--limit N] [--include-near-duplicates] [--dry-run] [--allow-protected] --yes
-[--json]` promotes the pending proposals of one memory connection in proposal id order, each
+[--min-confidence 0..1] [--limit N] [--include-near-duplicates] [--dismiss-duplicates] [--dry-run]
+[--allow-protected] --yes [--json]` promotes the pending proposals of one memory connection in proposal id order, each
 through the same steps as `brain promote <id>`; the records stay quarantined. It is for memory
 connections only. Each proposal is checked as read again under its lock, first match wins: gone
 (`skipped_gone`), finished by another writer (`skipped_locked`), another digest rule
-(`skipped_rule`), other kind, low confidence, snoozed, stale, near duplicate, then at write time an
-exact duplicate (`skipped_duplicate`); another failure is counted as `failed` with a reason class
+(`skipped_rule`), other kind, low confidence, snoozed, stale, near duplicate, then a memory a live
+record of another project already carries (`skipped_imported_elsewhere`; `brain promote <id>` refuses
+the same proposal unless `--allow-duplicate`), then at write time an exact duplicate
+(`skipped_duplicate`). `--dismiss-duplicates` dismisses, under the same lock, the
+`skipped_duplicate` proposals with the reason `duplicate of <kind> <record id>`
+(`dismissed_duplicates`) and the `skipped_imported_elsewhere` ones with the reason `imported
+elsewhere` (`dismissed_imported_elsewhere`); a dry run prints them as `would_dismiss_…`, a rerun
+dismisses nothing more, and the flag exits 2 with a proposal id or `--reopen`. The run needs a
+built, current search index, like the digest (exit 1 otherwise). Another failure is counted as `failed` with a reason class
 and the run goes on. `--json` adds `interrupted`, `record_ids`, `record_ids_truncated`, `failures`
-and `failures_truncated`. `--yes` is required unless `--dry-run`, which writes nothing and predicts
+and `failures_truncated`. `--yes` is required unless `--dry-run`, which writes no record, proposal or lock file (a
+pending index repair is completed first and writes under `index/`) and predicts
 the skips, the write-time refusals and the duplicates. A proposal id, `--dismiss`, `--force`,
 `--allow-duplicate`, `--title`, `--as`, `--status`, `--snooze` or `--unsnooze` with `--source`, a
 blank `--source`, an unknown or non-memory connection, an unknown or protected project, or server
@@ -146,22 +161,30 @@ marks reviewed every unreviewed record whose primary origin is that connection, 
 `skipped_malformed`. An unknown connection or server mode exits 2, Ctrl-C exits 130. Neither is an
 MCP tool. See [import-memory.md](import-memory.md#bulk-promotion-and-review).
 
-`brain unify report [--source <connection>] [--project <id>] [--json]` is a read-only report per
-memory connection: raw items (live, tombstoned) and the last run; a dry run of the memory digest
-(duplicates, too short, skipped, would propose, and the near duplicates among the would-be proposals
-with those found by vector; read = duplicates + too short + skipped + would propose); stored
-proposals by status (pending, promoted, dismissed, stale); and, with embeddings enabled, the vectors of the
+`brain unify report [--source <connection>] [--project <id>] [--max-new N] [--json]` is a
+read-only report per memory connection: raw items (live, tombstoned) and the last run; a dry run of
+the memory digest (columns `DUP`, `ELSEWHERE` (imported elsewhere), `REMOVED` (removed earlier),
+`SHORT`, `SKIP`, `WOULD`, and the near duplicates among the would-be proposals with those found by
+vector; read = duplicates + imported elsewhere + removed earlier + too short + skipped + would
+propose); stored proposals by status (pending, promoted, dismissed, stale); per connection the
+details `stage incomplete|proposed|promoted` (the definition `unify verify --expect-stage` uses) and
+`overlap: N live in the project, N live in other projects, N only in the trash, N new, N too
+short, N skipped` (the same dry run, so `new` always equals `WOULD`; `overlap` and `stage` in
+`--json`, summed in `totals.overlap`); `--max-new N` exits 1 after printing the report when `new`
+over the listed connections is above N, or when a listed connection has a problem (its digest did
+not run); a negative N exits 2; and, with embeddings enabled, the vectors of the
 connection's records (reused from the store, re-embedded, not embedded yet) with the source's space
 compared with the active one. Embeddings off: the vector columns say `off` and no sidecar is
 created. An unknown or non-memory `--source` or an unknown `--project` exits 2; server mode exits 2 (the raw zone lives in a
-local or git data directory). `--json` uses snake_case keys. See
+local or git data directory). Without a built, current search index the report exits 1, like the
+digest. `--json` uses snake_case keys. See
 [import-memory.md](import-memory.md#the-unify-report).
 
 `brain unify verify --source <connection> [--project <id>] [--sample N] [--seed N] [--fingerprint |
 --expect-fingerprint <hex>] [--expect-stage proposed|promoted] [--json]` checks one memory
 connection, read-only: the digest dry run accounts for every item (`digest_reconciles`, which also
-reports `not_proposed`, memories without a proposal, and `pending`, proposals not promoted or
-dismissed yet); the store's own count minus the raw zone equals
+reports `not_proposed`, memories without a proposal, and `pending`, every stored pending and stale
+proposal of the connection in the project, the `PENDING` + `STALE` of `unify report`); the store's own count minus the raw zone equals
 exactly what the source and the host skipped (`source_count`: host skips of every run for an
 incremental source, of the newest run for one that rereads the whole store; not applicable when
 the source cannot count; a store file a run skips whole fails); the newest run finished ok and
@@ -172,7 +195,9 @@ changed nothing (`last_run_clean`); with `--sample N`, N promoted records chosen
 adds a `not finished: not_proposed=N pending=M` line when either is above 0, and the result is
 unchanged. `--fingerprint` only prints the fingerprint. Exit 0 when every check passes or
 does not apply, 1 when one fails, 2 on a usage error (unknown connection or project, not a memory
-source, a fingerprint of a network store, server mode); `--fingerprint` on a store in use exits 1. See
+source, a fingerprint of a network store, server mode); `--fingerprint` on a store in use exits 1,
+and so does a run without a built, current search index (the identity map is unavailable; a
+pending index repair is completed first and writes under `index/`). See
 [import-memory.md](import-memory.md#verifying-an-import).
 
 `brain unify relations --source <connection> [--project <id>] [--dry-run] [--allow-protected] --yes

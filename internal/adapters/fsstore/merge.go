@@ -615,7 +615,12 @@ func mergeLinkRewrites(sourceKind, sourceID, field, text, projectID string, repl
 	return out
 }
 
-// rewriteMergeRelations points every relation at the survivor.
+// rewriteMergeRelations points every relation at the survivor. A relation
+// that would then point at its own record (the survivor's link to a duplicate
+// it absorbs, such as the relates_to an allowed duplicate write adds) is
+// dropped: a self relation fails validation, so keeping it would hide the
+// survivor, its text and its external ids from every listing. The rewrite is
+// still reported, and the merge manifest keeps the original for a rollback.
 func rewriteMergeRelations(sourceKind, sourceID string, relations domain.RelationList, replacements map[string]string) (domain.RelationList, []ports.MergeLinkRewrite) {
 	if len(relations) == 0 || len(replacements) == 0 {
 		return relations, nil
@@ -630,6 +635,9 @@ func rewriteMergeRelations(sourceKind, sourceID string, relations domain.Relatio
 				Ref: normalized.Target, OldID: normalized.Target, NewID: replacement,
 			})
 			normalized.Target = replacement
+		}
+		if normalized.Target == sourceID {
+			continue
 		}
 		out = append(out, normalized)
 	}

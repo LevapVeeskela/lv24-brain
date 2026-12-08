@@ -50,6 +50,13 @@ type BulkPromoteOptions struct {
 	// DryRun counts what a run would do and writes nothing at all: no record,
 	// no proposal status, no lock file.
 	DryRun bool
+	// DismissDuplicates dismisses, under the same per-proposal lock, every
+	// proposal whose promotion is refused as an exact duplicate of a live
+	// record, with the reason "duplicate of <kind> <record id>" on the
+	// proposal, and every proposal whose memory a live record of another
+	// project already carries, with the reason "imported elsewhere". A rerun finds them dismissed and leaves them alone. The
+	// proposal store must implement ports.ProposalDismisser.
+	DismissDuplicates bool
 }
 
 // Failure reason classes of a bulk run. They are content-free: they never
@@ -72,6 +79,9 @@ const (
 	// a later step (index, journal) failed; a rerun finds it by its proposal
 	// id and repairs the proposal status instead of writing it again.
 	BulkFailWrite = "write"
+	// BulkFailDismiss: the promotion was refused as a duplicate and
+	// --dismiss-duplicates could not dismiss the proposal; a rerun retries.
+	BulkFailDismiss = "dismiss"
 )
 
 // BulkFailure names one proposal (bulk promotion) or record (bulk review)
@@ -105,9 +115,20 @@ type BulkPromoteResult struct {
 	// SkippedGone counts proposals deleted between the listing and their
 	// lock.
 	SkippedGone int
-	Failed      int
-	Remaining   int
-	DryRun      bool
+	// SkippedImportedElsewhere counts proposals whose memory a live record of
+	// another project already carries (ErrImportedElsewhere); they are never
+	// promoted by a bulk run.
+	SkippedImportedElsewhere int
+	// DismissedDuplicates counts the SkippedDuplicate proposals this run
+	// dismissed (DismissDuplicates); a dry run counts the ones it would
+	// dismiss. It is a subset of SkippedDuplicate, not a class of its own.
+	DismissedDuplicates int
+	// DismissedImportedElsewhere counts the SkippedImportedElsewhere
+	// proposals this run dismissed (DismissDuplicates), or a dry run would.
+	DismissedImportedElsewhere int
+	Failed                     int
+	Remaining                  int
+	DryRun                     bool
 	// Interrupted is true when the context was cancelled before the run
 	// reached every selected proposal.
 	Interrupted bool
@@ -131,6 +152,7 @@ const (
 	bulkSkipDuplicate     bulkSkip = "duplicate"
 	bulkSkipLocked        bulkSkip = "locked"
 	bulkSkipGone          bulkSkip = "gone"
+	bulkSkipElsewhere     bulkSkip = "imported_elsewhere"
 )
 
 // BulkPromote promotes the pending proposals of one memory connection. It
@@ -170,6 +192,13 @@ func (a *App) BulkPromote(ctx context.Context, opts BulkPromoteOptions) (BulkPro
 		return BulkPromoteResult{}, err
 	}
 	result.Selected = len(selected)
+	if len(selected) > 0 {
+		// Every promotion checks the identity map; its readiness is checked
+		// once per run, before the first lock.
+		if err := a.checkIdentityMap(setup); err != nil {
+			return BulkPromoteResult{}, err
+		}
+	}
 	run := &bulkRun{app: a, opts: opts, result: &result, connection: connection,
 		records: newPromotedRecordIndex(projectID)}
 	if opts.DryRun {
@@ -219,6 +248,9 @@ func (a *App) checkBulkPromote(opts BulkPromoteOptions) error {
 	}
 	if !opts.DryRun && !opts.Yes {
 		return domain.NewValidationError("yes", "bulk promotion needs --yes (or --dry-run to preview)")
+	}
+	if _, ok := a.deps.Proposals.(ports.ProposalDismisser); opts.DismissDuplicates && !ok {
+		return domain.NewValidationError("dismiss-duplicates", "this proposal store cannot dismiss proposals with a reason")
 	}
 	return nil
 }
@@ -399,6 +431,7 @@ func (r *bulkRun) promoteOptions(proposal domain.Proposal) PromoteOptions {
 		ProjectID:      proposal.ProjectID,
 		Yes:            true,
 		AllowProtected: r.opts.AllowProtected,
+		identityReady:  true,
 	}
 }
 
@@ -424,7 +457,16 @@ func (r *bulkRun) promote(ctx context.Context, proposal domain.Proposal) bool {
 		}
 		return health, true
 	}
-	promoted, outcome, err := r.app.promoteUnderLock(ctx, r.promoteOptions(proposal), proposal, admit, r.records)
+	dismissed, dismissErr := false, error(nil)
+	var onDuplicate promoteDuplicateHook
+	if r.opts.DismissDuplicates {
+		onDuplicate = func(current domain.Proposal, dup error) error {
+			dismissErr = r.dismissDuplicate(ctx, current, dup)
+			dismissed = dismissErr == nil
+			return dismissErr
+		}
+	}
+	promoted, outcome, err := r.app.promoteUnderLock(ctx, r.promoteOptions(proposal), proposal, admit, r.records, onDuplicate)
 	switch {
 	case (err != nil || admitErr != nil) && ctx.Err() != nil:
 		// Not counted: a record written before the cancel is found by the
@@ -436,8 +478,18 @@ func (r *bulkRun) promote(ctx context.Context, proposal domain.Proposal) bool {
 		r.fail(proposal.ID, bulkFailureReason(admitErr, PromoteResult{}, promoteLockRan))
 	case outcome == promoteLockDeclined:
 		r.skip(skip)
+	case dismissErr != nil:
+		r.fail(proposal.ID, BulkFailDismiss)
+	case err != nil && errors.Is(err, ErrImportedElsewhere):
+		r.skip(bulkSkipElsewhere)
+		if dismissed {
+			r.result.DismissedImportedElsewhere++
+		}
 	case err != nil && errors.Is(err, domain.ErrDuplicate):
 		r.skip(bulkSkipDuplicate)
+		if dismissed {
+			r.result.DismissedDuplicates++
+		}
 	case err != nil:
 		r.fail(proposal.ID, bulkFailureReason(err, promoted, outcome))
 	default:
@@ -482,6 +534,22 @@ func (r *bulkRun) dryRun(ctx context.Context, proposal domain.Proposal) bool {
 		r.result.Promoted++
 		return true
 	}
+	if strings.TrimSpace(proposal.ExternalID) != "" {
+		live, err := r.app.liveIdentity(ctx, proposal.ProjectID, identityForms(proposal.ExternalID))
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return false
+		case err != nil:
+			r.fail(proposal.ID, bulkFailureReason(err, PromoteResult{}, promoteLockRan))
+			return true
+		case live == identityLiveElsewhere:
+			r.skip(bulkSkipElsewhere)
+			if r.opts.DismissDuplicates {
+				r.result.DismissedImportedElsewhere++
+			}
+			return true
+		}
+	}
 	write := promoteWriteFor(proposal, kind, status, proposal.Title, opts)
 	if err := r.app.checkPromoteWrite(proposal.ProjectID, write); err != nil {
 		r.fail(proposal.ID, bulkFailureReason(err, PromoteResult{}, promoteLockRan))
@@ -490,12 +558,45 @@ func (r *bulkRun) dryRun(ctx context.Context, proposal domain.Proposal) bool {
 	if recordKind, fingerprint, ok := write.dedupKey(); ok {
 		if r.seen[recordKind][fingerprint] {
 			r.skip(bulkSkipDuplicate)
+			if r.opts.DismissDuplicates {
+				r.result.DismissedDuplicates++
+			}
 			return true
 		}
 		r.seen[recordKind][fingerprint] = true
 	}
 	r.result.Promoted++
 	return true
+}
+
+// dismissDuplicate dismisses one proposal whose promotion was refused as an
+// exact duplicate; it runs under the proposal's lock. The reason names the
+// record that already holds the text (kind and id only, never text).
+func (r *bulkRun) dismissDuplicate(ctx context.Context, current domain.Proposal, dup error) error {
+	dismisser, ok := r.app.deps.Proposals.(ports.ProposalDismisser)
+	if !ok {
+		return notImplemented("promote: dismiss a proposal with a reason")
+	}
+	_, err := dismisser.DismissProposal(ctx, current.ProjectID, current.ID, duplicateDismissReason(dup))
+	return err
+}
+
+// importedElsewhereReason is the dismissal reason of a proposal whose memory
+// a live record of another project carries. It names no project or record.
+const importedElsewhereReason = "imported elsewhere"
+
+// duplicateDismissReason is the reason --dismiss-duplicates stores on the
+// proposal: "duplicate of <kind> <record id>", or "duplicate of an existing
+// record" when the refusal does not name the record.
+func duplicateDismissReason(dup error) string {
+	if errors.Is(dup, ErrImportedElsewhere) {
+		return importedElsewhereReason
+	}
+	var named *domain.DuplicateError
+	if errors.As(dup, &named) && named.ID != "" {
+		return "duplicate of " + named.Kind + " " + named.ID
+	}
+	return "duplicate of an existing record"
 }
 
 func (r *bulkRun) skip(class bulkSkip) {
@@ -518,6 +619,8 @@ func (r *bulkRun) skip(class bulkSkip) {
 		r.result.SkippedLocked++
 	case bulkSkipGone:
 		r.result.SkippedGone++
+	case bulkSkipElsewhere:
+		r.result.SkippedImportedElsewhere++
 	}
 }
 

@@ -63,6 +63,7 @@ func runDigest(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print JSON")
 	write := fs.Bool("write", false, "save the human digest to <data_dir>/digests/YYYY-MM-DD.md; with --source: persist proposals")
 	dryRun := fs.Bool("dry-run", false, "with --source: preview only (the default; cannot be combined with --write)")
+	proposeRemoved := fs.Bool("propose-removed", false, "with --source: also propose memories whose imported records were all trashed (removed earlier)")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -75,13 +76,13 @@ func runDigest(args []string, stdout, stderr io.Writer) int {
 	seen := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 	if !seen["source"] {
-		if seen["all"] || seen["limit"] || seen["rule"] || seen["dry-run"] {
-			fmt.Fprintln(stderr, "brain digest: --all, --limit, --rule and --dry-run need --source <connection>")
+		if seen["all"] || seen["limit"] || seen["rule"] || seen["dry-run"] || seen["propose-removed"] {
+			fmt.Fprintln(stderr, "brain digest: --all, --limit, --rule, --dry-run and --propose-removed need --source <connection>")
 			return 2
 		}
 		return runActivityDigest(*since, *project, *cfgPath, *asJSON, *write, stdout, stderr)
 	}
-	return runProposalDigest(*source, *project, *since, *cfgPath, *all, *limit, *rule, *write, *dryRun, *asJSON, seen, stdout, stderr)
+	return runProposalDigest(*source, *project, *since, *cfgPath, *all, *limit, *rule, *write, *dryRun, *proposeRemoved, *asJSON, seen, stdout, stderr)
 }
 
 // runActivityDigest is the original cross-project digest.
@@ -136,7 +137,7 @@ func runActivityDigest(sinceValue, project, cfgPath string, asJSON, write bool, 
 // runProposalDigest previews or writes proposals from stored raw items. It is
 // deliberately offline: only the item store, connection catalogue and proposal
 // store are read.
-func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, limit int, rules string, write, dryRun, asJSON bool, seen map[string]bool, stdout, stderr io.Writer) int {
+func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, limit int, rules string, write, dryRun, proposeRemoved, asJSON bool, seen map[string]bool, stdout, stderr io.Writer) int {
 	if strings.TrimSpace(source) == "" {
 		fmt.Fprintln(stderr, "brain digest: --source needs a connection id")
 		return 2
@@ -185,6 +186,8 @@ func runProposalDigest(source, project, sinceValue, cfgPath string, all bool, li
 		Rules:        splitList(rules),
 		Write:        write,
 		DryRun:       dryRun,
+		// --propose-removed: memories whose records were all trashed.
+		ProposeRemoved: proposeRemoved,
 		// --all without an explicit --limit reads the whole stored set: a
 		// capped --all would leave the rest of a large store unproposed.
 		Unbounded: all && !seen["limit"],
@@ -236,8 +239,11 @@ func renderProposalDigest(result app.ProposalDigest, window string) string {
 	fmt.Fprintf(&b, "updated: %d\n", result.Counts.Updated)
 	fmt.Fprintf(&b, "unchanged: %d\n", result.Counts.Unchanged)
 	fmt.Fprintf(&b, "skipped: %d\n", result.Counts.Skipped)
-	if counts := result.Counts; counts.Duplicates+counts.NearDuplicates+counts.TooShort > 0 || result.VectorSignal != nil {
+	if counts := result.Counts; counts.Duplicates+counts.NearDuplicates+counts.TooShort+counts.ImportedElsewhere+counts.RemovedEarlier > 0 ||
+		result.VectorSignal != nil {
 		fmt.Fprintf(&b, "duplicates: %d\n", counts.Duplicates)
+		fmt.Fprintf(&b, "imported elsewhere: %d (a live record of another project carries the memory; not proposed)\n", counts.ImportedElsewhere)
+		fmt.Fprintf(&b, "removed earlier: %d (only trashed records carry the memory; not proposed without --propose-removed)\n", counts.RemovedEarlier)
 		if result.VectorSignal != nil {
 			fmt.Fprintf(&b, "near duplicates: %d (by vector: %d)\n", counts.NearDuplicates, counts.VectorNearDuplicates)
 		} else {
@@ -303,10 +309,14 @@ type jsonMemoryProposalDigest struct {
 
 // jsonMemoryProposalCounts embeds the counter block (its keys first, in their
 // order) and appends vector_near_duplicates, the part of near_duplicates
-// found by cosine.
+// found by cosine, then imported_elsewhere and removed_earlier (follow-up F1:
+// memories a live record of another project, or only a trashed record,
+// already carries; neither is proposed by default).
 type jsonMemoryProposalCounts struct {
 	jsonProposalCounts
 	VectorNearDuplicates int `json:"vector_near_duplicates"`
+	ImportedElsewhere    int `json:"imported_elsewhere"`
+	RemovedEarlier       int `json:"removed_earlier"`
 }
 
 func toJSONMemoryProposalDigest(digest app.ProposalDigest, window string, dryRun bool) jsonMemoryProposalDigest {
@@ -314,7 +324,8 @@ func toJSONMemoryProposalDigest(digest app.ProposalDigest, window string, dryRun
 	return jsonMemoryProposalDigest{
 		Mode: base.Mode, Project: base.Project, Connection: base.Connection, Window: base.Window,
 		Since: base.Since, GeneratedAt: base.GeneratedAt, All: base.All, Write: base.Write, DryRun: base.DryRun,
-		Counts:       jsonMemoryProposalCounts{jsonProposalCounts: base.Counts, VectorNearDuplicates: digest.Counts.VectorNearDuplicates},
+		Counts: jsonMemoryProposalCounts{jsonProposalCounts: base.Counts, VectorNearDuplicates: digest.Counts.VectorNearDuplicates,
+			ImportedElsewhere: digest.Counts.ImportedElsewhere, RemovedEarlier: digest.Counts.RemovedEarlier},
 		Proposals:    base.Proposals,
 		VectorSignal: digest.VectorSignal,
 	}

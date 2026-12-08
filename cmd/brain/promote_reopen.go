@@ -22,7 +22,7 @@ var reopenConflicts = []string{"dismiss", "as", "status", "title", "force", "sno
 
 // bulkReopenConflicts are the bulk promotion flags `brain promote --source
 // --reopen` refuses on top of bulkPromoteConflicts.
-var bulkReopenConflicts = []string{"min-confidence", "include-near-duplicates", "allow-protected"}
+var bulkReopenConflicts = []string{"min-confidence", "include-near-duplicates", "allow-protected", "dismiss-duplicates"}
 
 // jsonReopen is `brain promote <id> --reopen --json`.
 type jsonReopen struct {

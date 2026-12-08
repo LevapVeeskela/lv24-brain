@@ -53,6 +53,10 @@ func setupBulkPromoteBrain(t *testing.T, count int) (string, *fsstore.Store) {
 	if code, _, stderr := runForTest(t, "connection", "run", "mem", "--config", cfgPath); code != 0 {
 		t.Fatalf("connection run: exit %d: %s", code, stderr)
 	}
+	// The memory digest needs a built search index (its identity map).
+	if code, _, stderr := runForTest(t, "index", "--rebuild", "--config", cfgPath); code != 0 {
+		t.Fatalf("index: exit %d: %s", code, stderr)
+	}
 	if code, _, stderr := runForTest(t, "digest", "--config", cfgPath, "--source", "mem", "--write"); code != 0 {
 		t.Fatalf("digest: exit %d: %s", code, stderr)
 	}

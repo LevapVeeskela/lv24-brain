@@ -373,10 +373,12 @@ brain connection add engram --id engram --setting path='/absolute/path/engram.db
 - Records imported earlier by `brain migrate --from engram` carry the legacy
   form `engram:<sync id>` (or `engram:local-<row id>`) in
   `source.external_id`. The digest looks an item up under both forms in the
-  identity map (see [already imported](#already-imported)), so such a memory
-  is counted as a duplicate even when `brain migrate` rebuilt its text into
-  structured fields (decisions and policies). Without the identity map (no
-  index) only the exact-duplicate and near-duplicate checks apply.
+  identity map (see [already imported](#already-imported)), in every project
+  and in the trash, so such a memory is not proposed again even when
+  `brain migrate` rebuilt its text into structured fields (decisions and
+  policies) or put it into another project: it is counted as a duplicate,
+  as `imported elsewhere` or as `removed earlier`. The digest needs a built
+  search index for this and stops when there is none.
 - Mapping: title, else the first content line; the content unchanged as the
   body; labels `type`, `scope`, `topic_key`, `project` and `superseded` when
   another observation supersedes it (superseded rows stay live; review decides);
@@ -696,13 +698,41 @@ first that matches wins.
 
 1. **Exact.** Same normalised title and text as a record (the normalisation of
    the write-time duplicate check): not proposed, counted as `duplicates`.
-2. **Already imported.** <a id="already-imported"></a>A record of the project
-   already carries the item's external id (`source.external_id` or one of its
-   origins), looked up in the identity map: not proposed, counted as
-   `duplicates`. This catches a memory whose text was edited after import. For
-   `engram` items the legacy form `engram:<sync id>` written by `brain migrate
-   --from engram` is looked up too. Without an index the identity map is empty
-   and this check finds nothing.
+2. **Already imported.** <a id="already-imported"></a>The item's external id
+   (and, for `engram` items, the legacy form `engram:<sync id>` written by
+   `brain migrate --from engram`) is looked up in the identity map of the
+   search index, across every project, then in the trash of every project
+   (`source.external_id` or one of its origins). This catches a memory whose
+   text was edited after import. The first match wins:
+   - a live record of the digest's project carries it: not proposed, counted
+     as `duplicates`;
+   - only live records of other projects carry it: not proposed, counted as
+     `imported elsewhere` (`imported_elsewhere` in `--json`);
+   - only trashed records carry it (trashed by hand, archived, or absorbed by
+     a merge whose survivor was removed later; a merge keeps the union of the
+     ids on its survivor): not proposed, counted as `removed earlier`
+     (`removed_earlier`), unless `--propose-removed` is given. A memory whose
+     pending or stale proposal already exists (for example one reopened by
+     `brain promote --source <c> --reopen` after a rollback) is still
+     proposed, so the documented rollback and redo keep working.
+
+   Only counters leave the digest: never the other project, its records or
+   their text. The identity map must be usable: without a search index, with
+   an index that was never built, or with one older than the data directory
+   (its git HEAD moved since the last reindex for any reason other than
+   `brain sync` of this engine, including a sync by an older engine), the
+   digest, `brain unify report`, `brain unify verify` and the promotion of
+   memory proposals stop with exit 1 and
+   `the identity map cannot recognise memories imported earlier: …; run brain
+   index --rebuild`. A pending index repair (`index/dirty`) is completed
+   first, as a search would (so verify can write under `index/`). They never
+   build the index themselves.
+
+   Promotion checks the identity again under the proposal lock: a memory
+   proposal whose memory a live record of another project carries by then
+   (two connections over one store, mapped to different projects) is not
+   written. `brain promote <id>` refuses it (`--allow-duplicate` writes it
+   anyway); bulk promotion counts it as `skipped_imported_elsewhere`.
 3. **Near duplicate by text.** 64-bit simhash within Hamming distance 3, both
    texts at least 8 words: proposed with the marker
    `near_duplicate_of: <record id>` and counted as `near duplicates`.
@@ -814,8 +844,9 @@ the same command again continues where the last run stopped; a run with
 nothing left promotes 0. `--yes` is required without `--dry-run`; it also
 confirms a local-only source.
 
-`--dry-run` writes nothing at all (no record, no proposal status, no lock
-file) and predicts the real run: the same skip rules, the record-first repair,
+`--dry-run` writes no record, no proposal status and no lock file (a pending
+index repair is completed first and writes under `index/`) and predicts the
+real run: the same skip rules, the record-first repair,
 the write-time refusals (protection, record validation, size caps) and exact
 duplicates, including duplicates inside the run itself. It reads the
 proposals as listed, so a change another writer makes between the dry run and
@@ -841,12 +872,24 @@ Recommended order for one store:
    [Verifying an import](#verifying-an-import)).
 2. `brain promote --source <connection> --dry-run`, then `--yes`.
 3. Sample the promoted records: `brain unify verify --source <connection> --sample 20`, then read
-   a few with `brain record show <id>`.
+   a few with `brain record show <id> --project <project>`.
 4. `brain record review --source <connection> --yes` once the sample is right.
 
-Time per record grows with the number of records in the project: 2,000
-proposals took 5 min 50 s on the test machine. Use `--limit` to split a large
-store into several runs.
+`--dismiss-duplicates` (with `--source` only) dismisses, under the same
+per-proposal lock, every proposal whose promotion is refused as an exact
+duplicate, storing `duplicate of <kind> <record id>` as the reason on the
+proposal; a dry run counts them as `would_dismiss_duplicates`, `--json` as
+`dismissed_duplicates` (a part of `skipped_duplicate`), and a rerun finds
+nothing left to dismiss. It also dismisses the `skipped_imported_elsewhere`
+proposals, with the reason `imported elsewhere` (`dismissed_imported_elsewhere`,
+`would_dismiss_imported_elsewhere` in a dry run); the reason names no project
+or record.
+
+Time, one measurement on one workstation through the CLI: bulk promotion about
+1 s per record, slower in a project of several thousand records (each write
+lists the project's records); bulk review about 0.2 s per record; relations
+about a minute per thousand. Use `--limit` to split a large store into several
+runs.
 
 Neither command exists as an MCP tool or a local API route: both are
 decisions a person takes.
@@ -888,9 +931,11 @@ read memory, is an error.
 | Column | Meaning |
 |---|---|
 | `READ`, `TOMB` | Raw items of the connection, live and tombstoned. |
-| `DUP`, `SHORT`, `SKIP`, `WOULD` | A dry run of the memory digest over every live item: duplicates (exact or already imported), too short, skipped (proposal already promoted or dismissed; other project; a stale proposal counts in `WOULD` and `PENDING`), and what a digest would hold as proposals. `READ` = `DUP` + `SHORT` + `SKIP` + `WOULD`; `WOULD+` means the dry run hit its limit. |
+| `DUP`, `ELSEWHERE`, `REMOVED`, `SHORT`, `SKIP`, `WOULD` | A dry run of the memory digest over every live item: duplicates (exact, or a live record of the project carries the memory), imported elsewhere (only live records of other projects carry it), removed earlier (only trashed records carry it), too short, skipped (proposal already promoted or dismissed; other project; a stale proposal counts in `WOULD` and `PENDING`), and what a digest would hold as proposals. `READ` = `DUP` + `ELSEWHERE` + `REMOVED` + `SHORT` + `SKIP` + `WOULD`; `WOULD+` means the dry run hit its limit. |
 | `NEAR (VEC)` | The part of `WOULD` marked as near duplicates, and of them those found by vector. |
 | `PENDING`, `PROMOTED`, `DISMISSED`, `STALE` | Stored proposals of the connection by status. |
+| details: `stage` | `incomplete` (some memory to propose has no proposal, or the dry run hit its limit), `proposed` (every one has a proposal, some stored proposals are pending or stale) or `promoted` (none is pending or stale). `brain unify verify --expect-stage` uses the same definition. |
+| details: `overlap` | The same dry run by where each memory already is: live in the project (`DUP`), live in other projects (`ELSEWHERE`), only in the trash (`REMOVED`), new (`WOULD`), too short (`SHORT`), skipped (`SKIP`); the six add up to `READ` and `new` always equals `WOULD`. `--max-new N` exits 1 when `new` (over all listed connections) is above N, or when a listed connection has a problem (its digest did not run). |
 | `REUSED`, `RE-EMB`, `NOT-EMB` | For the records of the project whose source is the connection (and whose kind is embedded): the current vector came from the store (`foreign:<connection>`), was embedded locally, or does not exist yet. |
 
 Below the table, one line per connection gives the last run (time, status,
@@ -939,12 +984,12 @@ embedding providers were not tested this way.
 
 | Check | Passes when | Not applicable when |
 |---|---|---|
-| `digest_reconciles` | The digest dry run accounts for every live item: scanned = duplicates + too short + skipped + would propose (new, updated or unchanged proposals). The digest counts every item into exactly one of these, so this is an invariant check: it can only fail when the dry run stopped at its limit. It also reports `not_proposed` (would be proposed, no proposal yet) and `pending` (a proposal exists that is not promoted or dismissed, a stale one included; promoted and dismissed ones count as skipped) and names them in the detail when above 0, without failing on them. | Never. |
+| `digest_reconciles` | The digest dry run accounts for every live item: scanned = duplicates + imported elsewhere + removed earlier + too short + skipped + would propose (new, updated or unchanged proposals). The digest counts every item into exactly one of these, so this is an invariant check: it can only fail when the dry run stopped at its limit. It also reports `not_proposed` (would be proposed, no proposal yet) and `pending` (the stored pending and stale proposals of the connection in the project; promoted and dismissed ones count as skipped) and names them in the detail when above 0, without failing on them. | Never. |
 | `source_count` | The store's own count of live memories minus the live raw items equals the skips: what the source reports as skipped plus what the host skipped on its runs (see below), exactly. Equal totals with unexplained skips fail, because a skip can hide a raw item no store row backs. When the source reports deletes, its tombstone count must also equal the raw zone's. | The source cannot count its store. A store part that a run skips whole (see the table) fails instead. |
 | `last_run_clean` | The newest run of the connection finished ok, was not cut short, and stored no new, changed or deleted memory. After the first import this needs one more `brain connection run`. | Never. |
 | `sample_matches` | With `--sample N`: N promoted notes, decisions and attempts of the connection, chosen by `--seed` (default 1), still hold the text promote derives from their raw item today, for the kind they were promoted as (a note's body, a decision's context, an attempt's hypothesis, result and reason), after Markdown normalisation. A record whose raw item was deleted counts as `missing_item`; a record promote's mapping cannot rebuild counts as `not_comparable`. Fails on any mismatch, and when no sampled record could be compared. | `--sample` not given. |
 | `fingerprint` | With `--expect-fingerprint`: the store's fingerprint equals the given one. A store in use fails this check and the other checks still run. | The flag not given. |
-| `stage` | With `--expect-stage proposed`: `not_proposed` is 0. With `--expect-stage promoted`: `not_proposed` and `pending` are 0. Fails when the dry run stopped at its limit. Any other value is a usage error (exit 2). `pending` counts only proposals of memories that would still be proposed: a pending proposal whose memory is now an exact duplicate of a curated record counts under `duplicates`, so `unify report` can show `PENDING` above 0 while the stage passes (the content is already imported; dismiss the leftover proposal by hand with `brain promote <id> --dismiss`). The check is per project: with a `--project` the connection's memories do not belong to, every item is skipped and the stage passes with nothing proposed, so the stage check alone does not prove that records exist. The M4 gate therefore keeps report `PENDING` 0 and runs `--expect-stage promoted` together with `--sample` and `source_count`, and the project printed by verify must be the one being migrated. | The flag not given. |
+| `stage` | With `--expect-stage proposed`: `not_proposed` is 0. With `--expect-stage promoted`: `not_proposed` and `pending` are 0. Fails when the dry run stopped at its limit. Any other value is a usage error (exit 2). `pending` counts the stored pending and stale proposals of the connection in the project (`PENDING` + `STALE` of `unify report`, which prints the same stage), so a pending proposal whose memory is now an exact duplicate keeps the stage at `proposed` until it is dismissed (`brain promote --source <c> --dismiss-duplicates --yes`). The check is per project: with a `--project` the connection's memories do not belong to, every item is skipped and the stage passes with nothing proposed, so the stage check alone does not prove that records exist. The M4 gate therefore keeps report `PENDING` 0 and runs `--expect-stage promoted` together with `--sample` and `source_count`, and the project printed by verify must be the one being migrated. | The flag not given. |
 
 **Host skips.** The host refuses some items a source emits (ingest policy,
 item validation) and records the number per run. For a source that resumes

@@ -127,7 +127,7 @@ func TestUnifyReportReconcilesAndReadsSpaceOnce(t *testing.T) {
 	counting := &spaceCountingLookup{inner: f.lookup}
 	withLookup := app.New(f.cfg, app.Dependencies{
 		Store: memory.store, Connections: f.connection, Items: memory.store.Items(), Proposals: memory.store, Takeaways: memory.store,
-		Now:     func() time.Time { return memory.clock },
+		Index: memory.index, Now: func() time.Time { return memory.clock },
 		Vectors: app.VectorDependencies{Store: f.vectors, Sources: counting},
 	})
 

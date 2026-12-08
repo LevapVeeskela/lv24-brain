@@ -86,6 +86,10 @@ func newBulkFixture(t *testing.T, opts bulkFixtureOptions) *memoryFixture {
 	if _, err := application.SaveProject(ctx, app.ProjectInput{ID: "demo"}); err != nil {
 		t.Fatal(err)
 	}
+	// Like `brain index --rebuild`: the memory digest needs a built index.
+	if _, err := application.Reindex(ctx, app.IndexOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	file := opts.memoryFile
 	if file == "" {
 		file = filepath.Join(t.TempDir(), "memories.jsonl")
@@ -102,7 +106,7 @@ func newBulkFixture(t *testing.T, opts bulkFixtureOptions) *memoryFixture {
 		Items: store.Items(), Checkpoints: store.Checkpoints(), Locker: locker, Runs: store,
 		Now: func() time.Time { return clock },
 	}
-	return &memoryFixture{app: application, host: host, store: store, dataDir: dataDir, file: file, clock: clock}
+	return &memoryFixture{app: application, host: host, store: store, dataDir: dataDir, file: file, clock: clock, index: index}
 }
 
 // bulkSummary is the comparable part of a bulk result.
@@ -468,6 +472,11 @@ func snapshotDir(t *testing.T, root string) map[string][32]byte {
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
+		}
+		if strings.HasSuffix(entry.Name(), "-shm") {
+			// SQLite's shared-memory file of the search index changes on a
+			// read of a WAL database (the identity lookup); it holds no data.
+			return nil
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {

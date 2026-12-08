@@ -35,7 +35,7 @@ func unifyApp(t *testing.T, m *memoryFixture, f *vectorFixture) *app.App {
 	cfg.User = "alice"
 	deps := app.Dependencies{
 		Store: m.store, Connections: connections, Items: m.store.Items(), Proposals: m.store, Takeaways: m.store,
-		Now: func() time.Time { return m.clock },
+		Index: m.index, Now: func() time.Time { return m.clock },
 	}
 	if f != nil {
 		cfg = f.cfg
@@ -88,7 +88,7 @@ func TestUnifyReportAcceptanceEndToEnd(t *testing.T) {
 	cfg.User = "alice"
 	application := app.New(cfg, app.Dependencies{
 		Store: fixture.store, Connections: connections, Items: fixture.store.Items(), Proposals: fixture.store,
-		Now:     func() time.Time { return fixture.clock },
+		Index: fixture.index, Now: func() time.Time { return fixture.clock },
 		Vectors: app.VectorDependencies{Store: vectors, Sources: &countingLookup{connections: connections}},
 	})
 
@@ -258,7 +258,7 @@ func TestMemoryDigestVectorNearDuplicate(t *testing.T) {
 	f.lookup = nil
 	failing := app.New(f.cfg, app.Dependencies{
 		Store: memory.store, Connections: connections, Items: memory.store.Items(), Proposals: memory.store,
-		Now:     func() time.Time { return memory.clock },
+		Index: memory.index, Now: func() time.Time { return memory.clock },
 		Vectors: app.VectorDependencies{Store: f.vectors, Sources: failingLookup{}},
 	})
 	off, err := failing.ProposalDigest(ctx, app.ProposalDigestOptions{ConnectionID: "mem", ProjectID: "demo", All: true})

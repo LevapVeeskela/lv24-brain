@@ -331,7 +331,7 @@ func trashedRecords(kind, dir string) ([]ports.TrashedRecord, error) {
 			}
 			for _, note := range notes {
 				items = append(items, ports.TrashedRecord{Kind: kind, ID: note.ID, Title: note.Title,
-					ProposalID: sourceProposalID(note.Source), MergedInto: note.MergedInto})
+					ProposalID: sourceProposalID(note.Source), MergedInto: note.MergedInto, Origins: sourceOrigins(note.Source)})
 			}
 			continue
 		}
@@ -352,11 +352,11 @@ func trashedRecordFile(kind, path string) (ports.TrashedRecord, error) {
 	case ports.RecordDecision:
 		decision, err := readDecisionFile(path)
 		return ports.TrashedRecord{Kind: kind, ID: decision.ID, Title: decision.Title,
-			ProposalID: sourceProposalID(decision.Source), MergedInto: decision.MergedInto}, err
+			ProposalID: sourceProposalID(decision.Source), MergedInto: decision.MergedInto, Origins: sourceOrigins(decision.Source)}, err
 	case ports.RecordAttempt:
 		attempt, err := readAttemptFile(path)
 		return ports.TrashedRecord{Kind: kind, ID: attempt.ID, Title: attempt.Title,
-			ProposalID: sourceProposalID(attempt.Source), MergedInto: attempt.MergedInto}, err
+			ProposalID: sourceProposalID(attempt.Source), MergedInto: attempt.MergedInto, Origins: sourceOrigins(attempt.Source)}, err
 	}
 	id, title, err := readRecordHeader(kind, path)
 	return ports.TrashedRecord{Kind: kind, ID: id, Title: title}, err
@@ -368,6 +368,14 @@ func sourceProposalID(source *domain.SourceRef) string {
 		return ""
 	}
 	return source.ProposalID
+}
+
+// sourceOrigins is the external origins of a source, nil without one.
+func sourceOrigins(source *domain.SourceRef) []domain.ExternalOrigin {
+	if source == nil {
+		return nil
+	}
+	return source.Origins()
 }
 
 // readRecordHeader returns the ID and title of a decision, attempt or handoff

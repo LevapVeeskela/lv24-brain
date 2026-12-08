@@ -57,15 +57,25 @@ type ProposalDigestOptions struct {
 	// DryRun is rejected together with Write. The app records it only so the
 	// caller's intent is explicit; it is otherwise the same as a preview.
 	DryRun bool
+	// ProposeRemoved proposes a memory whose external id only trashed
+	// records carry (counted as RemovedEarlier otherwise): the re-import of
+	// a store after a deliberate rollback that also deleted its proposals.
+	ProposeRemoved bool
 }
 
 // ProposalDigestCounts summarizes one digest run. Created and Updated count
-// what was written, or what a preview would write. Duplicates, NearDuplicates
-// and TooShort are counted for memory items only: a duplicate (same text, or
-// an external id a curated record already carries) or too short item is not
-// proposed (and not counted as Skipped); a near duplicate is proposed and
-// also counted as Created, Updated or Unchanged. VectorNearDuplicates is the
-// part of NearDuplicates found by the cosine signal.
+// what was written, or what a preview would write. Duplicates,
+// ImportedElsewhere, RemovedEarlier, NearDuplicates and TooShort are counted
+// for memory items only: a duplicate (same text, or an external id a live
+// record of the project already carries), an item imported elsewhere (its
+// external id is carried by a live record of another project only), an item
+// removed earlier (only trashed records carry its id; see
+// ProposalDigestOptions.ProposeRemoved) or a too short item is not proposed
+// (and not counted as Skipped); a near duplicate is proposed and also counted
+// as Created, Updated or Unchanged. VectorNearDuplicates is the part of
+// NearDuplicates found by the cosine signal. Every scanned item is exactly one
+// of Skipped, TooShort, Duplicates, ImportedElsewhere, RemovedEarlier,
+// Created, Updated or Unchanged.
 type ProposalDigestCounts struct {
 	Scanned              int  `json:"scanned"`
 	Created              int  `json:"created"`
@@ -77,6 +87,8 @@ type ProposalDigestCounts struct {
 	NearDuplicates       int  `json:"nearDuplicates"`
 	VectorNearDuplicates int  `json:"vectorNearDuplicates"`
 	TooShort             int  `json:"tooShort"`
+	ImportedElsewhere    int  `json:"importedElsewhere"`
+	RemovedEarlier       int  `json:"removedEarlier"`
 }
 
 // ProposalDigestEntry is one candidate that matched a rule. Action is created,
@@ -196,9 +208,19 @@ func (a *App) proposalDigest(ctx context.Context, opts ProposalDigestOptions, kn
 		existingByID[proposal.ID] = proposal
 	}
 
-	dedup := &memoryDedup{app: a, projectID: projectID, connection: connection.ID, knownSpace: knownSpace}
+	dedup := &memoryDedup{app: a, projectID: projectID, connection: connection.ID, knownSpace: knownSpace,
+		proposeRemoved: opts.ProposeRemoved}
 	var onPage func([]domain.Item) error
 	if proposalRuleEnabled(filter, ProposalRuleMemory) {
+		// Item 5 of follow-up F1: a run that asks for the memory rule by name
+		// (the report, verify) refuses up front, even for an empty store,
+		// when the identity map cannot recognise memories imported earlier;
+		// otherwise the first memory item with an external id checks it.
+		if len(filter) > 0 {
+			if err := a.checkIdentityMap(ctx); err != nil {
+				return ProposalDigest{}, err
+			}
+		}
 		onPage = func(items []domain.Item) error { return dedup.prefetchPage(ctx, items) }
 	}
 	scanned, truncated, err := a.scanProposalPages(ctx, connection.ID, opts.Limit, onPage, func(item domain.Item) error {
@@ -256,7 +278,7 @@ func (a *App) digestProposalItem(
 	}
 	if match.rule == ProposalRuleMemory {
 		var propose bool
-		proposal, propose, err = dedup.apply(ctx, proposal, &result.Counts)
+		proposal, propose, err = dedup.apply(ctx, proposal, exists, &result.Counts)
 		if err != nil || !propose {
 			return err
 		}

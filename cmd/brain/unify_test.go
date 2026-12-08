@@ -161,7 +161,7 @@ func TestJSONMemoryDigestKeepsKeyOrder(t *testing.T) {
 	if err := json.Unmarshal(plain, &plainDoc); err != nil {
 		t.Fatal(err)
 	}
-	wantCounts := append(jsonKeyOrder(t, plainDoc.Counts), "vector_near_duplicates")
+	wantCounts := append(jsonKeyOrder(t, plainDoc.Counts), "vector_near_duplicates", "imported_elsewhere", "removed_earlier")
 	if got := jsonKeyOrder(t, memoryDoc.Counts); strings.Join(got, ",") != strings.Join(wantCounts, ",") {
 		t.Fatalf("counts keys = %v, want %v", got, wantCounts)
 	}
