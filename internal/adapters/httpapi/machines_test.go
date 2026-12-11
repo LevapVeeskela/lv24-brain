@@ -52,6 +52,15 @@ func (b *lockedBuffer) String() string {
 type touchCountingStore struct {
 	*MemoryStore
 	touches atomic.Int64
+	// failSettings makes ListSettings fail (a settings outage).
+	failSettings atomic.Bool
+}
+
+func (s *touchCountingStore) ListSettings(ctx context.Context) ([]StoredSetting, error) {
+	if s.failSettings.Load() {
+		return nil, errors.New("settings unavailable")
+	}
+	return s.MemoryStore.ListSettings(ctx)
 }
 
 func (s *touchCountingStore) TouchMachine(ctx context.Context, id, version string, now time.Time) error {

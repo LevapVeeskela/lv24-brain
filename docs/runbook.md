@@ -1590,8 +1590,9 @@ Each run deletes:
 
 | Data | Rule |
 |---|---|
-| `audit_events` | `created_at` older than `BRAIN_AUDIT_RETENTION` (default `180d`). |
-| `revisions` | `created_at` older than `BRAIN_REVISION_RETENTION` (default `90d`), and not referenced by any remaining audit event or as an entity's current revision. Audit rows are swept first, so revisions they held are freed in the same run. |
+| `audit_events` | `created_at` older than `retention.audit_days` when set, else `BRAIN_AUDIT_RETENTION` (default `180d`). |
+| `access_audit` | `at` older than the same audit retention. |
+| `revisions` | `created_at` older than `retention.revisions_days` when set, else `BRAIN_REVISION_RETENTION` (default `90d`), and not referenced by any remaining audit event or as an entity's current revision. Audit rows are swept first, so revisions they held are freed in the same run. |
 | `refresh_tokens` | `expires_at` in the past. Revoked rows are removed when they expire. |
 | `auth_revocations` | `revoked_at` older than `BRAIN_REFRESH_TTL` (default `720h`). Tokens guarded by a tombstone have expired by then. |
 | `api_tokens` | `expires_at` more than 30 days in the past. Tokens without an expiry are never removed. |
@@ -1630,6 +1631,48 @@ Audit records carry the actor, the entity, and the client address in the
 `client` detail field. They never contain passwords or tokens. Writes are
 best-effort: a failed audit write is logged and does not fail the request.
 Viewers and members never see these events.
+
+### Server settings
+
+Settings (`docs/deploy.md`, section Server settings) are read by admins and
+changed by a superadmin. Every change is audited (`settings.changed`).
+
+```sh
+# Read every key with its value, default and whether it is set.
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" https://brain.example.test/v1/settings
+# Set a key (superadmin), then clear it so the default applies again.
+curl -sS -X PUT -H "Authorization: Bearer $BRAIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"value": "prompts"}' https://brain.example.test/v1/settings/capture.level
+curl -sS -X PUT -H "Authorization: Bearer $BRAIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"value": null}' https://brain.example.test/v1/settings/capture.level
+```
+
+A change applies at once on the server that took the `PUT` and within five
+seconds on other replicas. Clients pick up `capture.*` at their next session start (they cache
+the policy for 24 hours). Retention keys apply at the next retention run.
+
+### Audit of reads
+
+Admin reads of other users' private records and sessions are recorded in
+`access_audit` (`docs/security.md`). Any user sees who read their data:
+
+```sh
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" https://brain.example.test/v1/access-audit/mine
+```
+
+Admins filter all rows by `actor`, `subject` (user ids), `entityKind`,
+`since`, `until` (RFC 3339), `limit` (default 50, maximum 500) and `offset`:
+
+```sh
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" \
+  "https://brain.example.test/v1/access-audit?subject=<user-id>&since=2026-12-01T00:00:00Z"
+```
+
+With `access.require_reason` on, an admin reading another user's private
+record by id sends `X-Access-Reason: <why>`. If reads answer
+`503 audit_unavailable`, the `access_audit` insert failed: check the database
+and the log line `access audit write failed`; the data stays withheld until
+the audit works again.
 
 ### Proxies and rate limits
 

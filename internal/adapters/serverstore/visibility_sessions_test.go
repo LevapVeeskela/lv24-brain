@@ -175,3 +175,44 @@ func newSessionWalk(t *testing.T, store httpapi.Store) (*walkFixture, []sessionW
 	}
 	return f, sessions
 }
+
+// TestSessionShareWalk* walk POST /v1/sessions/{id}/share (S4 WP6): an
+// invisible session is 404, a visible one the caller may not share is 403,
+// the owner and an admin change it.
+func TestSessionShareWalkMemory(t *testing.T) {
+	runSessionShareWalk(t, httpapi.NewMemoryStore())
+}
+
+func TestSessionShareWalkPostgres(t *testing.T) {
+	runSessionShareWalk(t, newTestStore(t))
+}
+
+func runSessionShareWalk(t *testing.T, store httpapi.Store) {
+	// Arrange
+	f, sessions := newSessionWalk(t, store)
+	share := func(session sessionWalkSession, actor, visibility string) int {
+		status, _ := f.request(http.MethodPost, "/v1/sessions/"+session.id+"/share", map[string]any{"visibility": visibility}, actor)
+		return status
+	}
+	privateA, projectA, privateB := sessions[0], sessions[1], sessions[2]
+	// Act + Assert
+	cases := []struct {
+		name    string
+		session sessionWalkSession
+		actor   string
+		target  string
+		want    int
+	}{
+		{"other member, private", privateA, "member-b", "project", http.StatusNotFound},
+		{"other member, project", projectA, "member-b", "private", http.StatusForbidden},
+		{"owner widens", privateA, "member-a", "project", http.StatusOK},
+		{"owner narrows", projectA, "member-a", "private", http.StatusOK},
+		{"org refused", privateB, "member-b", "org", http.StatusBadRequest},
+		{"admin narrows another user's", privateA, "admin", "private", http.StatusOK},
+	}
+	for _, tc := range cases {
+		if got := share(tc.session, tc.actor, tc.target); got != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}

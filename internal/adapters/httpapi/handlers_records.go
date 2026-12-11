@@ -189,7 +189,9 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
-		notePrivateReads(a, r, ports.RecordNote, []NoteRecord{record}, noteAccess)
+		if !notePrivateReads(a, w, r, privateReadWrite, ports.RecordNote, []NoteRecord{record}, noteAccess) {
+			return
+		}
 		writeJSON(w, http.StatusOK, reviewNoteResponse{NoteRecord: record, Changed: changed})
 	case ports.RecordDecision:
 		record, err := a.store.GetDecision(ctx, id)
@@ -197,7 +199,9 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
-		notePrivateReads(a, r, ports.RecordDecision, []DecisionRecord{record}, decisionAccess)
+		if !notePrivateReads(a, w, r, privateReadWrite, ports.RecordDecision, []DecisionRecord{record}, decisionAccess) {
+			return
+		}
 		writeJSON(w, http.StatusOK, reviewDecisionResponse{DecisionRecord: record, Changed: changed})
 	case ports.RecordAttempt:
 		record, err := a.store.GetAttempt(ctx, id)
@@ -205,7 +209,9 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
-		notePrivateReads(a, r, ports.RecordAttempt, []AttemptRecord{record}, attemptAccess)
+		if !notePrivateReads(a, w, r, privateReadWrite, ports.RecordAttempt, []AttemptRecord{record}, attemptAccess) {
+			return
+		}
 		writeJSON(w, http.StatusOK, reviewAttemptResponse{AttemptRecord: record, Changed: changed})
 	case ports.RecordHandoff:
 		record, err := a.store.GetHandoff(ctx, id)
@@ -213,7 +219,9 @@ func (a *API) writeReviewedRecord(w http.ResponseWriter, r *http.Request, kind, 
 			a.writeError(w, r, err)
 			return
 		}
-		notePrivateReads(a, r, ports.RecordHandoff, []HandoffRecord{record}, handoffAccess)
+		if !notePrivateReads(a, w, r, privateReadWrite, ports.RecordHandoff, []HandoffRecord{record}, handoffAccess) {
+			return
+		}
 		writeJSON(w, http.StatusOK, reviewHandoffResponse{HandoffRecord: record, Changed: changed})
 	default:
 		a.writeError(w, r, domain.NewValidationError("kind",

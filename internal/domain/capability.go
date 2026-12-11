@@ -36,6 +36,9 @@ const (
 	CapManageAdmins Capability = "admins.manage"
 	// CapManageSettings changes server settings and the capture policy.
 	CapManageSettings Capability = "settings.manage"
+	// CapReadSettings reads the server settings (S4 §7: admins read,
+	// superadmins change).
+	CapReadSettings Capability = "settings.read"
 	// CapRunDatasetJobs runs dataset jobs (S6).
 	CapRunDatasetJobs Capability = "datasets.run"
 	// CapDeleteUserData deletes a user's data and sets legal holds.
@@ -55,7 +58,7 @@ var allCapabilities = []Capability{
 	CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 	CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
 	CapReadAudit, CapManageAdmins, CapManageSettings, CapRunDatasetJobs,
-	CapDeleteUserData, CapReadOwnMachines, CapManageOwnMachines,
+	CapDeleteUserData, CapReadOwnMachines, CapManageOwnMachines, CapReadSettings,
 }
 
 // capabilityScope is the API token scope a capability needs: a scoped token
@@ -76,6 +79,7 @@ var capabilityScope = map[Capability]TokenScope{
 	CapDeleteUserData:    TokenScopeSuperadmin,
 	CapReadOwnMachines:   TokenScopeRead,
 	CapManageOwnMachines: TokenScopeWrite,
+	CapReadSettings:      TokenScopeAdmin,
 }
 
 // roleCapabilities is the S4 §4 table. A viewer writes nothing and has no
@@ -90,7 +94,7 @@ var roleCapabilities = map[Role][]Capability{
 	RoleAdmin: {
 		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 		CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
-		CapReadAudit, CapReadOwnMachines, CapManageOwnMachines,
+		CapReadAudit, CapReadOwnMachines, CapManageOwnMachines, CapReadSettings,
 	},
 	RoleSuperadmin: slices.Clone(allCapabilities),
 }

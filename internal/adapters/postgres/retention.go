@@ -31,6 +31,8 @@ var ErrRetentionBusy = errors.New("postgres: retention is already running elsewh
 type RetentionPolicy struct {
 	// Audit applies to audit_events.created_at.
 	Audit time.Time
+	// AccessAudit applies to access_audit.at (the audit of reads, S4 §9).
+	AccessAudit time.Time
 	// Revisions applies to revisions.created_at, and only to revisions that no
 	// audit event and no entity's current revision still references.
 	Revisions time.Time
@@ -51,6 +53,7 @@ type RetentionPolicy struct {
 // RetentionResult counts the rows removed by one sweep.
 type RetentionResult struct {
 	AuditEvents   int64
+	AccessAudit   int64
 	Revisions     int64
 	Revocations   int64
 	RefreshTokens int64
@@ -95,6 +98,7 @@ func (s *Store) PruneRetained(ctx context.Context, policy RetentionPolicy) (Rete
 		target *int64
 	}{
 		{policy.Audit, deleteAuditSQL, &result.AuditEvents},
+		{policy.AccessAudit, deleteAccessAuditSQL, &result.AccessAudit},
 		{policy.Revisions, deleteRevisionsSQL, &result.Revisions},
 		{policy.Revocations, deleteRevocationsSQL, &result.Revocations},
 		{policy.RefreshTokens, deleteRefreshTokensSQL, &result.RefreshTokens},
@@ -142,6 +146,15 @@ WHERE id IN (
     SELECT id FROM audit_events
     WHERE created_at < $1
     ORDER BY created_at, id
+    LIMIT $2
+)`
+
+const deleteAccessAuditSQL = `
+DELETE FROM access_audit
+WHERE id IN (
+    SELECT id FROM access_audit
+    WHERE at < $1
+    ORDER BY at, id
     LIMIT $2
 )`
 

@@ -139,18 +139,55 @@ session and its events locally.
 - Sessions are private to their owner by default; an admin read of another
   user's private session is recorded like other private reads. A session with
   `visibility: project` is readable by project readers.
-- Events are uploaded at the metadata level (no prompt text or tool targets).
+- Events are uploaded at the level of the server policy (`capture.level`,
+  default metadata: no prompt text or tool targets); see Server settings.
   Limits: 100 events and 2 MiB per batch, 2000 events and 2 MiB per session
   (later events are dropped and counted), 600 events per minute per machine
   (`429` with `Retry-After`). Events that cannot be delivered (network error,
   `5xx`, `429`, `401`) wait in the client outbox; replay them with
   `brain sync --outbox`.
-- Transcripts are off: uploads answer `403 transcript_upload_disabled` until
-  the server capture-policy setting ships. When allowed, each session's gzip transcript is stored as one file in
+- Transcripts are off: uploads answer `403 transcript_upload_disabled` unless
+  `capture.transcript_upload` is true and `capture.level` is `full`. When
+  allowed, each session's gzip transcript is stored as one file in
   `$BRAIN_DATA_DIR/transcripts/`, at most 20 MiB compressed and 200 MiB
   decompressed. The owning machine may replace it; there is no read or delete
   route. Include the `brain_data` volume in host backups if transcripts are
   enabled; they can hold prompt text and tool output.
+
+## Server settings
+
+Schema 16 (migration `0016_settings_access_audit`) adds `server_settings`
+and `access_audit`. Settings are read by admins (`GET /v1/settings`) and
+changed by a superadmin (`PUT /v1/settings/{key}` with `{"value": ...}`;
+`null` clears). A key that is not set uses its default; for the two
+retention keys with a consumer the default is the environment value.
+
+| Key | Type | Default | Applied by |
+|---|---|---|---|
+| `visibility.sessions` | `private`, `project` | `private` | new work sessions without a visibility |
+| `visibility.takeaways` | `private`, `project`, `org` | `private` | stored only (takeaways are a later package) |
+| `visibility.knowledge` | `private`, `project`, `org` | `project` | new records without a visibility |
+| `capture.level` | `off`, `metadata`, `prompts`, `excerpt`, `full` | `metadata` | client upload level; server limit when enforced |
+| `capture.enforce` | bool | `true` | server refuses events above `capture.level` |
+| `capture.transcript_upload` | bool | `false` | transcripts, only with level `full` |
+| `reflection.mode` | `off`, `agent`, `worker`, `both` | `agent` | published in `/v1/policy`; stored only on the server |
+| `reflection.worker` | bool | `false` | stored only |
+| `retention.audit_days` | int 30..3650 (the environment value may be lower) | `BRAIN_AUDIT_RETENTION`, else 180 | retention of `audit_events` and `access_audit` |
+| `retention.revisions_days` | int 1..3650 | `BRAIN_REVISION_RETENTION`, else 90 | retention of `revisions` |
+| `retention.session_events_days` | int 1..3650 | 90 | stored only (no sweep yet) |
+| `retention.transcripts_days` | int 1..3650 | 30 | stored only (no sweep yet) |
+| `datasets.enabled` | bool | `false` | stored only |
+| `datasets.require_user_consent` | bool | `true` | stored only |
+| `access.audit_admin_reads` | bool | `true` | audit of admin reads of private data |
+| `access.require_reason` | bool | `false` | `X-Access-Reason` required on those detail reads |
+
+Clients fetch `GET /v1/policy` (capture and reflection values only) at
+session start and cache it for 24 hours; see `docs/security.md`.
+
+The migration creates two empty tables and three indexes, with
+`lock_timeout = 5s`; it locks no existing table. Take a backup and set
+`BRAIN_DATABASE_BACKUP_CONFIRMED=1` as for every schema change; an older
+`brain-server` refuses a schema-16 database.
 
 ## Reverse proxy and TLS
 

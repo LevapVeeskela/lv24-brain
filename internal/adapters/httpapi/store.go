@@ -299,6 +299,9 @@ type Store interface {
 	auth.SessionStore
 	MachineStore
 	WorkSessionStore
+	WorkSessionShareStore
+	SettingsStore
+	AccessAuditStore
 
 	Ping(ctx context.Context) error
 

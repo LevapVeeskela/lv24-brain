@@ -49,8 +49,8 @@ func TestWorkSessionsMigratorUpgradesSchema14(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if len(result.Applied) != 1 || result.Applied[0] != 15 || result.Version != SchemaVersion || SchemaVersion != 15 {
-		t.Fatalf("migration result = %+v, want [15] applied", result)
+	if len(result.Applied) == 0 || result.Applied[0] != 15 || result.Version != SchemaVersion {
+		t.Fatalf("migration result = %+v, want 15..%d applied", result, SchemaVersion)
 	}
 	reader := ports.WithRecordReader(ctx, domain.SystemReader())
 	records, err := store.ListSessionRecords(reader, []string{"native-legacy"}, "", "p1", 10)

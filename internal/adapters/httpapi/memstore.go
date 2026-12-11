@@ -36,6 +36,10 @@ type MemoryStore struct {
 	machines   map[string]domain.EnrolledMachine
 	// work holds work sessions and their events (memstore_sessions.go).
 	work *memWorkSessions
+	// settings and accessAudit back S4 §7 and §9 (memstore_settings.go).
+	settings          map[string]StoredSetting
+	accessAudit       []AccessAuditEntry
+	accessAuditNextID int64
 
 	projects  map[string]ProjectRecord
 	states    map[string]StateRecord

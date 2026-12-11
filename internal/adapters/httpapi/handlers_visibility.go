@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
@@ -38,13 +39,6 @@ func recordReader(ctx context.Context) domain.RecordReader {
 		OwnPrivate:    callerCan(ctx, domain.CapReadOwnPrivate),
 		OthersPrivate: callerCan(ctx, domain.CapReadOthersPrivate),
 	}
-}
-
-// knowledgeVisibilityDefault is the visibility of a new knowledge record when
-// the client names none: today's behaviour, project. S4 WP6 replaces this
-// with the settings key visibility.knowledge; nothing else reads a default.
-func knowledgeVisibilityDefault(context.Context) domain.Visibility {
-	return domain.VisibilityProject
 }
 
 // maxWritableVisibility is the widest visibility the caller may give a record:
@@ -88,7 +82,11 @@ func (a *API) createVisibility(w http.ResponseWriter, r *http.Request, raw *stri
 	}
 	ctx := r.Context()
 	if requested == "" {
-		requested = knowledgeVisibilityDefault(ctx)
+		requested, err = a.knowledgeVisibilityDefault(ctx)
+		if err != nil {
+			a.writeError(w, r, err)
+			return nil, false
+		}
 		if max := maxWritableVisibility(ctx); max != "" && requested.Wider(max) {
 			requested = max
 		}
@@ -157,30 +155,6 @@ type privateRead struct {
 	OwnerID string
 }
 
-// recordPrivateReads is THE hook where S4 WP6 records access_audit rows for
-// reads of other users' private records by admins and superadmins (one row
-// per entity for detail reads, one per subject user with a count for lists).
-// Every read path calls it: get, list, search hits, revisions, event replay
-// and live events, and the record returned by share and review. It must
-// never log record content. Until WP6 sets privateReadHook it records
-// nothing.
-func (a *API) recordPrivateReads(r *http.Request, reads []privateRead) {
-	if a.privateReadHook == nil || len(reads) == 0 {
-		return
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			a.logger.Error("private read hook panicked",
-				"request_id", requestIDFrom(r.Context()),
-				"method", r.Method,
-				"path", r.URL.Path,
-				"panic", rec,
-			)
-		}
-	}()
-	a.privateReadHook(r, reads)
-}
-
 // revisionAccessNotNeeded reports whether a revision listing may skip
 // resolving each record's visibility and owner: the caller sees every
 // project and every private record (no org rule, no filter) and no hook
@@ -206,20 +180,40 @@ func revisionPrivateReads(ctx context.Context, records []RevisionRecord) []priva
 	return reads
 }
 
-// eventPrivateReads is revisionPrivateReads for one live event.
+// firstPrivateRevision is the index of the first revision of another user's
+// private record in records (what revisionPrivateReads reports), or
+// len(records) when there is none.
+func firstPrivateRevision(ctx context.Context, records []RevisionRecord) int {
+	reader := ports.RecordReaderFromContext(ctx)
+	index := slices.IndexFunc(records, func(record RevisionRecord) bool {
+		return knowledgeKinds[record.EntityKind] && reader.ReadsOthersPrivate(record.Visibility, record.Owner)
+	})
+	if index < 0 {
+		return len(records)
+	}
+	return index
+}
+
+// eventPrivateReads is revisionPrivateReads for one live event. An event
+// without a visibility counts as private, as in visibleEvent.
 func eventPrivateReads(ctx context.Context, ev event) []privateRead {
-	if !knowledgeKinds[ev.EntityKind] || !ports.RecordReaderFromContext(ctx).ReadsOthersPrivate(ev.visibility, ev.owner) {
+	visibility := ev.visibility
+	if visibility == "" {
+		visibility = domain.VisibilityPrivate
+	}
+	if !knowledgeKinds[ev.EntityKind] || !ports.RecordReaderFromContext(ctx).ReadsOthersPrivate(visibility, ev.owner) {
 		return nil
 	}
 	return []privateRead{{Kind: ev.EntityKind, ID: ev.EntityID, OwnerID: ev.owner}}
 }
 
 // notePrivateReads collects the reads of other users' private records among
-// items and passes them to recordPrivateReads.
-func notePrivateReads[T any](a *API, r *http.Request, kind string, items []T, access func(T) (string, domain.Visibility, string)) {
+// items and passes them to the access audit (allowPrivateReads). It returns
+// false after writing the refusal when they may not be returned.
+func notePrivateReads[T any](a *API, w http.ResponseWriter, r *http.Request, action privateReadAction, kind string, items []T, access func(T) (string, domain.Visibility, string)) bool {
 	reader := ports.RecordReaderFromContext(r.Context())
 	if !reader.OthersPrivate {
-		return
+		return true
 	}
 	var reads []privateRead
 	for _, item := range items {
@@ -228,9 +222,7 @@ func notePrivateReads[T any](a *API, r *http.Request, kind string, items []T, ac
 			reads = append(reads, privateRead{Kind: kind, ID: id, OwnerID: owner})
 		}
 	}
-	if len(reads) > 0 {
-		a.recordPrivateReads(r, reads)
-	}
+	return a.allowPrivateReads(w, r, action, reads)
 }
 
 func noteAccess(record NoteRecord) (string, domain.Visibility, string) {

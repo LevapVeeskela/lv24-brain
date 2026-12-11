@@ -142,6 +142,13 @@ func TestSessionHookLogDirUsesMachineDirInServerMode(t *testing.T) {
 
 func enrollOutboxCLI(t *testing.T, server *outboxServer) outboxCLI {
 	t.Helper()
+	return enrollOutboxCLIAt(t, server, server.url)
+}
+
+// enrollOutboxCLIAt enrols through baseURL (the server or a proxy in front of
+// it); the stored credential is bound to that URL.
+func enrollOutboxCLIAt(t *testing.T, server *outboxServer, baseURL string) outboxCLI {
+	t.Helper()
 	t.Setenv("BRAIN_CONFIG", "")
 	t.Setenv("BRAIN_HOOK_OFF", "")
 	t.Setenv("BRAIN_TOKEN", "")
@@ -168,7 +175,7 @@ func enrollOutboxCLI(t *testing.T, server *outboxServer) outboxCLI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := httpclient.New(httpclient.Config{BaseURL: server.url})
+	client, err := httpclient.New(httpclient.Config{BaseURL: baseURL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +189,7 @@ func enrollOutboxCLI(t *testing.T, server *outboxServer) outboxCLI {
 	); err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
-	return outboxCLI{cfgPath: writeServerConfig(t, server.url), machineDir: machineDir, checkout: checkout}
+	return outboxCLI{cfgPath: writeServerConfig(t, baseURL), machineDir: machineDir, checkout: checkout}
 }
 
 func TestSessionEventSameMicrosecondAcrossCLIInvocations(t *testing.T) {

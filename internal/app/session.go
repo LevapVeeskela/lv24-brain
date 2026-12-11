@@ -157,7 +157,12 @@ func (h *SessionHooks) enabled() bool {
 	return h.capture().Level.RecordsSession()
 }
 
+// capture is the capture the event log applies when one is wired (in server
+// mode the level resolved under the server policy), else the config block.
 func (h *SessionHooks) capture() config.CaptureConfig {
+	if h.deps.Events != nil {
+		return h.deps.Events.capture
+	}
 	return h.app.cfg.EffectiveCapture()
 }
 

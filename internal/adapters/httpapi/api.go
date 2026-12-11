@@ -66,14 +66,18 @@ type Config struct {
 	// TranscriptDir is where session transcripts are stored (S4 §6.2), one
 	// gzip file per session; empty refuses transcript uploads.
 	TranscriptDir string
+	// SettingDefaults replaces built-in setting defaults (S4 §7): the
+	// server passes its environment values of the retention keys here, so
+	// a key that is not set shows and applies them. Keys and values are
+	// validated by New.
+	SettingDefaults map[string]any
 
 	// privateReadHook receives the reads of other users' private records
-	// (see API.recordPrivateReads). S4 WP6 wires the access audit here;
-	// package tests set it to record the calls.
-	privateReadHook func(r *http.Request, reads []privateRead)
+	// (see API.recordPrivateReads); nil selects the access audit
+	// (accessaudit.go). Package tests set it to record or fail the calls.
+	privateReadHook func(r *http.Request, action privateReadAction, reads []privateRead) error
 	// capturePolicyHook returns the capture policy of a request (see
-	// API.capturePolicy). S4 WP6 wires the settings store here; nil is
-	// metadata without transcripts.
+	// API.capturePolicy); nil selects the settings store.
 	capturePolicyHook func(r *http.Request) CapturePolicy
 }
 
@@ -104,8 +108,10 @@ type API struct {
 	// (route-walking tests enumerate the read routes from it).
 	patterns []string
 	// privateReadHook receives the reads of other users' private records
-	// (see recordPrivateReads). nil until S4 WP6 wires the access audit.
-	privateReadHook func(r *http.Request, reads []privateRead)
+	// (see recordPrivateReads): the access audit unless a test replaced it.
+	privateReadHook func(r *http.Request, action privateReadAction, reads []privateRead) error
+	// settings caches the resolved server settings (handlers_settings.go).
+	settings settingsCache
 	// capturePolicyHook: see Config.capturePolicyHook.
 	capturePolicyHook func(r *http.Request) CapturePolicy
 	// sessionEvents bounds uploaded session events per machine.
@@ -167,6 +173,9 @@ func New(cfg Config, store Store) (*API, error) {
 	if cfg.RequestLogger == nil {
 		cfg.RequestLogger = cfg.Logger
 	}
+	if _, err := domain.ResolveSettings(nil, cfg.SettingDefaults); err != nil {
+		return nil, fmt.Errorf("httpapi: setting defaults: %w", err)
+	}
 
 	signer, err := auth.NewSigner(auth.SignerConfig{
 		Secret:   cfg.Secret,
@@ -214,6 +223,12 @@ func New(cfg Config, store Store) (*API, error) {
 		capturePolicyHook:       cfg.capturePolicyHook,
 		sessionEvents:           newEventLimiter(ports.WorkSessionEventRateLimit, time.Minute, cfg.Now),
 		sessionEventIdempotency: newSessionEventIdempotencyCache(cfg.Now),
+	}
+	if api.privateReadHook == nil {
+		api.privateReadHook = api.auditPrivateReads
+	}
+	if api.capturePolicyHook == nil {
+		api.capturePolicyHook = api.capturePolicyFromSettings
 	}
 	if cfg.OIDC != nil {
 		api.flows = newFlowStore(cfg.Now, oidcFlowTTL, 1024)
@@ -277,6 +292,14 @@ func (a *API) routes() {
 	a.authed("GET /v1/sessions/{id}", a.getSession, domain.RoleViewer, false)
 	a.authed("GET /v1/sessions/{id}/events", a.listSessionEvents, domain.RoleViewer, false)
 	a.authed("GET /v1/sessions/{id}/records", a.listSessionRecords, domain.RoleViewer, false)
+	a.authed("POST /v1/sessions/{id}/share", a.shareSession, domain.RoleMember, false)
+
+	a.authedCap("GET /v1/settings", a.listSettings, domain.CapReadSettings)
+	a.authedCap("GET /v1/settings/{key}", a.getSetting, domain.CapReadSettings)
+	a.authedCap("PUT /v1/settings/{key}", a.putSetting, domain.CapManageSettings)
+	a.authed("GET /v1/policy", a.getPolicy, domain.RoleViewer, false)
+	a.authed("GET /v1/access-audit/mine", a.listOwnAccessAudit, domain.RoleViewer, false)
+	a.authedCap("GET /v1/access-audit", a.listAccessAudit, domain.CapReadAudit)
 
 	a.authedCap("GET /v1/users", a.listUsers, domain.CapManageUsers)
 	a.authedCap("POST /v1/users", a.createUser, domain.CapManageUsers)

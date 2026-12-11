@@ -673,15 +673,21 @@ func createExclusive(path string, content []byte) (bool, error) {
 
 // writeAtomic writes raw to dir/name through a temp file and a rename.
 func writeAtomic(dir, name string, raw []byte) error {
-	tmp, err := os.CreateTemp(dir, outboxTempPrefix+"*")
+	return writeAtomicAs("outbox", outboxTempPrefix, dir, name, raw)
+}
+
+// writeAtomicAs writes raw to dir/name through a temp file named
+// tempPrefix*, with user-only permissions; errors start with label.
+func writeAtomicAs(label, tempPrefix, dir, name string, raw []byte) error {
+	tmp, err := os.CreateTemp(dir, tempPrefix+"*")
 	if err != nil {
-		return fmt.Errorf("outbox: create temp file: %w", err)
+		return fmt.Errorf("%s: create temp file: %w", label, err)
 	}
 	tmpName := tmp.Name()
 	cleanup := func(err error) error {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
-		return fmt.Errorf("outbox: write %s: %w", name, err)
+		return fmt.Errorf("%s: write %s: %w", label, name, err)
 	}
 	if _, err := tmp.Write(raw); err != nil {
 		return cleanup(err)
@@ -691,15 +697,15 @@ func writeAtomic(dir, name string, raw []byte) error {
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return fmt.Errorf("outbox: write %s: %w", name, err)
+		return fmt.Errorf("%s: write %s: %w", label, name, err)
 	}
 	if err := os.Chmod(tmpName, outboxFileMode); err != nil {
 		_ = os.Remove(tmpName)
-		return fmt.Errorf("outbox: set permissions on %s: %w", name, err)
+		return fmt.Errorf("%s: set permissions on %s: %w", label, name, err)
 	}
 	if err := os.Rename(tmpName, filepath.Join(dir, name)); err != nil {
 		_ = os.Remove(tmpName)
-		return fmt.Errorf("outbox: publish %s: %w", name, err)
+		return fmt.Errorf("%s: publish %s: %w", label, name, err)
 	}
 	return nil
 }

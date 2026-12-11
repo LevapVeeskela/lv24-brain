@@ -168,6 +168,17 @@ func (a *API) sessionPut(w http.ResponseWriter, r *http.Request, id, machineID s
 		return ports.WorkSessionPut{}, false
 	}
 	put := ports.WorkSessionPut{Session: work, CreateOnly: body.CreateOnly, Now: now}
+	if visibility == "" {
+		// Applies only when the store creates the session; an update keeps
+		// the stored visibility. An unreadable settings table must not fail
+		// updates and heartbeats, so it falls back to private (narrowest).
+		defaultVisibility, err := a.sessionVisibilityDefault(r.Context())
+		if err != nil {
+			a.logger.Warn("session default visibility unavailable; new sessions stay private",
+				"request_id", requestIDFrom(r.Context()), "error", err)
+		}
+		put.DefaultVisibility = defaultVisibility
+	}
 	if body.ExpectedUpdatedAt != nil {
 		put.ExpectedUpdatedAt = body.ExpectedUpdatedAt.UTC()
 	}
@@ -403,7 +414,9 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
 			items = append(items, session)
 		}
 	}
-	notePrivateReads(a, r, privateReadKindSession, items, sessionAccess)
+	if !notePrivateReads(a, w, r, privateReadList, privateReadKindSession, items, sessionAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -482,7 +495,9 @@ func (a *API) loadReadableSession(w http.ResponseWriter, r *http.Request) (ports
 		writeErrorCode(w, http.StatusNotFound, "not_found", sessionIDNotFoundMessage)
 		return ports.WorkSession{}, false
 	}
-	notePrivateReads(a, r, privateReadKindSession, []ports.WorkSession{session}, sessionAccess)
+	if !notePrivateReads(a, w, r, privateReadDetail, privateReadKindSession, []ports.WorkSession{session}, sessionAccess) {
+		return ports.WorkSession{}, false
+	}
 	return session, true
 }
 
@@ -554,7 +569,9 @@ func (a *API) listSessionRecords(w http.ResponseWriter, r *http.Request) {
 			reads = append(reads, privateRead{Kind: record.Kind, ID: record.ID, OwnerID: record.CreatedBy})
 		}
 	}
-	a.recordPrivateReads(r, reads)
+	if !a.allowPrivateReads(w, r, privateReadList, reads) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

@@ -701,6 +701,7 @@ token narrows its owner.
 | Run connectors; read raw connector text (one capability, `connectors.manage`) | no | no | yes | yes | admin |
 | Read the audit log (and later the server logs) | no | no | yes | yes | admin |
 | Create, change or remove admin and superadmin accounts | no | no | no | yes | superadmin |
+| Read server settings (`settings.read`, WP6) | no | no | yes | yes | admin |
 | Change server settings and capture policy (WP6) | no | no | no | yes | superadmin |
 | Run dataset jobs (S6) | no | no | no | yes | superadmin |
 | Delete a user's data; legal hold | no | no | no | yes | superadmin |
@@ -964,8 +965,8 @@ form; it stays project-level.
   server logs `audit write failed` with the request id, action, entity kind
   and id. Reads of other users' private records by admins (get, list, search
   hits, revisions, event replay and live events, and the record returned by
-  share and review) pass through one hook (`recordPrivateReads`) that records
-  nothing yet; the read audit arrives with S4 WP6.
+  share and review) pass through one hook (`recordPrivateReads`): the audit
+  of reads below.
 - **Revision trail.** Creates, deletes and shares stamp the record's
   visibility and owner on their revision; updates and reviews do not. Each
   revision is judged by the newest stamp at or before it. A revision with no
@@ -982,6 +983,61 @@ form; it stays project-level.
 - **`"visibility": null`** on an update is refused with `400`, like any other
   value; on a create it means "use the default".
 - Older clients send no `visibility` and keep today's behaviour.
+- **Defaults.** The visibility of a record created without one is the setting
+  `visibility.knowledge` (default `project`); of a work session,
+  `visibility.sessions` (default `private`). Work sessions are shared with
+  `POST /v1/sessions/{id}/share` under the same rules as records, except that
+  a session is never `org`.
+
+### Settings, client policy and the audit of reads (0.33)
+
+- **Settings.** A closed table of typed keys (`docs/deploy.md`, section
+  Server settings). `GET /v1/settings` needs `settings.read` (admin,
+  superadmin); `PUT /v1/settings/{key}` needs `settings.manage`
+  (superadmin only; an admin gets `403`). An unknown key or a value of the
+  wrong type or range is `400`. Every change, a clear included, is a security
+  audit event `settings.changed` with the old and new value, written in the
+  same transaction as the change.
+- **Client policy.** `GET /v1/policy` returns only `capture.level`,
+  `capture.enforce`, `capture.transcript_upload` and `reflection.mode`, to
+  any signed-in caller. With `capture.enforce` the server refuses events
+  above `capture.level` (`400 capture_level_exceeded`); a transcript is
+  accepted only with `capture.transcript_upload` and level `full`. An
+  unreadable settings table fails closed: metadata, no transcripts. Clients
+  cache the policy for 24 hours in the per-user config directory
+  (`server-policy.json`, written atomically, mode 0600, no credential). Only
+  a received policy with `capture.enforce` sets the client level; without
+  one the local level applies. With no fresh policy (offline, `401`, an older
+  server, first run) the client records the lower of its local level and
+  metadata (a local `off` stays off) and never uploads transcripts.
+- **Audit of reads.** Every read of another user's private record or session
+  by an admin writes an `access_audit` row: one per entity for a detail read
+  (`action: read`), one per subject user and kind with a `count` for a list,
+  search, revision page or event stream (`list`, `stream`), and one per
+  entity for the record a share or review returns (`write`). Reads of one's
+  own data and of `project` or `org` data write nothing. A row holds ids,
+  the route pattern, the count and the optional reason, never content.
+- **Fails closed.** The row is written before the data leaves the server. If
+  the insert fails, or the settings cannot be read, or the hook panics (it
+  is recovered), the admin read is refused with `503 audit_unavailable`. The
+  event stream instead ends before the first unaudited private record, so the
+  client reconnects from the last id it received and gets the record once the
+  audit works; nothing is skipped. The user's own reads are never affected.
+  An admin update of another user's private record is audited before the
+  write (`503`, nothing changed). A share or review already committed when
+  its echo cannot be audited also answers `503`; the change stands.
+- **Switches.** `access.audit_admin_reads: false` (superadmin, audited)
+  stops the rows. `access.require_reason: true` makes the `X-Access-Reason`
+  header mandatory on admin detail reads of private data
+  (`400 access_reason_required`); the reason is trimmed, stripped of control
+  characters, capped at 200 characters and stored only in the row, never
+  logged.
+- **Reading the audit.** `GET /v1/access-audit/mine` lists the rows where
+  the caller is the subject; `GET /v1/access-audit` (admin) filters by actor,
+  subject, entity kind, since and until. Reading the audit is not audited.
+  Rows are kept for `retention.audit_days`. Through the API that key is at
+  least 30 days, so the settings capability cannot erase the audit trail
+  quickly; a lower `BRAIN_AUDIT_RETENTION` (host access) is still honoured.
 
 ## Update integrity
 

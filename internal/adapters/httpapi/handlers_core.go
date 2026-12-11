@@ -444,7 +444,9 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 	if !rawAllowed {
 		hits = dropRawHits(hits)
 	}
-	a.recordPrivateReads(r, reads)
+	if !a.allowPrivateReads(w, r, privateReadList, reads) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": hits})
 }
 
@@ -547,7 +549,9 @@ func (a *API) listRevisions(w http.ResponseWriter, r *http.Request) {
 			visible = append(visible, record)
 		}
 	}
-	a.recordPrivateReads(r, revisionPrivateReads(r.Context(), visible))
+	if !a.allowPrivateReads(w, r, privateReadList, revisionPrivateReads(r.Context(), visible)) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": visible})
 }
 

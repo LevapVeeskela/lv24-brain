@@ -10,6 +10,13 @@
   "security": [{ "bearerAuth": [] }],
   "components": {
     "parameters": {
+      "AccessReason": {
+        "name": "X-Access-Reason",
+        "in": "header",
+        "required": false,
+        "description": "Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row.",
+        "schema": { "type": "string", "maxLength": 200 }
+      },
       "IdempotencyKey": {
         "name": "Idempotency-Key",
         "in": "header",
@@ -27,6 +34,45 @@
       }
     },
     "schemas": {
+      "Setting": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string" },
+          "type": { "type": "string", "enum": ["enum", "bool", "int"] },
+          "value": {},
+          "default": {},
+          "set": { "type": "boolean" },
+          "allowed": { "type": "array", "items": { "type": "string" } },
+          "min": { "type": "integer" },
+          "max": { "type": "integer" },
+          "capability": { "type": "string" },
+          "updatedBy": { "type": "string" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "description": { "type": "string" }
+        }
+      },
+      "ServerPolicy": {
+        "type": "object",
+        "properties": {
+          "capture": { "type": "object", "properties": { "level": { "type": "string", "enum": ["off", "metadata", "prompts", "excerpt", "full"] }, "enforce": { "type": "boolean" }, "transcriptUpload": { "type": "boolean" } } },
+          "reflection": { "type": "object", "properties": { "mode": { "type": "string", "enum": ["off", "agent", "worker", "both"] } } }
+        }
+      },
+      "AccessAuditEntry": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "at": { "type": "string", "format": "date-time" },
+          "actorId": { "type": "string" },
+          "subjectUserId": { "type": "string" },
+          "entityKind": { "type": "string" },
+          "entityId": { "type": "string", "description": "Set when the row covers one entity" },
+          "action": { "type": "string", "enum": ["read", "list", "stream", "write"] },
+          "route": { "type": "string" },
+          "reason": { "type": "string", "description": "X-Access-Reason, trimmed, at most 200 characters" },
+          "count": { "type": "integer" }
+        }
+      },
       "Error": {
         "type": "object",
         "required": ["error"],
@@ -745,7 +791,7 @@
       "get": {
         "summary": "List work sessions (S4 §6.2)",
         "description": "A member is always filtered to their own sessions; the user filter is honoured for an admin only. An admin reading another user's private session is recorded by the private-read hook.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" },
           { "name": "user", "in": "query", "schema": { "type": "string" } },
           { "name": "machine", "in": "query", "schema": { "type": "string" } },
           { "name": "project", "in": "query", "schema": { "type": "string" } },
@@ -758,7 +804,8 @@
         ],
         "responses": {
           "200": { "description": "Sessions, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/WorkSession" } } } } } } },
-          "400": { "description": "Invalid filter (code invalid_argument)" }
+          "400": { "description": "Invalid filter (code invalid_argument)" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       }
     },
@@ -766,10 +813,12 @@
       "get": {
         "summary": "Read one work session",
         "description": "The owner and an admin read it; another member reads it only when its visibility is project and they can read the project. An invisible session is 404.",
-        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
         "responses": {
           "200": { "description": "Session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSession" } } } },
-          "404": { "description": "Not found or not visible" }
+          "404": { "description": "Not found or not visible" },
+          "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       },
       "put": {
@@ -791,14 +840,16 @@
       "get": {
         "summary": "Read the events of a work session, ordered by seq",
         "description": "Same visibility as the session. seq may have gaps.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" },
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } },
           { "name": "after", "in": "query", "description": "Return events with seq greater than this", "schema": { "type": "integer", "format": "int64" } },
           { "name": "limit", "in": "query", "description": "Default 500", "schema": { "type": "integer" } }
         ],
         "responses": {
           "200": { "description": "Events", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/WorkSessionEvent" } } } } } } },
-          "404": { "description": "Not found or not visible" }
+          "404": { "description": "Not found or not visible" },
+          "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       },
       "post": {
@@ -824,10 +875,28 @@
       "get": {
         "summary": "Records attributed to a work session",
         "description": "Notes, decisions, attempts and handoffs whose session column matches, filtered by the caller's record visibility; at most 500.",
-        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
         "responses": {
           "200": { "description": "Records" },
-          "404": { "description": "Not found or not visible" }
+          "404": { "description": "Not found or not visible" },
+          "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
+        }
+      }
+    },
+    "/v1/sessions/{id}/share": {
+      "post": {
+        "summary": "Change a work session's visibility (private or project)",
+        "description": "The owner (records.share_own and write access to the project) or an admin (projects.manage). A session is never org. Each change is a record.visibility.changed audit event with the old and new value. Optional expectedUpdatedAt makes it a compare-and-swap.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["visibility"], "additionalProperties": false, "properties": { "visibility": { "type": "string", "enum": ["private", "project"] }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
+        "responses": {
+          "200": { "description": "The session and whether it changed", "content": { "application/json": { "schema": { "type": "object", "properties": { "session": { "type": "object" }, "changed": { "type": "boolean" } } } } } },
+          "400": { "description": "Invalid visibility (org is refused)" },
+          "403": { "description": "Readable but not yours to share" },
+          "404": { "description": "Not found or not visible" },
+          "409": { "description": "session_stale: expectedUpdatedAt does not match" },
+          "503": { "description": "audit_unavailable: an admin's read of another user's private session could not be audited" }
         }
       }
     },
@@ -879,45 +948,45 @@
     },
     "/v1/projects/{id}/notes": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "List notes", "responses": { "200": { "description": "Notes" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List notes", "responses": { "200": { "description": "Notes" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
       "post": { "summary": "Create a note", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "403": { "description": "Forbidden" } } }
     },
     "/v1/notes/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a note", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Note" }, "404": { "description": "Not found" } } },
-      "patch": { "summary": "Update a note", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/note/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a note", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Note" }, "404": { "description": "Not found" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "patch": { "summary": "Update a note", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/note/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
       "delete": { "summary": "Delete a note", "responses": { "204": { "description": "Deleted" }, "409": { "description": "Revision conflict" } } }
     },
     "/v1/projects/{id}/decisions": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "List decisions", "responses": { "200": { "description": "Decisions" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List decisions", "responses": { "200": { "description": "Decisions" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
       "post": { "summary": "Create a decision", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/decisions/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a decision", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Decision" } } },
-      "patch": { "summary": "Update a decision", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/decision/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a decision", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Decision" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "patch": { "summary": "Update a decision", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/decision/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
       "delete": { "summary": "Delete a decision", "responses": { "204": { "description": "Deleted" } } }
     },
     "/v1/projects/{id}/attempts": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "List attempts", "responses": { "200": { "description": "Attempts" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List attempts", "responses": { "200": { "description": "Attempts" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
       "post": { "summary": "Create an attempt", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/attempts/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get an attempt", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Attempt" } } },
-      "patch": { "summary": "Update an attempt", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/attempt/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get an attempt", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Attempt" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "patch": { "summary": "Update an attempt", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/attempt/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
       "delete": { "summary": "Delete an attempt", "responses": { "204": { "description": "Deleted" } } }
     },
     "/v1/projects/{id}/handoffs": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "List handoffs", "responses": { "200": { "description": "Handoffs" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List handoffs", "responses": { "200": { "description": "Handoffs" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
       "post": { "summary": "Create an immutable handoff", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
     },
     "/v1/handoffs/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a handoff", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Handoff" } } },
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a handoff", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Handoff" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
       "delete": { "summary": "Delete a handoff", "responses": { "204": { "description": "Deleted" } } }
     },
     "/v1/projects/{id}/members": {
@@ -968,7 +1037,7 @@
     "/v1/search": {
       "get": {
         "summary": "Full-text search over knowledge, ranked by relevance",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" },
           { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
           { "name": "projectId", "in": "query", "schema": { "type": "string" } },
           { "name": "limit", "in": "query", "schema": { "type": "integer" } },
@@ -977,7 +1046,8 @@
         ],
         "responses": {
           "200": { "description": "Hits" },
-          "400": { "description": "Invalid query, such as an unknown kind" }
+          "400": { "description": "Invalid query, such as an unknown kind" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       }
     },
@@ -1001,17 +1071,95 @@
         }
       }
     },
+    "/v1/settings": {
+      "get": {
+        "summary": "Server settings (settings.read: admin, superadmin)",
+        "description": "Every key of the closed settings table with its type, effective value, default (the environment value for retention keys, else the built-in one), whether it is set, and who set it last. datasets.* and reflection.* are stored and validated only.",
+        "responses": {
+          "200": { "description": "Settings", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Setting" } } } } } } },
+          "403": { "description": "Admin role required" }
+        }
+      }
+    },
+    "/v1/settings/{key}": {
+      "get": {
+        "summary": "One server setting (settings.read)",
+        "parameters": [ { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "Setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "403": { "description": "Admin role required" },
+          "404": { "description": "Unknown key" }
+        }
+      },
+      "put": {
+        "summary": "Set or clear a server setting (settings.manage: superadmin)",
+        "description": "Body {\"value\": <json>}; null clears the setting so the default applies again. Every change is a settings.changed audit event with the old and new value.",
+        "parameters": [ { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["value"], "additionalProperties": false, "properties": { "value": {} } } } } },
+        "responses": {
+          "200": { "description": "The setting after the change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "400": { "description": "Unknown key, missing value, or a value of the wrong type or range" },
+          "403": { "description": "Superadmin required" }
+        }
+      }
+    },
+    "/v1/policy": {
+      "get": {
+        "summary": "Client policy: capture and reflection values a client must apply",
+        "description": "Any authenticated caller, viewers and machine tokens included. Clients cache it for 24 hours; without it they upload at metadata and never upload transcripts.",
+        "responses": {
+          "200": { "description": "Policy", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServerPolicy" } } } },
+          "401": { "description": "Not authenticated" },
+          "503": { "description": "settings_unavailable" }
+        }
+      }
+    },
+    "/v1/access-audit": {
+      "get": {
+        "summary": "Audit of reads (audit.read: admin): who read other users' private data",
+        "description": "One row per entity for a detail read; one row per subject user and kind, with a count, for a list, search, revision page or stream. Reading this route is not audited.",
+        "parameters": [
+          { "name": "actor", "in": "query", "schema": { "type": "string" } },
+          { "name": "subject", "in": "query", "schema": { "type": "string" } },
+          { "name": "entityKind", "in": "query", "schema": { "type": "string" } },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "until", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "maximum": 500 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Rows, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccessAuditEntry" } } } } } } },
+          "400": { "description": "Invalid filter" },
+          "403": { "description": "Admin role required" }
+        }
+      }
+    },
+    "/v1/access-audit/mine": {
+      "get": {
+        "summary": "Audit of reads of the caller's own private data (any user)",
+        "parameters": [
+          { "name": "entityKind", "in": "query", "schema": { "type": "string" } },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "until", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "maximum": 500 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Rows where the caller is the subject, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccessAuditEntry" } } } } } } }
+        }
+      }
+    },
     "/v1/revisions": {
       "get": {
         "summary": "List server revisions",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" },
           { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64" } },
           { "name": "entityKind", "in": "query", "schema": { "type": "string" } },
           { "name": "entityId", "in": "query", "schema": { "type": "string" } },
           { "name": "limit", "in": "query", "schema": { "type": "integer" } },
           { "name": "offset", "in": "query", "schema": { "type": "integer" } }
         ],
-        "responses": { "200": { "description": "Revisions" } }
+        "responses": { "200": { "description": "Revisions" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } }
       }
     },
     "/v1/events/ticket": {
@@ -1030,7 +1178,7 @@
     "/v1/events": {
       "get": {
         "summary": "Server-sent revision events with heartbeat and Last-Event-ID replay",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" },
           { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } },
           { "name": "ticket", "in": "query", "description": "Single-use ticket from POST /v1/events/ticket, for EventSource clients that cannot send an Authorization header. Access tokens are never accepted in the URL.", "schema": { "type": "string" } }
         ],
@@ -1039,7 +1187,8 @@
             "description": "text/event-stream",
             "content": { "text/event-stream": { "schema": { "type": "string" } } }
           },
-          "401": { "description": "Unauthenticated" }
+          "401": { "description": "Unauthenticated" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       }
     },

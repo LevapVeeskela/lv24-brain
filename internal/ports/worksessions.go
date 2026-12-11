@@ -97,6 +97,10 @@ type WorkSessionPut struct {
 	// Now is the server clock; updated_at becomes Now, at least one second
 	// past the stored value.
 	Now time.Time
+	// DefaultVisibility is the visibility of a new session that names none
+	// (the setting visibility.sessions); empty means private. An existing
+	// session keeps its visibility.
+	DefaultVisibility domain.Visibility
 }
 
 // WorkSessionAppend is the outcome of an event upload.
@@ -129,6 +133,9 @@ type SessionRecordRef struct {
 func PlanWorkSessionPut(stored *WorkSession, put WorkSessionPut) (result WorkSession, write bool, err error) {
 	incoming := put.Session
 	if stored == nil {
+		if incoming.Visibility == "" {
+			incoming.Visibility = put.DefaultVisibility
+		}
 		return planWorkSessionCreate(incoming, put.Now)
 	}
 	if stored.UserID != incoming.UserID {

@@ -16,6 +16,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lastSent := lastEventID(r)
+	// One stream audits each private record of another user once (S4 §9).
+	r = r.WithContext(withAccessAuditMemo(r.Context()))
 
 	events, unsubscribe := a.broker.subscribe()
 	defer unsubscribe()
@@ -55,20 +57,36 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			a.logger.Warn("sse replay failed", "request_id", requestIDFrom(r.Context()), "error", err)
 			break
 		}
-		sent := make([]RevisionRecord, 0, len(revisions))
+		sendable := make([]RevisionRecord, 0, len(revisions))
 		for _, record := range revisions {
-			// Skipped revisions still advance lastSent so they are never
-			// replayed or delivered later.
-			lastSent = record.ID
-			if !a.visibleRevision(r.Context(), view, record.EntityKind, record.EntityID, "", record.Detail, record.Visibility) {
-				continue
+			if a.visibleRevision(r.Context(), view, record.EntityKind, record.EntityID, "", record.Detail, record.Visibility) {
+				sendable = append(sendable, record)
 			}
+		}
+		// The access audit runs before the frames are written. When it
+		// fails, the stream sends what precedes the first unaudited private
+		// record and ends, so the client reconnects from the last id it
+		// really received and gets the record once the audit works.
+		if err := a.recordPrivateReads(r, privateReadStream, revisionPrivateReads(r.Context(), sendable)); err != nil {
+			a.logger.Warn("sse replay ends: private records cannot be audited", "request_id", requestIDFrom(r.Context()), "error", err)
+			for _, record := range sendable[:firstPrivateRevision(r.Context(), sendable)] {
+				if writeRevisionEvent(w, record) != nil {
+					return
+				}
+			}
+			flusher.Flush()
+			return
+		}
+		for _, record := range sendable {
 			if err := writeRevisionEvent(w, record); err != nil {
 				return
 			}
-			sent = append(sent, record)
 		}
-		a.recordPrivateReads(r, revisionPrivateReads(r.Context(), sent))
+		// Every revision of the page was sent or is invisible to this
+		// reader, so the page is done.
+		for _, record := range revisions {
+			lastSent = record.ID
+		}
 		if len(revisions) < 500 {
 			break
 		}
@@ -97,7 +115,12 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			if !visibleEvent(r.Context(), ev) || !a.visibleRevision(r.Context(), view, ev.EntityKind, ev.EntityID, ev.ProjectID, nil, ev.visibility) {
 				continue
 			}
-			a.recordPrivateReads(r, eventPrivateReads(r.Context(), ev))
+			if err := a.recordPrivateReads(r, privateReadStream, eventPrivateReads(r.Context(), ev)); err != nil {
+				// End the stream before the unaudited event: the client
+				// reconnects from its last id and replays it later.
+				a.logger.Warn("sse ends: a private record event cannot be audited", "request_id", requestIDFrom(r.Context()), "error", err)
+				return
+			}
 			payload, err := json.Marshal(ev)
 			if err != nil {
 				continue

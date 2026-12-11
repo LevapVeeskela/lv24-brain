@@ -326,7 +326,7 @@ func closeSessionOffline(ctx context.Context, a *app.App, cfg config.BrainConfig
 	}
 	if !eventRecorded {
 		wrapped := wrapServerSessionEvents(events, dir, harness, nativeID)
-		if recErr := app.NewSessionEvents(wrapped, sessionEventNow, cfg.EffectiveCapture(), nil).Record(ctx, state.SessionID, domain.SessionEvent{Kind: domain.SessionEventEnd}); recErr != nil {
+		if recErr := app.NewSessionEvents(wrapped, sessionEventNow, sessionCapture(cfg, opts), nil).Record(ctx, state.SessionID, domain.SessionEvent{Kind: domain.SessionEventEnd}); recErr != nil {
 			if !reportQueued(opts, recErr) {
 				_ = reportQueuedEvent(opts, recErr)
 			}

@@ -792,21 +792,24 @@ func TestSessionEventsIdempotencyCacheAndConflict(t *testing.T) {
 	}
 }
 
-func TestPrivateReadHookPanicDoesNotFailRequest(t *testing.T) {
+func TestPrivateReadHookPanicFailsClosed(t *testing.T) {
 	f := newSessionFixture(t, func(cfg *Config) {
-		cfg.privateReadHook = func(*http.Request, []privateRead) {
+		cfg.privateReadHook = func(*http.Request, privateReadAction, []privateRead) error {
 			panic("audit sink exploded")
 		}
 	})
 	own := sessionRecord(t, sessionNativeOne, machineA)
 	f.put(t, f.tokens["member-a"], own, nil, http.StatusCreated)
 
-	// Admin reads another user's private session; panic is recovered and request returns 200.
-	items := decodeWorkSessions(t, f.do(t, http.MethodGet, "/v1/sessions", nil, f.sessions["admin"].AccessToken, http.StatusOK))
+	// Admin reads another user's private session: the panic is recovered and
+	// the unaudited private read is refused (S4 WP6: fail closed).
+	f.do(t, http.MethodGet, "/v1/sessions", nil, f.sessions["admin"].AccessToken, http.StatusServiceUnavailable)
+	f.do(t, http.MethodGet, "/v1/sessions/"+own.ID, nil, f.sessions["admin"].AccessToken, http.StatusServiceUnavailable)
+	// The owner's own reads never reach the hook.
+	items := decodeWorkSessions(t, f.do(t, http.MethodGet, "/v1/sessions", nil, f.sessions["member"].AccessToken, http.StatusOK))
 	if len(items) != 1 || items[0].ID != own.ID {
-		t.Fatalf("list after hook panic = %+v", items)
+		t.Fatalf("owner list = %+v", items)
 	}
-	f.do(t, http.MethodGet, "/v1/sessions/"+own.ID, nil, f.sessions["admin"].AccessToken, http.StatusOK)
 	if !strings.Contains(f.logs.String(), "private read hook panicked") {
 		t.Fatalf("expected panic log, got %s", f.logs.String())
 	}

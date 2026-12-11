@@ -45,6 +45,11 @@ var visibilityExemptRoutes = map[string]string{
 	"GET /v1/connectors/runs":               "connector runs are not knowledge records",
 	"GET /v1/connectors/runs/{id}":          "connector runs are not knowledge records",
 	"GET /v1/connectors/runs/{id}/markdown": "connector run export, not knowledge records",
+	"GET /v1/settings":                      "server settings, admin only; no records (S4 §7)",
+	"GET /v1/settings/{key}":                "server settings, admin only; no records (S4 §7)",
+	"GET /v1/policy":                        "the client capture and reflection policy; no records (S4 §7)",
+	"GET /v1/access-audit":                  "audit of reads, admin only; ids and counts, no content; not itself audited (S4 §9)",
+	"GET /v1/access-audit/mine":             "the caller's own audit-of-read rows; ids and counts, no content (S4 §9)",
 }
 
 // visibilityReadRoutes maps every record read route to its probe.

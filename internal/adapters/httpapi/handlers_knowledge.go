@@ -93,7 +93,9 @@ func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record NoteRecord) domain.Provenance {
 		return record.Note.Provenance
 	})
-	notePrivateReads(a, r, "note", items, noteAccess)
+	if !notePrivateReads(a, w, r, privateReadList, "note", items, noteAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -159,7 +161,9 @@ func (a *API) getNote(w http.ResponseWriter, r *http.Request) {
 	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
-	notePrivateReads(a, r, "note", []NoteRecord{record}, noteAccess)
+	if !notePrivateReads(a, w, r, privateReadDetail, "note", []NoteRecord{record}, noteAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -175,6 +179,11 @@ func (a *API) updateNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.requireOwner(w, r, existing.ProjectID, existing.CreatedBy) {
+		return
+	}
+	// An admin updating another user's private record reads it: audited
+	// before the write, so the result and a 409 never leave unaudited.
+	if !notePrivateReads(a, w, r, privateReadWrite, "note", []NoteRecord{existing}, noteAccess) {
 		return
 	}
 	if !a.rejectUpdateVisibility(w, r, "note", body.Visibility) {
@@ -256,7 +265,9 @@ func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record DecisionRecord) domain.Provenance {
 		return record.Decision.Provenance
 	})
-	notePrivateReads(a, r, "decision", items, decisionAccess)
+	if !notePrivateReads(a, w, r, privateReadList, "decision", items, decisionAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -327,7 +338,9 @@ func (a *API) getDecision(w http.ResponseWriter, r *http.Request) {
 	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
-	notePrivateReads(a, r, "decision", []DecisionRecord{record}, decisionAccess)
+	if !notePrivateReads(a, w, r, privateReadDetail, "decision", []DecisionRecord{record}, decisionAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -343,6 +356,11 @@ func (a *API) updateDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.requireOwner(w, r, existing.ProjectID, existing.CreatedBy) {
+		return
+	}
+	// An admin updating another user's private record reads it: audited
+	// before the write, so the result and a 409 never leave unaudited.
+	if !notePrivateReads(a, w, r, privateReadWrite, "decision", []DecisionRecord{existing}, decisionAccess) {
 		return
 	}
 	if !a.rejectUpdateVisibility(w, r, "decision", body.Visibility) {
@@ -425,7 +443,9 @@ func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record AttemptRecord) domain.Provenance {
 		return record.Attempt.Provenance
 	})
-	notePrivateReads(a, r, "attempt", items, attemptAccess)
+	if !notePrivateReads(a, w, r, privateReadList, "attempt", items, attemptAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -493,7 +513,9 @@ func (a *API) getAttempt(w http.ResponseWriter, r *http.Request) {
 	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
-	notePrivateReads(a, r, "attempt", []AttemptRecord{record}, attemptAccess)
+	if !notePrivateReads(a, w, r, privateReadDetail, "attempt", []AttemptRecord{record}, attemptAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, record)
 }
 
@@ -509,6 +531,11 @@ func (a *API) updateAttempt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.requireOwner(w, r, existing.ProjectID, existing.CreatedBy) {
+		return
+	}
+	// An admin updating another user's private record reads it: audited
+	// before the write, so the result and a 409 never leave unaudited.
+	if !notePrivateReads(a, w, r, privateReadWrite, "attempt", []AttemptRecord{existing}, attemptAccess) {
 		return
 	}
 	if !a.rejectUpdateVisibility(w, r, "attempt", body.Visibility) {
@@ -586,7 +613,9 @@ func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
 	items = filterQuarantined(items, include, func(record HandoffRecord) domain.Provenance {
 		return record.Handoff.Provenance
 	})
-	notePrivateReads(a, r, "handoff", items, handoffAccess)
+	if !notePrivateReads(a, w, r, privateReadList, "handoff", items, handoffAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -653,7 +682,9 @@ func (a *API) getHandoff(w http.ResponseWriter, r *http.Request) {
 	if !a.requireRecordRead(w, r, record.ProjectID, record.Visibility) {
 		return
 	}
-	notePrivateReads(a, r, "handoff", []HandoffRecord{record}, handoffAccess)
+	if !notePrivateReads(a, w, r, privateReadDetail, "handoff", []HandoffRecord{record}, handoffAccess) {
+		return
+	}
 	writeJSON(w, http.StatusOK, record)
 }
 

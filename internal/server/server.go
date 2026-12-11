@@ -113,6 +113,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		PublicURL:         cfg.PublicURL,
 		MachineIdleExpiry: cfg.MachineIdleExpiry,
 		TranscriptDir:     transcriptDir(cfg.DataDir),
+		SettingDefaults:   retentionSettingDefaults(cfg),
 		PasswordParams:    cfg.PasswordParams,
 		OIDC:              provider,
 		OIDCAllowSignup:   cfg.OIDCAllowSignup,

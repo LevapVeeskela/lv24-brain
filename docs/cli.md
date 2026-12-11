@@ -423,6 +423,12 @@ required `session_id`/`harness` arguments of the four MCP record writes
   summary and counters, and `--events` adds this machine's event log (only what the capture level
   stored); `brain session prune [--json]` removes event logs older than `capture.retention_days`.
   Records stay. `brain export --include-sessions` adds session records (never event logs) to a bundle.
+  In server mode the capture level comes from the server policy (`GET /v1/policy`), fetched at session
+  start and cached for 24 hours as `server-policy.json` in the per-user config directory; without it
+  (offline, `401`, an older server) events are recorded at the lower of the local level and `metadata`
+  (`off` stays off) and no transcript is uploaded. A fetch failure prints nothing, never fails a hook,
+  and is remembered for 10 minutes (`server-policy-failure.json`), so an unreachable server delays at
+  most one session start per 10 minutes by up to 3 seconds; local and git modes keep the `capture` block.
 - Server client: `brain login` stores one OS-secret-store bundle bound to `server_url`; `BRAIN_TOKEN`
   overrides stored credentials for automation. `brain login --server <url>` (password, `--login` and
   `--password-stdin`) or `brain login --device` (approve a code) also enrols this machine and stores a

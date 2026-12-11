@@ -1,10 +1,12 @@
 package bootstrap
 
 import (
+	"context"
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/httpclient"
+	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/machineid"
@@ -13,24 +15,34 @@ import (
 )
 
 // ServerSessionUploadLevel is the most a server-mode client uploads with an
-// event until the server publishes its capture policy (S4 WP6).
+// event when no server policy is cached (domain.FallbackPolicy).
 const ServerSessionUploadLevel = domain.CaptureMetadata
 
-func serverSessionClient(cfg config.BrainConfig, opts Options, queueFailedCreates bool) (*httpclient.Client, string, error) {
+// serverClientDir returns the server URL of cfg and the per-user config
+// directory of opts.
+func serverClientDir(cfg config.BrainConfig, opts Options) (string, string, error) {
 	if cfg.Mode != config.ModeServer {
-		return nil, "", domain.NewValidationError("config.mode", "must be server")
+		return "", "", domain.NewValidationError("config.mode", "must be server")
 	}
 	serverURL := strings.TrimSpace(cfg.ServerURL)
 	if serverURL == "" {
-		return nil, "", domain.NewValidationError("config.server_url", "is required in server mode")
+		return "", "", domain.NewValidationError("config.server_url", "is required in server mode")
 	}
 	dir := strings.TrimSpace(opts.ConfigDir)
 	if dir == "" {
 		resolved, err := machineid.DefaultDir()
 		if err != nil {
-			return nil, "", err
+			return "", "", err
 		}
 		dir = resolved
+	}
+	return serverURL, dir, nil
+}
+
+func serverSessionClient(cfg config.BrainConfig, opts Options, queueFailedCreates bool) (*httpclient.Client, string, error) {
+	serverURL, dir, err := serverClientDir(cfg, opts)
+	if err != nil {
+		return nil, "", err
 	}
 	secretStore := selectSecrets(opts)
 	client, err := httpclient.New(httpclient.Config{
@@ -62,7 +74,59 @@ func ServerSessionEvents(cfg config.BrainConfig, opts Options) (*httpclient.Sess
 		return nil, nil, err
 	}
 	log := fsstore.NewSessionLog(dir)
-	return httpclient.NewSessionEventUploader(client, log, ServerSessionUploadLevel), log, nil
+	level := ServerCapture(cfg, opts).Level
+	return httpclient.NewSessionEventUploader(client, log, level), log, nil
+}
+
+// ServerCapture returns the capture settings of cfg with the level a
+// server-mode client applies (S4 §7). With a fresh policy cached for the
+// configured server it is domain.ServerPolicy.ClientCaptureLevel; without one
+// (offline, 401, an older server, first run) the lower of the local level
+// and metadata (domain.NoPolicyCaptureLevel). It reads the cache only, never
+// the network. Local and git modes get cfg.EffectiveCapture unchanged.
+func ServerCapture(cfg config.BrainConfig, opts Options) config.CaptureConfig {
+	capture := cfg.EffectiveCapture()
+	if cfg.Mode != config.ModeServer {
+		return capture
+	}
+	local := capture.Level
+	capture.Level = domain.NoPolicyCaptureLevel(local)
+	if policies, err := cachedServerPolicies(cfg, opts); err == nil {
+		if policy, ok := policies.Fresh(); ok {
+			capture.Level = policy.ClientCaptureLevel(local)
+		}
+	}
+	return capture
+}
+
+// cachedServerPolicies reads the policy cache without credentials: the
+// client only names the server.
+func cachedServerPolicies(cfg config.BrainConfig, opts Options) (*app.ServerPolicies, error) {
+	serverURL, dir, err := serverClientDir(cfg, opts)
+	if err != nil {
+		return nil, err
+	}
+	client, err := httpclient.New(httpclient.Config{BaseURL: serverURL, EngineVersion: version.Version})
+	if err != nil {
+		return nil, err
+	}
+	return app.NewServerPolicies(client, httpclient.NewFilePolicyCache(dir), nil), nil
+}
+
+// RefreshServerPolicy fetches the server policy with the stored credential
+// and caches it for app.PolicyCacheTTL in the per-user config directory (S4
+// §7). It is called at session start in server mode; its error is for the
+// caller to ignore or log, never to fail a hook. Other modes do nothing.
+func RefreshServerPolicy(ctx context.Context, cfg config.BrainConfig, opts Options) error {
+	if cfg.Mode != config.ModeServer {
+		return nil
+	}
+	client, dir, err := serverSessionClient(cfg, opts, false)
+	if err != nil {
+		return err
+	}
+	_, err = app.NewServerPolicies(client, httpclient.NewFilePolicyCache(dir), nil).Refresh(ctx)
+	return err
 }
 
 // QueueServerSessionPut queues a session PUT into the outbox after a

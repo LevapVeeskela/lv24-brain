@@ -324,11 +324,12 @@ type readRecorder struct {
 	reads map[string][]privateRead
 }
 
-func (rec *readRecorder) hook(r *http.Request, reads []privateRead) {
+func (rec *readRecorder) hook(r *http.Request, _ privateReadAction, reads []privateRead) error {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	key := r.Method + " " + r.URL.Path
 	rec.reads[key] = append(rec.reads[key], reads...)
+	return nil
 }
 
 func (rec *readRecorder) saw(path, id string) bool {

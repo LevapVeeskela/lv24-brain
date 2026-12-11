@@ -426,7 +426,7 @@ func recordFastSessionEvent(ctx context.Context, opts sessionOptions, event doma
 	if err != nil {
 		return err
 	}
-	capture := cfg.EffectiveCapture()
+	capture := sessionCapture(cfg, opts)
 	if !capture.Level.RecordsSession() {
 		return nil
 	}
@@ -720,7 +720,7 @@ func sessionHooksFor(a *app.App, cfg config.BrainConfig, opts sessionOptions) *a
 					}
 				}
 			}
-			deps.Events = app.NewSessionEvents(wrapped, sessionEventNow, cfg.EffectiveCapture(), nil)
+			deps.Events = app.NewSessionEvents(wrapped, sessionEventNow, sessionCapture(cfg, opts), nil)
 			deps.Pointers = pointers
 		}
 	case strings.TrimSpace(cfg.DataDir) != "":
@@ -756,6 +756,7 @@ func recordSessionStart(ctx context.Context, a *app.App, target app.Resolved, op
 	if err != nil {
 		return ""
 	}
+	refreshSessionPolicy(ctx, cfg, opts)
 	result, err := sessionHooksFor(a, cfg, opts).Start(ctx, ref)
 	if result.Recorded && cfg.Mode == config.ModeServer {
 		saveServerSessionMeta(opts, result.Session)

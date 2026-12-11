@@ -53,8 +53,8 @@ type CapturePolicy struct {
 	TranscriptUpload bool
 }
 
-// defaultCapturePolicy is the policy until S4 WP6 wires the settings store:
-// metadata only, no transcripts. The server fails closed.
+// defaultCapturePolicy is metadata only, no transcripts: what the server
+// applies when the settings cannot be read (it fails closed).
 var defaultCapturePolicy = CapturePolicy{Level: domain.CaptureMetadata}
 
 // capturePolicy returns the capture policy for a request.
