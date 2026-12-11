@@ -216,8 +216,9 @@ func TestLogHandlerPassesCleanValuesThroughUnchanged(t *testing.T) {
 }
 
 func TestLogRingReadsDoNotHoldTheWriteLock(t *testing.T) {
-	// Arrange: a filter that blocks until a write went through.
-	ring := NewLogRing(100, 1<<20)
+	// Arrange: the ring holds every record of the test, so the reader finds
+	// "first" whether it runs before or after the writes.
+	ring := NewLogRing(2000, 1<<20)
 	logger := slog.New(NewLogHandler(slog.NewTextHandler(&bytes.Buffer{}, nil), ring))
 	logger.Info("first")
 	written := make(chan struct{})

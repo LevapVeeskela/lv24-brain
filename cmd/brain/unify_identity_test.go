@@ -193,6 +193,8 @@ func removeIndexGeneration(t *testing.T, f verifyCLIFixture) {
 func TestMaxNewFailsWhenAConnectionHasAProblem(t *testing.T) {
 	// Arrange
 	f := newVerifyCLIFixture(t)
+	// --account goes to the secret store: keep it out of the operating system's.
+	connectionSecrets(t, newCLISecretStore())
 	cliOK(t, "project", "set", "zeta-team", "--config", f.cfg)
 	cliOK(t, "connection", "add", "memory-jsonl", "--id", "split", "--account", "split", "--project", "demo", "--project", "zeta-team",
 		"--setting", "paths="+f.file, "--config", f.cfg)
@@ -218,6 +220,8 @@ func TestMaxNewFailsWhenAConnectionHasAProblem(t *testing.T) {
 func TestPromoteRefusesAMemoryImportedElsewhereThroughTheCLI(t *testing.T) {
 	// Arrange
 	f := newVerifyCLIFixture(t)
+	// --account goes to the secret store: keep it out of the operating system's.
+	connectionSecrets(t, newCLISecretStore())
 	cliOK(t, "project", "set", "zeta-team", "--config", f.cfg)
 	written := connectionJSON[digestCLI](t, cliOK(t, "digest", "--source", "mem", "--all", "--write", "--json", "--config", f.cfg))
 	cliOK(t, "connection", "add", "memory-jsonl", "--id", "other", "--account", "other", "--project", "zeta-team",
