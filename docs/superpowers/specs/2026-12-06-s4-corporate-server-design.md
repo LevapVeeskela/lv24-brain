@@ -211,6 +211,17 @@ in server mode. The reflection worker (S2 §6) can run inside the server process
 The server's full-text column covers takeaways and session summaries; search applies the
 visibility filter before ranking and before `LIMIT`.
 
+**Amendment 2026-12-11 (WP5).** In 0.33 reflection is orchestrated by the client over the
+ports: `brain reflect prepare` reads sessions through the session routes and `submit` writes
+takeaways through `/v1/takeaways`. The routes `POST /v1/reflect/prepare` and
+`POST /v1/reflect/submit` and the in-server worker are deferred until a server-side consumer
+exists (the console or a worker); `reflection.worker` is stored and not read. The server
+enforces `reflection.mode` on the declared origin of a takeaway, which is advisory against a
+client that misstates it. Takeaway search is `GET /v1/takeaways?query=`. Rights on a shared
+takeaway: its text is changed by the owner or an admin; its status by the owner, a maintainer
+of its project or an admin; votes are one per user. Actor and time fields are always stamped
+by the server.
+
 ## 9. Audit of reads
 
 ```sql

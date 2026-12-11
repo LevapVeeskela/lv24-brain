@@ -110,7 +110,7 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 			// Session records live in the data directory in local and git
 			// mode; server mode leaves deps.Sessions nil (ErrUnsupported).
 			deps.Sessions = store
-			// Takeaways too; server mode leaves deps.Takeaways nil.
+			// Takeaways too; server mode uses the server's (S4 §8).
 			deps.Takeaways = store
 			runStore = store
 			index = openedIndex
@@ -141,6 +141,10 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 				// Search runs on the server through GET /v1/search; the
 				// local index is not built in server mode.
 				deps.Searcher = client
+				// Takeaways and proposals live on the server (S4 §8, WP5);
+				// relations travel through deps.Store (ports.RecordRelationSetter).
+				deps.Takeaways = client
+				deps.Proposals = client
 				// BRAIN_TOKEN and an environment-provided
 				// BRAIN_SECRET_SERVER_TOKEN pin the client to a static token
 				// and win over stored credentials. Login would be confusing
@@ -151,6 +155,7 @@ func BuildWithOptions(cfg config.BrainConfig, opts Options) (*Runtime, error) {
 					if authErr == nil {
 						client.SetTokenProvider(auth)
 						deps.Auth = auth
+						deps.PolicyCache = policyCacheFor(cfg, opts)
 						// Session records live on the server (S4 §6.2) and
 						// need the machine-bound credential of brain login
 						// --server; without one deps.Sessions stays nil.

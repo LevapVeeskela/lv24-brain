@@ -301,9 +301,13 @@ func TestRecordLinksServerMode(t *testing.T) {
 	if found != 3 {
 		t.Fatalf("server links = %+v", noteLinks.Links)
 	}
-	// One project lookup plus one listing per record kind, independent of the
-	// number of records: no request per record.
-	if decisionRequests > 8 {
-		t.Fatalf("RecordLinks made %d requests, want a fixed small number", decisionRequests)
+	// The bound: one project lookup, then per record kind (4) one page of
+	// records and one page of the relations whose source is that kind (the
+	// server filters by sourceKind, so each relation is read once). The
+	// fixture fits one page of each, so 1 + 4*(1+1) = 9; it grows with pages,
+	// never with the number of records.
+	const recordKinds, recordPages, relationPages = 4, 1, 1
+	if want := int64(1 + recordKinds*(recordPages+relationPages)); decisionRequests > want {
+		t.Fatalf("RecordLinks made %d requests, want at most %d", decisionRequests, want)
 	}
 }

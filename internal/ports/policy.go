@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -42,6 +43,11 @@ type PolicyFailure struct {
 	Server   string    `json:"server"`
 	FailedAt time.Time `json:"failedAt"`
 }
+
+// ErrPolicyAuth marks a policy fetch the server refused for the credential
+// (401 or 403): the server is reachable, so the failure back-off does not
+// apply; the next session start asks again (after brain login).
+var ErrPolicyAuth = errors.New("policy: the server refused the credential")
 
 // PolicyFailureStore keeps the last failed fetch beside the cache. Load
 // returns false when none is recorded; Clear of a missing record is not an

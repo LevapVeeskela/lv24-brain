@@ -36,6 +36,8 @@ type MemoryStore struct {
 	machines   map[string]domain.EnrolledMachine
 	// work holds work sessions and their events (memstore_sessions.go).
 	work *memWorkSessions
+	// program holds relations, takeaways and proposals (S4 §8).
+	program *memProgram
 	// settings and accessAudit back S4 §7 and §9 (memstore_settings.go).
 	settings          map[string]StoredSetting
 	accessAudit       []AccessAuditEntry
@@ -727,6 +729,7 @@ func (m *MemoryStore) DeleteProject(ctx context.Context, id string, expected int
 	delete(m.states, id)
 	delete(m.restricted, id)
 	delete(m.members, id)
+	m.deleteProjectProgramLocked(id)
 	for noteID, record := range m.notes {
 		if record.ProjectID == id {
 			delete(m.notes, noteID)
@@ -906,6 +909,7 @@ func (m *MemoryStore) DeleteNote(ctx context.Context, id string, expected int64)
 	}
 	revision := m.nextRevisionLocked(ctx, "note", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.notes, id)
+	m.deleteRecordRelationsLocked(id)
 	return revision, nil
 }
 
@@ -1035,6 +1039,7 @@ func (m *MemoryStore) DeleteDecision(ctx context.Context, id string, expected in
 	}
 	revision := m.nextRevisionLocked(ctx, "decision", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.decisions, id)
+	m.deleteRecordRelationsLocked(id)
 	return revision, nil
 }
 
@@ -1153,6 +1158,7 @@ func (m *MemoryStore) DeleteAttempt(ctx context.Context, id string, expected int
 	}
 	revision := m.nextRevisionLocked(ctx, "attempt", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.attempts, id)
+	m.deleteRecordRelationsLocked(id)
 	return revision, nil
 }
 
@@ -1238,6 +1244,7 @@ func (m *MemoryStore) DeleteHandoff(ctx context.Context, id string, expected int
 	}
 	revision := m.nextRevisionLocked(ctx, "handoff", id, "delete", recordStamp(current.ProjectID, current.Visibility, current.CreatedBy, nil))
 	delete(m.handoffs, id)
+	m.deleteRecordRelationsLocked(id)
 	return revision, nil
 }
 

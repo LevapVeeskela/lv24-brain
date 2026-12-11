@@ -165,13 +165,13 @@ retention keys with a consumer the default is the environment value.
 | Key | Type | Default | Applied by |
 |---|---|---|---|
 | `visibility.sessions` | `private`, `project` | `private` | new work sessions without a visibility |
-| `visibility.takeaways` | `private`, `project`, `org` | `private` | stored only (takeaways are a later package) |
+| `visibility.takeaways` | `private`, `project`, `org` | `private` | new takeaways without a visibility |
 | `visibility.knowledge` | `private`, `project`, `org` | `project` | new records without a visibility |
 | `capture.level` | `off`, `metadata`, `prompts`, `excerpt`, `full` | `metadata` | client upload level; server limit when enforced |
 | `capture.enforce` | bool | `true` | server refuses events above `capture.level` |
 | `capture.transcript_upload` | bool | `false` | transcripts, only with level `full` |
-| `reflection.mode` | `off`, `agent`, `worker`, `both` | `agent` | published in `/v1/policy`; stored only on the server |
-| `reflection.worker` | bool | `false` | stored only |
+| `reflection.mode` | `off`, `agent`, `worker`, `both` | `agent` | published in `/v1/policy`; on create the server refuses a takeaway whose declared origin the mode excludes (`off`: agent and worker, `agent`: worker, `worker`: agent) |
+| `reflection.worker` | bool | `false` | stored only (the server runs no reflection worker) |
 | `retention.audit_days` | int 30..3650 (the environment value may be lower) | `BRAIN_AUDIT_RETENTION`, else 180 | retention of `audit_events` and `access_audit` |
 | `retention.revisions_days` | int 1..3650 | `BRAIN_REVISION_RETENTION`, else 90 | retention of `revisions` |
 | `retention.session_events_days` | int 1..3650 | 90 | stored only (no sweep yet) |
@@ -188,6 +188,55 @@ The migration creates two empty tables and three indexes, with
 `lock_timeout = 5s`; it locks no existing table. Take a backup and set
 `BRAIN_DATABASE_BACKUP_CONFIRMED=1` as for every schema change; an older
 `brain-server` refuses a schema-16 database.
+
+Schema 19 adds the reflection program (S4 §8): `0017_relations` (typed
+relations between records, one row per source, target and verb),
+`0018_takeaways` (takeaways with a visibility, `takeaway_votes`, one per user
+and takeaway, and `takeaway_status_log`) and `0019_proposals` (proposals,
+keyed by owner and id). All three create new empty tables and indexes with
+`lock_timeout = 5s` and lock no existing table; they are forward-only. Take a
+backup and set `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; an older `brain-server`
+refuses a schema-19 database. Records, takeaways and proposals of a local or
+git store are not copied by the migration; they reach the server through the
+export/import path.
+
+Reflection on a server (0.33). The client runs reflection over the server
+ports; there are no `/v1/reflect` routes and no server-side reflection worker
+yet, so `reflection.worker` is stored only. `reflection.mode` is enforced on
+the *declared* origin of a new takeaway (`human`, `agent`, `worker`): it
+holds for honest clients and is advisory against a client that declares a
+false origin, since the server cannot tell who wrote the text. A takeaway
+search (`GET /v1/takeaways?query=`) uses the same PostgreSQL full-text
+configuration as record search.
+
+Deleting a project deletes its takeaways (with their votes and status log),
+proposals and relations in the same transaction; a project id used again
+later starts empty.
+
+Differences from local mode a server user will notice:
+
+- **Votes.** One helpful vote per user per takeaway (`409 already_voted`);
+  locally the limit is one per session.
+- **Takeaway writes by others.** The text: the owner or an admin. A status
+  change: the owner, a maintainer of the project or an admin. Reinforcement
+  by any other project writer is one step per request: one new session in
+  `reinforcedBy`, `seen` up by exactly one, evidence only added (the bound of
+  the local `ReinforceTakeaway` path); the owner and an admin may set these
+  fields freely, as the owner can edit the file locally. A vote: anyone who
+  can see the takeaway.
+- **Server times and actors.** `createdAt` and `updatedAt` of a takeaway, the
+  reviewer of a status change, the judge of a relation (on `/judge` and on a
+  relation list write) and the voter are set from the authenticated caller
+  and the server clock; client values are ignored (a client may only mark
+  its own review as `auto` or its verdict as `agent`).
+- **Promotion.** `brain promote` claims the proposal on the server first
+  (compare-and-set, a two-minute lease), so two concurrent promotions create
+  one record and the other gets a conflict. A promoter slower than the lease
+  whose claim another process took is refused when it marks the proposal and
+  removes the record it created. It prints the id the server gave
+  the record (`note_<hex>`), usable from any process. A proposal is checked
+  against this machine's connections: one from a connection not configured
+  here is orphaned and local-only, and needs `--force --yes`.
 
 ## Reverse proxy and TLS
 

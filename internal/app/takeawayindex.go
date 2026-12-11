@@ -29,11 +29,11 @@ func takeawayIndexProjectID(projectID string) string {
 }
 
 // takeawayStore returns the takeaway store wrapped so every committed write is
-// projected into the search index. Server mode has no takeaway store and
-// reports domain.ErrUnsupported.
+// projected into the search index. Without a takeaway store (a runtime
+// that wires none) it reports domain.ErrUnsupported.
 func (a *App) takeawayStore() (ports.TakeawayStore, error) {
 	if a.deps.Takeaways == nil {
-		return nil, fmt.Errorf("takeaways: %w (local and git mode only)", domain.ErrUnsupported)
+		return nil, fmt.Errorf("takeaways: %w (no takeaway store)", domain.ErrUnsupported)
 	}
 	return indexedTakeawayStore{app: a, store: a.deps.Takeaways}, nil
 }

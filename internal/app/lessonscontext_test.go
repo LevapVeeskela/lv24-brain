@@ -10,6 +10,7 @@ import (
 
 	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 const lessonsContextQuery = "kiwi integration packages"
@@ -205,4 +206,120 @@ func TestContextLessonsStrictHitsComeFirst(t *testing.T) {
 	if got, want := lessonIDsOf(result.Lessons), []string{strict, partial}; !slices.Equal(got, want) {
 		t.Fatalf("lessons = %v, want %v (one-word match %s must be absent)", got, want, oneWord)
 	}
+}
+
+// searchingTakeaways is a takeaway store that searches itself, as the server
+// client does: whole lowercase words, ANDed, "or" between alternatives.
+type searchingTakeaways struct {
+	ports.TakeawayStore
+	queries []string
+}
+
+func (s *searchingTakeaways) SearchTakeaways(ctx context.Context, filter ports.TakeawayFilter, query string) ([]domain.Takeaway, error) {
+	s.queries = append(s.queries, query)
+	all, _, err := s.ListTakeaways(ctx, ports.TakeawayFilter{ProjectID: filter.ProjectID, IncludeGlobal: filter.IncludeGlobal, Status: filter.Status})
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Takeaway
+	for _, takeaway := range all {
+		words := strings.Fields(strings.ToLower(takeaway.Trigger + " " + takeaway.Recommendation + " " + takeaway.Body))
+		for _, group := range strings.Split(query, " or ") {
+			matched := true
+			for _, word := range strings.Fields(group) {
+				matched = matched && slices.Contains(words, word)
+			}
+			if matched {
+				out = append(out, takeaway)
+				break
+			}
+		}
+	}
+	return out[:min(len(out), filter.Limit)], nil
+}
+
+// TestContextLessonsThroughAStoreThatSearches: with a takeaway store that
+// searches itself (server mode) the lessons need no local index, and the
+// strict-then-relaxed selection is the same.
+func TestContextLessonsThroughAStoreThatSearches(t *testing.T) {
+	// Arrange
+	f := newPackFixture(t)
+	withTrigger := func(trigger, recommendation string) string {
+		draft := agentTakeaway(t, "demo", domain.TakeawayNegative, recommendation)
+		draft.Trigger = trigger
+		created := f.createTakeaway(t, draft)
+		f.lessonsAccept(t, created.ID, domain.TakeawayReviewerHuman, nil)
+		return created.ID
+	}
+	strict := withTrigger("Running the kiwi integration packages", "Run them serially with one database")
+	partial := withTrigger("Building the kiwi packages image", "Pin the base image digest")
+	oneWord := withTrigger("Unpacking a release tarball", "Check the packages list first")
+	searcher := &searchingTakeaways{TakeawayStore: f.app.deps.Takeaways}
+	f.app.deps.Takeaways = searcher
+	f.app.deps.Index = nil
+
+	// Act
+	result := f.lessonsContext(t, 0)
+
+	// Assert
+	if got, want := lessonIDsOf(result.Lessons), []string{strict, partial}; !slices.Equal(got, want) {
+		t.Fatalf("lessons = %v, want %v (one-word match %s must be absent)", got, want, oneWord)
+	}
+	if want := []string{"kiwi integration packages", "kiwi or integration or packages"}; !slices.Equal(searcher.queries, want) {
+		t.Fatalf("queries = %q, want %q", searcher.queries, want)
+	}
+}
+
+// cappedSearcher refuses a query above the server's cap, as the server does
+// (400), so a lesson search that sent the whole task would fail.
+type cappedSearcher struct {
+	searchingTakeaways
+}
+
+func (s *cappedSearcher) SearchTakeaways(ctx context.Context, filter ports.TakeawayFilter, query string) ([]domain.Takeaway, error) {
+	if len(query) > domain.MaxTakeawayQueryBytes {
+		return nil, domain.NewValidationError("query", "too long")
+	}
+	return s.searchingTakeaways.SearchTakeaways(ctx, filter, query)
+}
+
+func TestLessonSearchCutsALongTaskToTheQueryCap(t *testing.T) {
+	// Arrange: a 5 KB task whose first words match an accepted takeaway.
+	f := newPackFixture(t)
+	draft := agentTakeaway(t, "demo", domain.TakeawayNegative, "Run them serially with one database")
+	draft.Trigger = "Running the kiwi integration packages"
+	created := f.createTakeaway(t, draft)
+	f.lessonsAccept(t, created.ID, domain.TakeawayReviewerHuman, nil)
+	var task strings.Builder
+	task.WriteString("kiwi integration packages")
+	for i := 0; task.Len() < 5*1024; i++ {
+		fmt.Fprintf(&task, " filler%04d", i)
+	}
+	searcher := &cappedSearcher{searchingTakeaways{TakeawayStore: f.app.deps.Takeaways}}
+	// Act
+	strict, relaxed, err := lessonSearch(context.Background(), searcher, "demo", task.String())
+	// Assert
+	if err != nil {
+		t.Fatalf("lessonSearch = %v", err)
+	}
+	if len(searcher.queries) != 2 {
+		t.Fatalf("queries = %d, want strict and relaxed", len(searcher.queries))
+	}
+	for _, query := range searcher.queries {
+		if len(query) > domain.MaxTakeawayQueryBytes || strings.HasSuffix(query, " ") || strings.HasSuffix(query, " or") {
+			t.Fatalf("query of %d bytes is not cut on a word boundary: ...%q", len(query), query[max(0, len(query)-20):])
+		}
+	}
+	found := append(lessonIDsOfTakeaways(strict), lessonIDsOfTakeaways(relaxed)...)
+	if !slices.Contains(found, created.ID) {
+		t.Fatalf("lessons found = %v, want %s", found, created.ID)
+	}
+}
+
+func lessonIDsOfTakeaways(takeaways []domain.Takeaway) []string {
+	ids := make([]string, 0, len(takeaways))
+	for _, takeaway := range takeaways {
+		ids = append(ids, takeaway.ID)
+	}
+	return ids
 }

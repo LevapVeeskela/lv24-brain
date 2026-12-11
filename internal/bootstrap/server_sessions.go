@@ -113,6 +113,16 @@ func cachedServerPolicies(cfg config.BrainConfig, opts Options) (*app.ServerPoli
 	return app.NewServerPolicies(client, httpclient.NewFilePolicyCache(dir), nil), nil
 }
 
+// policyCacheFor is the per-user policy cache of the server mode cfg, or nil
+// when the config directory cannot be resolved.
+func policyCacheFor(cfg config.BrainConfig, opts Options) ports.PolicyCache {
+	_, dir, err := serverClientDir(cfg, opts)
+	if err != nil {
+		return nil
+	}
+	return httpclient.NewFilePolicyCache(dir)
+}
+
 // RefreshServerPolicy fetches the server policy with the stored credential
 // and caches it for app.PolicyCacheTTL in the per-user config directory (S4
 // §7). It is called at session start in server mode; its error is for the

@@ -32,6 +32,9 @@ const (
 	// is refused; reinforce and merge keep the first entries of the canonical
 	// (sorted) order and drop the rest.
 	MaxTakeawayEvidence = 32
+	// MaxTakeawayQueryBytes bounds a takeaway full-text query (GET
+	// /v1/takeaways?query=); a client cuts a longer one on a word boundary.
+	MaxTakeawayQueryBytes = 1024
 	// MaxTakeawayReinforcedBy bounds reinforced_by. Past the cap a new session
 	// still raises seen but is not listed, so it may be counted again later.
 	MaxTakeawayReinforcedBy = 256
@@ -164,6 +167,11 @@ const (
 	TakeawayOriginWorker TakeawayOrigin = "worker"
 	TakeawayOriginHuman  TakeawayOrigin = "human"
 )
+
+// TakeawayOrigins returns every takeaway origin in documented order.
+func TakeawayOrigins() []TakeawayOrigin {
+	return []TakeawayOrigin{TakeawayOriginAgent, TakeawayOriginWorker, TakeawayOriginHuman}
+}
 
 // Valid reports whether o is agent, worker or human.
 func (o TakeawayOrigin) Valid() bool {
@@ -724,6 +732,9 @@ func validEvidenceID(kind TakeawayEvidenceKind, id string) bool {
 	case TakeawayEvidenceCommit:
 		return len(id) >= minCommitHashLength && len(id) <= maxCommitHashLength && isLowerHex(id)
 	default:
+		if strings.HasPrefix(id, string(kind)+"_") {
+			return IsServerRecordID(id)
+		}
 		return strings.HasPrefix(id, string(kind)+"-") && IsRecordReference(id)
 	}
 }

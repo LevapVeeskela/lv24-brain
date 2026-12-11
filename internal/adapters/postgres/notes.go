@@ -193,6 +193,9 @@ func (s *Store) DeleteNote(ctx context.Context, id string, expected int64) (doma
 		if tag.RowsAffected() == 0 {
 			return revisionConflict(ctx, tx, "notes", id, expected)
 		}
+		if err := deleteRecordRelationsTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := insertAuditTx(ctx, tx, auditEntry{
 			Revision: revisionID, Actor: actor, Action: "note.delete",
 			EntityKind: "note", EntityID: id, At: at,

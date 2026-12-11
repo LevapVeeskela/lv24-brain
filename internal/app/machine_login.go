@@ -85,6 +85,7 @@ func (a *App) LoginMachine(ctx context.Context, opts MachineLoginOptions) (Machi
 	if err != nil {
 		return MachineLoginResult{}, err
 	}
+	a.clearPolicyFailure()
 	return MachineLoginResult{
 		User: credential.User, Machine: credential.Machine,
 		Reactivated: credential.Reactivated, Notices: credential.Notices,

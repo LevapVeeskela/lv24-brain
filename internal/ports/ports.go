@@ -89,6 +89,15 @@ type LockInspector interface {
 	StaleLocks(ctx context.Context) ([]string, error)
 }
 
+// RecordIDResolver is implemented by a Store whose server assigns record ids
+// (the server client: note_<hex>). ServerRecordID maps the id the app planned
+// for a record this process just created to the id the server answered; any
+// other id, including a create queued offline, comes back unchanged. The app
+// prints and returns the server id, so another process can use it.
+type RecordIDResolver interface {
+	ServerRecordID(planned string) string
+}
+
 // Store persists brain records. Implementations decide whether the backing
 // storage is Markdown files, git, or a server API.
 type Store interface {

@@ -194,7 +194,7 @@ type ReflectionPack struct {
 // PrepareReflection builds the reflection pack of one session. It reads only
 // stored data; free text from the event log and the journal passes through
 // the ingest redaction again and is capped after it. reflection.mode off is
-// refused with ReflectionCodeOff; server mode reports domain.ErrUnsupported.
+// refused with ReflectionCodeOff; without a takeaway store, domain.ErrUnsupported.
 func (a *App) PrepareReflection(ctx context.Context, opts ReflectionPackOptions) (ReflectionPack, error) {
 	if a.cfg.Reflection.EffectiveMode() == config.ReflectionModeOff {
 		return ReflectionPack{}, takeawayOpError(ReflectionCodeOff, "reflection.mode",

@@ -128,6 +128,9 @@ func (s *Store) DeleteHandoff(ctx context.Context, id string, expected int64) (d
 		if tag.RowsAffected() == 0 {
 			return revisionConflict(ctx, tx, "handoffs", id, expected)
 		}
+		if err := deleteRecordRelationsTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := insertAuditTx(ctx, tx, auditEntry{
 			Revision: revisionID, Actor: actor, Action: "handoff.delete",
 			EntityKind: "handoff", EntityID: id, At: at,

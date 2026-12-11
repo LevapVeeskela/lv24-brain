@@ -67,7 +67,7 @@ type Lesson struct {
 // twice (project and global copy, same fingerprint and polarity): only the
 // project copy is shown. The rest is ordered negative first, then by seen,
 // net helpfulness (up - down) and recency, id last; the limit applies after
-// the duplicates are gone. Server mode reports domain.ErrUnsupported.
+// the duplicates are gone. Without a takeaway store, domain.ErrUnsupported.
 func (a *App) SessionLessons(ctx context.Context, opts SessionLessonsOptions) ([]Lesson, error) {
 	store, err := a.takeawayStore()
 	if err != nil {

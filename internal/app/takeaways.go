@@ -13,8 +13,8 @@ import (
 
 // Review-side use cases of takeaways (spec S2 §7, WP3b): status changes by a
 // person, promotion to global/takeaways and listing for the surfaces. Every
-// write goes through takeawayStore, so it is indexed; server mode reports
-// domain.ErrUnsupported.
+// write goes through takeawayStore, so it is indexed; in server mode the store
+// is the server's (S4 §8).
 
 // Stable refusal codes of the takeaway review use cases. They are reported
 // through domain.TakeawayError, so domain.TakeawayErrorCodeOf reads them like

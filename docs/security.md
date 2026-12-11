@@ -190,15 +190,17 @@ write to them.
 
 ## Proposals and promotion
 
-Phase 4.1 adds a review zone between raw ingestion and curated records. It is
-local/git only.
+Phase 4.1 adds a review zone between raw ingestion and curated records. It
+began local/git only; 0.33 adds a per-user server store (see "Relations,
+takeaways and proposals on the server").
 
 - Proposals are stored at `<data-dir>/proposals/<project>/<proposal-id>.md`.
   The first write creates or repairs `proposals/.gitignore` with `*`, and
   `CurrentRevision` excludes `proposals/`, so the zone is machine-local derived
   data: it is not committed, not synced, not exported, and not served by the
-  server API. Server mode has no proposal store, so `brain digest --source` and
-  `brain promote` exit `2` there.
+  server API. In server mode (0.33) proposals live in the server's per-user
+  proposals table instead (see "Relations, takeaways and proposals on the
+  server").
 - `brain digest --source <connection>` reads only items already stored by
   ingestion. It never runs the connector, never contacts the provider, and has
   no LLM or network dependency. A preview is the default; `--write` persists
@@ -1038,6 +1040,63 @@ form; it stays project-level.
   Rows are kept for `retention.audit_days`. Through the API that key is at
   least 30 days, so the settings capability cannot erase the audit trail
   quickly; a lower `BRAIN_AUDIT_RETENTION` (host access) is still honoured.
+- **Policy fetch errors.** A `401` or `403` from `GET /v1/policy` does not
+  start the 10-minute failure back-off (the server answered); a successful
+  `brain login` also clears a recorded failure, so the next session start
+  fetches the policy at once.
+
+### Relations, takeaways and proposals on the server (0.33)
+
+- **Relations** (`/v1/relations`) are listed and read only when the caller
+  can see both records. A relation with an end the caller cannot see is left
+  out without a trace: not in counts, not in errors, and a write naming a
+  hidden record answers the same `404` as an unknown one. Replacing the
+  relations of a record touches only those to targets the caller can see.
+  Writing and judging need write access to the project. A verdict is the
+  server's on both `/judge` and a list write: the time is the server's and
+  the judge is the caller (a client may declare `agent`, never `human` for
+  someone else); an unchanged row keeps its stored verdict.
+- **Takeaways** (`/v1/takeaways`) carry a visibility like records, by default
+  `visibility.takeaways` (`private`). The author shares between `private` and
+  `project` (`records.share_own` and write access); an admin
+  (`projects.manage`) sets any value; each change is a
+  `record.visibility.changed` event. Votes are one per user per takeaway
+  (`409 already_voted`); writes are compare-and-swap on `updatedAt`
+  (`409 takeaway_stale`); status changes are logged with actor and reason.
+  The text of a takeaway may be changed by its owner or an admin; a status
+  change by the owner, a maintainer of its project or an admin; a vote by
+  anyone who can see it. Another project writer may only reinforce it one
+  step at a time (one new session, `seen` up by one, evidence only added),
+  so nobody else can pin a takeaway to the top of the lessons by raising
+  `seen`. Times, the reviewer and the voter are stamped by the
+  server from the caller, never taken from the body. An `Idempotency-Key` on
+  create is bound to the caller and the request body; a reuse with another
+  body is `409 idempotency_conflict`.
+  `reflection.mode` refuses takeaways whose declared origin it excludes
+  (`403 reflection_off`; `off` refuses agent and worker, `worker` refuses
+  agent, `agent` refuses worker). The origin is declared by the client, so
+  the mode is enforced against honest clients and advisory against one that
+  lies about it; `reflection.worker` is stored only (the server runs no
+  worker). The own-data rule widens what a caller sees, never a token's
+  limits: a project-limited token sees and writes only takeaways of its
+  projects, its owner's global ones included.
+- **Proposals** (`/v1/proposals`) belong to the user who created them; every
+  write lands in the caller's own zone. Only an admin may read another
+  user's proposals (`?user=`), and that read is audited like a private
+  record. A promotion names a record the caller can see. A client claims a
+  proposal before it creates the record (`POST .../claim`, compare-and-set,
+  two-minute lease); while another claim holds it every state change is
+  `409 proposal_claimed`, and so is a state change naming a claim the caller
+  no longer holds; the client then removes the record it created.
+- **Deleting a record** removes the relations from and to it in the same
+  transaction, so a later record with the same id never inherits them.
+  **Deleting a project** removes its takeaways, proposals and relations in
+  the same transaction: none of them outlives the project's access rows, and
+  a project re-created under the same id inherits nothing.
+- **Audit.** An admin read of another user's private takeaway, proposal or
+  relation end writes `access_audit` rows (entity kinds `takeaway`,
+  `proposal`, and the record kind of the hidden end), fails closed with
+  `503 audit_unavailable` and honours `X-Access-Reason`.
 
 ## Update integrity
 

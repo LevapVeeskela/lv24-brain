@@ -121,6 +121,9 @@ func TestIsRecordReference(t *testing.T) {
 		"note-2026-11-01-first-note-01jc9w5m6r8s9t0v1w2x3y4z5a",
 		"handoff-2026-11-01-120000",
 		"attempt-2026-11-01-cache-01jc9w5m6r8s9t0v1w2x3y4z5a",
+		// Server-generated ids (S4 §8).
+		"note_0123456789abcdef01234567",
+		"decision_0123456789abcdef01234567",
 	} {
 		if !IsRecordReference(value) {
 			t.Errorf("%q rejected", value)
@@ -129,6 +132,10 @@ func TestIsRecordReference(t *testing.T) {
 	for _, value := range []string{
 		"", "state", "README.md", "notes-2026-11-01-x", "decision-../x",
 		"decision-2026-11-01-../x", " decision-2026-11-01-x", "decision-2026-11-01-a/b",
+		// Server form: "<kind>_" and exactly 24 lowercase hex digits.
+		"note_", "note_../x", "note_ABC", "note_g1", "note_0123456789ABCDEF01234567",
+		"note_0123456789abcdef0123456", "note_0123456789abcdef012345678", "notes_0123456789abcdef01234567",
+		"idea_0123456789abcdef01234567", "note_0123456789abcdef0123456-",
 	} {
 		if IsRecordReference(value) {
 			t.Errorf("%q accepted", value)

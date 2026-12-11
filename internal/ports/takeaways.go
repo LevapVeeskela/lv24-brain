@@ -72,3 +72,13 @@ type TakeawayStore interface {
 	// never rewritten or deleted.
 	ListTakeaways(ctx context.Context, filter TakeawayFilter) ([]domain.Takeaway, []RecordProblem, error)
 }
+
+// TakeawaySearcher is implemented by a takeaway store that searches takeaway
+// text itself: the server client (GET /v1/takeaways?query=), where the
+// search index holds no takeaways. query uses websearch syntax: words are
+// ANDed, a bare "or" separates alternatives. The filter's project, global,
+// status and limit rules are those of ListTakeaways; the result is newest
+// updated first.
+type TakeawaySearcher interface {
+	SearchTakeaways(ctx context.Context, filter TakeawayFilter, query string) ([]domain.Takeaway, error)
+}

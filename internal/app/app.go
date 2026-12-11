@@ -48,6 +48,9 @@ type Dependencies struct {
 	MergeDrivers ports.MergeDriverInstaller
 	Auth         ports.AuthProvider
 	Updater      ports.Updater
+	// PolicyCache is the per-user server policy cache (server mode); a
+	// successful login clears its failure record (S4 §7). Optional.
+	PolicyCache ports.PolicyCache
 	// Connections, Items and Proposals back the local raw zone and derived
 	// proposal zone. All three are optional: adapters without them keep their
 	// current behavior, and proposal use cases report that the feature is not

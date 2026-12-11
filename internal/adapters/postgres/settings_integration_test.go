@@ -24,7 +24,7 @@ func TestMigration16UpgradesSchema15(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if len(result.Applied) != 1 || result.Applied[0] != 16 || result.Version != SchemaVersion {
+	if len(result.Applied) == 0 || result.Applied[0] != 16 || result.Version != SchemaVersion {
 		t.Fatalf("migration result = %+v, want 16 applied", result)
 	}
 	var indexes int

@@ -193,6 +193,9 @@ func (s *Store) DeleteAttempt(ctx context.Context, id string, expected int64) (d
 		if tag.RowsAffected() == 0 {
 			return revisionConflict(ctx, tx, "attempts", id, expected)
 		}
+		if err := deleteRecordRelationsTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := insertAuditTx(ctx, tx, auditEntry{
 			Revision: revisionID, Actor: actor, Action: "attempt.delete",
 			EntityKind: "attempt", EntityID: id, At: at,

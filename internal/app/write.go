@@ -154,6 +154,7 @@ func (a *App) noteWithCandidates(ctx context.Context, input NoteInput, candidate
 		note.ID = id
 		revision, appendErr := a.deps.Store.AppendNote(ctx, note)
 		if appendErr == nil {
+			note.ID = a.assignedRecordID(note.ID)
 			candidates.rememberNote(project.ID, note, a)
 			result, finishErr := a.finishNote(ctx, note, revision)
 			if finishErr != nil {
@@ -274,6 +275,7 @@ func (a *App) decisionWithCandidates(ctx context.Context, input DecisionInput, c
 		decision.ID = id
 		revision, appendErr := a.deps.Store.AppendDecision(ctx, decision)
 		if appendErr == nil {
+			decision.ID = a.assignedRecordID(decision.ID)
 			candidates.rememberDecision(project.ID, decision, a)
 			result := DecisionResult{Decision: decision, Revision: revision}
 			if err := a.afterWrite(ctx, JournalDecision, decision.ProjectID, decision.ID, decision.Title, decisionDocument(decision)); err != nil {
@@ -373,6 +375,7 @@ func (a *App) attemptWithCandidates(ctx context.Context, input AttemptInput, can
 		attempt.ID = id
 		revision, appendErr := a.deps.Store.AppendAttempt(ctx, attempt)
 		if appendErr == nil {
+			attempt.ID = a.assignedRecordID(attempt.ID)
 			candidates.rememberAttempt(project.ID, attempt, a)
 			result := AttemptResult{Attempt: attempt, Revision: revision}
 			if err := a.afterWrite(ctx, JournalAttempt, attempt.ProjectID, attempt.ID, attempt.Title, attemptDocument(attempt)); err != nil {
@@ -472,6 +475,7 @@ func (a *App) handoffWithCandidates(ctx context.Context, input HandoffInput, can
 		handoff.ID = id
 		revision, appendErr := a.deps.Store.AppendHandoff(ctx, handoff)
 		if appendErr == nil {
+			handoff.ID = a.assignedRecordID(handoff.ID)
 			candidates.rememberHandoff(project.ID, handoff, a)
 			result := HandoffResult{Handoff: handoff, Revision: revision}
 			if err := a.afterWrite(ctx, JournalHandoff, handoff.ProjectID, handoff.ID, handoff.Summary, handoffDocument(handoff)); err != nil {
@@ -507,4 +511,15 @@ const retryWindow = 10 * time.Minute
 func (a *App) isRetry(createdAt time.Time) bool {
 	age := a.now().Sub(createdAt)
 	return age >= -time.Minute && age < retryWindow
+}
+
+// assignedRecordID is the id a record just written is known by: the id the
+// server answered when the store's server assigns ids
+// (ports.RecordIDResolver), so every later process can use what the user is
+// shown; otherwise, or for a create queued offline, the planned id.
+func (a *App) assignedRecordID(planned string) string {
+	if resolver, ok := a.deps.Store.(ports.RecordIDResolver); ok {
+		return resolver.ServerRecordID(planned)
+	}
+	return planned
 }

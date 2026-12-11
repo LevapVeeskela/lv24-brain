@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -53,6 +54,9 @@ var relationKinds = []RelationKind{
 	RelationScoped, RelationDependsOn, RelationImplements, RelationBlocks,
 	RelationEvidences, RelationContradicts, RelationNotConflict,
 }
+
+// RelationKinds returns the relation verbs in documented order.
+func RelationKinds() []RelationKind { return slices.Clone(relationKinds) }
 
 // Valid reports whether k is a documented relation verb.
 func (k RelationKind) Valid() bool {

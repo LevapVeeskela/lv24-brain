@@ -84,6 +84,11 @@ const (
 	ProposalIdea ProposalKind = "idea"
 )
 
+// ProposalKinds returns every proposal kind in documented order.
+func ProposalKinds() []ProposalKind {
+	return []ProposalKind{ProposalDecision, ProposalAttempt, ProposalNote, ProposalIdea}
+}
+
 // Valid reports whether k is a known proposal kind.
 func (k ProposalKind) Valid() bool {
 	switch k {

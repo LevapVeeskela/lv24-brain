@@ -10,7 +10,6 @@ import (
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
-	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
@@ -134,10 +133,8 @@ func runPromote(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return reportError(stderr, "promote", err)
 	}
-	if cfg.Mode == config.ModeServer {
-		fmt.Fprintln(stderr, "brain promote: needs local or git mode; run it on the machine that owns the data dir")
-		return 2
-	}
+	// One proposal is promoted, dismissed or snoozed in server mode too: the
+	// proposals live on the server (S4 §8). Bulk and --reopen keep their gates.
 	runtime, err := bootstrap.Build(cfg)
 	if err != nil {
 		return reportError(stderr, "promote", err)

@@ -49,7 +49,9 @@ func NewServerPolicies(source ports.PolicySource, cache ports.PolicyCache, now f
 // Refresh fetches the policy and caches it. An older server that has no
 // policy route (domain.ErrNotFound) removes the cached policy of that server,
 // so the client falls back to metadata; any other failure (offline, 401)
-// keeps the cache as it is.
+// keeps the cache as it is. A refused credential (ports.ErrPolicyAuth: 401 or
+// 403) does not start the failure back-off: the server answered, and a
+// brain login must not wait out the window.
 func (p *ServerPolicies) Refresh(ctx context.Context) (domain.ServerPolicy, error) {
 	if p == nil || p.source == nil || p.cache == nil {
 		return domain.FallbackPolicy(), errors.New("policy: no server configured")
@@ -61,7 +63,9 @@ func (p *ServerPolicies) Refresh(ctx context.Context) (domain.ServerPolicy, erro
 	defer cancel()
 	policy, err := p.source.FetchPolicy(ctx)
 	if err != nil {
-		p.recordFailure()
+		if !errors.Is(err, ports.ErrPolicyAuth) {
+			p.recordFailure()
+		}
 		if errors.Is(err, domain.ErrNotFound) {
 			if cached, ok := p.cache.LoadPolicy(); ok && cached.Server == p.server() {
 				_ = p.cache.RemovePolicy()
@@ -73,9 +77,7 @@ func (p *ServerPolicies) Refresh(ctx context.Context) (domain.ServerPolicy, erro
 		return p.Current(), err
 	}
 	entry := ports.CachedPolicy{Server: p.server(), FetchedAt: p.now().UTC(), Policy: policy}
-	if failures, ok := p.cache.(ports.PolicyFailureStore); ok {
-		_ = failures.ClearPolicyFailure()
-	}
+	_ = ClearPolicyFailure(p.cache, p.server())
 	if err := p.cache.SavePolicy(entry); err != nil {
 		return policy, err
 	}
@@ -96,6 +98,28 @@ func (p *ServerPolicies) inBackoff() bool {
 	}
 	age := p.now().Sub(failure.FailedAt)
 	return age >= 0 && age < PolicyFailureBackoff
+}
+
+// ClearPolicyFailure forgets a recorded failed fetch of server, so the next
+// session start asks that server again; brain login calls it after a
+// successful login. A failure recorded for another server is kept: that
+// server's back-off still holds. A missing record or a cache without failure
+// records is not an error.
+func ClearPolicyFailure(cache ports.PolicyCache, server string) error {
+	failures, ok := cache.(ports.PolicyFailureStore)
+	if !ok {
+		return nil
+	}
+	failure, ok := failures.LoadPolicyFailure()
+	if !ok || policyServerKey(failure.Server) != policyServerKey(server) {
+		return nil
+	}
+	return failures.ClearPolicyFailure()
+}
+
+// policyServerKey is the form a server URL is recorded and compared in.
+func policyServerKey(server string) string {
+	return strings.TrimRight(strings.TrimSpace(server), "/")
 }
 
 // recordFailure remembers a failed fetch; a write error only means the next
@@ -152,5 +176,5 @@ func (p *ServerPolicies) server() string {
 	if p.source == nil {
 		return ""
 	}
-	return strings.TrimRight(strings.TrimSpace(p.source.PolicyServer()), "/")
+	return policyServerKey(p.source.PolicyServer())
 }

@@ -49,12 +49,14 @@ func contextLessonsCap(budget int) int {
 }
 
 // contextLessons selects the lessons of one task and renders them within the
-// cap. It fails open: server mode, a missing index and reflection.mode off give
-// no layer and no error; a search failure gives no layer and an error the
-// caller reports as skipped.
+// cap. A takeaway store that searches itself (ports.TakeawaySearcher: the
+// server) answers the query; otherwise the local search index does. It fails
+// open: no takeaway store, no index without a searching store and
+// reflection.mode off give no layer and no error; a search failure gives no
+// layer and an error the caller reports as skipped.
 func (a *App) contextLessons(ctx context.Context, projectID, query, harness string, budget int) ([]Lesson, string, error) {
 	capTokens := contextLessonsCap(budget)
-	if capTokens == 0 || a.deps.Index == nil || a.cfg.Reflection.EffectiveMode() == config.ReflectionModeOff {
+	if capTokens == 0 || a.cfg.Reflection.EffectiveMode() == config.ReflectionModeOff {
 		return nil, "", nil
 	}
 	store, err := a.takeawayStore()
@@ -64,12 +66,25 @@ func (a *App) contextLessons(ctx context.Context, projectID, query, harness stri
 	if err != nil {
 		return nil, "", err
 	}
-	strict, relaxed, err := a.lessonHits(ctx, projectID, query)
-	if err != nil {
-		return nil, "", err
+	// The index wrapper of takeawayStore hides optional ports: ask the
+	// configured store.
+	searcher, searches := a.deps.Takeaways.(ports.TakeawaySearcher)
+	if !searches && a.deps.Index == nil {
+		return nil, "", nil
 	}
 	pick := lessonPicker{ctx: ctx, store: store, projectID: projectID, quarantine: a.cfg.Security.QuarantineAgent}
 	pick.harness, _ = SessionHarnessSlug(harness)
+	var strict, relaxed []domain.Takeaway
+	if searches {
+		strict, relaxed, err = lessonSearch(ctx, searcher, projectID, query)
+	} else {
+		var strictHits, relaxedHits []ports.Hit
+		strictHits, relaxedHits, err = a.lessonHits(ctx, projectID, query)
+		strict, relaxed = pick.read(strictHits), pick.read(relaxedHits)
+	}
+	if err != nil {
+		return nil, "", err
+	}
 	// Every strict (all-terms) lesson ranks above every relaxed one; the
 	// lessons order applies within each group.
 	ranked := dedupLessons(append(pick.group(strict, nil, 0), pick.group(relaxed, lessonTerms(query), relaxedMinTerms(query))...))
@@ -90,14 +105,23 @@ type lessonPicker struct {
 	quarantine bool
 }
 
-// group reads hits back, keeps the eligible takeaways that match at least
-// minTerms of terms (minTerms 0: no term check) and sorts them in lessons
-// order.
-func (p lessonPicker) group(hits []ports.Hit, terms []string, minTerms int) []domain.Takeaway {
+// read reads index hits back through the takeaway store.
+func (p lessonPicker) read(hits []ports.Hit) []domain.Takeaway {
 	out := make([]domain.Takeaway, 0, len(hits))
 	for _, hit := range hits {
-		takeaway, ok := readLessonHit(p.ctx, p.store, p.projectID, hit)
-		if ok && lessonEligible(takeaway, p.harness, p.quarantine) &&
+		if takeaway, ok := readLessonHit(p.ctx, p.store, p.projectID, hit); ok {
+			out = append(out, takeaway)
+		}
+	}
+	return out
+}
+
+// group keeps the eligible takeaways that match at least minTerms of terms
+// (minTerms 0: no term check) and sorts them in lessons order.
+func (p lessonPicker) group(takeaways []domain.Takeaway, terms []string, minTerms int) []domain.Takeaway {
+	out := make([]domain.Takeaway, 0, len(takeaways))
+	for _, takeaway := range takeaways {
+		if lessonEligible(takeaway, p.harness, p.quarantine) &&
 			(minTerms == 0 || lessonTermMatches(takeaway, terms) >= minTerms) {
 			out = append(out, takeaway)
 		}
@@ -148,6 +172,79 @@ func (a *App) lessonHits(ctx context.Context, projectID, query string) (strict, 
 		}
 	}
 	return strict, relaxed, nil
+}
+
+// lessonSearch runs the lessons query through a store that searches itself:
+// accepted takeaways of the project and the global ones, every word first,
+// then any word (websearch "or") when the strict pass found fewer than the
+// limit and the task has more than one term. relaxed holds only takeaways the
+// strict pass did not return.
+func lessonSearch(ctx context.Context, searcher ports.TakeawaySearcher, projectID, query string) (strict, relaxed []domain.Takeaway, err error) {
+	words := lessonWords(query)
+	if len(words) == 0 {
+		return nil, nil, nil
+	}
+	filter := ports.TakeawayFilter{
+		ProjectID: projectID, IncludeGlobal: true, Status: domain.TakeawayAccepted, Limit: contextLessonsSearchLimit,
+	}
+	strict, err = searcher.SearchTakeaways(ctx, filter, joinWithinBytes(words, " ", domain.MaxTakeawayQueryBytes))
+	if err != nil {
+		return nil, nil, fmt.Errorf("lessons: %w", err)
+	}
+	if len(strict) >= contextLessonsSearchLimit || len(words) < 2 {
+		return strict, nil, nil
+	}
+	more, err := searcher.SearchTakeaways(ctx, filter, joinWithinBytes(words, " or ", domain.MaxTakeawayQueryBytes))
+	if err != nil {
+		return nil, nil, fmt.Errorf("lessons: %w", err)
+	}
+	seen := make(map[string]bool, len(strict))
+	for _, takeaway := range strict {
+		seen[takeaway.ID] = true
+	}
+	for _, takeaway := range more {
+		if !seen[takeaway.ID] {
+			relaxed = append(relaxed, takeaway)
+		}
+	}
+	return strict, relaxed, nil
+}
+
+// lessonWords splits a task into lowercase words trimmed to letters and
+// digits, without stemming (the server's 'simple' configuration does not
+// stem). Quotes, exclusions and "or" are dropped, so the task text cannot
+// change the shape of the query.
+func lessonWords(query string) []string {
+	var words []string
+	seen := map[string]bool{}
+	for _, field := range strings.FieldsFunc(strings.ToLower(query), isNotLetterOrDigit) {
+		if field != "or" && !seen[field] {
+			seen[field] = true
+			words = append(words, field)
+		}
+	}
+	return words
+}
+
+// joinWithinBytes joins words with sep, keeping the leading words that fit
+// in limit bytes: a long task is cut on a word boundary instead of being
+// refused by the server's query cap.
+func joinWithinBytes(words []string, sep string, limit int) string {
+	var b strings.Builder
+	for _, word := range words {
+		extra := len(word)
+		if b.Len() > 0 {
+			extra += len(sep)
+		}
+		if b.Len()+extra > limit {
+			break
+		}
+		if b.Len() > 0 {
+			b.WriteString(sep)
+		}
+		b.WriteString(word)
+	}
+	return b.String()
 }
 
 // lessonTerms splits a task into lowercase search terms the way the index

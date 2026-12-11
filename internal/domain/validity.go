@@ -22,10 +22,26 @@ func RecordReferenceKinds() []string {
 // stems plus a 26-character ULID, so anything longer is a mistake.
 const maxRecordReferenceLength = 200
 
+// ServerRecordIDHexLength is the length of the lowercase hex part of a
+// record id a server generates: "<kind>_" and 12 random (or derived) bytes.
+const ServerRecordIDHexLength = 24
+
+// IsServerRecordID reports whether value is a record id a server generates:
+// a known kind, "_" and exactly ServerRecordIDHexLength lowercase hex digits.
+func IsServerRecordID(value string) bool {
+	for _, known := range recordReferenceKinds {
+		if rest, ok := strings.CutPrefix(value, known+"_"); ok {
+			return len(rest) == ServerRecordIDHexLength && isLowerHex(rest)
+		}
+	}
+	return false
+}
+
 // IsRecordReference reports whether value looks like a record id: a known kind
-// prefix followed by a non-empty, path-safe identity. Legacy dated ids
-// (decision-2026-01-01-slug) stay valid references; the ULID shape is not
-// required.
+// prefix and "-" followed by a non-empty, path-safe identity (a local id), or
+// a server id (IsServerRecordID; S4 §8: relations and takeaway evidence name
+// server records too). Legacy dated ids (decision-2026-01-01-slug) stay valid
+// references; the ULID shape is not required.
 func IsRecordReference(value string) bool {
 	if value == "" || len(value) > maxRecordReferenceLength || !utf8.ValidString(value) {
 		return false
@@ -33,10 +49,12 @@ func IsRecordReference(value string) bool {
 	if value != strings.TrimSpace(value) {
 		return false
 	}
+	if IsServerRecordID(value) {
+		return true
+	}
 	kind := ""
 	for _, known := range recordReferenceKinds {
-		prefix := known + "-"
-		if strings.HasPrefix(value, prefix) && len(value) > len(prefix) {
+		if prefix := known + "-"; strings.HasPrefix(value, prefix) && len(value) > len(prefix) {
 			kind = prefix
 			break
 		}

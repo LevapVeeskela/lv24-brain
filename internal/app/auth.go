@@ -44,12 +44,22 @@ func (a *App) Login(ctx context.Context, opts LoginOptions) (LoginResult, error)
 	if session.User.Login == "" {
 		return LoginResult{}, domain.NewValidationError("login", "server returned an empty user")
 	}
+	a.clearPolicyFailure()
 	return LoginResult{
 		User:      session.User,
 		Role:      session.User.Role,
 		ExpiresAt: session.ExpiresAt,
 		Notices:   session.Notices,
 	}, nil
+}
+
+// clearPolicyFailure forgets a failed policy fetch after a successful login,
+// so the next session start fetches the policy at once. A write error only
+// means the back-off window runs out as before.
+func (a *App) clearPolicyFailure() {
+	if a.deps.PolicyCache != nil {
+		_ = ClearPolicyFailure(a.deps.PolicyCache, a.cfg.ServerURL)
+	}
 }
 
 // Logout revokes the current server session and clears stored tokens.

@@ -49,6 +49,9 @@ const policyCacheVersion = 1
 func (c *Client) FetchPolicy(ctx context.Context) (domain.ServerPolicy, error) {
 	var policy domain.ServerPolicy
 	if err := c.do(ctx, http.MethodGet, "/v1/policy", nil, nil, &policy); err != nil {
+		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden) {
+			return domain.ServerPolicy{}, fmt.Errorf("%w: %w", ports.ErrPolicyAuth, err)
+		}
 		return domain.ServerPolicy{}, err
 	}
 	return policy, nil

@@ -247,7 +247,10 @@ func (c *Client) AppendNote(ctx context.Context, note domain.Note) (domain.SyncR
 	if err := c.create(ctx, ports.OutboxNote, projectPath(note.ProjectID, "notes"), body, &record); err != nil {
 		return domain.SyncRevision{}, err
 	}
-	return revisionFromNumber(record.Revision, record.CreatedAt), nil
+	revision := revisionFromNumber(record.Revision, record.CreatedAt)
+	c.created.remember(note.ID, record.ID)
+	c.claims.recordCreate("notes", record.ID)
+	return revision, c.setCreatedRelations(ctx, note.ProjectID, "note", record.ID, note.Relations)
 }
 
 // AppendDecision creates a decision and returns the new server revision.
@@ -259,7 +262,10 @@ func (c *Client) AppendDecision(ctx context.Context, decision domain.Decision) (
 	if err := c.create(ctx, ports.OutboxDecision, projectPath(decision.ProjectID, "decisions"), decisionBody(decision), &record); err != nil {
 		return domain.SyncRevision{}, err
 	}
-	return revisionFromNumber(record.Revision, record.CreatedAt), nil
+	revision := revisionFromNumber(record.Revision, record.CreatedAt)
+	c.created.remember(decision.ID, record.ID)
+	c.claims.recordCreate("decisions", record.ID)
+	return revision, c.setCreatedRelations(ctx, decision.ProjectID, "decision", record.ID, decision.Relations)
 }
 
 // decisionBody is the create request of a decision.
@@ -293,7 +299,10 @@ func (c *Client) AppendAttempt(ctx context.Context, attempt domain.Attempt) (dom
 	if err := c.create(ctx, ports.OutboxAttempt, projectPath(attempt.ProjectID, "attempts"), body, &record); err != nil {
 		return domain.SyncRevision{}, err
 	}
-	return revisionFromNumber(record.Revision, record.CreatedAt), nil
+	revision := revisionFromNumber(record.Revision, record.CreatedAt)
+	c.created.remember(attempt.ID, record.ID)
+	c.claims.recordCreate("attempts", record.ID)
+	return revision, c.setCreatedRelations(ctx, attempt.ProjectID, "attempt", record.ID, attempt.Relations)
 }
 
 // AppendHandoff creates a handoff and returns the new server revision.
@@ -305,7 +314,10 @@ func (c *Client) AppendHandoff(ctx context.Context, handoff domain.Handoff) (dom
 	if err := c.create(ctx, ports.OutboxHandoff, projectPath(handoff.ProjectID, "handoffs"), handoffBody(handoff), &record); err != nil {
 		return domain.SyncRevision{}, err
 	}
-	return revisionFromNumber(record.Revision, record.CreatedAt), nil
+	revision := revisionFromNumber(record.Revision, record.CreatedAt)
+	c.created.remember(handoff.ID, record.ID)
+	c.claims.recordCreate("handoffs", record.ID)
+	return revision, c.setCreatedRelations(ctx, handoff.ProjectID, "handoff", record.ID, handoff.Relations)
 }
 
 // handoffBody is the create request of a handoff.
@@ -329,6 +341,13 @@ func (c *Client) ListNotes(ctx context.Context, projectID string) ([]domain.Note
 	for _, record := range records {
 		notes = append(notes, record.Note)
 	}
+	relations, err := c.projectRelations(ctx, projectID, "note")
+	if err != nil {
+		return nil, err
+	}
+	for i := range notes {
+		notes[i].Relations = relations[notes[i].ID]
+	}
 	return notes, nil
 }
 
@@ -341,6 +360,13 @@ func (c *Client) ListDecisions(ctx context.Context, projectID string) ([]domain.
 	decisions := make([]domain.Decision, 0, len(records))
 	for _, record := range records {
 		decisions = append(decisions, record.Decision)
+	}
+	relations, err := c.projectRelations(ctx, projectID, "decision")
+	if err != nil {
+		return nil, err
+	}
+	for i := range decisions {
+		decisions[i].Relations = relations[decisions[i].ID]
 	}
 	return decisions, nil
 }
@@ -355,6 +381,13 @@ func (c *Client) ListAttempts(ctx context.Context, projectID string) ([]domain.A
 	for _, record := range records {
 		attempts = append(attempts, record.Attempt)
 	}
+	relations, err := c.projectRelations(ctx, projectID, "attempt")
+	if err != nil {
+		return nil, err
+	}
+	for i := range attempts {
+		attempts[i].Relations = relations[attempts[i].ID]
+	}
 	return attempts, nil
 }
 
@@ -367,6 +400,13 @@ func (c *Client) ListHandoffs(ctx context.Context, projectID string) ([]domain.H
 	handoffs := make([]domain.Handoff, 0, len(records))
 	for _, record := range records {
 		handoffs = append(handoffs, record.Handoff)
+	}
+	relations, err := c.projectRelations(ctx, projectID, "handoff")
+	if err != nil {
+		return nil, err
+	}
+	for i := range handoffs {
+		handoffs[i].Relations = relations[handoffs[i].ID]
 	}
 	return handoffs, nil
 }

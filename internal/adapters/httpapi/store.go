@@ -302,6 +302,7 @@ type Store interface {
 	WorkSessionShareStore
 	SettingsStore
 	AccessAuditStore
+	ProgramStore
 
 	Ping(ctx context.Context) error
 

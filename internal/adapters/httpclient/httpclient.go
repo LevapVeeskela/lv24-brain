@@ -165,6 +165,11 @@ type Client struct {
 	// instead of failing (server-mode hooks).
 	outbox             ports.Outbox
 	queueFailedCreates bool
+	// created maps the id the app planned for a record it created through
+	// this client to the id the server gave it (program.go).
+	created createdIDs
+	// claims holds the promotion claims this client holds (program.go).
+	claims proposalClaims
 }
 
 // New validates cfg and returns a client.

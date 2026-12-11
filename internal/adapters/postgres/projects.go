@@ -229,6 +229,9 @@ func (s *Store) DeleteProject(ctx context.Context, id string, expected int64) (d
 		if tag.RowsAffected() == 0 {
 			return revisionConflict(ctx, tx, "projects", id, expected)
 		}
+		if err := deleteProjectProgramTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := insertAuditTx(ctx, tx, auditEntry{
 			Revision: revisionID, Actor: actor, Action: "project.delete",
 			EntityKind: "project", EntityID: id, At: at,

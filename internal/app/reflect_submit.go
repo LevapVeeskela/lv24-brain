@@ -221,8 +221,8 @@ type reflectSubmission struct {
 // item is created, reinforces an existing takeaway, or is refused with a
 // stable code; then the session outcome is set on the session record. Items
 // are independent: a refused item never rolls back another. An I/O error on
-// an item returns the results so far together with the error. Local and git
-// mode only; server mode reports domain.ErrUnsupported.
+// an item returns the results so far together with the error. In server mode
+// the takeaways are written to the server (S4 §8).
 func (a *App) SubmitReflection(ctx context.Context, opts ReflectSubmitOptions) (ReflectSubmitResult, error) {
 	sub, err := a.prepareReflectSubmission(ctx, opts)
 	if err != nil {

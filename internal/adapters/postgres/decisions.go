@@ -213,6 +213,9 @@ func (s *Store) DeleteDecision(ctx context.Context, id string, expected int64) (
 		if tag.RowsAffected() == 0 {
 			return revisionConflict(ctx, tx, "decisions", id, expected)
 		}
+		if err := deleteRecordRelationsTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := insertAuditTx(ctx, tx, auditEntry{
 			Revision: revisionID, Actor: actor, Action: "decision.delete",
 			EntityKind: "decision", EntityID: id, At: at,

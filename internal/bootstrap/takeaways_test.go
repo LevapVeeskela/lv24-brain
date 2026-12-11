@@ -2,20 +2,18 @@ package bootstrap_test
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/levapveeskela/lv24-brain/internal/app"
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
 	"github.com/levapveeskela/lv24-brain/internal/config"
-	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
-// The takeaway store (deps.Takeaways) is wired in local and git mode, where
-// the takeaway list use case reads the empty data directory, and left nil in
-// server mode, where the use case reports domain.ErrUnsupported.
-func TestTakeawayStoreIsWiredInLocalAndGitModeOnly(t *testing.T) {
+// The takeaway store (deps.Takeaways) is wired in every mode: local and git
+// mode read the empty data directory, server mode reads GET /v1/takeaways
+// (S4 §8, WP5).
+func TestTakeawayStoreIsWiredInEveryMode(t *testing.T) {
 	ctx := context.Background()
 	for _, mode := range []string{config.ModeLocal, config.ModeGit} {
 		t.Run(mode, func(t *testing.T) {
@@ -59,10 +57,10 @@ func TestTakeawayStoreIsWiredInLocalAndGitModeOnly(t *testing.T) {
 		}
 		defer func() { _ = runtime.Close() }()
 
-		_, err = runtime.App.ListTakeaways(context.Background(), app.TakeawayListOptions{})
+		listed, err := runtime.App.ListTakeaways(context.Background(), app.TakeawayListOptions{})
 
-		if !errors.Is(err, domain.ErrUnsupported) {
-			t.Fatalf("server mode ListTakeaways = %v, want ErrUnsupported", err)
+		if err != nil || len(listed.Takeaways) != 0 {
+			t.Fatalf("server mode ListTakeaways = %+v, %v; want the server's empty list", listed, err)
 		}
 	})
 }

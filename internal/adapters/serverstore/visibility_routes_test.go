@@ -128,6 +128,7 @@ func runVisibilityRouteWalk(t *testing.T, store httpapi.Store) {
 		}
 		_, probed := visibilityReadRoutes[route]
 		probed = probed || sessionWalkRoutes[route] // walked by TestSessionRouteWalk*
+		probed = probed || programWalkRoutes[route] // walked by TestProgramRouteWalk*
 		_, exempt := visibilityExemptRoutes[route]
 		if probed == exempt {
 			t.Fatalf("route %q needs exactly one visibility decision: add a probe to visibilityReadRoutes or a reason to visibilityExemptRoutes", route)

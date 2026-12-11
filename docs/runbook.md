@@ -1739,7 +1739,10 @@ With `access.require_reason` on, an admin reading another user's private
 record by id sends `X-Access-Reason: <why>`. If reads answer
 `503 audit_unavailable`, the `access_audit` insert failed: check the database
 and the log line `access audit write failed`; the data stays withheld until
-the audit works again.
+the audit works again. During the outage each admin event-stream client
+reconnects at the advertised retry interval (`retry:`, 3 s by default) and
+is cut again before its first private record, so expect one reconnect per
+admin stream every few seconds in the request log until the audit works.
 
 ### Proxies and rate limits
 

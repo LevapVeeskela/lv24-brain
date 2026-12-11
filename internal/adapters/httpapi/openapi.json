@@ -917,6 +917,251 @@
         }
       }
     },
+    "/v1/relations": {
+      "get": {
+        "summary": "List typed relations between records of a project (S4 §8)",
+        "description": "A relation is listed only when the caller can see both of its records; one with an end the caller cannot see is left out without a trace (no count, no id). An admin whose listing includes another user's private record is recorded by the private-read hook. Ordered by id; limit defaults to 200, at most 500.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccessReason" },
+          { "name": "project", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "sourceKind", "in": "query", "description": "Only relations whose source record is of this kind", "schema": { "type": "string", "enum": ["note", "decision", "attempt", "handoff"] } },
+          { "name": "source", "in": "query", "description": "Only relations from this record", "schema": { "type": "string" } },
+          { "name": "target", "in": "query", "description": "Only relations to this record", "schema": { "type": "string" } },
+          { "name": "status", "in": "query", "description": "Repeatable or comma-separated: pending, accepted, rejected", "schema": { "type": "string" } },
+          { "name": "relation", "in": "query", "description": "Repeatable or comma-separated relation verbs", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "responses": {
+          "200": { "description": "Relations", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object" } } } } } } },
+          "400": { "description": "Invalid request (project is required), or access_reason_required on an admin read of private data" },
+          "404": { "description": "Project not found or not readable" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
+        }
+      },
+      "post": {
+        "summary": "Replace the relations of one record",
+        "description": "Needs write access to the project (records.write). The list replaces the relations from id to the targets the caller can see; relations to records the caller cannot see stay as they are. A source or target that is missing or not visible answers the same 404, so the route never confirms that a hidden record exists. Accepted supersedes and depends_on edges must stay acyclic. At most 100 relations per record. The verdict is the server's, as on /judge: a row whose status and declared verdictBy match the stored row keeps the stored judgedAt and verdictBy; any other judged row gets the server's time and the caller as judge (human, or agent when declared); judgedAt from the client is ignored.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "id", "relations"], "properties": { "projectId": { "type": "string" }, "id": { "type": "string" }, "relations": { "type": "array", "items": { "type": "object", "required": ["target", "relation"], "properties": { "target": { "type": "string" }, "relation": { "type": "string" }, "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] }, "reason": { "type": "string" }, "confidence": { "type": "number" }, "judgedAt": { "type": "string", "format": "date-time", "description": "Ignored; set by the server" }, "verdictBy": { "type": "string", "enum": ["human", "agent"] } } } } } } } } },
+        "responses": {
+          "200": { "description": "Whether anything changed and the relations of the record", "content": { "application/json": { "schema": { "type": "object", "properties": { "changed": { "type": "boolean" }, "items": { "type": "array", "items": { "type": "object" } } } } } } },
+          "400": { "description": "Invalid relation, or a cycle of accepted supersedes/depends_on" },
+          "403": { "description": "Read-only access to the project" },
+          "404": { "description": "Project, source or a target not found or not visible" },
+          "413": { "description": "Body above the limit" },
+          "503": { "description": "audit_unavailable: an admin write naming another user's private record could not be audited" }
+        }
+      }
+    },
+    "/v1/relations/{id}": {
+      "get": {
+        "summary": "Read one relation",
+        "description": "404 unless the caller can see both records, identical to an unknown id.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": {
+          "200": { "description": "The relation" },
+          "400": { "description": "access_reason_required on an admin detail read of private data" },
+          "404": { "description": "Not found or not visible" },
+          "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
+        }
+      }
+    },
+    "/v1/relations/{id}/judge": {
+      "post": {
+        "summary": "Accept or reject a relation",
+        "description": "Needs write access to the project. Stores the verdict on the same row (id kept) and touches no other relation of the source; the source's whole list with the verdict applied must stay valid, and accepting a supersedes or depends_on edge is refused when it closes a cycle. The verdict's actor is stamped by the server from the caller: by may only lower it to agent, never claim human for an agent.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["verdict"], "properties": { "verdict": { "type": "string", "enum": ["accepted", "rejected"] }, "reason": { "type": "string" }, "confidence": { "type": "number" }, "by": { "type": "string", "enum": ["human", "agent"] } } } } } },
+        "responses": {
+          "200": { "description": "The judged relation" },
+          "400": { "description": "Invalid verdict or by, a cycle, or access_reason_required" },
+          "403": { "description": "Read-only access to the project" },
+          "404": { "description": "Not found or not visible" },
+          "503": { "description": "audit_unavailable" }
+        }
+      }
+    },
+    "/v1/takeaways": {
+      "get": {
+        "summary": "List takeaways (S4 §8)",
+        "description": "Project takeaways of readable projects and global takeaways; a private takeaway only for its author (or an admin, recorded by the private-read hook). A project-limited token sees only takeaways of its projects (no global ones, its owner's included): the own-data rule widens visibility, never a token's limits. query is a full-text search over trigger, recommendation and body (PostgreSQL simple configuration, web-search syntax: words, \"phrases\", or, -word). limit defaults to 200, at most 500.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccessReason" },
+          { "name": "project", "in": "query", "schema": { "type": "string" } },
+          { "name": "includeGlobal", "in": "query", "description": "With project, include the global takeaways", "schema": { "type": "boolean" } },
+          { "name": "query", "in": "query", "description": "Full-text search, at most 1024 bytes of UTF-8", "schema": { "type": "string", "maxLength": 1024 } },
+          { "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["project", "harness", "global"] } },
+          { "name": "polarity", "in": "query", "schema": { "type": "string", "enum": ["positive", "negative"] } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["proposed", "accepted", "rejected", "retired"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "responses": {
+          "200": { "description": "Takeaways, each with createdBy and visibility" },
+          "400": { "description": "Invalid filter, or access_reason_required" },
+          "404": { "description": "Project not found or not readable" },
+          "503": { "description": "audit_unavailable" }
+        }
+      },
+      "post": {
+        "summary": "Create a takeaway",
+        "description": "Needs records.write on the project (a global takeaway: an unlimited token). The visibility defaults to the setting visibility.takeaways (private) and is capped like other records. Agent and worker origins are refused with reflection_off while reflection.mode is off. Times are set by the server (createdAt and updatedAt; client values are ignored). Idempotency-Key works as on the record creates: the key is bound to the caller and the request body, a repeat with the same body answers 200 with Idempotent-Replay: true and the original takeaway, a repeat with another body is 409 idempotency_conflict.",
+        "parameters": [ { "$ref": "#/components/parameters/IdempotencyKey" } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "A takeaway (domain schema) plus optional visibility: private, project or org" } } } },
+        "responses": {
+          "201": { "description": "Created" },
+          "200": { "description": "Idempotent replay" },
+          "400": { "description": "Invalid takeaway (code of the takeaway rule)" },
+          "403": { "description": "Read-only access, a visibility above the caller's, or reflection_off" },
+          "404": { "description": "Project not found or not readable" },
+          "409": { "description": "The id exists, or idempotency_conflict (the key was used with another body)" },
+          "413": { "description": "Body above the limit" }
+        }
+      }
+    },
+    "/v1/takeaways/{id}": {
+      "get": {
+        "summary": "Read one takeaway",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "The takeaway" },
+          "400": { "description": "access_reason_required" },
+          "404": { "description": "Not found or not visible" },
+          "503": { "description": "audit_unavailable" }
+        }
+      },
+      "put": {
+        "summary": "Replace a takeaway (compare-and-swap)",
+        "description": "expectedUpdatedAt must equal the stored revision. Identity fields and createdAt are fixed; updatedAt, reviewed and trust are set by the server. The text may be changed by its owner or an admin; a status change (logged, following the takeaway transitions) by the owner, a maintainer of its project or an admin; reinforcement by a project writer; a helpful vote by anyone who can see it, once per user per takeaway.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["takeaway", "expectedUpdatedAt"], "properties": { "takeaway": { "type": "object" }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
+        "responses": {
+          "200": { "description": "The stored takeaway" },
+          "400": { "description": "Invalid takeaway or transition, or access_reason_required" },
+          "403": { "description": "Read-only access, or a change this caller may not make" },
+          "404": { "description": "Not found or not visible" },
+          "409": { "description": "takeaway_stale (with currentUpdatedAt) or already_voted" },
+          "503": { "description": "audit_unavailable" }
+        }
+      }
+    },
+    "/v1/takeaways/{id}/status": {
+      "post": {
+        "summary": "Accept, reject or retire a takeaway",
+        "description": "The owner, a maintainer of its project or an admin. The reviewer is stamped by the server from the caller (human); reviewer may only lower it to auto. updatedAt is set by the server.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string" }, "reviewer": { "type": "string" }, "reason": { "type": "string", "maxLength": 500 }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid transition or reviewer, or access_reason_required" }, "403": { "description": "Not the owner, a maintainer of its project or an admin" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
+      }
+    },
+    "/v1/takeaways/{id}/feedback": {
+      "post": {
+        "summary": "Vote helpful or not (once per user)",
+        "description": "Anyone who can see the takeaway (with a member role); the vote's user is the caller.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["helpful"], "properties": { "helpful": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid body, or access_reason_required" }, "403": { "description": "No member role" }, "404": { "description": "Not found or not visible" }, "409": { "description": "already_voted" }, "503": { "description": "audit_unavailable" } }
+      }
+    },
+    "/v1/takeaways/{id}/share": {
+      "post": {
+        "summary": "Change a takeaway's visibility",
+        "description": "The author (records.share_own and write access) between private and project; an admin (projects.manage) any value. Each change is a record.visibility.changed audit event.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["visibility"], "properties": { "visibility": { "type": "string", "enum": ["private", "project", "org"] }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid visibility, or access_reason_required" }, "403": { "description": "Readable but not yours to share" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
+      }
+    },
+    "/v1/proposals": {
+      "get": {
+        "summary": "List the caller's proposals of a project (S4 §8)",
+        "description": "Proposals belong to the user who created them. An admin may pass user to read another user's proposals; that read is recorded by the private-read hook.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccessReason" },
+          { "name": "project", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "user", "in": "query", "description": "Admin only", "schema": { "type": "string" } },
+          { "name": "status", "in": "query", "description": "Repeatable or comma-separated", "schema": { "type": "string" } },
+          { "name": "kind", "in": "query", "schema": { "type": "string" } },
+          { "name": "connection", "in": "query", "schema": { "type": "string" } },
+          { "name": "rule", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "responses": { "200": { "description": "Proposals" }, "400": { "description": "Invalid filter, or access_reason_required" }, "403": { "description": "user given by a non-admin" }, "404": { "description": "Project not found or not readable" }, "503": { "description": "audit_unavailable" } }
+      }
+    },
+    "/v1/proposals/{id}": {
+      "get": {
+        "summary": "Read one proposal",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "project", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "user", "in": "query", "description": "Admin only", "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "access_reason_required" }, "403": { "description": "user given by a non-admin" }, "404": { "description": "Not found" }, "503": { "description": "audit_unavailable" } }
+      },
+      "put": {
+        "summary": "Store a proposal in the caller's zone (idempotent by payload hash)",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "A proposal (domain schema); id must match the path" } } } },
+        "responses": { "200": { "description": "The stored proposal" }, "400": { "description": "Invalid proposal" }, "403": { "description": "Read-only access" }, "404": { "description": "Project not found or not readable" }, "409": { "description": "Another project's proposal under this id, or proposal_claimed (another process holds the promotion claim)" } }
+      }
+    },
+    "/v1/proposals/{id}/promote": {
+      "post": {
+        "summary": "Mark a proposal promoted to a record",
+        "description": "The record is created first through the record routes (with the caller as owner and the usual visibility); recordId must name a record the caller can see. A client claims the proposal first (POST .../claim) and passes the claim, so two concurrent promotions cannot both create a record.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "recordId"], "properties": { "projectId": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or an invalid recordId" }, "403": { "description": "Read-only access" }, "404": { "description": "Proposal or record not found or not visible" }, "409": { "description": "Not pending or stale, or proposal_claimed (another process holds the claim)" } }
+      }
+    },
+    "/v1/proposals/{id}/reject": {
+      "post": {
+        "summary": "Dismiss a proposal",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId"], "properties": { "projectId": { "type": "string" }, "reason": { "type": "string", "maxLength": 500 }, "claim": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId or a reason above 500 bytes" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Already promoted, or proposal_claimed" } }
+      }
+    },
+    "/v1/proposals/{id}/status": {
+      "post": {
+        "summary": "Set a proposal's status",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "status"], "properties": { "projectId": { "type": "string" }, "status": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Invalid status" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Transition refused, or proposal_claimed" } }
+      }
+    },
+    "/v1/proposals/{id}/snooze": {
+      "post": {
+        "summary": "Snooze a proposal until a time (zero time clears it)",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId"], "properties": { "projectId": { "type": "string" }, "until": { "type": "string", "format": "date-time" }, "claim": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or a promoted or dismissed proposal" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Not pending, or proposal_claimed" } }
+      }
+    },
+    "/v1/proposals/{id}/reopen": {
+      "post": {
+        "summary": "Put a promoted proposal back to pending",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "recordId"], "properties": { "projectId": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Not promoted to that record, or proposal_claimed" } }
+      }
+    },
+    "/v1/proposals/{id}/claim": {
+      "post": {
+        "summary": "Claim a proposal for promotion (compare-and-set)",
+        "description": "Sets a promotion claim on one of the caller's proposals for two minutes. While another unexpired claim holds it, the claim and every state change without that claim are 409 proposal_claimed; a state change naming a claim the caller no longer holds (its lease ran out and another process took it) is 409 proposal_claimed too. Passing the caller's own claim extends it. The client creates the record and marks the proposal promoted while it holds the claim, then releases it.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId"], "properties": { "projectId": { "type": "string" }, "claim": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "The claim and its expiry", "content": { "application/json": { "schema": { "type": "object", "properties": { "claim": { "type": "string" }, "until": { "type": "string", "format": "date-time" } } } } } }, "400": { "description": "Missing projectId" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "proposal_claimed" } }
+      }
+    },
+    "/v1/proposals/{id}/release": {
+      "post": {
+        "summary": "Release a promotion claim",
+        "description": "Clears the claim when the caller's claim holds it; any other state is left alone.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "claim"], "properties": { "projectId": { "type": "string" }, "claim": { "type": "string" } } } } } },
+        "responses": { "204": { "description": "Released, or nothing to release" }, "400": { "description": "Missing projectId or claim" }, "403": { "description": "Read-only access" }, "404": { "description": "Project not found or not readable" } }
+      }
+    },
     "/v1/projects": {
       "get": {
         "summary": "List projects",

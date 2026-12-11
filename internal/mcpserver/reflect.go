@@ -369,12 +369,12 @@ type reflectPackOutput struct {
 // reflectError maps a reflection or takeaway error to a refusal whose message
 // starts with the stable code (reflection_off, session_mismatch, …), so an
 // agent can branch on it; the refusal envelope keeps its closed code set.
-// Server mode is UNSUPPORTED. No hint tells the agent to run brain takeaway
+// A runtime without a takeaway store is UNSUPPORTED. No hint tells the agent to run brain takeaway
 // itself: review is a person's step.
 func reflectError(err error) error {
 	if errors.Is(err, domain.ErrUnsupported) {
-		return refusalUnsupported("reflection and takeaways are available in local and git mode only",
-			"finish without reflecting; ask the user to review takeaways on a local or git instance")
+		return refusalUnsupported("reflection and takeaways are not available on this instance",
+			"finish without reflecting; ask the user to review takeaways on an instance that stores them")
 	}
 	code, message, ok := takeawaysview.CodedMessage(err)
 	if !ok {

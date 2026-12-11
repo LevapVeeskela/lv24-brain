@@ -121,6 +121,44 @@ func ReinforceTakeaway(t Takeaway, session string, evidence []TakeawayEvidence, 
 	return out, counted, nil
 }
 
+// IsSingleReinforcement reports whether next differs from current in its
+// reinforcement fields (seen, reinforced_by, evidence) only as one
+// ReinforceTakeaway step can: at most one new session appended (seen up by
+// exactly one, a session already listed or the producer not counted again)
+// and evidence only added, up to the cap, never removed or replaced. It is
+// the bound on a reinforcement by someone other than the takeaway's owner
+// (S4 review item B); the other fields are not compared.
+func IsSingleReinforcement(current, next Takeaway) bool {
+	before := canonicalSessions(current.ReinforcedBy, current.Session)
+	after := canonicalSessions(next.ReinforcedBy, current.Session)
+	var added []string
+	for _, session := range after {
+		if !slices.Contains(before, session) {
+			added = append(added, session)
+		}
+	}
+	for _, session := range before {
+		if !slices.Contains(after, session) {
+			return false
+		}
+	}
+	oldEvidence, newEvidence := canonicalEvidence(current.Evidence), canonicalEvidence(next.Evidence)
+	var addedEvidence []TakeawayEvidence
+	for _, item := range newEvidence {
+		if !slices.Contains(oldEvidence, item) {
+			addedEvidence = append(addedEvidence, item)
+		}
+	}
+	if len(added) > 1 || !slices.Equal(addEvidenceUpToCap(oldEvidence, addedEvidence), newEvidence) {
+		return false
+	}
+	if len(added) == 0 {
+		return next.Seen == current.Seen
+	}
+	want, counted, err := ReinforceTakeaway(current, added[0], addedEvidence, current.UpdatedAt)
+	return err == nil && counted && next.Seen == want.Seen && slices.Equal(after, want.ReinforcedBy)
+}
+
 // addEvidenceUpToCap returns existing plus the entries of added it does not
 // hold yet, while the list is below MaxTakeawayEvidence, in canonical order.
 // Existing entries are never dropped.
