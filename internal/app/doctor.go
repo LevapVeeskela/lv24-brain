@@ -1221,7 +1221,8 @@ func (a *App) readTrackedConnectorFile(path string) ([]byte, error) {
 
 // doctorPendingConflicts counts the conflict artifacts the merge drivers and
 // consolidation wrote: state field conflicts, registry claim conflicts,
-// takeaway status conflicts (project and global) and pending merge manifests. An applied manifest is the audit of a finished
+// takeaway status conflicts (project and global), idea key conflicts and
+// pending merge manifests. An applied manifest is the audit of a finished
 // consolidation and is not counted. The artifacts are kept in the data
 // repository on purpose — they are the audit of what each machine could not
 // decide alone — so a non-zero count is a warning to reconcile them, never a
@@ -1236,8 +1237,9 @@ func (a *App) doctorPendingConflicts(_ context.Context) DoctorCheck {
 	registryCount := len(globFiles(filepath.Join(dataDir, registryConflictDir), ".md"))
 	takeawayCount := len(globFiles(filepath.Join(dataDir, "projects", "*", takeawayConflictDir), ".md")) +
 		len(globFiles(filepath.Join(dataDir, "global", takeawayConflictDir), ".md"))
+	ideaCount := len(globFiles(filepath.Join(dataDir, "projects", "*", filepath.FromSlash(ideaConflictDir)), ".md"))
 	manifestCount := len(pendingMergeManifests(dataDir))
-	total := stateCount + registryCount + takeawayCount + manifestCount
+	total := stateCount + registryCount + takeawayCount + ideaCount + manifestCount
 	if total == 0 {
 		return DoctorCheck{Name: "conflicts", Status: doctorOK, Message: "no pending conflict artifacts"}
 	}
@@ -1245,8 +1247,8 @@ func (a *App) doctorPendingConflicts(_ context.Context) DoctorCheck {
 		Name:   "conflicts",
 		Status: doctorWarn,
 		Code:   "pending-conflicts",
-		Message: fmt.Sprintf("%d conflict artifacts pending: %d state/notes (state-conflicts/), %d registry (registry-conflicts/), %d takeaway (takeaways/merge-conflicts/), %d merge manifest (merges/); inspect them with `brain review` (global takeaway conflicts are listed only here) and delete each artifact once both sides are reconciled",
-			total, stateCount, registryCount, takeawayCount, manifestCount),
+		Message: fmt.Sprintf("%d conflict artifacts pending: %d state/notes (state-conflicts/), %d registry (registry-conflicts/), %d takeaway (takeaways/merge-conflicts/), %d idea (ideas/merge-conflicts/), %d merge manifest (merges/); inspect them with `brain review` (global takeaway conflicts are listed only here) and delete each artifact once both sides are reconciled",
+			total, stateCount, registryCount, takeawayCount, ideaCount, manifestCount),
 	}
 }
 

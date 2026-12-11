@@ -459,6 +459,15 @@ reports `project_source: "explicit"`. `total` counts matches before `limit`.
 ideas stay usable. An idea id found in two project directories is a problem
 row in both (`duplicate id in projects a, b`) and is not listed as an idea.
 
+Idea rows carry three optional, read-only objects (additive, engine 0.33), present
+only when the idea has them: `claim` `{session, harness, machine, at, holder, stale}`
+on a doing idea that was started, `completion` `{session, harness, commit, by, confirmed}`
+on a done idea (`by` is `owner` or `agent`), and `deferred` `{session, harness, why, seen,
+last_seen_at}` on an idea an agent deferred. No route sets them: they are written by
+`brain idea start|release|done|defer|confirm|accept` and `brain_idea`. A status edit
+through `PATCH /v1/ideas/{id}` clears a claim when the idea leaves `doing`, clears the
+completion when it leaves `done`, and records `done` as `{by: owner, confirmed: true}`.
+
 `POST /v1/ideas` creates one idea. `title` is required; `body`, `project`,
 `status`, `priority`, `due_at`, `due_date`, `remind_before_minutes`, `tags`,
 `source`, `completion_note` and `parse_due` are optional. `due_at` and `due_date` are

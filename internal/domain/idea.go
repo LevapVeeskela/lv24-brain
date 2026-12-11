@@ -212,6 +212,12 @@ type Idea struct {
 	Source              *IdeaSource `json:"source,omitempty"`
 	CompletedAt         *time.Time  `json:"completedAt,omitempty"`
 	CompletionNote      string      `json:"completionNote,omitempty"`
+	// Claim, Completion and Deferred are the optional backlog keys (S9):
+	// who works on a doing idea, how a done idea was completed and the
+	// marker of an idea an agent deferred unasked. See idea_backlog.go.
+	Claim      *IdeaClaim      `json:"claim,omitempty"`
+	Completion *IdeaCompletion `json:"completion,omitempty"`
+	Deferred   *IdeaDeferred   `json:"deferred,omitempty"`
 	Provenance
 	Validity
 	MergeInfo
@@ -263,6 +269,9 @@ func (i Idea) Validate() error {
 		return err
 	}
 	if err := validateIdeaText("idea.completionNote", i.CompletionNote); err != nil {
+		return err
+	}
+	if err := i.validateBacklog(); err != nil {
 		return err
 	}
 	if err := i.Provenance.Validate(); err != nil {

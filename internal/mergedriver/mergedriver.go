@@ -40,7 +40,17 @@ type Options struct {
 	OutputDir string
 	// Now stamps conflict file names. Zero uses time.Now.
 	Now time.Time
+	// ValidateIdea applies the idea reader's rules to a merged idea file
+	// (path is Path). MergeIdeas refuses to run without it, so the driver
+	// never leaves a file the store would report as a problem.
+	ValidateIdea func(raw []byte, path string) error
 }
+
+// Which side of a conflict the merged file kept.
+const (
+	KeptCurrent  = "current"
+	KeptIncoming = "incoming"
+)
 
 // Conflict describes one field both sides changed differently. The merged file
 // keeps Ours; the record carries all three values so nothing is lost. Machine
@@ -53,6 +63,9 @@ type Conflict struct {
 	Theirs  string
 	Path    string
 	Machine string
+	// Kept names the side the merged file kept: KeptCurrent (the default,
+	// every driver but ideas) or KeptIncoming.
+	Kept string
 }
 
 // Result is the output of one driver run.
@@ -277,10 +290,17 @@ func WriteConflict(dir string, conflict Conflict, now time.Time) (string, error)
 	}
 	fmt.Fprintf(&out, "- field: %s\n", conflict.Field)
 	fmt.Fprintf(&out, "- recorded_at: %s\n", now.UTC().Format(time.RFC3339))
-	out.WriteString("\nThe current value was kept in the file. Compare both sides and edit the\n")
-	out.WriteString("file if the incoming value is the correct one.\n")
-	writeConflictValue(&out, "Current (kept)", conflict.Ours)
-	writeConflictValue(&out, "Incoming", conflict.Theirs)
+	currentTitle, incomingTitle := "Current (kept)", "Incoming"
+	if conflict.Kept == KeptIncoming {
+		currentTitle, incomingTitle = "Current", "Incoming (kept)"
+		out.WriteString("\nThe incoming value was kept in the file. Compare both sides and edit the\n")
+		out.WriteString("file if the current value is the correct one.\n")
+	} else {
+		out.WriteString("\nThe current value was kept in the file. Compare both sides and edit the\n")
+		out.WriteString("file if the incoming value is the correct one.\n")
+	}
+	writeConflictValue(&out, currentTitle, conflict.Ours)
+	writeConflictValue(&out, incomingTitle, conflict.Theirs)
 	if conflict.Base != "" {
 		writeConflictValue(&out, "Base", conflict.Base)
 	}

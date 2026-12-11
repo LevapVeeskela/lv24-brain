@@ -5448,6 +5448,98 @@
                 "nullable": true
               }
             }
+          },
+          "claim": {
+            "type": "object",
+            "description": "Present only on a doing idea an agent or the owner started (engine 0.33). Read-only: no write route sets it.",
+            "required": [
+              "at",
+              "holder",
+              "stale"
+            ],
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "harness": {
+                "type": "string"
+              },
+              "machine": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "holder": {
+                "type": "string",
+                "description": "The harness, else owner (no session) or agent."
+              },
+              "stale": {
+                "type": "boolean",
+                "description": "The claim is older than three days."
+              }
+            }
+          },
+          "completion": {
+            "type": "object",
+            "description": "Present only on a done idea completed through engine 0.33 or later. Read-only.",
+            "required": [
+              "by",
+              "confirmed"
+            ],
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "harness": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "agent"
+                ]
+              },
+              "confirmed": {
+                "type": "boolean"
+              }
+            }
+          },
+          "deferred": {
+            "type": "object",
+            "description": "Present only on an idea an agent deferred (engine 0.33). Read-only.",
+            "required": [
+              "why",
+              "seen",
+              "last_seen_at"
+            ],
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "harness": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "seen": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "last_seen_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              }
+            }
           }
         }
       },

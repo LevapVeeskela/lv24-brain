@@ -30,6 +30,7 @@ const (
 	notesConflictDir      = "merge-conflicts"
 	registryConflictDir   = "registry-conflicts"
 	takeawayConflictDir   = "takeaways/merge-conflicts"
+	ideaConflictDir       = "ideas/merge-conflicts"
 	mergeManifestDir      = "merges"
 	maxConflictFileBytes  = 1 << 20
 	maxManifestScanFiles  = 500
@@ -70,6 +71,7 @@ func mergeConflictArtifacts(dataDir, projectID string) []string {
 		filepath.Join(dataDir, "projects", projectID, stateConflictDir),
 		filepath.Join(dataDir, "projects", projectID, "notes", notesConflictDir),
 		filepath.Join(dataDir, "projects", projectID, filepath.FromSlash(takeawayConflictDir)),
+		filepath.Join(dataDir, "projects", projectID, filepath.FromSlash(ideaConflictDir)),
 	} {
 		files = append(files, globFiles(dir, ".md")...)
 	}

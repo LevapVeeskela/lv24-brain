@@ -175,6 +175,8 @@ func runCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runRecord(rest, stdin, stdout, stderr)
 	case "idea":
 		return runIdea(rest, stdin, stdout, stderr)
+	case "plan":
+		return runPlan(rest, stdout, stderr)
 	case "memo":
 		return runMemo(rest, stdin, stdout, stderr)
 	case "prompt":
@@ -287,6 +289,7 @@ Commands:
   unify      Memory imported from other stores: report, verify an import, import relations (unify report|verify|relations)
   record     List, show, change status, merge, trash and restore records
   idea       Capture and manage ideas (add, list, done, brief, ical)
+  plan       Backlog of one project: in work, next, from agents, unconfirmed, stuck claims
   memo       Capture and manage personal memos (add, list, show, edit, pin, rm)
   prompt     Save or list local-only prompts (opt-in, never committed or indexed)
   relation   List, show and judge typed relations between records

@@ -264,3 +264,39 @@ func TestTakeawayConflictArtifactsAreVisible(t *testing.T) {
 		}
 	}
 }
+
+// Idea merge-driver conflict records (projects/<id>/ideas/merge-conflicts/)
+// show up in review findings and doctor, and the idea listing does not read
+// them as idea files.
+func TestIdeaConflictArtifactsAreVisible(t *testing.T) {
+	ctx := context.Background()
+	a, dataDir := newConflictFixture(t)
+	writeArtifact(t, filepath.Join(dataDir, "projects", "p", "ideas", "merge-conflicts", "20261211T100000Z-title.md"),
+		"# Merge conflict: idea title\n")
+
+	findings, err := a.Findings(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge := conflictKinds(findings)[app.FindingMergeConflict]
+	if merge.Kind == "" || !strings.Contains(filepath.ToSlash(merge.Evidence), "ideas/merge-conflicts") {
+		t.Fatalf("idea conflict not in findings: %+v", findings)
+	}
+	report, err := a.Doctor(ctx, app.DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check app.DoctorCheck
+	for _, item := range report.Checks {
+		if item.Name == "conflicts" {
+			check = item
+		}
+	}
+	if check.Code != "pending-conflicts" || !strings.Contains(check.Message, "1 idea (ideas/merge-conflicts/)") {
+		t.Fatalf("conflicts check = %+v", check)
+	}
+	list, err := a.ListIdeas(ctx, app.IdeaListOptions{ProjectID: "p"})
+	if err != nil || len(list.Problems) != 0 {
+		t.Fatalf("idea listing read the conflict record: %+v, %v", list.Problems, err)
+	}
+}

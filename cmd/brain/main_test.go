@@ -39,6 +39,10 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv(name, isolated)
 	}
 	_ = os.Unsetenv("BRAIN_CONFIG")
+	// An agent shell exports its session for brain idea: tests run as the
+	// owner unless they set it themselves.
+	_ = os.Unsetenv(envBrainSessionID)
+	_ = os.Unsetenv(envBrainHarness)
 	// brain doctor inspects agent hooks under the home directory: point it
 	// at the isolated directory, never the real home.
 	agentHooksHomeDir = func() (string, error) { return isolated, nil }

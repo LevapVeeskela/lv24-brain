@@ -42,6 +42,15 @@ type IdeaReview struct {
 	Undated    []domain.Idea
 	OldSomeday []domain.Idea
 	Problems   []ports.RecordProblem
+	// The backlog sections (S9) are independent of the four above: an idea
+	// may appear in one of those and here. FromAgents are deferred ideas the
+	// owner has not accepted; DropCandidates are those of them untouched for
+	// IdeaDeferredDropDays. Unconfirmed are done ideas an agent completed;
+	// StuckClaims are doing ideas whose claim is stale. Nothing is changed.
+	FromAgents     []domain.Idea
+	DropCandidates []domain.Idea
+	Unconfirmed    []domain.Idea
+	StuckClaims    []domain.Idea
 }
 
 // ReviewIdeas builds the read-only weekly review. It never changes a status:
@@ -68,7 +77,44 @@ func (a *App) ReviewIdeas(ctx context.Context, opts IdeaReviewOptions) (IdeaRevi
 	now := a.now()
 	review := classifyIdeaReview(list.Ideas, now, staleDays)
 	review.Problems = list.Problems
+	done, err := a.ListIdeas(ctx, IdeaListOptions{
+		ProjectID:    project,
+		All:          project == "",
+		Statuses:     []domain.IdeaStatus{domain.IdeaDone},
+		SkipProblems: true,
+	})
+	if err != nil {
+		return IdeaReview{}, err
+	}
+	classifyIdeaBacklogReview(&review, list.Ideas, done.Ideas, now)
 	return review, nil
+}
+
+// classifyIdeaBacklogReview fills the backlog sections, oldest first.
+func classifyIdeaBacklogReview(review *IdeaReview, active, done []domain.Idea, now time.Time) {
+	review.FromAgents, review.DropCandidates = []domain.Idea{}, []domain.Idea{}
+	review.Unconfirmed, review.StuckClaims = []domain.Idea{}, []domain.Idea{}
+	dropCutoff := now.Add(-IdeaDeferredDropDays * 24 * time.Hour)
+	for _, idea := range active {
+		if idea.AwaitingAcceptance() {
+			review.FromAgents = append(review.FromAgents, idea)
+			if ideaUntouchedSince(idea, dropCutoff) {
+				review.DropCandidates = append(review.DropCandidates, idea)
+			}
+		}
+		if claim := idea.LiveClaim(); claim != nil && claim.Stale(now) {
+			review.StuckClaims = append(review.StuckClaims, idea)
+		}
+	}
+	for _, idea := range done {
+		if idea.AwaitingConfirmation() {
+			review.Unconfirmed = append(review.Unconfirmed, idea)
+		}
+	}
+	for _, section := range [][]domain.Idea{review.FromAgents, review.DropCandidates, review.Unconfirmed} {
+		sortIdeaReview(section, ideaLastTouched)
+	}
+	sortIdeaReview(review.StuckClaims, func(idea domain.Idea) time.Time { return idea.Claim.At })
 }
 
 // classifyIdeaReview sorts ideas into the exclusive review sections.

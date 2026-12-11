@@ -242,3 +242,49 @@ Compatibility guarantees when a data repository is shared across machines:
    dropping the key), that side wins; when two branches created the same project with `allow` vs
    `deny` (or absent) and no common base, the merge resolves to `deny` and writes a conflict record
    (`<id>-dataset`). See [datasets.md](datasets.md).
+
+## Idea backlog keys (0.33)
+
+Three optional top-level YAML mappings on an idea file (`projects/<id>/ideas/<id>.md`), each
+omitted when unset, so an idea without them is written byte for byte as before. No
+`schema_version` change.
+
+| Frontmatter key | Fields | Written by |
+|---|---|---|
+| `claim` | `session`, `harness`, `machine`, `at` (RFC3339), `from` (status before `start`: `open` or `someday`) | `brain idea start`; cleared when the idea leaves `doing` |
+| `completion` | `session`, `harness`, `commit` (7-64 hex), `by` (`owner` \| `agent`), `confirmed` | `brain idea done`, a status edit to `done`, `confirm`; cleared when the idea leaves `done` |
+| `deferred` | `session`, `harness`, `why` (one line, ≤200 characters), `seen` (≥1), `last_seen_at` | `brain idea defer` |
+
+No update path (CLI `edit`, MCP `update`, `PATCH /v1/ideas/{id}`) sets them.
+
+Compatibility with 0.32.0 (established from the v0.32.0 sources, covered by
+`TestIdeaBacklogKeysReadByV032Rules` in `internal/adapters/fsstore`):
+
+1. **Read.** 0.32.0 decodes idea frontmatter with plain `yaml.Unmarshal` into a fixed struct
+   (`internal/markdown.Parse`: "unknown keys are ignored") and checks only
+   `schema_version <= 1`. A file with the three keys reads exactly as the same file without them.
+2. **Rewrite.** 0.32.0 renders an idea from its struct, so a status or field edit by an old engine
+   drops the three keys. The idea stays valid; it loses its claim (the item is free again), its
+   completion record (it reads as an old-style done idea) or its deferred marker (it reads as an
+   ordinary agent-origin idea, still unreviewed through `provenance`).
+3. **Merge.** 0.32.0 has no idea merge driver and no `.gitattributes` rule for ideas: git's line
+   merge applies, so on a 0.32 machine the three new blocks merge as plain text. 0.33 adds
+   `projects/*/ideas/*.md merge=lv24-ideas` (`brain merge-driver ideas`), a key-by-key three-way
+   merge: a key changed on one side wins; keys that are only valid together merge as one unit
+   taken whole from one side (`status` with `completed_at`, `completion_note`, `completion` and
+   `claim`; `due_at` with `due_date` and `remind_before_minutes`); two claims keep the one with the
+   later `at`; `deferred.seen` takes the larger value (at most 99); tags keep both sides' additions
+   minus either side's removals; the body merges line by line. Any other key changed on both sides
+   takes the later-updated side and writes a conflict record under
+   `projects/<id>/ideas/merge-conflicts/` that names the kept side (`brain review` and
+   `brain doctor` list it). The merged file is checked with the reader's own rules; a result the
+   reader would refuse, or two edits of the same body lines, exits non-zero and git records an
+   ordinary conflict, so the driver never writes an unreadable idea. Unknown keys survive. A clone
+   whose git config lacks the driver falls back to the normal text merge.
+4. **Downgrade.** A data repository whose `.gitattributes` names `lv24-ideas` and whose git config
+   points the driver at an older `brain` binary (0.32 has no `merge-driver ideas`) gets exit 2
+   from the driver: git keeps both sides as an ordinary conflict, nothing is lost.
+
+Claim times (`claim.at`, the 3-day stale limit) come from each machine's clock; a skewed clock
+makes a claim look younger or older than it is. Claims are advisory, so the limit is documented,
+not enforced.

@@ -929,6 +929,7 @@ func (b mcpBackend) UpdateIdea(ctx context.Context, in mcpserver.IdeaUpdateInput
 		ClearDue:            in.ClearDue,
 		ClearReminder:       in.ClearReminder,
 		ClearTags:           in.ClearTags,
+		Actor:               in.Actor,
 	}
 	if in.Status != nil {
 		status := domain.IdeaStatus(strings.ToLower(strings.TrimSpace(*in.Status)))
@@ -1014,6 +1015,11 @@ func (b mcpBackend) IdeaReview(ctx context.Context, in mcpserver.IdeaReviewQuery
 		Undated:    result.Undated,
 		OldSomeday: result.OldSomeday,
 		Problems:   ideasview.Problems(b.cfg.DataDir, result.Problems),
+
+		FromAgents:     result.FromAgents,
+		DropCandidates: result.DropCandidates,
+		Unconfirmed:    result.Unconfirmed,
+		StuckClaims:    result.StuckClaims,
 	}, nil
 }
 

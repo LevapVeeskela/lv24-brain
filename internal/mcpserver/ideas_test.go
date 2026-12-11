@@ -192,16 +192,18 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 		"due_at", "due_date", "remind_before_minutes", "tags", "source", "note",
 		"reason", "statuses", "due_before", "due_after", "query", "limit", "max",
 		"scope", "stale_days", "clear", "parse_due", "until", "expected_updated_at", "due",
+		"commit", "take_over", "why", "ids",
 	} {
 		if _, ok := props[name]; !ok {
 			t.Fatalf("input schema is missing %q", name)
 		}
 	}
 	actions := props["action"].(map[string]any)["enum"].([]string)
-	if len(actions) != 13 {
-		t.Fatalf("actions = %v, want 13", actions)
+	if len(actions) != 20 {
+		t.Fatalf("actions = %v, want 20", actions)
 	}
-	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "review", "propose"} {
+	for _, want := range []string{"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "review", "propose",
+		"match", "start", "release", "defer", "confirm", "accept", "plan"} {
 		if !slices.Contains(actions, want) {
 			t.Fatalf("actions are missing %q: %v", want, actions)
 		}
@@ -327,7 +329,7 @@ func TestBrainIdeaUpdateClearsAndReopens(t *testing.T) {
 	backend := newIdeaFake()
 	result := toolCall(t, backend, "brain_idea", `{"action":"update","id":"idea-alpha-1","project":"beta",`+
 		`"title":"Renamed","priority":"low","due_at":"2026-12-01T10:00:00+03:00","clear":["reminder"],`+
-		`"tags":[],"status":"doing"}`)
+		`"tags":[],"status":"someday"}`)
 	if result["isError"] != false {
 		t.Fatalf("update = %v", result)
 	}
@@ -335,8 +337,11 @@ func TestBrainIdeaUpdateClearsAndReopens(t *testing.T) {
 		t.Fatalf("updates = %d", len(backend.updates))
 	}
 	in := backend.updates[0]
+	if !in.Actor.AgentSurface || !in.Actor.Agent() {
+		t.Fatalf("update did not carry the MCP actor: %+v", in.Actor)
+	}
 	if in.ID != "idea-alpha-1" || in.ProjectID != "beta" || in.Title == nil || *in.Title != "Renamed" ||
-		in.Priority == nil || *in.Priority != "low" || in.DueAt == nil || in.Status == nil || *in.Status != "doing" ||
+		in.Priority == nil || *in.Priority != "low" || in.DueAt == nil || in.Status == nil || *in.Status != "someday" ||
 		!in.ClearReminder || in.ClearTags || in.ClearDue {
 		t.Fatalf("update input = %+v", in)
 	}

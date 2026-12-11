@@ -52,6 +52,9 @@ type IdeaInput struct {
 	// fromProposal marks the accept path of an idea proposal, the only
 	// writer allowed to set a proposal source.
 	fromProposal bool
+	// deferred is the marker of an agent's deferred idea (S9). Only
+	// DeferIdea sets it; add never writes the backlog keys.
+	deferred *domain.IdeaDeferred
 }
 
 // IdeaResult identifies an appended idea and how its project was chosen.
@@ -111,6 +114,10 @@ type IdeaUpdateInput struct {
 	Tags                *[]string
 	ClearTags           bool
 	CompletionNote      *string
+	// Actor is the caller. For an agent, a status change or a move of an
+	// idea another holder has a live claim on is refused (GuardIdeaClaim);
+	// the zero value is the owner.
+	Actor IdeaActor
 }
 
 // IdeaUpdateResult is the rewritten idea. ProjectSource is set only when the
@@ -378,6 +385,7 @@ func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) 
 		Tags:                input.Tags,
 		Source:              input.Source,
 		CompletionNote:      input.CompletionNote,
+		Deferred:            input.deferred,
 		Provenance:          input.Provenance.Normalized(),
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -389,6 +397,7 @@ func (a *App) AddIdea(ctx context.Context, input IdeaInput) (IdeaResult, error) 
 		// done is a writer action even on create: completed_at records when.
 		completed := now
 		idea.CompletedAt = &completed
+		idea.Completion = &domain.IdeaCompletion{By: domain.IdeaCompletedByOwner, Confirmed: true}
 	}
 	if err := idea.Validate(); err != nil {
 		return IdeaResult{}, err
@@ -573,6 +582,13 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 	)
 	idea, err := store.MutateIdea(ctx, id, input.ExpectedUpdatedAt, func(idea *domain.Idea) error {
 		originalProjectID = idea.ProjectID
+		statusChange := input.Status != nil && *input.Status != idea.Status
+		move := strings.TrimSpace(input.ProjectID) != "" && strings.TrimSpace(input.ProjectID) != idea.ProjectID
+		if statusChange || move {
+			if err := checkIdeaClaimGuard(*idea, input.Actor, a.now().UTC(), "update"); err != nil {
+				return err
+			}
+		}
 		var mutateErr error
 		moved, projectSource, mutateErr = a.applyIdeaUpdate(ctx, idea, input)
 		return mutateErr
@@ -654,13 +670,22 @@ func (a *App) applyIdeaUpdate(ctx context.Context, idea *domain.Idea, input Idea
 			return false, "", domain.NewValidationError("idea.status",
 				fmt.Sprintf("cannot move an idea from %s to %s", from, next))
 		}
+		if err := checkAgentStatusEdit(input.Actor, next); err != nil {
+			return false, "", err
+		}
 		idea.Status = next
 	}
 	now := a.now().UTC().Truncate(time.Second)
+	clearStaleBacklogKeys(idea)
 	switch {
 	case idea.Status == domain.IdeaDone:
 		if idea.CompletedAt == nil {
 			idea.CompletedAt = &now
+		}
+		if idea.Completion == nil {
+			// A status edit is the owner's path (CLI without a session, the
+			// desktop app, the local API): the completion is confirmed.
+			idea.Completion = &domain.IdeaCompletion{By: domain.IdeaCompletedByOwner, Confirmed: true}
 		}
 	case idea.Status == domain.IdeaOpen && wasTerminal:
 		// Reopening is the only edge out of done/dropped: clear both the

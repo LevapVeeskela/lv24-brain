@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/fsstore"
 	"github.com/levapveeskela/lv24-brain/internal/mergedriver"
 )
 
@@ -26,9 +27,9 @@ func runMergeDriver(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch driver {
-	case "state", "notes", "registry", "items", "takeaways":
+	case "state", "notes", "registry", "items", "takeaways", "ideas":
 	default:
-		fmt.Fprintf(stderr, "brain merge-driver: unknown driver %q (want state, notes, registry, items, or takeaways)\n", args[0])
+		fmt.Fprintf(stderr, "brain merge-driver: unknown driver %q (want state, notes, registry, items, takeaways, or ideas)\n", args[0])
 		return 2
 	}
 	if len(args) < 4 {
@@ -58,7 +59,11 @@ func runMergeDriver(args []string, stdout, stderr io.Writer) int {
 	}
 
 	now := time.Now().UTC()
-	options := mergedriver.Options{Path: filepath.ToSlash(relativePath), Now: now}
+	options := mergedriver.Options{
+		Path: filepath.ToSlash(relativePath), Now: now,
+		// The idea driver checks its output with the store's own reader rules.
+		ValidateIdea: fsstore.ValidateIdeaFile,
+	}
 	machine := mergeDriverMachine()
 	var result mergedriver.Result
 	switch driver {
@@ -72,6 +77,8 @@ func runMergeDriver(args []string, stdout, stderr io.Writer) int {
 		result, err = mergedriver.MergeItems(base, ours, theirs, options)
 	case "takeaways":
 		result, err = mergedriver.MergeTakeaways(base, ours, theirs, options)
+	case "ideas":
+		result, err = mergedriver.MergeIdeas(base, ours, theirs, options)
 	}
 	if err != nil {
 		// Exit 1 makes git fall back to a normal content conflict, which is
@@ -150,10 +157,13 @@ func printMergeDriverUsage(w io.Writer) {
   brain merge-driver registry <base> <ours> <theirs> [<marker-size> <path>]
   brain merge-driver items    <base> <ours> <theirs> [<marker-size> <path>]
   brain merge-driver takeaways <base> <ours> <theirs> [<marker-size> <path>]
+  brain merge-driver ideas    <base> <ours> <theirs> [<marker-size> <path>]
 
 The command merges the three inputs field by field and rewrites the second
 argument (ours). A field both sides changed differently keeps the current value
-and is reported in a conflict file next to it. Drivers are registered per clone
+(ideas: the later-updated side) and is reported in a conflict file next to it.
+An ideas merge that would leave an unreadable file, or edits of the same body
+lines, exits non-zero so git records an ordinary conflict. Drivers are registered per clone
 by brain init and brain doctor --fix.
 `)
 }

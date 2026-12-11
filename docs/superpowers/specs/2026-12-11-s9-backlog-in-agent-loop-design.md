@@ -44,6 +44,21 @@ neither.
 - **D6. No new status and no changed meaning of an existing field.** The data repository is
   shared with machines on older engines: every addition is an optional frontmatter key an older
   engine tolerates (§8).
+- **D8. Who is an agent** (added after the WP1 review). Every MCP call is an agent, with or
+  without a session id; a CLI call is an agent when it carries a session (`--session`, or the
+  environment variables `BRAIN_SESSION_ID` and `BRAIN_HARNESS` that the session hooks export
+  where the harness allows). A CLI call without a session and the local API (Desktop) are the
+  owner. On MCP `confirm` and `accept` are always refused; `start`, `release` and `defer` need a
+  session id; `done` without one keeps working as in 0.32 but is recorded as an agent's,
+  unconfirmed.
+- **D9. Claims are advisory between agents, firm against side doors.** Any agent may take over
+  with `--take-over`; no agent may clear or move another session's live claim through `update`,
+  `drop`, `reopen`, `rm` or `snooze`. The owner may do anything, including `release`. An agent
+  may not `start` an item it deferred itself in the same session.
+- **D10. The merge driver never writes a file the reader refuses.** Coupled keys (status with
+  completion and claim; the two due forms with the reminder) merge as one unit from the later
+  side, the body merges line by line, the result is validated, and anything else is an ordinary
+  git conflict.
 - **D7. `propose` stays** (frozen local API) for ideas the owner should decide on from the Inbox.
   Engineering follow-ups go through `defer`. The backlog view counts pending idea proposals so
   they are no longer invisible.
@@ -159,9 +174,12 @@ which only the owner changes):
 - The merge driver keeps the new keys; two claims merged from two machines keep the newer one.
 - Server mode has no ideas: every new action answers the existing "not supported" error, and the
   session and prompt hooks stay silent.
-- Loop guard: an agent cannot accept its own deferred items, the per-session cap is enforced in
-  code, and `match` never returns more than its cap, so agents cannot feed each other unbounded
-  work.
+- Loop guard: an agent cannot accept deferred items or start the ones it deferred itself, the
+  per-session cap is enforced in code (trash counted), and `match` never returns more than its
+  cap. The cap guards against a runaway session; it is not a security boundary, because a caller
+  chooses its session id.
+- `match` is local and free of side effects: it starts no index repair and sends no text to an
+  embedding provider.
 - Redaction applies to `--why` and titles as to every other write.
 
 ## 9. Acceptance

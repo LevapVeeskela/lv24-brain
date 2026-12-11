@@ -26,11 +26,15 @@ const (
 var (
 	ideaActions = []string{
 		"add", "list", "get", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "brief", "review", "propose",
+		"match", "start", "release", "defer", "confirm", "accept", "plan",
 	}
 	// ideaReadActions are the actions a read-only server keeps.
-	ideaReadActions = []string{"list", "get", "brief", "review"}
+	ideaReadActions = []string{"list", "get", "brief", "review", "match", "plan"}
 	// ideaWriteActions are the actions a read-only server refuses.
-	ideaWriteActions  = []string{"add", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "propose"}
+	ideaWriteActions = []string{
+		"add", "update", "done", "reopen", "snooze", "drop", "rm", "restore", "propose",
+		"start", "release", "defer", "confirm", "accept",
+	}
 	ideaStatusNames   = []string{"open", "doing", "done", "dropped", "someday"}
 	ideaPriorityNames = []string{
 		string(domain.IdeaPriorityLow), string(domain.IdeaPriorityNormal), string(domain.IdeaPriorityHigh),
@@ -112,6 +116,9 @@ type IdeaUpdateInput struct {
 	ClearTags           bool
 	// Note is the completion note of done and the reason of drop.
 	Note string
+	// Actor is the MCP caller (always an agent); the app checks claims and
+	// agent status edits with it under the store lock.
+	Actor app.IdeaActor
 }
 
 // IdeaListQuery narrows brain_idea(action=list).
@@ -148,6 +155,11 @@ type IdeaReview struct {
 	Undated    []domain.Idea
 	OldSomeday []domain.Idea
 	Problems   []IdeaProblem
+	// The backlog sections (S9), independent of the four above.
+	FromAgents     []domain.Idea
+	DropCandidates []domain.Idea
+	Unconfirmed    []domain.Idea
+	StuckClaims    []domain.Idea
 }
 
 // IdeaWrite is the result of a mutating action.
@@ -230,6 +242,12 @@ type ideaArgs struct {
 	// action (0.29): validated like a record write's, never required.
 	SessionID *string `json:"session_id"`
 	Harness   *string `json:"harness"`
+	// Backlog arguments (S9): commit of done, take_over of start, why of
+	// defer, ids of confirm and accept.
+	Commit   *string  `json:"commit"`
+	TakeOver bool     `json:"take_over"`
+	Why      *string  `json:"why"`
+	IDs      []string `json:"ids"`
 }
 
 // ideaSourceArgs is the small source value object of an idea.
@@ -249,12 +267,16 @@ func (s *Server) ideaTool() tool {
 	return tool{
 		Name:        "brain_idea",
 		Annotations: ideaAnnotations("Manage ideas (agent-first TODO layer)"),
-		Description: "The agent-first TODO layer. Capture only on explicit intent (\"remember this idea\", " +
-			"\"add a todo\", \"don't forget\"); never auto-capture an aside. Tag with the current project or an " +
-			"exact registry id; never invent a project. Mark an idea done only when the user says it is done. " +
-			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief, review, propose. `snooze` moves the due and never completes the idea; `rm` moves to trash and " +
-			"`restore` undoes it; nothing is purged. `propose` suggests an idea the user did not ask for: it lands in the owner's Inbox as a proposal " +
-			"and becomes an idea only when the owner accepts it.",
+		Description: "The project backlog (agent-first TODO layer). Rules: (1) once the task is known, `match` it against the backlog. " +
+			"(2) An item in scope: `start` it, do it with the task, `done` it with the commit (an agent may complete only what it started); " +
+			"out of scope: leave it, mention it once if overdue or high. (3) Real, not urgent work outside the task: `defer` it with one line of why " +
+			"(not work you do now, vague wishes or what the owner declined; at most 5 per session). (4) Never `add`, `accept`, `confirm` or mark done " +
+			"on the owner's behalf: `add` only on explicit intent (\"remember this idea\", \"add a todo\"); never invent a project; never defer secrets or personal data. " +
+			"Actions: add, list, get, update, done, reopen, snooze, drop, rm, restore, brief, review, propose, match, start, release, defer, confirm, accept, plan. " +
+			"`snooze` moves the due; `rm` is trash, `restore` undoes it. `propose` puts an idea into the owner's Inbox. " +
+			"Every MCP call is an agent: `start`, `release` and `defer` need session_id; a status edit to doing or done is refused (use start/done). " +
+			"A claim older than 3 days blocks nobody; `release` gives a claim up; another session's live claim is not stripped by update, drop, reopen, rm or snooze. " +
+			"`confirm`/`accept` are owner actions, refused over MCP.",
 		InputSchema: objectSchema([]string{"action"}, withOptionalAttribution(map[string]any{
 			"action":                enumProp("Action to run.", ideaActions),
 			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, snooze, drop, rm, restore)."),
@@ -283,6 +305,10 @@ func (s *Server) ideaTool() tool {
 			"until":                 stringProp("New due (snooze): a phrase (tomorrow, fri 9:00, next week, in 3 days, завтра), YYYY-MM-DD or RFC3339. An all-day idea stays all-day; a timed idea keeps its time of day when until has none."),
 			"expected_updated_at":   stringProp("RFC3339 updated_at the caller read (snooze); a stale value is refused and writes nothing."),
 			"clear":                 enumArrayProp("Update only: remove due, reminder or tags. Omitted fields are unchanged.", ideaClearNames),
+			"commit":                stringProp("Commit hash, 7-64 hex (done)."),
+			"take_over":             boolProp("Take a live claim of another session over (start)."),
+			"why":                   stringProp("One line, at most 200 characters: why the deferred work matters (defer; required)."),
+			"ids":                   stringArrayProp("Idea ids (confirm, accept); or all=true with project."),
 			"parse_due":             boolProp("Add only: move a trailing date phrase from the title into the due when no due_at/due_date is sent (\"Call Bob fri 9:00\" -> \"Call Bob\" due Fri 09:00; en + ru: today, tomorrow, weekdays, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H). Only a trailing phrase; an ambiguous or date-only title stays unchanged with no due."),
 		}, "Optional agent harness printed by the session-start context (write actions; at most 64 bytes). On add with a source it fills source.harness; a different source.harness is refused.")),
 		OutputSchema: ideaOutputSchema(),
@@ -305,24 +331,36 @@ func (s *Server) ideaTool() tool {
 func ideaOutputSchema() map[string]any {
 	row := objectProp("Idea row in the contract snake_case shape; list rows omit the body.")
 	return outputObject(map[string]any{
-		"idea":           row,
-		"project_source": stringProp("How the write chose the project: explicit, cwd or default."),
-		"ideas":          arrayProp("Idea rows, without bodies.", row),
-		"problems":       arrayProp("Idea files the store skipped (path, kind, reason).", objectProp("One problem row.")),
-		"text":           stringProp("The shared session block (brief)."),
-		"open":           intProp("Open and doing ideas (brief).", 0),
-		"due_today":      intProp("Open ideas due today (brief).", 0),
-		"muted":          boolProp("The greeting is muted (brief)."),
-		"stale_days":     intProp("The stale window used (review).", 14),
-		"overdue":        arrayProp("Overdue open or doing ideas, oldest due first (review).", row),
-		"stale":          arrayProp("Open or doing ideas untouched for stale_days, oldest first (review).", row),
-		"undated":        arrayProp("Open or doing ideas without a due (review).", row),
-		"old_someday":    arrayProp("Someday ideas untouched for 30 days (review).", row),
-		"total":          intProp("Matches before the list limit.", 0),
-		"id":             stringProp("Idea id."),
-		"trashed":        boolProp("The idea moved to trash."),
-		"proposal":       objectProp("The Inbox proposal (propose): id, project_id, kind idea, title, status and sections."),
-		"already":        boolProp("The same content was proposed before; the stored proposal is returned (propose)."),
+		"idea":            row,
+		"project_source":  stringProp("How the write chose the project: explicit, cwd or default."),
+		"ideas":           arrayProp("Idea rows, without bodies.", row),
+		"problems":        arrayProp("Idea files the store skipped (path, kind, reason).", objectProp("One problem row.")),
+		"text":            stringProp("The shared session block (brief)."),
+		"open":            intProp("Open and doing ideas (brief).", 0),
+		"due_today":       intProp("Open ideas due today (brief).", 0),
+		"muted":           boolProp("The greeting is muted (brief)."),
+		"stale_days":      intProp("The stale window used (review).", 14),
+		"overdue":         arrayProp("Overdue open or doing ideas, oldest due first (review).", row),
+		"stale":           arrayProp("Open or doing ideas untouched for stale_days, oldest first (review).", row),
+		"undated":         arrayProp("Open or doing ideas without a due (review).", row),
+		"old_someday":     arrayProp("Someday ideas untouched for 30 days (review).", row),
+		"total":           intProp("Matches before the list limit.", 0),
+		"id":              stringProp("Idea id."),
+		"trashed":         boolProp("The idea moved to trash."),
+		"proposal":        objectProp("The Inbox proposal (propose): id, project_id, kind idea, title, status and sections."),
+		"already":         boolProp("The same content was proposed before; the stored proposal is returned (propose)."),
+		"project_id":      stringProp("The project match ranked (match)."),
+		"matches":         arrayProp("Ranked open, doing and someday ideas (match): id, title, status, score, claim_holder, deferred, unreviewed.", objectProp("One match.")),
+		"note":            stringProp("Why match returned nothing although ideas exist (an unusable index)."),
+		"previous_claim":  objectProp("The claim start took over (start), or null."),
+		"duplicate":       boolProp("defer found an existing idea and wrote no new one (defer)."),
+		"changed":         arrayProp("Ideas confirm or accept changed.", row),
+		"skipped":         arrayProp("Ids confirm or accept left unchanged, with the reason.", objectProp("id and reason.")),
+		"plan":            objectProp("The backlog view of one project (plan)."),
+		"from_agents":     arrayProp("Deferred ideas the owner has not accepted (review).", row),
+		"drop_candidates": arrayProp("Unreviewed deferred ideas untouched for 30 days (review).", row),
+		"unconfirmed":     arrayProp("Done ideas an agent completed, not yet confirmed (review).", row),
+		"stuck_claims":    arrayProp("Doing ideas whose claim is older than 3 days (review).", row),
 	})
 }
 
@@ -356,6 +394,9 @@ func (s *Server) idea(ctx context.Context, raw json.RawMessage) (toolResult, err
 	if args.Due != nil && action != "propose" {
 		return toolResult{}, refusalInvalid("due is only for propose; add takes due_at or due_date")
 	}
+	if err := checkIdeaBacklogArgs(action, args); err != nil {
+		return toolResult{}, err
+	}
 	if _, _, err := optionalAttribution("brain_idea", action, slices.Contains(ideaWriteActions, action), args.SessionID, args.Harness); err != nil {
 		return toolResult{}, err
 	}
@@ -373,9 +414,7 @@ var ideaDispatch = map[string]ideaHandler{
 	"list":   (*Server).ideaList,
 	"get":    (*Server).ideaGet,
 	"update": (*Server).ideaUpdate,
-	"done": func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
-		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaDone), false)
-	},
+	"done":   (*Server).ideaDone,
 	"reopen": func(s *Server, ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
 		return s.ideaSetStatus(ctx, backend, args, string(domain.IdeaOpen), false)
 	},
@@ -388,6 +427,13 @@ var ideaDispatch = map[string]ideaHandler{
 	"brief":   (*Server).ideaBrief,
 	"review":  (*Server).ideaReview,
 	"propose": (*Server).ideaPropose,
+	"match":   (*Server).ideaMatch,
+	"start":   (*Server).ideaStart,
+	"release": (*Server).ideaRelease,
+	"defer":   (*Server).ideaDefer,
+	"confirm": (*Server).ideaConfirm,
+	"accept":  (*Server).ideaAccept,
+	"plan":    (*Server).ideaPlan,
 }
 
 func (s *Server) ideaAdd(ctx context.Context, backend IdeaBackend, args ideaArgs) (toolResult, error) {
@@ -633,6 +679,9 @@ func (s *Server) ideaUpdate(ctx context.Context, backend IdeaBackend, args ideaA
 	if err := checkIdeaStatus(args.Status); err != nil {
 		return toolResult{}, err
 	}
+	if err := checkAgentStatusEdit(args); err != nil {
+		return toolResult{}, err
+	}
 	if err := checkIdeaPriority(args.Priority); err != nil {
 		return toolResult{}, err
 	}
@@ -646,6 +695,11 @@ func (s *Server) ideaUpdate(ctx context.Context, backend IdeaBackend, args ideaA
 	}
 	if _, err := s.checkIdeaLiveWrite(ctx, backend, id); err != nil {
 		return toolResult{}, err
+	}
+	if args.Status != nil || optionalString(args.Project) != "" {
+		if err := guardIdeaClaim(ctx, backend, args, id, "update"); err != nil {
+			return toolResult{}, err
+		}
 	}
 	if move := optionalString(args.Project); move != "" {
 		if _, err := s.writeTarget(ctx, move); err != nil {
@@ -667,6 +721,7 @@ func (s *Server) ideaUpdate(ctx context.Context, backend IdeaBackend, args ideaA
 		ClearReminder:       clearReminder,
 		ClearTags:           clearTags,
 		Note:                optionalString(args.Note),
+		Actor:               ideaActor(args),
 	}
 	result, err := backend.UpdateIdea(ctx, in)
 	if err != nil {
@@ -687,7 +742,16 @@ func (s *Server) ideaSetStatus(ctx context.Context, backend IdeaBackend, args id
 	if _, err := s.checkIdeaLiveWrite(ctx, backend, id); err != nil {
 		return toolResult{}, err
 	}
-	result, err := backend.UpdateIdea(ctx, IdeaUpdateInput{ID: id, Status: &status, Note: note})
+	if status != string(domain.IdeaDone) {
+		action := "reopen"
+		if dropped {
+			action = "drop"
+		}
+		if err := guardIdeaClaim(ctx, backend, args, id, action); err != nil {
+			return toolResult{}, err
+		}
+	}
+	result, err := backend.UpdateIdea(ctx, IdeaUpdateInput{ID: id, Status: &status, Note: note, Actor: ideaActor(args)})
 	if err != nil {
 		return toolResult{}, ideaError(err)
 	}
@@ -713,6 +777,9 @@ func (s *Server) ideaSnooze(ctx context.Context, backend IdeaBackend, args ideaA
 	if _, err := s.checkIdeaLiveWrite(ctx, backend, id); err != nil {
 		return toolResult{}, err
 	}
+	if err := guardIdeaClaim(ctx, backend, args, id, "snooze"); err != nil {
+		return toolResult{}, err
+	}
 	idea, err := backend.SnoozeIdea(ctx, id, until, expected)
 	if err != nil {
 		return toolResult{}, ideaError(err)
@@ -727,6 +794,9 @@ func (s *Server) ideaTrash(ctx context.Context, backend IdeaBackend, args ideaAr
 	}
 	idea, err := s.checkIdeaLiveWrite(ctx, backend, id)
 	if err != nil {
+		return toolResult{}, err
+	}
+	if err := guardIdeaClaim(ctx, backend, args, id, "rm"); err != nil {
 		return toolResult{}, err
 	}
 	if _, err := backend.TrashIdea(ctx, idea.ProjectID, id); err != nil {
@@ -861,13 +931,19 @@ func (s *Server) ideaReview(ctx context.Context, backend IdeaBackend, args ideaA
 	if problems == nil {
 		problems = []IdeaProblem{}
 	}
-	out := ideaReviewOutput{
-		StaleDays:  review.StaleDays,
-		Overdue:    ideasview.Rows(review.Overdue, false),
-		Stale:      ideasview.Rows(review.Stale, false),
-		Undated:    ideasview.Rows(review.Undated, false),
-		OldSomeday: ideasview.Rows(review.OldSomeday, false),
-		Problems:   problems,
+	out := ideasview.BacklogReview{
+		WeeklyReview: ideasview.WeeklyReview{
+			StaleDays:  review.StaleDays,
+			Overdue:    ideasview.Rows(review.Overdue, false),
+			Stale:      ideasview.Rows(review.Stale, false),
+			Undated:    ideasview.Rows(review.Undated, false),
+			OldSomeday: ideasview.Rows(review.OldSomeday, false),
+			Problems:   problems,
+		},
+		FromAgents:     ideasview.Rows(review.FromAgents, false),
+		DropCandidates: ideasview.Rows(review.DropCandidates, false),
+		Unconfirmed:    ideasview.Rows(review.Unconfirmed, false),
+		StuckClaims:    ideasview.Rows(review.StuckClaims, false),
 	}
 	return toolResult{Text: ideaReviewText(review), Structured: out}, nil
 }
@@ -883,6 +959,10 @@ func ideaReviewText(review IdeaReview) string {
 		{fmt.Sprintf("stale %d+ days", review.StaleDays), review.Stale},
 		{"undated", review.Undated},
 		{fmt.Sprintf("old someday %d+ days", app.IdeaReviewSomedayDays), review.OldSomeday},
+		{"from agents, to accept or drop", review.FromAgents},
+		{fmt.Sprintf("drop candidates, untouched %d+ days", app.IdeaDeferredDropDays), review.DropCandidates},
+		{"done by agents, unconfirmed", review.Unconfirmed},
+		{"stuck claims", review.StuckClaims},
 	}
 	var lines []string
 	for _, section := range sections {
@@ -942,16 +1022,6 @@ type ideaBriefOutput struct {
 	Open     int             `json:"open"`
 	DueToday int             `json:"due_today"`
 	Muted    bool            `json:"muted"`
-}
-
-// ideaReviewOutput is the weekly review; every section is an array.
-type ideaReviewOutput struct {
-	StaleDays  int             `json:"stale_days"`
-	Overdue    []ideasview.Row `json:"overdue"`
-	Stale      []ideasview.Row `json:"stale"`
-	Undated    []ideasview.Row `json:"undated"`
-	OldSomeday []ideasview.Row `json:"old_someday"`
-	Problems   []IdeaProblem   `json:"problems"`
 }
 
 // ideaTrashOutput is the reversible remove result.

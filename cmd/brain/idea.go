@@ -58,6 +58,8 @@ func runIdea(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runIdeaMute(rest, stdout, stderr)
 	case "ical":
 		return runIdeaICAL(rest, stdout, stderr)
+	case "match", "start", "release", "defer", "confirm", "accept":
+		return runIdeaBacklog(action, rest, stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "brain idea: unknown action %q\n\n", action)
 		printIdeaUsage(stderr)
@@ -86,6 +88,14 @@ Actions:
   review   Weekly review: overdue, stale, undated and old someday ideas
   mute     Mute or unmute the session greeting
   ical     Export dated ideas as an iCalendar file
+  match    Rank the project's open, doing and someday ideas against a task
+  start    Claim an idea for a session and set it doing (--take-over)
+  release  Give a claim up (the holder, or anyone after 3 days)
+  defer    Write down work an agent session noticed for later (--session, --why)
+  confirm  Confirm ideas agents completed (owner only; ids or --all --project)
+  accept   Accept ideas agents deferred (owner only; ids or --all --project)
+
+The backlog overview is "brain plan [project]".
 
 Run "brain idea <action> --help" for its flags.
 `)
@@ -809,6 +819,7 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return nil
 	})
 	clearTags := fs.Bool("clear-tags", false, "remove every tag")
+	actorOf := ideaActorFlags(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
@@ -902,6 +913,7 @@ func runIdeaEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		tags := splitList(tagsValue)
 		update.Tags = &tags
 	}
+	update.Actor = actorOf()
 	cfg, application, closeApp, code := newIdeaApp(*cfgPath, stderr, "idea edit")
 	if code != 0 {
 		return code
@@ -933,6 +945,7 @@ func ideaSetStatus(args []string, command string, status domain.IdeaStatus, note
 	if noteFlag != "" {
 		note = fs.String(noteFlag, "", noteHelp)
 	}
+	actorOf := ideaActorFlags(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
@@ -942,7 +955,7 @@ func ideaSetStatus(args []string, command string, status domain.IdeaStatus, note
 	if !expectArgs("idea "+command, positional, 1, "<id>", stderr) {
 		return 2
 	}
-	update := app.IdeaUpdateInput{ID: positional[0], Status: &status}
+	update := app.IdeaUpdateInput{ID: positional[0], Status: &status, Actor: actorOf()}
 	if note != nil && *note != "" {
 		update.CompletionNote = note
 	}
@@ -977,7 +990,7 @@ func ideaStatusVerb(command string) string {
 }
 
 func runIdeaDone(args []string, stdout, stderr io.Writer) int {
-	return ideaSetStatus(args, "done", domain.IdeaDone, "note", "completion note", stdout, stderr)
+	return runIdeaComplete(args, stdout, stderr)
 }
 
 func runIdeaReopen(args []string, stdout, stderr io.Writer) int {
@@ -990,6 +1003,7 @@ func runIdeaSnooze(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("idea snooze", stderr)
 	until := fs.String("until", "", "new due: today, tomorrow, YYYY-MM-DD, RFC3339 or a phrase such as \"fri 9:00\", \"next week\", \"in 3 days\"")
 	expected := fs.String("expected-updated-at", "", "RFC3339 revision read earlier; a stale value refuses the write")
+	actorOf := ideaActorFlags(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
@@ -1016,6 +1030,9 @@ func runIdeaSnooze(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer closeApp()
+	if err := application.GuardIdeaClaim(context.Background(), positional[0], actorOf(), "snooze"); err != nil {
+		return reportIdeaError(stderr, "idea snooze", cfg.DataDir, err)
+	}
 	idea, err := application.SnoozeIdea(context.Background(), positional[0], *until, revision)
 	if err != nil {
 		return reportIdeaError(stderr, "idea snooze", cfg.DataDir, err)
@@ -1037,6 +1054,7 @@ func runIdeaDrop(args []string, stdout, stderr io.Writer) int {
 
 func runIdeaRemove(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("idea rm", stderr)
+	actorOf := ideaActorFlags(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	positional, err := parseInterspersed(fs, args)
@@ -1051,6 +1069,9 @@ func runIdeaRemove(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer closeApp()
+	if err := application.GuardIdeaClaim(context.Background(), positional[0], actorOf(), "rm"); err != nil {
+		return reportIdeaError(stderr, "idea rm", cfg.DataDir, err)
+	}
 	idea, err := application.TrashIdea(context.Background(), "", positional[0])
 	if err != nil {
 		return reportIdeaError(stderr, "idea rm", cfg.DataDir, err)
@@ -1200,13 +1221,19 @@ func runIdeaReview(args []string, stdout, stderr io.Writer) int {
 		return reportIdeaError(stderr, "idea review", cfg.DataDir, err)
 	}
 	if *asJSON {
-		return writeJSONReport(stdout, stderr, "idea review", ideasview.WeeklyReview{
-			StaleDays:  review.StaleDays,
-			Overdue:    ideasview.Rows(review.Overdue, false),
-			Stale:      ideasview.Rows(review.Stale, false),
-			Undated:    ideasview.Rows(review.Undated, false),
-			OldSomeday: ideasview.Rows(review.OldSomeday, false),
-			Problems:   toJSONIdeaProblems(cfg.DataDir, review.Problems),
+		return writeJSONReport(stdout, stderr, "idea review", ideasview.BacklogReview{
+			WeeklyReview: ideasview.WeeklyReview{
+				StaleDays:  review.StaleDays,
+				Overdue:    ideasview.Rows(review.Overdue, false),
+				Stale:      ideasview.Rows(review.Stale, false),
+				Undated:    ideasview.Rows(review.Undated, false),
+				OldSomeday: ideasview.Rows(review.OldSomeday, false),
+				Problems:   toJSONIdeaProblems(cfg.DataDir, review.Problems),
+			},
+			FromAgents:     ideasview.Rows(review.FromAgents, false),
+			DropCandidates: ideasview.Rows(review.DropCandidates, false),
+			Unconfirmed:    ideasview.Rows(review.Unconfirmed, false),
+			StuckClaims:    ideasview.Rows(review.StuckClaims, false),
 		})
 	}
 	printIdeaReview(stdout, review, cfg.DataDir, time.Now())
@@ -1216,7 +1243,8 @@ func runIdeaReview(args []string, stdout, stderr io.Writer) int {
 // printIdeaReview renders the review sections in their fixed order, each in
 // the list row style, then the problem rows. Empty sections are omitted.
 func printIdeaReview(w io.Writer, review app.IdeaReview, dataDir string, now time.Time) {
-	if len(review.Overdue)+len(review.Stale)+len(review.Undated)+len(review.OldSomeday)+len(review.Problems) == 0 {
+	if len(review.Overdue)+len(review.Stale)+len(review.Undated)+len(review.OldSomeday)+len(review.Problems)+
+		len(review.FromAgents)+len(review.Unconfirmed)+len(review.StuckClaims) == 0 {
 		fmt.Fprintln(w, "nothing to review")
 		return
 	}
@@ -1236,6 +1264,10 @@ func printIdeaReview(w io.Writer, review app.IdeaReview, dataDir string, now tim
 	printSection(fmt.Sprintf("STALE %d+ days", review.StaleDays), review.Stale)
 	printSection("UNDATED", review.Undated)
 	printSection(fmt.Sprintf("OLD SOMEDAY %d+ days", app.IdeaReviewSomedayDays), review.OldSomeday)
+	printSection("FROM AGENTS, to accept or drop", review.FromAgents)
+	printSection(fmt.Sprintf("DROP CANDIDATES, deferred and untouched %d+ days", app.IdeaDeferredDropDays), review.DropCandidates)
+	printSection("DONE BY AGENTS, unconfirmed", review.Unconfirmed)
+	printSection(fmt.Sprintf("STUCK CLAIMS older than %d days", int(domain.IdeaClaimStaleAfter.Hours()/24)), review.StuckClaims)
 	if len(review.Problems) > 0 {
 		if printed {
 			fmt.Fprintln(w)

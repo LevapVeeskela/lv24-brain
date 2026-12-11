@@ -28,6 +28,7 @@ func MergeDrivers() []MergeDriver {
 		{Name: "lv24-registry", Description: "lv24 brain registry keyed merge"},
 		{Name: "lv24-items", Description: "lv24 brain raw-zone item union merge"},
 		{Name: "lv24-takeaways", Description: "lv24 brain takeaway union merge"},
+		{Name: "lv24-ideas", Description: "lv24 brain idea key merge"},
 	}
 }
 
@@ -140,6 +141,8 @@ func driverCommand(name string) string {
 		return "items %O %A %B %L %P"
 	case "lv24-takeaways":
 		return "takeaways %O %A %B %L %P"
+	case "lv24-ideas":
+		return "ideas %O %A %B %L %P"
 	default:
 		return ""
 	}

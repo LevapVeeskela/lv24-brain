@@ -54,6 +54,50 @@ type Row struct {
 	Validity            Validity           `json:"validity"`
 	Relations           []domain.Relation  `json:"relations"`
 	Review              Review             `json:"review"`
+	// The backlog keys (S9) are present only when the idea has them, so a
+	// row without them is byte-identical to the 0.32 row.
+	Claim      *Claim      `json:"claim,omitempty"`
+	Completion *Completion `json:"completion,omitempty"`
+	Deferred   *Deferred   `json:"deferred,omitempty"`
+}
+
+// Claim is who works on a doing idea; Stale reports a claim older than the
+// stale limit (domain.IdeaClaimStaleAfter) at render time.
+type Claim struct {
+	Session string  `json:"session,omitempty"`
+	Harness string  `json:"harness,omitempty"`
+	Machine string  `json:"machine,omitempty"`
+	At      *string `json:"at"`
+	Holder  string  `json:"holder"`
+	Stale   bool    `json:"stale"`
+}
+
+// Completion records how a done idea was completed.
+type Completion struct {
+	Session   string `json:"session,omitempty"`
+	Harness   string `json:"harness,omitempty"`
+	Commit    string `json:"commit,omitempty"`
+	By        string `json:"by"`
+	Confirmed bool   `json:"confirmed"`
+}
+
+// Deferred is the marker of an idea an agent deferred.
+type Deferred struct {
+	Session    string  `json:"session,omitempty"`
+	Harness    string  `json:"harness,omitempty"`
+	Why        string  `json:"why"`
+	Seen       int     `json:"seen"`
+	LastSeenAt *string `json:"last_seen_at"`
+}
+
+// BacklogReview is the CLI and MCP review data shape: the frozen weekly
+// review plus the backlog sections (S9). Every section is an array.
+type BacklogReview struct {
+	WeeklyReview
+	FromAgents     []Row `json:"from_agents"`
+	DropCandidates []Row `json:"drop_candidates"`
+	Unconfirmed    []Row `json:"unconfirmed"`
+	StuckClaims    []Row `json:"stuck_claims"`
 }
 
 // Problem is one unparsable or conflicted idea file.
@@ -162,6 +206,37 @@ func RowOf(idea domain.Idea, withBody bool) Row {
 			ReviewAfter: Time(idea.ReviewSchedule.ReviewAfter),
 			ReviewedAt:  Time(idea.ReviewSchedule.ReviewedAt),
 		},
+		Claim:      claimOf(idea.LiveClaim()),
+		Completion: completionOf(idea),
+		Deferred:   deferredOf(idea.Deferred),
+	}
+}
+
+func claimOf(claim *domain.IdeaClaim) *Claim {
+	if claim == nil {
+		return nil
+	}
+	return &Claim{
+		Session: claim.Session, Harness: claim.Harness, Machine: claim.Machine,
+		At: Time(claim.At), Holder: claim.Holder(), Stale: claim.Stale(time.Now()),
+	}
+}
+
+func completionOf(idea domain.Idea) *Completion {
+	if idea.Completion == nil || idea.Status != domain.IdeaDone {
+		return nil
+	}
+	c := idea.Completion
+	return &Completion{Session: c.Session, Harness: c.Harness, Commit: c.Commit, By: string(c.By), Confirmed: c.Confirmed}
+}
+
+func deferredOf(deferred *domain.IdeaDeferred) *Deferred {
+	if deferred == nil {
+		return nil
+	}
+	return &Deferred{
+		Session: deferred.Session, Harness: deferred.Harness, Why: deferred.Why,
+		Seen: deferred.Seen, LastSeenAt: Time(deferred.LastSeenAt),
 	}
 }
 

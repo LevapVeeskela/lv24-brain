@@ -46,6 +46,7 @@ brain eval --corpus <copy> --tasks q.json   # a question set against a real data
 brain review                                # stale knowledge and pending proposals
 brain idea brief                            # today's ideas for the session block
 brain idea review [--stale-days 14]         # weekly review: overdue, stale, undated, old someday (read-only)
+brain plan [project] [--json]               # backlog: in work, next, from agents, unconfirmed, stuck claims
 brain memo add "call the bank" --pin       # personal scratch note
 brain sync --status --json                  # read-only sync state
 brain sync --push                           # commit, rebase, push
@@ -251,6 +252,57 @@ brain idea review [--project p|all] [--stale-days 14] [--json]
   for the owner's Inbox instead of creating it. The proposal's connection id is the reserved
   `agent`: `brain connection add` refuses that id; connections that already use it keep
   loading their items.
+
+The 0.33 backlog actions (the same names as `brain_idea(action=...)`). A CLI call with `--session`
+is an agent session; a CLI call without a session is the owner's. An absent `--session` takes
+`$BRAIN_SESSION_ID` and an absent `--harness` takes `$BRAIN_HARNESS` (every `brain idea`
+command); an explicit flag wins, and `--session ""` is the owner. Every MCP call is an agent, with
+or without `session_id`:
+
+```sh
+brain plan [project] [--json]                         # read-only backlog view of one project
+brain idea match "<task>" [--project p] [--limit 5]   # rank open, doing and someday ideas (max 10)
+brain idea start <id> --session <id> [--harness h] [--take-over]
+brain idea release <id> [--session <id>]
+brain idea done <id> [--commit <hex>] [--note "..."] [--session <id>]
+brain idea defer "<title>" --why "<one line>" --session <id> [--body-file f|-] [--due <when>] [--priority p]
+brain idea confirm <id>... | --all --project <p>      # owner only
+brain idea accept <id>... | --all --project <p>       # owner only
+```
+
+- `start` sets the idea `doing` and records the claim (session, harness, machine, time). Another
+  session's claim younger than 3 days refuses the start (exit 1, the holder is named) unless
+  `--take-over`; an older claim blocks nobody. `release` restores the status before `start`; an
+  agent releases only its own live claim or a stale one, the owner releases any claim.
+- `start` may take a `someday` item straight to `doing`; `release` puts it back to `someday`.
+- Claims are advisory between agents: `--take-over` is open to any agent once a claim is stale,
+  and to anyone who passes the flag. With a session, `edit --status`/`--project`, `drop`,
+  `reopen`, `rm` and `snooze` of an idea another holder has a live claim on are refused (exit 1,
+  the holder is named); the owner may do all of them.
+- An agent session may not `start` an idea it deferred itself in the same session (do it within
+  the task or leave it deferred); another session may, and the item stays under "from agents"
+  until accepted.
+- `done --session` completes only an idea the same session started and records it as
+  `completion.by: agent, confirmed: false`; without a session the completion is the owner's
+  and confirmed. Over MCP, `done` without `session_id` still works as in 0.32 but records an
+  unconfirmed agent completion and is refused on another session's live claim. `confirm` and
+  `accept` are refused for an agent session (exit 1) and for every MCP call; `accept <id>` also
+  marks reviewed an agent idea whose deferred block an older engine dropped.
+- `defer` writes an agent-origin, unreviewed idea (`someday`, or `open` with a due; priority low
+  unless given), at most 5 per session, trashed ones included. The cap guards against a runaway
+  session, not a security boundary. The same normalised title or a near-duplicate text of a live
+  idea of the project writes nothing: a deferred idea counts the sighting (`seen + 1`, at most
+  99), and the answer names the existing id.
+- `match` uses the lexical full-text index only: it never starts an index repair and never sends
+  the task text to an embedding provider, even with hybrid search on. When the index cannot be
+  used (missing or waiting for a repair) it prints nothing and a note, never an error. Ideas stay
+  out of `brain context` and the session bootstrap.
+- `review` adds the sections from agents (deferred, not accepted), drop candidates (deferred and
+  untouched for 30 days), done by agents (unconfirmed) and stuck claims; nothing changes by itself.
+- `edit --status` (and the local API and the MCP `update`) clears a claim when the idea leaves
+  `doing` and a completion when it leaves `done`; MCP refuses a status edit to `doing` or `done`
+  with or without `session_id`, and `start`, `release` and `defer` without one. In server mode
+  every backlog action answers "not supported".
 
 ## Memos
 

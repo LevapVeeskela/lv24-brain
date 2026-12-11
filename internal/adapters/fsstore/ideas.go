@@ -54,7 +54,13 @@ type ideaFrontmatter struct {
 	Source                *ideaSourceFrontmatter `yaml:"source,omitempty"`
 	CompletedAt           string                 `yaml:"completed_at,omitempty"`
 	CompletionNote        string                 `yaml:"completion_note,omitempty"`
-	CreatedAt             time.Time              `yaml:"created_at,omitempty"`
+	// claim, completion and deferred are the optional S9 backlog keys. They
+	// are nested mappings under new top-level keys: an engine up to 0.32
+	// decodes the frontmatter without KnownFields and skips them.
+	Claim      *ideaClaimFrontmatter      `yaml:"claim,omitempty"`
+	Completion *ideaCompletionFrontmatter `yaml:"completion,omitempty"`
+	Deferred   *ideaDeferredFrontmatter   `yaml:"deferred,omitempty"`
+	CreatedAt  time.Time                  `yaml:"created_at,omitempty"`
 }
 
 func ideaSourceToFrontmatter(source *domain.IdeaSource) *ideaSourceFrontmatter {
@@ -159,6 +165,9 @@ func renderIdea(idea domain.Idea, updatedAt time.Time) ([]byte, error) {
 		Source:                ideaSourceToFrontmatter(idea.Source),
 		CompletedAt:           formatIdeaTime(idea.CompletedAt),
 		CompletionNote:        idea.CompletionNote,
+		Claim:                 ideaClaimToFrontmatter(idea.Claim),
+		Completion:            ideaCompletionToFrontmatter(idea.Completion),
+		Deferred:              ideaDeferredToFrontmatter(idea.Deferred),
 		CreatedAt:             idea.CreatedAt.UTC(),
 	}
 	body := strings.TrimRight(idea.Body, "\n")
@@ -193,6 +202,40 @@ func readIdeaFileAs(path, projectID string, trashed bool) (domain.Idea, error) {
 	if err != nil {
 		return domain.Idea{}, err
 	}
+	return decodeIdeaFile(raw, path, projectID, trashed, true)
+}
+
+// ValidateIdeaFile applies every rule the idea reader applies to the bytes of
+// one idea file, so a writer outside the store (the lv24-ideas merge driver)
+// can refuse to leave a file the reader would report as a problem. path is
+// the repository-relative %P path; when it is empty the file-name check is
+// skipped. A path of the form projects/<id>/ideas/<file> also names the
+// project the file must belong to.
+func ValidateIdeaFile(raw []byte, path string) error {
+	check := strings.TrimSpace(path) != ""
+	if !check {
+		path = "idea.md"
+	}
+	_, err := decodeIdeaFile(raw, path, ideaPathProject(path), false, check)
+	return err
+}
+
+// ideaPathProject returns <id> of a projects/<id>/ideas/<file> path, or "".
+func ideaPathProject(path string) string {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	if len(parts) < 4 {
+		return ""
+	}
+	tail := parts[len(parts)-4:]
+	if tail[0] != "projects" || tail[2] != "ideas" || tail[1] == "" {
+		return ""
+	}
+	return tail[1]
+}
+
+// decodeIdeaFile is the pure part of the reader: raw bytes to a validated
+// idea. checkStem compares the file name with the id.
+func decodeIdeaFile(raw []byte, path, projectID string, trashed, checkStem bool) (domain.Idea, error) {
 	if reason := conflictMarkerReason(raw); reason != "" {
 		return domain.Idea{}, ideaProblem(path, reason)
 	}
@@ -218,7 +261,7 @@ func readIdeaFileAs(path, projectID string, trashed bool) (domain.Idea, error) {
 	if !domain.IsRecordID(ports.RecordIdea, id) {
 		return domain.Idea{}, ideaProblem(path, fmt.Sprintf("%q is not an idea id", id))
 	}
-	if stem := strings.TrimSuffix(filepath.Base(path), ".md"); stem != id && !(trashed && trashStemMatches(stem, id)) {
+	if stem := strings.TrimSuffix(filepath.Base(path), ".md"); checkStem && stem != id && !(trashed && trashStemMatches(stem, id)) {
 		return domain.Idea{}, ideaProblem(path,
 			fmt.Sprintf("file name %q does not match id %q", stem, id))
 	}
@@ -250,6 +293,10 @@ func readIdeaFileAs(path, projectID string, trashed bool) (domain.Idea, error) {
 	if err != nil {
 		return domain.Idea{}, ideaProblem(path, err.Error())
 	}
+	claim, completion, deferred, err := ideaBacklogFromFrontmatter(frontmatter)
+	if err != nil {
+		return domain.Idea{}, ideaProblem(path, err.Error())
+	}
 	idea := domain.Idea{
 		ID:                  id,
 		ProjectID:           strings.TrimSpace(frontmatter.ProjectID),
@@ -264,6 +311,9 @@ func readIdeaFileAs(path, projectID string, trashed bool) (domain.Idea, error) {
 		Source:              ideaSourceFromFrontmatter(frontmatter.Source),
 		CompletedAt:         completedAt,
 		CompletionNote:      frontmatter.CompletionNote,
+		Claim:               claim,
+		Completion:          completion,
+		Deferred:            deferred,
 		Provenance:          provenanceFromFrontmatter(frontmatter.provenanceFrontmatter),
 		Validity:            validity,
 		MergeInfo:           merge,

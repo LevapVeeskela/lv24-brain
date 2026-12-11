@@ -262,6 +262,11 @@ connectors/*/items/*.md merge=lv24-items
 projects/*/takeaways/*.md merge=lv24-takeaways
 global/takeaways/*.md merge=lv24-takeaways
 
+# Ideas merge key by key: a claim race keeps the newer claim, a deferred
+# marker keeps the larger seen count. A clone without the driver (an engine
+# up to 0.32) falls back to git's normal text merge.
+projects/*/ideas/*.md merge=lv24-ideas
+
 # Checkpoints hold host-specific cursors; they are gitignored and must never be
 # merged or end up in a conflict even if an older checkout tracked them.
 connectors/*/checkpoints/*.json -merge -text
