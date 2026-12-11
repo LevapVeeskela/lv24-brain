@@ -14,7 +14,7 @@ func TestSettingDefsAreClosedAndValid(t *testing.T) {
 		SettingCaptureLevel, SettingCaptureEnforce, SettingCaptureTranscript,
 		SettingReflectionMode, SettingReflectionWorker,
 		SettingRetentionAuditDays, SettingRetentionRevisionDays, SettingRetentionEventDays, SettingRetentionTranscriptDays,
-		SettingDatasetsEnabled, SettingDatasetsUserConsent, SettingAuditAdminReads, SettingRequireReason,
+		SettingDatasetsEnabled, SettingDatasetsUserConsent, SettingDatasetsRetentionDays, SettingAuditAdminReads, SettingRequireReason,
 	}
 	defs := SettingDefs()
 	if len(defs) != len(want) {

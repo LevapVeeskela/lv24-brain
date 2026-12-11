@@ -133,6 +133,7 @@ func runVisibilityRouteWalk(t *testing.T, store httpapi.Store) {
 		_, probed := visibilityReadRoutes[route]
 		probed = probed || sessionWalkRoutes[route] // walked by TestSessionRouteWalk*
 		probed = probed || programWalkRoutes[route] // walked by TestProgramRouteWalk*
+		probed = probed || datasetWalkRoutes[route] // walked by TestDatasetRouteWalk*
 		_, exempt := visibilityExemptRoutes[route]
 		if probed == exempt {
 			t.Fatalf("route %q needs exactly one visibility decision: add a probe to visibilityReadRoutes or a reason to visibilityExemptRoutes", route)
@@ -166,16 +167,20 @@ func runVisibilityRouteWalk(t *testing.T, store httpapi.Store) {
 	}
 }
 
-func newWalkFixture(t *testing.T, store httpapi.Store) (*httpapi.API, *walkFixture) {
+func newWalkFixture(t *testing.T, store httpapi.Store, configure ...func(*httpapi.Config)) (*httpapi.API, *walkFixture) {
 	t.Helper()
 	ctx := context.Background()
-	api, err := httpapi.New(httpapi.Config{
+	cfg := httpapi.Config{
 		Secret:         []byte("visibility-walk-signing-key-123456"),
 		AccessTTL:      5 * time.Minute,
 		RefreshTTL:     time.Hour,
 		SSEHeartbeat:   time.Hour,
 		PasswordParams: auth.Argon2Params{Memory: 8 * 1024, Iterations: 1, Parallelism: 1},
-	}, store)
+	}
+	for _, apply := range configure {
+		apply(&cfg)
+	}
+	api, err := httpapi.New(cfg, store)
 	if err != nil {
 		t.Fatalf("httpapi.New: %v", err)
 	}

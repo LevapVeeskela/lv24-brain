@@ -55,8 +55,15 @@ func TestExchangeRouteWalkPostgres(t *testing.T) {
 
 func newExchangeWalk(t *testing.T, base httpapi.Store) *exchangeWalk {
 	t.Helper()
+	_, w := newExchangeWalkWith(t, base)
+	return w
+}
+
+// newExchangeWalkWith also returns the API, built with configure.
+func newExchangeWalkWith(t *testing.T, base httpapi.Store, configure ...func(*httpapi.Config)) (*httpapi.API, *exchangeWalk) {
+	t.Helper()
 	store := &auditSwitchStore{Store: base}
-	_, f := newWalkFixture(t, store)
+	api, f := newWalkFixture(t, store, configure...)
 	w := &exchangeWalk{walkFixture: f, store: store, users: map[string]string{}}
 	ctx := context.Background()
 	for _, actor := range walkActors {
@@ -99,7 +106,7 @@ func newExchangeWalk(t *testing.T, base httpapi.Store) *exchangeWalk {
 		}
 		w.otherRecords = append(w.otherRecords, walkRecord{kind: "note", visibility: domain.Visibility(visibility), id: created.ID})
 	}
-	return w
+	return api, w
 }
 
 func (w *exchangeWalk) mintToken(record httpapi.APITokenRecord) string {

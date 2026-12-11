@@ -47,6 +47,8 @@ type wp6Fixture struct {
 	aclFixture
 	faults *faultStore
 	super  string
+	// api runs dataset jobs in tests (handlers_datasets_test.go).
+	api *API
 }
 
 func newWP6Fixture(t *testing.T, mutate func(*Config)) wp6Fixture {
@@ -79,6 +81,7 @@ func newWP6Fixture(t *testing.T, mutate func(*Config)) wp6Fixture {
 			tokens: map[string]string{}, users: map[string]UserRecord{},
 		},
 		faults: store,
+		api:    api,
 	}
 	for login, role := range map[string]domain.Role{
 		"alice": domain.RoleMember, "bob": domain.RoleMember, "carol": domain.RoleMember,

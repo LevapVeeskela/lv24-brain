@@ -906,9 +906,12 @@ func TestDatasetServerModeRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, _, stderr := runForTest(t, "dataset", "build", "--recipe", "decision-rationale", "--out", filepath.Join(t.TempDir(), "srv-out"), "--config", srvCfg)
-	if code != 1 || !strings.Contains(stderr, "server jobs") {
-		t.Fatalf("server build exit=%d stderr=%q", code, stderr)
+	// In server mode build is a server job (dataset_server_test.go); with no
+	// reachable server it fails and writes nothing.
+	srvOut := filepath.Join(t.TempDir(), "srv-out")
+	code, _, stderr := runForTest(t, "dataset", "build", "--recipe", "decision-rationale", "--out", srvOut, "--config", srvCfg)
+	if _, statErr := os.Stat(srvOut); code != 1 || !strings.Contains(stderr, "brain dataset build:") || statErr == nil {
+		t.Fatalf("server build exit=%d stderr=%q out=%v", code, stderr, statErr)
 	}
 
 	// recipes and inspect still work when config is server mode.

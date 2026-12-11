@@ -117,6 +117,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		PublicURL:         cfg.PublicURL,
 		MachineIdleExpiry: cfg.MachineIdleExpiry,
 		TranscriptDir:     transcriptDir(cfg.DataDir),
+		DatasetDir:        datasetDir(cfg.DataDir),
 		SettingDefaults:   retentionSettingDefaults(cfg),
 		PasswordParams:    cfg.PasswordParams,
 		OIDC:              provider,
@@ -306,6 +307,17 @@ func (s *Server) Run(ctx context.Context) error {
 	defer func() {
 		stopJobs()
 		<-jobDone
+	}()
+	// Dataset jobs (S6 §8) run one at a time until the same stop; a job still
+	// running at shutdown is marked interrupted by the next start.
+	datasetsDone := make(chan struct{})
+	go func() {
+		defer close(datasetsDone)
+		s.api.RunDatasetJobs(jobCtx)
+	}()
+	defer func() {
+		stopJobs()
+		<-datasetsDone
 	}()
 
 	metricsSrv, err := s.startMetrics()

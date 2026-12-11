@@ -93,6 +93,59 @@
           "refused": { "type": "integer" }
         }
       },
+      "DatasetJobCreate": {
+        "type": "object",
+        "required": ["recipe"],
+        "properties": {
+          "scope": { "type": "string", "enum": ["me", "org"], "default": "me" },
+          "recipe": { "type": "string", "description": "A recipe of brain dataset recipes" },
+          "format": { "type": "string", "enum": ["chat", "alpaca", "sharegpt", "dpo", "triplets"] },
+          "filter": { "type": "object", "properties": {
+            "projects": { "type": "array", "items": { "type": "string" } },
+            "since": { "type": "string", "format": "date-time" },
+            "until": { "type": "string", "format": "date-time" },
+            "kinds": { "type": "array", "items": { "type": "string" } },
+            "minTrust": { "type": "string" },
+            "harness": { "type": "string" },
+            "model": { "type": "string" },
+            "includeUnreviewed": { "type": "boolean" },
+            "includeProposed": { "type": "boolean" } } },
+          "seed": { "type": "integer", "format": "int64" },
+          "validationPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 10 },
+          "strict": { "type": "boolean", "default": true },
+          "keepRejected": { "type": "boolean" },
+          "dryRun": { "type": "boolean" }
+        }
+      },
+      "DatasetJob": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "userId": { "type": "string" },
+          "scope": { "type": "string", "enum": ["me", "org"] },
+          "projects": { "type": "array", "items": { "type": "string" } },
+          "request": { "type": "object", "description": "The validated create body (recipe, format, filter, seed, validationPercent, strict, keepRejected, dryRun)" },
+          "reason": { "type": "string" },
+          "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },
+          "errorCode": { "type": "string", "description": "interrupted, timeout, too_large, consent, audit_unavailable, requester_gone, forbidden, disabled, invalid or internal" },
+          "errorMessage": { "type": "string" },
+          "result": { "type": "object", "properties": {
+            "examples": { "type": "integer" }, "train": { "type": "integer" }, "validation": { "type": "integer" },
+            "rejected": { "type": "integer" }, "bytes": { "type": "integer", "format": "int64" },
+            "manifest": { "type": "object", "description": "The dataset manifest (counts, files with SHA-256, consent basis by user id, scrub summary)" } } },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "startedAt": { "type": "string", "format": "date-time" },
+          "finishedAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "created + datasets.retention_days; the job and its files are deleted after it" }
+        }
+      },
+      "DatasetConsent": {
+        "type": "object",
+        "properties": {
+          "consent": { "type": "string", "enum": ["none", "own", "org"] },
+          "requireUserConsent": { "type": "boolean" }
+        }
+      },
       "ImportSummary": {
         "type": "object",
         "properties": {
@@ -1557,6 +1610,100 @@
           "403": { "description": "Missing capability or token scope; a visibility the caller cannot give; machine_token_forbidden" },
           "413": { "description": "archive_too_large" },
           "500": { "description": "import_incomplete, with the partial summary in result" }
+        }
+      }
+    },
+    "/v1/datasets": {
+      "post": {
+        "summary": "Create a dataset job (S6 §8)",
+        "description": "Queues one dataset build; the server runs jobs one at a time and the job result holds counts and the manifest, never record text. scope=me needs datasets.own (member, admin, superadmin) and admits only the caller's own records; scope=org needs datasets.run (superadmin) and admits the caller's records and those of users whose dataset consent is org (every user when datasets.require_user_consent is false); another user's records are always scrubbed in strict mode. The job reads only the projects the caller can read when it is created (the token's project allow-list applies), narrowed again to the requester's access when it runs, through the same visibility filter as the requester's own reads. Other users' private records are written to the audit of reads before any file exists (the job fails with audit_unavailable otherwise; an org job needs X-Access-Reason when access.require_reason is on). strict defaults to true and is forced for scope=org; validationPercent defaults to 10. A token needs the write scope (a job spends server CPU and disk). Limits: 3 open jobs per user, 50 per server (429 too_many_jobs; the count and the insert are one atomic step), 30 minutes per job, 1,000,000 examples and 512 MiB of example text, 1 GiB of files. Machine-bound tokens are refused. Every create is a dataset.create security audit row.",
+        "parameters": [ { "name": "X-Access-Reason", "in": "header", "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetJobCreate" } } } },
+        "responses": {
+          "202": { "description": "The queued job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetJob" } } } },
+          "400": { "description": "Invalid recipe, format, filter or options; access_reason_required" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Missing capability or token scope; machine_token_forbidden; datasets_disabled (setting datasets.enabled)" },
+          "404": { "description": "A named project is not readable" },
+          "429": { "description": "too_many_jobs" },
+          "503": { "description": "datasets_unavailable: the server has no data directory" }
+        }
+      },
+      "get": {
+        "summary": "List dataset jobs, newest first",
+        "description": "The caller's own jobs; all=true lists every job, needs datasets.run (superadmin) and writes a dataset.list_all security audit row. Jobs past retention are not listed. Token scope read; works while datasets.enabled is off.",
+        "parameters": [
+          { "name": "all", "in": "query", "schema": { "type": "boolean", "default": false } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 200, "maximum": 200 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Jobs", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetJob" } } } } } } },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Missing capability; machine_token_forbidden" },
+          "503": { "description": "datasets_unavailable" }
+        }
+      }
+    },
+    "/v1/datasets/consent": {
+      "get": {
+        "summary": "The caller's dataset consent (S6 §7)",
+        "responses": { "200": { "description": "Consent and the require-user-consent setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetConsent" } } } }, "401": { "description": "Not authenticated" }, "403": { "description": "machine_token_forbidden" } }
+      },
+      "put": {
+        "summary": "Set the caller's dataset consent: none, own or org",
+        "description": "org lets a superadmin include the caller's data in organisation datasets. Needs a member account and a token with the write scope; a dataset.consent security audit row records the change.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["consent"], "properties": { "consent": { "type": "string", "enum": ["none", "own", "org"] } } } } } },
+        "responses": { "200": { "description": "The stored consent", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetConsent" } } } }, "400": { "description": "Invalid consent" }, "401": { "description": "Not authenticated" }, "403": { "description": "machine_token_forbidden or missing role or scope" } }
+      }
+    },
+    "/v1/datasets/{id}": {
+      "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+      "get": {
+        "summary": "A dataset job: status, counts and manifest",
+        "description": "The job's owner, or a holder of datasets.run; anyone else gets 404, and so does a job past retention. Token scope read; works while datasets.enabled is off.",
+        "responses": { "200": { "description": "The job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetJob" } } } }, "401": { "description": "Not authenticated" }, "403": { "description": "Missing capability or token scope; machine_token_forbidden" }, "404": { "description": "Not found" } }
+      },
+      "delete": {
+        "summary": "Delete a dataset job and its files",
+        "description": "Cancels an open job first. The owner or a holder of datasets.run; token scope write; works while datasets.enabled is off and for a job past retention. A dataset.delete security audit row names the recipe, the scope and the counts.",
+        "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Missing role or token scope; machine_token_forbidden" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/v1/datasets/{id}/cancel": {
+      "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+      "post": {
+        "summary": "Cancel a queued or running dataset job",
+        "description": "Its partial files are removed; the job stays listed as cancelled until it expires. Token scope write; works while datasets.enabled is off. A dataset.cancel security audit row.",
+        "responses": { "200": { "description": "The cancelled job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetJob" } } } }, "401": { "description": "Not authenticated" }, "403": { "description": "Missing role or token scope; machine_token_forbidden" }, "404": { "description": "Not found" }, "409": { "description": "The job has already finished" } }
+      }
+    },
+    "/v1/datasets/{id}/download-link": {
+      "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+      "post": {
+        "summary": "Mint a single-use download link (15 minutes)",
+        "description": "Only for the account that created the job, once it succeeded with files (not a dry run), while the credential can read every project of the job. Needs a token with the write scope (a link is a new credential) and datasets.enabled on. A new link revokes the job's older unused links (one live link per job); an account holds at most 5 live links. The link is a bearer secret: whoever holds it can download once within 15 minutes without signing in. It is bound to the job and to the credential that minted it (a revoked token or logged-out session makes it useless), and to the account only when an Authorization header is sent. Server logs redact it; keep it out of proxy logs.",
+        "responses": {
+          "201": { "description": "The link", "content": { "application/json": { "schema": { "type": "object", "properties": { "url": { "type": "string" }, "link": { "type": "string" }, "expiresAt": { "type": "string", "format": "date-time" } } } } } },
+          "404": { "description": "Not found, or not the job's owner" },
+          "409": { "description": "dataset_not_ready" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "insufficient_scope (a read-only token); datasets_disabled; machine_token_forbidden" },
+          "429": { "description": "rate_limited: 5 live links for this account (or the server backstop of 1024)" }
+        }
+      }
+    },
+    "/v1/datasets/{id}/download": {
+      "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+      "get": {
+        "summary": "Download a dataset job as a zip",
+        "description": "The single-use link is the credential; an Authorization header, if sent, must belong to the same account and not be machine-bound. Every failure is 404 and consumes the link: unknown, used, expired or another job's link, a revoked credential, another account, a job past retention, datasets.enabled off, or an owner that is gone or can no longer read every project of the job. A dataset.download security audit row is written before the first byte. A Range header is ignored: the answer is always the full zip with 200 (Accept-Ranges: none). HEAD is 405 (Allow: GET) and does not use the link. The zip holds the dataset directory (data/*.jsonl, scrub-report.json, DATASET_CARD.md, manifest.json last); verify it with brain dataset inspect.",
+        "security": [],
+        "parameters": [ { "name": "link", "in": "query", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "attachment; filename=brain-dataset-<recipe>-<id>.zip", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "404": { "description": "Not found" },
+          "405": { "description": "HEAD (or any method but GET); Allow: GET; the link is not used" }
         }
       }
     },

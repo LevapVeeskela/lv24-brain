@@ -69,6 +69,9 @@ type Config struct {
 	// TranscriptDir is where session transcripts are stored (S4 §6.2), one
 	// gzip file per session; empty refuses transcript uploads.
 	TranscriptDir string
+	// DatasetDir is where dataset jobs write their files (S6 §8), one directory
+	// per job; empty disables dataset jobs (503 datasets_unavailable).
+	DatasetDir string
 	// SettingDefaults replaces built-in setting defaults (S4 §7): the
 	// server passes its environment values of the retention keys here, so
 	// a key that is not set shows and applies them. Keys and values are
@@ -126,6 +129,8 @@ type API struct {
 	transcriptLocks [64]sync.Mutex
 	// logStreams counts open GET /v1/logs/stream connections (handlers_logs.go).
 	logStreams logStreamSlots
+	// datasets runs dataset jobs and holds their download links (datasets.go).
+	datasets *datasetService
 
 	handlerOnce sync.Once
 	handler     http.Handler
@@ -241,6 +246,7 @@ func New(cfg Config, store Store) (*API, error) {
 	if cfg.Metrics != nil {
 		cfg.Metrics.SetSSEClients(api.broker.subscriberCount)
 	}
+	api.datasets = newDatasetService(api)
 	api.routes()
 	return api, nil
 }
@@ -397,6 +403,18 @@ func (a *API) routes() {
 	// LvEF export and import (S4 §10, handlers_exchange.go).
 	a.authedCap("POST /v1/export", a.exportArchive, domain.CapExportOwn)
 	a.authedCap("POST /v1/import", a.importArchive, domain.CapImport)
+
+	// Dataset jobs (S6 §8, handlers_datasets.go). The download is public: its
+	// single-use link is the credential.
+	a.authedCapScopeInHandler("POST /v1/datasets", a.createDatasetJob, domain.CapDatasetOwn)
+	a.authedCap("GET /v1/datasets", a.listDatasetJobs, domain.CapDatasetOwn)
+	a.authedCap("GET /v1/datasets/consent", a.getDatasetConsent, domain.CapDatasetOwn)
+	a.authed("PUT /v1/datasets/consent", a.putDatasetConsent, domain.RoleMember, false)
+	a.authedCap("GET /v1/datasets/{id}", a.getDatasetJob, domain.CapDatasetOwn)
+	a.authed("POST /v1/datasets/{id}/cancel", a.cancelDatasetJob, domain.RoleMember, false)
+	a.authed("DELETE /v1/datasets/{id}", a.deleteDatasetJob, domain.RoleMember, false)
+	a.authedCap("POST /v1/datasets/{id}/download-link", a.createDatasetLink, domain.CapDatasetOwn)
+	a.mux.HandleFunc("GET /v1/datasets/{id}/download", a.downloadDataset)
 
 	a.authed("POST /v1/events/ticket", a.createEventTicket, domain.RoleViewer, false)
 	a.authed("GET /v1/events", a.events, domain.RoleViewer, true)

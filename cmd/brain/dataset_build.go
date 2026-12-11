@@ -57,6 +57,11 @@ type datasetBuildFlags struct {
 	asJSON                       bool
 	cfgPath                      string
 	cfgSet                       bool
+	// Server mode only (S6 §8): the job scope, the access reason, return
+	// after queueing, and whether --strict was given at all.
+	scope, reason string
+	detach        bool
+	strictSet     bool
 }
 
 // datasetBuildReport is the --json payload of `dataset build`.
@@ -107,6 +112,9 @@ func parseDatasetBuildFlags(args []string, stderr io.Writer) (datasetBuildFlags,
 	fs.BoolVar(&f.includeFailed, "include-failed", false, "session-trajectories: also emit failed sessions (meta set=failed)")
 	fs.IntVar(&f.maxExamples, "max-examples", 0, fmt.Sprintf("stop when the recipe emits more examples (default %d)", dataset.DefaultMaxExamples))
 	fs.Int64Var(&f.maxBytes, "max-bytes", 0, fmt.Sprintf("stop when the examples hold more text bytes (default %d)", dataset.DefaultMaxBytes))
+	fs.StringVar(&f.scope, "scope", "", "server mode: me (default) or org (superadmin, user consent applies)")
+	fs.StringVar(&f.reason, "reason", "", "server mode: access reason sent with an org job")
+	fs.BoolVar(&f.detach, "detach", false, "server mode: print the queued job and return without waiting")
 	fs.BoolVar(&f.asJSON, "json", false, "print JSON")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
@@ -116,6 +124,9 @@ func parseDatasetBuildFlags(args []string, stderr io.Writer) (datasetBuildFlags,
 	fs.Visit(func(fl *flag.Flag) {
 		if fl.Name == "config" {
 			f.cfgSet = true
+		}
+		if fl.Name == "strict" {
+			f.strictSet = true
 		}
 	})
 	if err := f.check(fs.Args()); err != nil {
@@ -134,7 +145,7 @@ func (f *datasetBuildFlags) check(rest []string) error {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(rest, " "))
 	case f.recipe == "":
 		return errors.New("--recipe is required (see brain dataset recipes)")
-	case f.out == "" && !f.dryRun:
+	case f.out == "" && !f.dryRun && !f.detach:
 		return errors.New("--out is required (a directory outside the data directory)")
 	case f.validationPercent < 0 || f.validationPercent > 100:
 		return errors.New("--validation-percent must be between 0 and 100")
@@ -217,8 +228,10 @@ func buildDataset(ctx context.Context, f datasetBuildFlags, stdout, stderr io.Wr
 		return 0, err
 	}
 	if cfg.Mode == config.ModeServer {
-		fmt.Fprintln(stderr, "brain dataset build: refused in server mode: dataset builds on a server run as server jobs, which come in a later release; brain dataset recipes and inspect work in every mode")
-		return 1, nil
+		return runServerDatasetBuild(ctx, cfg, f, stdout, stderr)
+	}
+	if f.scope != "" || f.reason != "" || f.detach {
+		return 0, usageError(errors.New("--scope, --reason and --detach apply to server mode only"))
 	}
 	filter, err := f.filter(time.Now())
 	if err != nil {

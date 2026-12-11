@@ -305,6 +305,7 @@ type Store interface {
 	SettingsStore
 	AccessAuditStore
 	ProgramStore
+	DatasetJobStore
 
 	Ping(ctx context.Context) error
 

@@ -31,7 +31,7 @@ brain status
 | Sync and index | `sync`, `index`, `hooks`, `event`, `graphs`, `code` |
 | Connectors | `connection`, `connector`, `agent`, `secret` |
 | Server mode | `login`, `logout`, `password`, `token`, `serve` |
-| Portability | `migrate`, `export`, `import`, `dataset` (`recipes`, `build`, `inspect`) |
+| Portability | `migrate`, `export`, `import`, `dataset` (`recipes`, `build`, `inspect`; server: `jobs`, `status`, `wait`, `download`, `cancel`, `delete`, `consent`) |
 | Maintenance | `update`, `eval`, `completion`, `version`, `help` |
 
 `brain help` is authoritative for flags. Common task-shaped entry points:
@@ -157,8 +157,12 @@ gone still exits 0 with `already promoted`, says the record is not among the liv
 `record_missing`. `brain record restore <id>` refuses (exit 1) a record whose `source.proposal_id`
 another live record already holds, naming that record, and `brain record merge --rollback` refuses
 the whole rollback before any write when it would restore such a record; both hold the lock of each
-affected proposal while they check and write. Proposals are
-machine-local, so reopen on the machine that promoted.
+affected proposal while they check and write. In local and git mode proposals
+are machine-local, so reopen on the machine that promoted. In server mode they
+live on the server: `brain promote <id>` promotes, dismisses or snoozes one
+proposal there, while `--reopen` and bulk `--source` exit 2, because the server
+does not store a record's source and cannot tell whether a promoted record is
+still live.
 `brain record review --source <connection> [--project <id>] [--limit N] [--dry-run] --yes [--json]`
 marks reviewed every unreviewed record whose primary origin is that connection, like
 `brain record review <id>`; other origins are never touched, a malformed origin is counted as
@@ -414,8 +418,8 @@ brain takeaway promote <tk-id> --global [--json]
 
 ## Datasets
 
-`brain dataset` builds and verifies deterministic training datasets in `local` and `git` modes. There
-is no MCP tool. The full guide is [datasets.md](datasets.md).
+`brain dataset` builds and verifies deterministic training datasets: locally in `local` and `git`
+modes, as server jobs in `server` mode. There is no MCP tool. The full guide is [datasets.md](datasets.md).
 
 ```sh
 brain project set <id> --dataset allow|deny      # local/git consent in registry.json (default deny)
@@ -426,6 +430,16 @@ brain dataset build --recipe <name> --out <dir> [--project <id>]... [--since <t>
                     [--seed <n>] [--validation-percent <0..100>] [--strict] [--keep-rejected] [--dry-run]
                     [--queries <file>] [--include-failed] [--max-examples <n>] [--max-bytes <n>] [--json]
 brain dataset inspect <dir> [--samples <n>] [--json]
+
+# server mode (S6 §8): build queues a server job, waits, downloads and verifies
+brain dataset build --recipe <name> --out <dir> [--scope me|org] [--reason <text>] [--detach] [selection flags]
+brain dataset jobs [--all] [--json]
+brain dataset status <job> [--json]
+brain dataset wait <job> [--out <dir>] [--json]
+brain dataset download <job> --out <dir> [--json]
+brain dataset cancel <job> [--json]
+brain dataset delete <job> [--json]
+brain dataset consent [none|own|org] [--json]
 ```
 
 - Consent is per project in `registry.json` (`dataset: allow | deny`, absent means `deny`).
@@ -435,7 +449,13 @@ brain dataset inspect <dir> [--samples <n>] [--json]
 - `--out` must be outside the data directory (and outside the git data repo work tree) and empty or new;
   `--dry-run` omits `--out` (or checks it without creating it), prints counts (`skipped` per reason) and the scrub report, and writes nothing.
 - `--queries <file>` loads labelled queries for `retrieval-triplets` (reports line numbers on bad JSON or query entries); `--include-failed` includes failed sessions (`meta.set=failed`) in `session-trajectories`.
-- Server mode refuses `brain dataset build` and `brain project set --dataset` (server jobs and per-user consent come in a later release); `recipes` and `inspect` work in every mode.
+- In server mode `build` is a server job: `--scope me` (default) reads your own records, `--scope org`
+  (superadmin) adds users whose consent is `org` (`brain dataset consent org`); the archive is fetched
+  through a single-use link, verified against the job and like `inspect`, and only then moved into `--out`
+  (a mismatch exits non-zero and leaves nothing). `--queries`, `--include-failed`,
+  `--max-examples` and `--max-bytes` are local only; `jobs`, `status`, `wait`, `download`, `cancel`, `delete`
+  and `consent` are server only. `brain project set --dataset` is refused in server mode. See
+  [datasets.md](datasets.md#server-dataset-jobs).
 - `brain dataset inspect` exits `1` when any file hash, size, file list, line count, or `chat` split group check fails.
 
 ## Exit codes

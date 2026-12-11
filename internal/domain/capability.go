@@ -59,6 +59,10 @@ const (
 	CapExportAll Capability = "exchange.export"
 	// CapImport imports an LvEF archive as the caller (POST /v1/import).
 	CapImport Capability = "exchange.import"
+	// CapDatasetOwn runs dataset jobs over the caller's own data
+	// (POST /v1/datasets with scope=me, S6 §8) and sets the caller's dataset
+	// consent. Organisation jobs need CapRunDatasetJobs.
+	CapDatasetOwn Capability = "datasets.own"
 )
 
 // allCapabilities lists every capability in table order.
@@ -68,6 +72,7 @@ var allCapabilities = []Capability{
 	CapReadAudit, CapManageAdmins, CapManageSettings, CapRunDatasetJobs,
 	CapDeleteUserData, CapReadOwnMachines, CapManageOwnMachines, CapReadSettings,
 	CapExportOwn, CapExportAll, CapImport,
+	CapDatasetOwn,
 }
 
 // capabilityScope is the API token scope a capability needs: a scoped token
@@ -92,6 +97,7 @@ var capabilityScope = map[Capability]TokenScope{
 	CapExportOwn:         TokenScopeRead,
 	CapExportAll:         TokenScopeSuperadmin,
 	CapImport:            TokenScopeSuperadmin,
+	CapDatasetOwn:        TokenScopeRead,
 }
 
 // roleCapabilities is the S4 §4 table. A viewer writes nothing and has no
@@ -103,12 +109,14 @@ var roleCapabilities = map[Role][]Capability{
 		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 		CapReadOwnMachines, CapManageOwnMachines,
 		CapExportOwn,
+		CapDatasetOwn,
 	},
 	RoleAdmin: {
 		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 		CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
 		CapReadAudit, CapReadOwnMachines, CapManageOwnMachines, CapReadSettings,
 		CapExportOwn,
+		CapDatasetOwn,
 	},
 	RoleSuperadmin: slices.Clone(allCapabilities),
 }

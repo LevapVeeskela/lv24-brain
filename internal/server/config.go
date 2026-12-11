@@ -553,3 +553,13 @@ func transcriptDir(dataDir string) string {
 	}
 	return filepath.Join(dataDir, "transcripts")
 }
+
+// datasetDir is where dataset jobs write their files: the datasets/
+// subdirectory of the data directory (the brain_data volume), or empty
+// (dataset jobs refused) when no data directory is configured.
+func datasetDir(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "datasets")
+}

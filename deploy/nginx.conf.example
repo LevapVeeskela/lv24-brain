@@ -68,6 +68,17 @@ server {
         proxy_send_timeout 30m;
     }
 
+    # Dataset downloads (GET /v1/datasets/<id>/download?link=dsl_...): the
+    # query string carries a single-use bearer link, so this location is not
+    # access-logged (or log $uri, never $request or $request_uri). The zip
+    # streams unbuffered; a dataset is at most 1 GiB.
+    location ~ ^/v1/datasets/[^/]+/download$ {
+        access_log off;
+        proxy_buffering off;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 10m;
+    }
+
     # Server-sent events: the revision stream and the server log stream.
     # No buffering, and a read timeout well above BRAIN_SSE_HEARTBEAT (15s)
     # so an idle stream is not cut; the client reconnects with Last-Event-ID.

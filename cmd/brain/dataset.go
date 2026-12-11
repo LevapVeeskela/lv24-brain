@@ -31,6 +31,20 @@ func runDataset(args []string, stdout, stderr io.Writer) int {
 		return runDatasetBuild(args[1:], stdout, stderr)
 	case "inspect":
 		return runDatasetInspect(args[1:], stdout, stderr)
+	case "jobs":
+		return runDatasetJobs(args[1:], stdout, stderr)
+	case "status":
+		return runDatasetStatus(args[1:], stdout, stderr)
+	case "wait":
+		return runDatasetWait(args[1:], stdout, stderr)
+	case "download":
+		return runDatasetDownload(args[1:], stdout, stderr)
+	case "cancel":
+		return runDatasetCancel(args[1:], stdout, stderr)
+	case "delete":
+		return runDatasetDelete(args[1:], stdout, stderr)
+	case "consent":
+		return runDatasetConsent(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "brain dataset: unknown subcommand %q\n\n", args[0])
 		printDatasetUsage(stderr)
@@ -46,13 +60,27 @@ func printDatasetUsage(w io.Writer) {
                       [--include-unreviewed] [--include-proposed] [--format <f>] [--seed <n>]
                       [--validation-percent <n>] [--strict] [--keep-rejected] [--dry-run]
                       [--queries <file>] [--include-failed] [--max-examples <n>] [--max-bytes <n>] [--json]
+                      [--scope me|org] [--reason <text>] [--detach]   (server mode)
   brain dataset inspect <dir> [--samples <n>] [--json]
+  brain dataset jobs [--all] [--json]                 (server mode)
+  brain dataset status <job> [--json]                 (server mode)
+  brain dataset wait <job> [--out <dir>] [--json]     (server mode)
+  brain dataset download <job> --out <dir> [--json]   (server mode)
+  brain dataset cancel <job> [--json]                 (server mode)
+  brain dataset delete <job> [--json]                 (server mode)
+  brain dataset consent [none|own|org] [--json]       (server mode)
 
 Builds a training dataset from the projects whose registry entry says
 dataset: allow (brain project set <id> --dataset allow; the default is deny).
 --out must be outside the data directory. --dry-run prints the counts and the
-scrub report and writes nothing. Builds run in local and git mode; server
-dataset jobs come in a later release. See docs/datasets.md.
+scrub report and writes nothing.
+
+In server mode build queues a server job (scope me: your own records; scope
+org: superadmin, users who consented with brain dataset consent org), waits
+for it, downloads the archive into --out through a single-use link and
+verifies it like inspect. --detach returns after queueing. Server jobs use
+the strict scrub and the server's limits; --queries, --include-failed,
+--max-examples and --max-bytes are local only. See docs/datasets.md.
 `)
 }
 
@@ -184,7 +212,7 @@ func printInspect(w io.Writer, res dataset.InspectResult) {
 
 // projectDatasetFlag validates `project set --dataset`. Consent is a local
 // and git mode setting: in server mode it is refused (server consent is per
-// user, spec S6 §7, a later release).
+// user, spec S6 §7: brain dataset consent).
 func projectDatasetFlag(cfgPath, value string, stderr io.Writer) (domain.ProjectDatasetConsent, int) {
 	consent := domain.ProjectDatasetConsent(strings.ToLower(strings.TrimSpace(value)))
 	if !consent.Valid() {
@@ -192,7 +220,7 @@ func projectDatasetFlag(cfgPath, value string, stderr io.Writer) (domain.Project
 		return "", 2
 	}
 	if cfg, err := config.Load(cfgPath); err == nil && cfg.Mode == config.ModeServer {
-		fmt.Fprintln(stderr, "brain project set: --dataset is a local and git mode setting; server dataset consent is per user and comes with the server dataset jobs of a later release")
+		fmt.Fprintln(stderr, "brain project set: --dataset is a local and git mode setting; on a server dataset consent is per user (brain dataset consent) and project access decides what a job reads")
 		return "", 1
 	}
 	return consent, 0

@@ -41,6 +41,7 @@ const (
 	SettingRetentionTranscriptDays = "retention.transcripts_days"
 	SettingDatasetsEnabled         = "datasets.enabled"
 	SettingDatasetsUserConsent     = "datasets.require_user_consent"
+	SettingDatasetsRetentionDays   = "datasets.retention_days"
 	SettingAuditAdminReads         = "access.audit_admin_reads"
 	SettingRequireReason           = "access.require_reason"
 )
@@ -130,9 +131,11 @@ var settingDefs = []SettingDef{
 	retentionDef(SettingRetentionEventDays, 90, "", "days session events are kept"),
 	retentionDef(SettingRetentionTranscriptDays, 30, "", "days session transcripts are kept"),
 	{Key: SettingDatasetsEnabled, Type: SettingBool, Default: false, Capability: CapManageSettings,
-		Description: "allow dataset jobs on the server"},
+		Consumer: "POST /v1/datasets", Description: "allow dataset jobs on the server"},
 	{Key: SettingDatasetsUserConsent, Type: SettingBool, Default: true, Capability: CapManageSettings,
-		Description: "dataset jobs need each user's consent"},
+		Consumer: "dataset jobs (scope=org)", Description: "dataset jobs need each user's consent"},
+	retentionDef(SettingDatasetsRetentionDays, 7, "dataset jobs: expiry of a new job",
+		"days a dataset job and its files are kept (S6 §8)"),
 	{Key: SettingAuditAdminReads, Type: SettingBool, Default: true, Capability: CapManageSettings,
 		Consumer: "access audit of admin reads", Description: "record admin reads of other users' private data"},
 	{Key: SettingRequireReason, Type: SettingBool, Default: false, Capability: CapManageSettings,

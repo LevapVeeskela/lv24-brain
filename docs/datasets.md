@@ -2,7 +2,7 @@
 
 `brain dataset` turns curated records, takeaways, and hooked sessions from consented projects into deterministic, scrubbed JSONL datasets for fine-tuning, preference optimisation, or retrieval training.
 
-There is no MCP tool: agents do not get a dataset export surface. In `server` mode, `brain dataset build` and `brain project set --dataset` are refused (server dataset jobs and per-user server consent arrive in a later release); `brain dataset recipes` and `brain dataset inspect` work in every mode.
+There is no MCP tool: agents do not get a dataset export surface. In `server` mode `brain dataset build` runs as a server job with per-user consent (see [Server dataset jobs](#server-dataset-jobs)) and `brain project set --dataset` is refused; `brain dataset recipes` and `brain dataset inspect` work in every mode.
 
 See also: [cli.md](cli.md), [schema-compat.md](schema-compat.md), [security.md](security.md), [status.md](status.md).
 
@@ -125,6 +125,29 @@ Each kept example is tagged by script (`en`, `ru`, `other`) and assigned an appr
 - Component assignment is `sha256(seed, group) mod 100 < validation_percent` (default `10`). Group hashes written in `chat` `meta.group` are keyed by `seed` so they link examples only within builds sharing that seed.
 - Two builds with identical flags over the same data revision produce byte-identical output files.
 - `brain dataset inspect <dir> [--samples <n>] [--json]` verifies `manifest.json`, checks file existence, sizes, SHA-256 digests, unlisted files under `data/`, split line counts, and cross-split group leaks (`chat`), exiting `1` if anything changed or failed verification.
+
+## Server dataset jobs
+
+In `server` mode a build is a job on the server (S6 §8). The server reads only what your account may read, applies user consent and the strict scrub, writes the files under its data directory and keeps them until the job expires (`datasets.retention_days`, default 7 days). A superadmin turns the feature on with the `datasets.enabled` setting; with it off `build` and `download` are refused (`datasets_disabled`), while `jobs`, `status`, `cancel`, `delete` and `consent` keep working so you can clean up and withdraw consent. Creating a job and downloading need a token with the write scope; a read-only token can list and read jobs. Machine-bound tokens (hook and MCP credentials) cannot use dataset jobs.
+
+```sh
+brain dataset build --recipe decision-rationale --out ./ds        # queue, wait, download, verify
+brain dataset build --recipe decision-rationale --detach --json   # queue only; prints the job
+brain dataset jobs [--all]                                         # your jobs (--all: superadmin)
+brain dataset status <job>
+brain dataset wait <job> [--out <dir>]                             # wait; with --out also download
+brain dataset download <job> --out <dir>                           # fetch and verify a finished job
+brain dataset cancel <job>
+brain dataset delete <job>                                         # the job and its files
+brain dataset consent [none|own|org]                               # show or set your consent
+```
+
+- **Scope.** `--scope me` (default) builds from your own records in the projects you can read; no consent is needed for your own data, so on a server the consent value `own` has no effect of its own. `--scope org` needs the superadmin role and takes your records plus those of users whose consent is `org`; consent gates every record of another user, shared as well as private, so users with `none` (the default) or `own` are left out entirely, unless a superadmin set `datasets.require_user_consent` to false. `--reason <text>` is sent as the access reason (required for org jobs when `access.require_reason` is on).
+- **Project consent.** The registry key `dataset: allow` does not exist on a server: project access and user consent decide. `brain project set --dataset` is refused in server mode.
+- **Scrub.** Jobs use the strict scrub unless you pass `--strict=false` to a `scope=me` job; `scope=org` is always strict. Every other user's private record a job reads is written to the audit of reads before any output exists; when the audit cannot be written the job fails (`audit_unavailable`).
+- **Download.** `build`, `wait --out` and `download` mint a single-use link (15 minutes), stream the zip, unpack it into a private directory next to `--out`, compare it with the job (total bytes and manifest) and run the same checks as `brain dataset inspect`; only a dataset that passes is moved to `--out`. Any mismatch or integrity finding exits non-zero and leaves nothing; a download larger than the server limit (1 GiB of files) is refused. Each download needs a fresh link, and a new link replaces the job's older one; a used link answers `not found`. A link is a bearer secret: whoever holds an unused one can download once within 15 minutes without signing in.
+- **Limits.** One job runs at a time per server; a job stops after 30 minutes, 1,000,000 examples, 512 MiB of example text or 1 GiB of files (`timeout`, `too_large`). A user may have 3 open jobs. `--queries`, `--include-failed`, `--max-examples` and `--max-bytes` are local only. A job that was running when the server restarted fails with `interrupted`; queue it again.
+- **Manifest.** `consent.basis` is `server-scope-me`, `server-user-consent` or `server-require-user-consent-off`; `consent.subjects` lists the user ids whose records the job read.
 
 ## Legal note
 

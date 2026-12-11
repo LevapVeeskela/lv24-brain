@@ -38,6 +38,8 @@ type MemoryStore struct {
 	work *memWorkSessions
 	// program holds relations, takeaways and proposals (S4 §8).
 	program *memProgram
+	// datasets holds dataset jobs and user consent (memstore_datasets.go).
+	datasets *memDatasets
 	// settings and accessAudit back S4 §7 and §9 (memstore_settings.go).
 	settings          map[string]StoredSetting
 	accessAudit       []AccessAuditEntry
@@ -335,6 +337,7 @@ func (m *MemoryStore) DeleteUser(ctx context.Context, id string, expected int64)
 	}
 	revision := m.nextRevisionLocked(ctx, "user", id, "delete", nil)
 	delete(m.users, id)
+	m.deleteUserDatasets(id)
 	// Like the PostgreSQL cascade: a deleted user's machines go too.
 	for machineID, machine := range m.machines {
 		if machine.UserID == id {

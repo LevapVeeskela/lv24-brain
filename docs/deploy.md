@@ -118,7 +118,7 @@ runs as UID/GID `10001` and drops new privileges.
 | `BRAIN_TRUSTED_PROXIES` | no | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Under Compose the peer is the Docker network gateway (for example `172.16.0.0/12`). Empty ignores the header. |
 | `BRAIN_PUBLIC_URL` | no | External origin (`https://host[:port]`, no path) for links the server hands out, such as the device verification link. Set it behind a reverse proxy; empty derives the origin from the request (forwarded headers only from trusted proxies). |
 | `BRAIN_MACHINE_IDLE_EXPIRY` | no | Refuse a machine token whose machine was not seen for longer (`401 machine_expired`); Go duration, default `2160h` (90 days), `0` disables, otherwise at least `1h`. |
-| `BRAIN_DATA_DIR` | no | Server file storage. Work-session transcripts go to its `transcripts/` subdirectory. Compose sets `/var/lib/lv24-brain` on the `brain_data` volume; empty disables transcript uploads (`503`). |
+| `BRAIN_DATA_DIR` | no | Server file storage. Work-session transcripts go to its `transcripts/` subdirectory, dataset job files to `datasets/` (S6). Compose sets `/var/lib/lv24-brain` on the `brain_data` volume; empty disables transcript uploads and dataset jobs (`503`). |
 | `BRAIN_MAX_BODY_BYTES` | no | Limit of a JSON request body in bytes, default `1048576` (1 MiB), range 1024 to 16777216. Transcript uploads have their own 20 MiB limit. |
 | `BRAIN_SSE_HEARTBEAT` | no | Heartbeat of the event and log streams, default `15s` (1s to 5m). A proxy read timeout must be longer. |
 | `BRAIN_SSE_RETRY` | no | Reconnect delay the streams suggest to clients, default `3s` (100ms to 1m). |
@@ -224,8 +224,9 @@ retention keys with a consumer the default is the environment value.
 | `retention.revisions_days` | int 1..3650 | `BRAIN_REVISION_RETENTION`, else 90 | retention of `revisions` |
 | `retention.session_events_days` | int 1..3650 | 90 | stored only (no sweep yet) |
 | `retention.transcripts_days` | int 1..3650 | 30 | stored only (no sweep yet) |
-| `datasets.enabled` | bool | `false` | stored only |
-| `datasets.require_user_consent` | bool | `true` | stored only |
+| `datasets.enabled` | bool | `false` | dataset jobs (`/v1/datasets`); off refuses creating a job and minting a download link with `403 datasets_disabled` and every download with `404`; listing and reading jobs, cancel, delete and the consent routes keep working |
+| `datasets.require_user_consent` | bool | `true` | `scope=org` dataset jobs: only users with consent `org` (false: every user) |
+| `datasets.retention_days` | int 1..3650 | 7 | expiry of a new dataset job; an hourly sweep deletes expired jobs and their files |
 | `access.audit_admin_reads` | bool | `true` | audit of admin reads of private data |
 | `access.require_reason` | bool | `false` | `X-Access-Reason` required on those detail reads |
 
@@ -247,6 +248,46 @@ backup and set `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; an older `brain-server`
 refuses a schema-19 database. Records, takeaways and proposals of a local or
 git store are not copied by the migration; they reach the server through the
 export/import path.
+
+Schema 20 (`0020_dataset_jobs`, S6 §8) adds `users.dataset_consent`
+(`none`, `own`, `org`; every existing user gets `none`) and the
+`dataset_jobs` table with three indexes. The column is added with a constant
+default, so PostgreSQL does not rewrite `users`; the lock on `users` is
+short and bounded by `lock_timeout = 5s`. Forward-only: take a backup and set
+`BRAIN_DATABASE_BACKUP_CONFIRMED=1`; an older `brain-server` refuses a
+schema-20 database.
+
+Dataset jobs (0.33). `brain-server` runs one dataset job at a time, in its
+own process, writing into `$BRAIN_DATA_DIR/datasets/<job id>/`; with
+`BRAIN_DATA_DIR` empty the dataset routes answer `503 datasets_unavailable`.
+A job is limited to 30 minutes, 1,000,000 examples, 512 MiB of example text
+and 1 GiB of files; a user may have 3 open jobs and the server 50. On
+restart a job that was running is marked `failed` (`interrupted`) and its
+partial files are removed; queued jobs keep their place. Job files are not
+part of the database backup and need none: a finished dataset can be built
+again. Deleting an account deletes its jobs; the hourly sweep then removes
+their files. Size memory for the largest org job: it reads its snapshot of
+the organisation's records into memory before the 512 MiB example text limit
+applies, so allow the size of the records the job covers on top of the
+server's normal use. Download links carry a bearer secret in the query string
+(`/v1/datasets/<id>/download?link=dsl_...`); the reverse proxy must not log
+it. In nginx turn the access log off for that location, or log `$uri` rather
+than `$request`:
+
+```nginx
+location ~ ^/v1/datasets/[^/]+/download$ {
+    access_log off;
+    proxy_buffering off;
+    proxy_pass http://127.0.0.1:8080;
+    proxy_read_timeout 10m;
+}
+```
+
+[deploy/nginx.conf.example](../deploy/nginx.conf.example) has this location.
+Turn the feature on with `PUT /v1/settings/datasets.enabled`
+(`{"value": true}`). See
+[datasets.md](datasets.md#server-dataset-jobs) and
+[security.md](security.md#dataset-jobs-on-the-server-033).
 
 Reflection on a server (0.33). The client runs reflection over the server
 ports; there are no `/v1/reflect` routes and no server-side reflection worker
@@ -438,9 +479,9 @@ docker compose --env-file .env -f docker-compose.yml up -d brain-server
 Before an upgrade, take a backup. The server applies embedded migrations on
 startup; an existing schema with pending migrations refuses to start until
 `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set in the server environment. Upgrading
-a database to schema 11 (migrations `0010_record_provenance.sql` and
-`0011_record_attribution.sql` on top of the earlier ones) is such a migration:
-back up first, set the confirmation variable for the upgrade start, and unset
+a 0.32 server (schema 11) to 0.33 (schema 20: migrations `0012_superadmin_role.sql`
+through `0020_dataset_jobs.sql`) is such a migration: back up first
+(`deploy/backup.sh`, which also checks the dump), set the confirmation variable for the upgrade start, and unset
 it afterwards if you prefer to keep the gate explicit for the next migration.
 An update must not run while migrations or active jobs are in progress. Roll
 back by restoring the previous image digest (and the matching database backup
@@ -485,8 +526,11 @@ users, projects, knowledge records, revisions, API tokens, refresh-token
 families, and audit events there. Compose always sets that URL, so this stack is
 durable.
 
-The server schema is version 11 (migrations `0001_init.sql` through
-`0011_record_attribution.sql`). Migration `0007_search_fulltext.sql` adds
+The server schema is version 20 (migrations `0001_init.sql` through
+`0020_dataset_jobs.sql`; 0.33 adds `0012` to `0020`: superadmin role, record
+visibility, machines, work sessions, settings and access audit, relations,
+takeaways, proposals and dataset jobs, each described in its section above).
+Migration `0007_search_fulltext.sql` adds
 PostgreSQL full-text search columns for `GET /v1/search`. Migration
 `0008_project_access.sql` adds per-project access control (restricted projects
 and their members) and API token scopes and project allow-lists; tokens minted
@@ -499,7 +543,7 @@ pruned token row cannot resurrect a revoked family or session. Connector runs
 are persisted server-side in the `connector_runs` table (migration `0001`).
 Server connector runs use the native item-level path: with PostgreSQL they
 store raw items and checkpoints in `connector_items`/`connector_checkpoints`
-(schema 11) and export each run record on demand through
+(migration `0009`) and export each run record on demand through
 `GET /v1/connectors/runs/{id}/markdown`. Raw items are stored only for an
 explicitly shared run (`publish: shared` in `POST /v1/connectors/run`, or
 `brain connector run --publish shared`); a local-only connection is refused
@@ -526,10 +570,14 @@ Current limits:
 
 - Pending migrations on an existing schema require a backup and
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; migrations are forward-only. Upgrading a
-  server to schema 11 therefore needs a backup first.
+  0.32 server to schema 20 therefore needs a backup first, and an older image
+  refuses a newer schema, so a rollback restores that backup.
 - Multi-replica deployment is not supported: the SSE broker and login rate
   limiter are per-process, so events and throttling are not shared between
-  instances. Durable tokens do not change that.
+  instances. Durable tokens do not change that. Dataset jobs are not
+  replica-safe either: download links live in one process, job files are
+  local to the replica that built them, and the restart recovery of one
+  replica marks another replica's running job `interrupted`.
 - Server auto-update is not implemented; upgrade by replacing the image.
 - There is no browser cookie session flow, so CSRF-safe cookie settings do not
   apply yet.

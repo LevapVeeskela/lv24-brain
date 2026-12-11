@@ -169,7 +169,7 @@ matching `.gitignore` into the data directory.
   `git checkout <commit>^ -- mail/gmail/2026-11-05.md`. No history is rewritten.
   Server mode runs the same
   native item-level path through `POST /v1/connectors/run` (admin only): with
-  PostgreSQL it persists raw items, checkpoints and the run record (schema 11);
+  PostgreSQL it persists raw items, checkpoints and the run record (migration `0009`);
   the in-memory development store has no raw zone and rejects connector runs
   as unsupported instead of discarding output. The server has no local-only
   raw zone, so it enforces the policy at admission: a connection whose publish
@@ -607,7 +607,7 @@ Implemented in `internal/adapters/httpapi` and `internal/auth`:
   refresh-token reuse, deletion and role changes take effect immediately.
 - Rotating refresh tokens stored as SHA-256 hashes; reuse revokes the token
   family. In a Postgres deployment they are persisted by migrations
-  `0002_auth_tokens.sql` and `0003_auth_revocations.sql` (server schema 11), so
+  `0002_auth_tokens.sql` and `0003_auth_revocations.sql`, so
   restarts do not invalidate sessions. Revocation tombstones have no expiry, so
   pruning expired token rows cannot resurrect a revoked family or session.
 - Opaque API tokens with the `brain_` prefix, stored as SHA-256 hashes in the
@@ -724,30 +724,31 @@ token narrows its owner.
 
 | Capability | viewer | member | admin | superadmin | Token scope |
 |---|---|---|---|---|---|
-| Read shared records where the project ACL allows | yes | yes | yes | yes | read |
-| Read own private records and sessions (WP2/WP4) | no | yes | yes | yes | read |
-| Write records, own sessions, own takeaways | no | yes | yes | yes | write |
+| Read shared records where the project ACL allows (`records.read_shared`) | yes | yes | yes | yes | read |
+| Read own private records and sessions (`records.read_own_private`) | no | yes | yes | yes | read |
+| Write records, own sessions, own takeaways (`records.write`) | no | yes | yes | yes | write |
 | List own enrolled machines (`machines.read_own`) | yes | yes | yes | yes | read |
 | Enrol, rename and revoke own machines (`machines.manage_own`) | yes | yes | yes | yes | write |
-| Share own private record (WP2) | no | yes | yes | yes | write |
-| Read other users' private records, audited (WP2/WP6) | no | no | yes | yes | admin |
-| Manage viewer and member accounts, their sessions and tokens | no | no | yes | yes | admin |
-| Manage projects and project ACLs; moderate any record | no | no | yes | yes | admin |
-| Run connectors; read raw connector text (one capability, `connectors.manage`) | no | no | yes | yes | admin |
-| Read the audit log (and later the server logs) | no | no | yes | yes | admin |
-| Create, change or remove admin and superadmin accounts | no | no | no | yes | superadmin |
+| Share own private record (`records.share_own`) | no | yes | yes | yes | write |
+| Read other users' private records, audited (`records.read_others_private`) | no | no | yes | yes | admin |
+| Manage viewer and member accounts, their sessions and tokens (`users.manage`) | no | no | yes | yes | admin |
+| Manage projects and project ACLs; moderate any record (`projects.manage`) | no | no | yes | yes | admin |
+| Run connectors; read raw connector text (one capability, `connectors.run`) | no | no | yes | yes | admin |
+| Read the audit log and the server logs (`audit.read`) | no | no | yes | yes | admin |
+| Create, change or remove admin and superadmin accounts (`admins.manage`) | no | no | no | yes | superadmin |
 | Read server settings (`settings.read`, WP6) | no | no | yes | yes | admin |
-| Change server settings and capture policy (WP6) | no | no | no | yes | superadmin |
-| Run dataset jobs (S6) | no | no | no | yes | superadmin |
-| Delete a user's data; legal hold | no | no | no | yes | superadmin |
+| Change server settings and capture policy (`settings.manage`) | no | no | no | yes | superadmin |
+| Run dataset jobs (`datasets.run`, S6) | no | no | no | yes | superadmin |
+| Build datasets from own data; set own dataset consent (`datasets.own`, S6) | no | yes | yes | yes | read (creating a job, a download link and the consent change need write) |
+| Delete a user's data; legal hold (`userdata.delete`; no route yet) | no | no | no | yes | superadmin |
 | Export own records as LvEF (`exchange.export_own`, WP8) | no | yes | yes | yes | read |
 | Export org-wide or another user's records (`exchange.export`, WP8) | no | no | no | yes | superadmin |
 | Import an LvEF archive (`exchange.import`, WP8; also needs the write scope) | no | no | no | yes | superadmin |
 
-Rows marked with a later work package are defined now but have no route yet.
+The row marked "no route yet" is defined but not used by any route.
 A viewer writes nothing and has no private space. Raw connector text in search
 is deliberately gated by the same capability as running connectors
-(`connectors.manage`): whoever may run a connector may read what it fetched,
+(`connectors.run`): whoever may run a connector may read what it fetched,
 and nobody else. Splitting them needs a new row in the table.
 
 Every capability check covers the token scope too: a scoped API token holds a
@@ -788,7 +789,7 @@ Current limits, stated plainly:
   applies embedded migrations on startup; startup logs redact the database URL.
 - An existing Postgres schema with pending migrations refuses to start until a
   backup is taken and `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. Migrations are
-  forward-only; every upgrade (currently to schema 14) is gated this way.
+  forward-only; every upgrade (in 0.33 from schema 11 to 20) is gated this way.
 - API tokens and refresh-token families are durable in Postgres (migrations
   `0002_auth_tokens.sql` and `0003_auth_revocations.sql`), so restart no longer
   forces re-authentication.
@@ -1225,6 +1226,67 @@ form; it stays project-level.
   backdated; record ids are the archive's ids, so an archive can claim ids
   before the records they came from reach this server. Review an archive with
   `--dry-run` before importing it.
+
+### Dataset jobs on the server (0.33)
+
+- **Who.** `datasets.enabled` (default off) gates creating a job, minting a
+  download link and downloading (`403 datasets_disabled`; a download answers
+  `404`). Listing and reading jobs, cancel, delete and the consent routes keep
+  working while it is off, so owners can clean up and withdraw consent.
+  Machine-bound tokens are refused on every route under `/v1/datasets`
+  (`403 machine_token_forbidden`), and there is no MCP tool. `scope=me` needs
+  `datasets.own` (member and above) and reads only the caller's own records;
+  `scope=org` needs `datasets.run` (superadmin). Creating a job and minting a
+  download link need the write scope (a job spends server CPU and disk, a
+  link is a new credential), as do cancel, delete and the consent change;
+  listing, reading a job and reading the consent need read. Listing every
+  job (`GET /v1/datasets?all=true`) shows other users' job metadata and is
+  audited as `dataset.list_all`.
+- **What a job reads.** The projects the caller could read when the job was
+  created (project ACL and the token's project allow-list), narrowed again to
+  what the account can read when the job runs; the runner reads through the
+  same store visibility filter as the account. A job of an account that was
+  deleted or lost the role fails (`requester_gone`, `forbidden`).
+- **Consent.** User consent is `none` (default), `own` or `org`
+  (`PUT /v1/datasets/consent`, audited as `dataset.consent`). On a server
+  `own` has no effect of its own: a `scope=me` job never needs consent. An
+  org job takes the requester's records and those of users with consent
+  `org`; consent gates every record of another user, shared ones as well as
+  private ones, so users with `none` or `own` are left out entirely, unless a
+  superadmin set `datasets.require_user_consent` to false. Records without a
+  known owner are left out. The project registry key `dataset: allow` is a local and git
+  mode setting; on a server project access and user consent decide.
+- **Scrub and audit of reads.** Server jobs use the strict scrub by default
+  and always for `scope=org`; other users' names and logins are known to the
+  scrubber. Every other user's private record a job reads is written to the
+  audit of reads (action `list`, route `dataset job <id>`, one row per
+  subject and kind) before the first output file exists; when the sink is
+  down the job fails with `audit_unavailable` and leaves no file, and an org
+  job needs `X-Access-Reason` when `access.require_reason` is on.
+- **Download.** The files are fetched through a single-use link
+  (`POST /v1/datasets/{id}/download-link`, owner only, and only when the
+  credential can read every project of the job): 15 minutes, bound to the
+  job and to the credential that minted it. A download link is a bearer
+  secret: whoever holds an unused link can download the archive once within
+  15 minutes without signing in. It is bound to the account only when an
+  `Authorization` header is sent, which must then be the same account. A new
+  link revokes the job's older unused links (one live link per job), and an
+  account holds at most 5 live links (the process keeps at most 1024). The
+  download re-checks everything: a second use, another job, an
+  `Authorization` header of another account, a revoked credential, a job past
+  retention, `datasets.enabled` off, or an owner that was deleted or can no
+  longer read every project of the job all answer `404` and use up the link.
+  `HEAD` answers `405` and leaves the link alone; a `Range` header is ignored
+  (always the full archive). Links live in memory and die with a restart. The
+  link value (`dsl_...`, `?link=`) is redacted from server logs; keep it out
+  of reverse proxy logs too (see [deploy](deploy.md)). The archive is
+  streamed as `application/zip` with `Cache-Control: no-store`.
+- **Audit.** `dataset.create`, `dataset.cancel`, `dataset.download`,
+  `dataset.delete` and `dataset.list_all` are security audit events (recipe,
+  scope, counts). Job files live under `$BRAIN_DATA_DIR/datasets/` until the
+  job expires (`datasets.retention_days`, default 7), is deleted, or its
+  account is deleted (the rows go with the account; the hourly sweep removes
+  files that have no row).
 
 ## Update integrity
 

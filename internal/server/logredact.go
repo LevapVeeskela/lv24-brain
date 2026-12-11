@@ -28,6 +28,10 @@ var serverLogPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(^|[^A-Za-z0-9])(?:brain|sset)_[A-Za-z0-9_-]{16,}`),
 	// The ticket of an event-stream URL.
 	regexp.MustCompile(`(?i)([?&]ticket=)[^&#\s\[][^&#\s]*`),
+	// The single-use link of a dataset download (S6 §8): a dsl_ value anywhere,
+	// and the link= query parameter of the download URL.
+	regexp.MustCompile(`(^|[^A-Za-z0-9])dsl_[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`(?i)([?&]link=)[^&#\s\[][^&#\s]*`),
 	// Device-flow codes in any key=value or key: value form.
 	regexp.MustCompile(`(?i)(\b(?:device_code|user_code|devicecode|usercode)["']?\s*[:=]\s*["']?)[^\s"'&,;\[]+`),
 	// Cookie and Set-Cookie header values, to the end of the line.
