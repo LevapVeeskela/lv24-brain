@@ -243,6 +243,9 @@ func (s *Store) ListWorkSessions(ctx context.Context, filter ports.WorkSessionFi
 	if !filter.Since.IsZero() {
 		add("started_at >= $%d", databaseTime(filter.Since))
 	}
+	if !filter.UpdatedSince.IsZero() {
+		add("updated_at >= $%d", databaseTime(filter.UpdatedSince))
+	}
 	if clause := workSessionVisibility(ctx, &args); clause != "" {
 		conditions = append(conditions, clause)
 	}

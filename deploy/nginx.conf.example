@@ -1,0 +1,83 @@
+# LV24 Brain server behind nginx: example, not a drop-in file.
+#
+# TLS ends here; nginx forwards to the brain-server port that Compose binds to
+# 127.0.0.1:8080 (BRAIN_BIND_ADDR, BRAIN_PORT). Replace brain.example.com and
+# the certificate paths with your own. Then set in deploy/.env:
+#   BRAIN_PUBLIC_URL=https://brain.example.com
+#   BRAIN_TRUSTED_PROXIES=<the address nginx connects from, as the server sees it>
+# With nginx on the Docker host the server sees the Docker network gateway
+# (for example 172.16.0.0/12), not 127.0.0.1. The server trusts the
+# X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host headers only from
+# those addresses; everything else ignores them.
+
+server {
+    listen 80;
+    server_name brain.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name brain.example.com;
+
+    ssl_certificate     /etc/ssl/brain.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/brain.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # JSON request bodies: the server refuses more than BRAIN_MAX_BODY_BYTES
+    # (1 MiB by default, at most 16 MiB). Keep this at that value; raise both
+    # together. Larger bodies have their own locations below.
+    client_max_body_size 1m;
+
+    # Overwrite, never append, the forwarded headers a client could send.
+    # A proxy_set_header inside a location drops all of these for it, so the
+    # locations below set none.
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host  $host;
+    proxy_http_version 1.1;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 60s;
+    }
+
+    # Work-session transcripts: gzip bodies up to 20 MiB (the server's own
+    # limit, independent of BRAIN_MAX_BODY_BYTES), streamed to the server.
+    location ~ ^/v1/sessions/[^/]+/transcript$ {
+        client_max_body_size 21m;
+        proxy_request_buffering off;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 120s;
+    }
+
+    # LvEF export and import (POST /v1/export, POST /v1/import): archives
+    # stream in both directions, so neither side is buffered; an import body
+    # may be up to 64 MiB, and a large organisation export or import can run
+    # for many minutes. The forwarded headers come from the server level
+    # above. The server may send HTTP trailers with the export; clients treat
+    # them as optional, so a proxy that drops them breaks nothing.
+    location ~ ^/v1/(export|import)$ {
+        client_max_body_size 65m;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+    }
+
+    # Server-sent events: the revision stream and the server log stream.
+    # No buffering, and a read timeout well above BRAIN_SSE_HEARTBEAT (15s)
+    # so an idle stream is not cut; the client reconnects with Last-Event-ID.
+    location ~ ^/v1/(events|logs/stream)$ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+
+    # Metrics (BRAIN_METRICS_ADDR) and Postgres are never proxied.
+}

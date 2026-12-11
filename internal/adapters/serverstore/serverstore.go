@@ -132,6 +132,7 @@ func toRevisionRecord(record postgres.RevisionRecord) httpapi.RevisionRecord {
 func listOptions(opts httpapi.ListOptions) postgres.ListOptions {
 	return postgres.ListOptions{
 		ProjectID: opts.ProjectID,
+		CreatedBy: opts.CreatedBy,
 		Limit:     opts.Limit,
 		Offset:    opts.Offset,
 	}

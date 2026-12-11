@@ -24,9 +24,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "brain-server: %v\n", err)
 		return 2
 	}
-	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// Every record is redacted and kept in the log ring of GET /v1/logs.
+	cfg.LogRing = server.NewLogRing(server.DefaultLogRingRecords, server.DefaultLogRingBytes)
+	logger := slog.New(server.NewLogHandler(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}), cfg.LogRing))
 	// Request records are JSON for log pipelines; other logs keep the text format.
-	cfg.RequestLogger = slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg.RequestLogger = slog.New(server.NewLogHandler(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}), cfg.LogRing))
 	if cfg.Notice != "" {
 		logger.Warn(cfg.Notice)
 	}

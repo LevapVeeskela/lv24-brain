@@ -821,7 +821,7 @@ func (m *MemoryStore) CreateNote(ctx context.Context, note domain.Note) (NoteRec
 	}
 	at := m.nowUTC()
 	note.Tags = nonNilStrings(note.Tags)
-	note.CreatedAt = at
+	note.CreatedAt = createdAtOr(note.CreatedAt, at)
 	note.UpdatedAt = at
 	revision := m.nextRevisionLocked(ctx, "note", note.ID, "create", recordStamp(note.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), nil))
 	record := NoteRecord{Note: note, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
@@ -850,6 +850,9 @@ func (m *MemoryStore) ListNotes(ctx context.Context, opts ListOptions) ([]NoteRe
 	records := make([]NoteRecord, 0, len(m.notes))
 	for _, record := range m.notes {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
 			continue
 		}
 		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
@@ -940,7 +943,7 @@ func (m *MemoryStore) CreateDecision(ctx context.Context, decision domain.Decisi
 	decision.Alternatives = nonNilStrings(decision.Alternatives)
 	decision.Consequences = nonNilStrings(decision.Consequences)
 	decision.Evidence = nonNilStrings(decision.Evidence)
-	decision.CreatedAt = at
+	decision.CreatedAt = createdAtOr(decision.CreatedAt, at)
 	decision.UpdatedAt = at
 	revision := m.nextRevisionLocked(ctx, "decision", decision.ID, "create", recordStamp(decision.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), map[string]any{"status": string(decision.Status)}))
 	record := DecisionRecord{Decision: decision, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
@@ -969,6 +972,9 @@ func (m *MemoryStore) ListDecisions(ctx context.Context, opts ListOptions) ([]De
 	records := make([]DecisionRecord, 0, len(m.decisions))
 	for _, record := range m.decisions {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
 			continue
 		}
 		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
@@ -1064,7 +1070,7 @@ func (m *MemoryStore) CreateAttempt(ctx context.Context, attempt domain.Attempt)
 		return AttemptRecord{}, domain.SyncRevision{}, domain.ErrConflict
 	}
 	at := m.nowUTC()
-	attempt.CreatedAt = at
+	attempt.CreatedAt = createdAtOr(attempt.CreatedAt, at)
 	attempt.UpdatedAt = at
 	revision := m.nextRevisionLocked(ctx, "attempt", attempt.ID, "create", recordStamp(attempt.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), nil))
 	record := AttemptRecord{Attempt: attempt, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
@@ -1093,6 +1099,9 @@ func (m *MemoryStore) ListAttempts(ctx context.Context, opts ListOptions) ([]Att
 	records := make([]AttemptRecord, 0, len(m.attempts))
 	for _, record := range m.attempts {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
 			continue
 		}
 		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {
@@ -1182,7 +1191,7 @@ func (m *MemoryStore) CreateHandoff(ctx context.Context, handoff domain.Handoff)
 	if _, exists := m.handoffs[handoff.ID]; exists {
 		return HandoffRecord{}, domain.SyncRevision{}, domain.ErrConflict
 	}
-	handoff.CreatedAt = m.nowUTC()
+	handoff.CreatedAt = createdAtOr(handoff.CreatedAt, m.nowUTC())
 	revision := m.nextRevisionLocked(ctx, "handoff", handoff.ID, "create", recordStamp(handoff.ProjectID, ports.WriteVisibilityFromContext(ctx), ports.ActorIDFromContext(ctx), nil))
 	record := HandoffRecord{Handoff: handoff, Revision: revisionValue(revision), CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
 	m.handoffs[handoff.ID] = record
@@ -1210,6 +1219,9 @@ func (m *MemoryStore) ListHandoffs(ctx context.Context, opts ListOptions) ([]Han
 	records := make([]HandoffRecord, 0, len(m.handoffs))
 	for _, record := range m.handoffs {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
 			continue
 		}
 		if !visibleTo(ctx, record.Visibility, record.CreatedBy) {

@@ -16,6 +16,8 @@ import (
 // ListOptions narrows a project-scoped knowledge listing.
 type ListOptions struct {
 	ProjectID string
+	// CreatedBy keeps only the records this user created; "" keeps all.
+	CreatedBy string
 	Limit     int
 	Offset    int
 }
@@ -335,6 +337,9 @@ type Store interface {
 
 	GetState(ctx context.Context, projectID string) (StateRecord, error)
 	PutState(ctx context.Context, state domain.State, expected int64) (StateRecord, domain.SyncRevision, error)
+	// CreateStateIfAbsent writes project state only when the project has
+	// none: existing state is domain.ErrConflict (LvEF import, S4 §10).
+	CreateStateIfAbsent(ctx context.Context, state domain.State) (StateRecord, domain.SyncRevision, error)
 
 	CreateNote(ctx context.Context, note domain.Note) (NoteRecord, domain.SyncRevision, error)
 	GetNote(ctx context.Context, id string) (NoteRecord, error)

@@ -50,6 +50,9 @@ var visibilityExemptRoutes = map[string]string{
 	"GET /v1/policy":                        "the client capture and reflection policy; no records (S4 §7)",
 	"GET /v1/access-audit":                  "audit of reads, admin only; ids and counts, no content; not itself audited (S4 §9)",
 	"GET /v1/access-audit/mine":             "the caller's own audit-of-read rows; ids and counts, no content (S4 §9)",
+	"GET /v1/logs":                          "server log lines, audit.read (admin) only; redacted, no record content (S4 §10)",
+	"GET /v1/logs/stream":                   "server log lines, audit.read (admin) only; redacted, no record content (S4 §10)",
+	"GET /v1/hooks/health":                  "machine capture health: ids, harness names and times, no records; walked by TestWP7RouteWalk*",
 }
 
 // visibilityReadRoutes maps every record read route to its probe.
@@ -65,6 +68,7 @@ var visibilityReadRoutes = map[string]routeProbe{
 	"GET /v1/search":                  searchProbe,
 	"GET /v1/revisions":               revisionsProbe,
 	"GET /v1/events":                  eventsProbe,
+	"GET /v1/graph":                   graphProbe,
 }
 
 var walkKinds = []string{"note", "decision", "attempt", "handoff"}
@@ -146,7 +150,7 @@ func runVisibilityRouteWalk(t *testing.T, store httpapi.Store) {
 				name := fmt.Sprintf("%s|%s|%s|%s", route, record.kind, record.visibility, actor)
 				found, status := probe(f, actor, record)
 				want := sees(actor, record.visibility)
-				if strings.HasPrefix(route, "GET /v1/projects/{id}/") && actor == "outsider" {
+				if (strings.HasPrefix(route, "GET /v1/projects/{id}/") || route == "GET /v1/graph") && actor == "outsider" {
 					// Routes addressed by project keep the project gate even
 					// for org records: the restricted project stays hidden.
 					if status != http.StatusNotFound {
@@ -349,6 +353,31 @@ func revisionsProbe(f *walkFixture, actor string, record walkRecord) (bool, int)
 		f.t.Fatalf("revisions as %s: status %d; body = %s", actor, status, payload)
 	}
 	return slices.Contains(itemField(f.t, payload, "entityId"), record.id), status
+}
+
+// graphProbe reads the project graph (scope=project:<walk project>); the
+// admin reads the organisation graph, its audited scope.
+func graphProbe(f *walkFixture, actor string, record walkRecord) (bool, int) {
+	scope := "project:" + walkProject
+	if actor == "admin" {
+		scope = "org"
+	}
+	status, payload := f.request(http.MethodGet, "/v1/graph?scope="+scope, nil, actor)
+	if status != http.StatusOK {
+		return false, status
+	}
+	var graph domain.KnowledgeGraph
+	if err := json.Unmarshal(payload, &graph); err != nil {
+		f.t.Fatalf("decode graph: %v; body = %s", err, payload)
+	}
+	node := slices.ContainsFunc(graph.Nodes, func(node domain.GraphNode) bool { return node.ID == record.id })
+	// A record that is not a node leaves no trace: no id in an edge, no
+	// title anywhere.
+	trace := strings.Contains(string(payload), record.id) || strings.Contains(string(payload), record.word)
+	if node != trace {
+		f.t.Fatalf("graph as %s: node %v but trace %v of %s; body = %s", actor, node, trace, record.id, payload)
+	}
+	return node, status
 }
 
 func eventsProbe(f *walkFixture, actor string, record walkRecord) (bool, int) {

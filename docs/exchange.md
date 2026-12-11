@@ -170,3 +170,34 @@ report reruns idempotently without leaving ambiguous partial state.
 `export -> import -> export` is byte-identical for the same data. Zip
 containers use store/deflate only and are guarded against path traversal and
 zip bombs.
+
+## Server mode
+
+In server mode `brain export` and `brain import` call `POST /v1/export` and
+`POST /v1/import`; the server builds and reads the same zip. Differences from
+a local bundle:
+
+- Only `.zip` files; `--include-ideas`, `--include-memos` and `--scrub` are
+  refused (ideas and memos never leave the machine that wrote them).
+- `--scope me|org|user:<id>` and `--reason` choose and justify what is
+  exported; `--visibility` sets the visibility of imported records (default
+  `private`, since LvEF carries no visibility).
+- The manifest may list `scope.omittedKinds`: kinds the server holds that the
+  format does not carry yet (relations, takeaways, proposals). Carrying them
+  needs a format change (new record kinds with their own key and hash rules),
+  so they are named rather than dropped silently.
+- An import writes only state, notes, decisions, attempts and handoffs; it
+  keeps created dates but stamps owner and update time, and fields the
+  server does not store (for example decision `paths`) are listed per kind in
+  the summary's `droppedFields`. A server export is not byte-identical after a
+  round trip (update times change); record ids, content and created dates
+  are.
+- A server archive is written with `manifest.json` last and is complete only
+  when it verifies (file sizes, SHA-256 and record counts against the
+  manifest); `brain export` checks that before it keeps the file, so a
+  stream cut anywhere, or by a proxy that also drops the completion trailer,
+  is never kept. Both directions share one set of limits (200,000 records,
+  256 MiB decompressed, 4 MiB per line), so every completed export imports.
+
+See [deploy.md](deploy.md#export-and-import-lvef) and
+[security.md](security.md#lvef-export-and-import-on-the-server-033).

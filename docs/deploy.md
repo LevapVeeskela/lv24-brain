@@ -12,6 +12,8 @@ managed by Docker Compose. There is no cloud dependency and no paid service.
 | `deploy/Dockerfile` | Multi-stage build of `brain-server`; non-root Alpine runtime. Release images are published from it to `ghcr.io/levapveeskela/lv24-brain-server`. |
 | `deploy/docker-compose.yml` | `brain-server` + Postgres, healthchecks, volumes. |
 | `deploy/.env.example` | Environment template. Copy to `deploy/.env`; never commit it. |
+| `deploy/nginx.conf.example` | Reverse-proxy example: TLS, server-sent events, transcript upload size, forwarded headers. |
+| `deploy/backup.sh` | Backup example: `pg_dump` with a restore check into a scratch database, for cron or a systemd timer. |
 | `deploy/goreleaser.yaml` | Release binaries used by the CLI updater. |
 
 ## Requirements
@@ -85,6 +87,8 @@ runs as UID/GID `10001` and drops new privileges.
 | Variable | Required | Meaning |
 |---|---|---|
 | `BRAIN_JWT_SECRET` | yes | JWT signing key, at least 32 bytes. |
+| `BRAIN_ISSUER` | no | JWT issuer, default `lv24-brain`. Change it only when another service validates the tokens. |
+| `BRAIN_AUDIENCE` | no | JWT audience, default `lv24-brain-api`. |
 | `BRAIN_ACCESS_TTL` | no | Access-token lifetime as a Go duration, default `15m`. |
 | `BRAIN_REFRESH_TTL` | no | Refresh-token lifetime as a Go duration, default `720h`; must be longer than `BRAIN_ACCESS_TTL`. |
 | `BRAIN_DATABASE_URL` | yes | Postgres URL for server persistence. `DATABASE_URL` is accepted as a fallback when set directly. |
@@ -115,10 +119,24 @@ runs as UID/GID `10001` and drops new privileges.
 | `BRAIN_PUBLIC_URL` | no | External origin (`https://host[:port]`, no path) for links the server hands out, such as the device verification link. Set it behind a reverse proxy; empty derives the origin from the request (forwarded headers only from trusted proxies). |
 | `BRAIN_MACHINE_IDLE_EXPIRY` | no | Refuse a machine token whose machine was not seen for longer (`401 machine_expired`); Go duration, default `2160h` (90 days), `0` disables, otherwise at least `1h`. |
 | `BRAIN_DATA_DIR` | no | Server file storage. Work-session transcripts go to its `transcripts/` subdirectory. Compose sets `/var/lib/lv24-brain` on the `brain_data` volume; empty disables transcript uploads (`503`). |
+| `BRAIN_MAX_BODY_BYTES` | no | Limit of a JSON request body in bytes, default `1048576` (1 MiB), range 1024 to 16777216. Transcript uploads have their own 20 MiB limit. |
+| `BRAIN_SSE_HEARTBEAT` | no | Heartbeat of the event and log streams, default `15s` (1s to 5m). A proxy read timeout must be longer. |
+| `BRAIN_SSE_RETRY` | no | Reconnect delay the streams suggest to clients, default `3s` (100ms to 1m). |
+| `BRAIN_SHUTDOWN_TIMEOUT` | no | How long a stop waits for open requests, default `10s` (1s to 2m). Compose gives the container `stop_grace_period: 30s`. |
+| `BRAIN_CONNECTOR_TIMEOUT` | no | Timeout of one server-side connector run, default `5m` (10s to 1h). |
+| `BRAIN_GITHUB_BASE_URL`, `BRAIN_GITHUB_REPOS` | no | GitHub connector runs on the server: API base URL (empty is github.com) and comma-separated `owner/repo` targets. See [Connectors on the server](#connectors-on-the-server). |
+| `BRAIN_GITLAB_BASE_URL`, `BRAIN_GITLAB_PROJECTS` | no | GitLab connector runs: API base URL and comma-separated project paths. |
+| `BRAIN_IMAP_ACCOUNT`, `BRAIN_IMAP_ADDRESS`, `BRAIN_IMAP_USERNAME`, `BRAIN_IMAP_FOLDERS`, `BRAIN_IMAP_PASSWORD_KEY` | no | IMAP connector runs: account name, `host:port`, login, comma-separated folders and the secret key of the password (default `imap/<account>/password`). |
 | `BRAIN_ADDR` | no | In-container listen address; Compose sets `0.0.0.0:8080`. |
 | `BRAIN_BIND_ADDR` | no | Host bind address, default `127.0.0.1`. |
 | `BRAIN_PORT` | no | Host port, default `8080`. |
-| `BRAIN_SERVER_AUTO_UPDATE` | no | Reserved placeholder; server auto-update is not implemented. |
+
+Every variable above is passed to the server by `deploy/docker-compose.yml`
+and listed in `deploy/.env.example` (optional ones commented out), and the
+example lists nothing the server or Compose does not read;
+`TestDeployComposeAndEnvExampleMatchTheServer` in `internal/server` checks
+both files against the variables the server code reads. Server auto-update is
+not implemented and has no variable.
 
 Keep `deploy/.env` out of Git. The repository `.gitignore` already ignores
 `.env` while allowing `.env.example`.
@@ -153,6 +171,36 @@ session and its events locally.
   decompressed. The owning machine may replace it; there is no read or delete
   route. Include the `brain_data` volume in host backups if transcripts are
   enabled; they can hold prompt text and tool output.
+
+## Connectors on the server
+
+`POST /v1/connectors/run` (admin) runs a GitHub, GitLab or IMAP connector in
+the server process. Targets come from the `BRAIN_GITHUB_*`, `BRAIN_GITLAB_*`
+and `BRAIN_IMAP_*` variables (or the request's project filter when the target
+list is empty); tokens and the IMAP password come from `BRAIN_SECRET_<KEY>`
+variables, for example `BRAIN_SECRET_GITHUB_TOKEN`. Compose does not pass any
+`BRAIN_SECRET_*` variable: add the ones you need to the `brain-server`
+`environment:` block yourself, reading them from `deploy/.env`, so a stock
+deployment carries no connector credential.
+
+## Server logs and hook health
+
+The server keeps its recent log records in memory (5000 records or 8 MiB,
+whichever is reached first; lost on restart) next to the stderr output that
+`docker compose logs` shows. Admins read them with `GET /v1/logs`
+(`level`, `since`, `q`, `limit`) or follow them with `GET /v1/logs/stream`
+(server-sent events, through the proxy rules above). Both the ring and stderr
+are redacted: token-shaped values (including the server's own `brain_`
+tokens, event tickets, device codes, cookies and `password=`-style values) in
+messages and attributes, and every attribute named like a secret (`token`,
+`password`, `authorization`, `ticket`, ...), are replaced by `[redacted]`.
+At most 8 log streams are open at once.
+
+`GET /v1/hooks/health` reports, per enrolled machine, when its hooks last
+reported a work session, per harness, and flags active machines that stayed
+silent longer than `staleAfter` (default `24h`). Members see their own
+machines; admins see all of them, and those reads are written to the access
+audit. See [runbook.md](runbook.md#server-logs-and-hook-health).
 
 ## Server settings
 
@@ -238,6 +286,52 @@ Differences from local mode a server user will notice:
   against this machine's connections: one from a connection not configured
   here is orphaned and local-only, and needs `--force --yes`.
 
+## Export and import (LvEF)
+
+`brain export --out <file>.zip` and `brain import --from <file>.zip` work in
+server mode through `POST /v1/export` and `POST /v1/import` (S4 §10):
+
+- **Export** writes what the caller may read. `--scope me` (default) holds the
+  caller's own records; `--scope org` and `--scope user:<id>` need a
+  superadmin, and exporting other users' private records writes the audit of
+  reads first (pass `--reason` when `access.require_reason` is on). Kinds:
+  project state (`--scope org` only), notes, decisions, attempts, handoffs
+  and, with `--include-sessions`, session metadata.
+  Relations, takeaways and proposals are not carried yet; the manifest lists
+  them under `scope.omittedKinds`. `--include-ideas`, `--include-memos` and
+  `--scrub` are local-only and refused. The download is written to a
+  temporary file and moved into place only when the archive verifies: a
+  complete zip, `manifest.json` (written last) present, every listed file
+  present with its size and SHA-256, and record counts equal to the manifest.
+  Any stream cut short fails that check. The completion trailer
+  (`X-Brain-Export-Status`) is optional: when it arrives and is not
+  `complete` the download is refused; when a proxy drops it the archive
+  check alone decides.
+- **Import** is a superadmin action. `--dry-run` prints the plan;
+  `--create-projects` creates missing projects; `--visibility` sets the
+  visibility of new records (default `private`). Existing ids are unchanged
+  or conflicts, never overwritten, so the same archive imported twice creates
+  nothing. Created dates come from the archive; owner and update time are the
+  importer's and now. Each record is its own transaction: if the server stops
+  on a storage error (`500 import_incomplete`) run the same import again.
+- **Limits** (one set for both directions, so every export the server
+  completes imports): 200,000 records, 256 MiB decompressed in total and
+  4 MiB per record line. An export that would pass them is refused with
+  `413 export_too_large` before the first byte when the server can tell up
+  front (exports of other users' records are walked once first), otherwise
+  the stream is cut; narrow it with `--project` or `--since`. One export may
+  run 30 minutes, then the stream is cut. One upload: 64 MiB compressed,
+  received within 10 minutes; it is spooled to a temporary file and then
+  parsed in memory, so an import needs up to its decompressed size (at most
+  256 MiB) of server memory. An export streams page by page (500 records)
+  and holds one page at a time.
+- **Reverse proxy** for these two routes: no response buffering
+  (`proxy_buffering off`; the server also sends `X-Accel-Buffering: no`), a
+  request body of up to 64 MiB passed without a smaller disk-buffer limit
+  (`client_max_body_size 64m`), and a read timeout of 30 minutes
+  (`proxy_read_timeout 30m`, `proxy_send_timeout 30m`). Response trailers
+  need not be passed.
+
 ## Reverse proxy and TLS
 
 Terminate TLS at a reverse proxy and forward to `127.0.0.1:8080`. Set
@@ -245,6 +339,26 @@ Terminate TLS at a reverse proxy and forward to `127.0.0.1:8080`. Set
 Postgres through the proxy. If the server is reachable directly from another
 host, set `BRAIN_BIND_ADDR=0.0.0.0` deliberately and firewall all ports except
 HTTPS.
+
+`deploy/nginx.conf.example` is a commented starting point. Whatever proxy you
+use, it has to:
+
+- **Stream server-sent events.** `GET /v1/events` and `GET /v1/logs/stream`
+  must not be buffered (nginx: `proxy_buffering off`; the server also sends
+  `X-Accel-Buffering: no`) and need a read timeout well above
+  `BRAIN_SSE_HEARTBEAT` (15s by default). Clients reconnect with
+  `Last-Event-ID` when a stream is cut.
+- **Allow transcript uploads.** `POST /v1/sessions/{id}/transcript` takes a
+  gzip body of up to 20 MiB; every other body is capped by
+  `BRAIN_MAX_BODY_BYTES` (1 MiB by default), so a small proxy limit elsewhere
+  is fine.
+- **Set the forwarded headers.** Overwrite (do not append to) `X-Forwarded-For`,
+  `X-Forwarded-Proto` and `X-Forwarded-Host`. The server trusts them only from
+  the addresses in `BRAIN_TRUSTED_PROXIES` (rate limiting, secure cookies,
+  device-flow links); under Compose that is the Docker network gateway the
+  proxy connects through, not `127.0.0.1`. Set `BRAIN_PUBLIC_URL` to the public
+  origin.
+- Never proxy the metrics listener (`BRAIN_METRICS_ADDR`) or Postgres.
 
 ## Backup
 
@@ -262,6 +376,15 @@ docker compose --env-file .env -f docker-compose.yml cp \
 `docker compose cp` works the same on Windows and avoids binary redirection
 problems in Windows PowerShell. Store backups outside the host or encrypt
 them; they contain private brain data.
+
+`deploy/backup.sh` does this on a schedule (cron or a systemd timer, run from
+`deploy/`): it dumps with `pg_dump -Fc`, copies the dump to the directory you
+pass, checks it by restoring into a scratch database inside the Postgres
+container and comparing the table count with the live database, drops the
+scratch database and removes dumps older than `KEEP_DAYS` (14). It never
+touches the live database; a failed restore check exits non-zero so the
+scheduler reports it. Run a full restore drill (below) into a separate stack
+from time to time as well.
 
 Markdown export/import is the portability path and is preferred for migration
 between servers. Backups are never committed to the private data repository
@@ -296,9 +419,8 @@ docker compose --env-file .env -f docker-compose.yml start
 
 ## Upgrade and rollback
 
-Server auto-update is not implemented; `BRAIN_SERVER_AUTO_UPDATE` is a
-reserved placeholder. For containers, pin the image tag or digest and roll
-back by starting the previous one. With a published image, change the tag in
+Server auto-update is not implemented and has no variable. For containers,
+pin the image tag or digest and roll back by starting the previous one. With a published image, change the tag in
 `BRAIN_SERVER_IMAGE` (back to the previous tag to roll back), then:
 
 ```sh

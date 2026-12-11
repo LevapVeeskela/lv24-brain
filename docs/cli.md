@@ -55,6 +55,8 @@ brain record list --as-of 2026-11-01         # historical view
 brain record show <id> [--json]             # one record; prints its external origins when it has any
 brain graph export --format json --project P # knowledge graph (json|graphml|dot|mermaid), see graph-export.md
 brain export --out <dir> --scrub [--strict]  # bundle with credentials and personal data replaced, report printed; see exchange.md
+brain export --out me.zip [--scope org|user:<id>] [--reason "..."]  # server mode: archive of what you may read; see deploy.md
+brain import --from me.zip --dry-run [--create-projects] [--visibility project]  # server mode: superadmin import; see deploy.md
 brain dataset build --recipe decision-rationale --out <dir>  # training dataset from consented projects; see datasets.md
 ```
 

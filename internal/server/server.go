@@ -99,6 +99,10 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 	}
 
 	connectorRunner := newConnectorRunner(store, secrets.Default(), cfg.ConnectorTimeout, logger)
+	var logs httpapi.LogSource
+	if cfg.LogRing != nil {
+		logs = cfg.LogRing
+	}
 	api, err := httpapi.New(httpapi.Config{
 		Secret:            []byte(cfg.JWTSecret),
 		Issuer:            cfg.Issuer,
@@ -122,6 +126,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		Logger:            logger,
 		RequestLogger:     cfg.RequestLogger,
 		Metrics:           metrics,
+		Logs:              logs,
 	}, store)
 	if err != nil {
 		closeStore()

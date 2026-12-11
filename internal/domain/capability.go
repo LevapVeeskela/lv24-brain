@@ -51,6 +51,14 @@ const (
 	// it, but a token needs the write scope: a read-only token cannot mint or
 	// revoke machine tokens.
 	CapManageOwnMachines Capability = "machines.manage_own"
+	// CapExportOwn exports the caller's own records as an LvEF archive
+	// (POST /v1/export?scope=me, S4 §10).
+	CapExportOwn Capability = "exchange.export_own"
+	// CapExportAll exports an organisation-wide or another user's archive
+	// (scope=org, scope=user:<id>); private records of others are audited.
+	CapExportAll Capability = "exchange.export"
+	// CapImport imports an LvEF archive as the caller (POST /v1/import).
+	CapImport Capability = "exchange.import"
 )
 
 // allCapabilities lists every capability in table order.
@@ -59,6 +67,7 @@ var allCapabilities = []Capability{
 	CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
 	CapReadAudit, CapManageAdmins, CapManageSettings, CapRunDatasetJobs,
 	CapDeleteUserData, CapReadOwnMachines, CapManageOwnMachines, CapReadSettings,
+	CapExportOwn, CapExportAll, CapImport,
 }
 
 // capabilityScope is the API token scope a capability needs: a scoped token
@@ -80,6 +89,9 @@ var capabilityScope = map[Capability]TokenScope{
 	CapReadOwnMachines:   TokenScopeRead,
 	CapManageOwnMachines: TokenScopeWrite,
 	CapReadSettings:      TokenScopeAdmin,
+	CapExportOwn:         TokenScopeRead,
+	CapExportAll:         TokenScopeSuperadmin,
+	CapImport:            TokenScopeSuperadmin,
 }
 
 // roleCapabilities is the S4 §4 table. A viewer writes nothing and has no
@@ -90,11 +102,13 @@ var roleCapabilities = map[Role][]Capability{
 	RoleMember: {
 		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 		CapReadOwnMachines, CapManageOwnMachines,
+		CapExportOwn,
 	},
 	RoleAdmin: {
 		CapReadShared, CapReadOwnPrivate, CapWrite, CapShareOwn,
 		CapReadOthersPrivate, CapManageUsers, CapManageProjects, CapConnectors,
 		CapReadAudit, CapReadOwnMachines, CapManageOwnMachines, CapReadSettings,
+		CapExportOwn,
 	},
 	RoleSuperadmin: slices.Clone(allCapabilities),
 }

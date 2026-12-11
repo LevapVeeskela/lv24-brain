@@ -34,6 +34,32 @@
       }
     },
     "schemas": {
+      "LogEntry": {
+        "type": "object",
+        "description": "One redacted server log record (S4 §10).",
+        "properties": {
+          "seq": { "type": "integer", "description": "Increasing sequence number; the SSE event id" },
+          "time": { "type": "string", "format": "date-time" },
+          "level": { "type": "string", "description": "DEBUG, INFO, WARN or ERROR (slog names)" },
+          "msg": { "type": "string" },
+          "attrs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Flattened attributes (group.key)" }
+        }
+      },
+      "HookHealth": {
+        "type": "object",
+        "description": "Capture health of one enrolled machine (S4 §10).",
+        "properties": {
+          "machineId": { "type": "string" },
+          "userId": { "type": "string" },
+          "name": { "type": "string" },
+          "status": { "type": "string" },
+          "engineVersion": { "type": "string" },
+          "lastSeen": { "type": "string", "format": "date-time" },
+          "lastEventAt": { "type": "string", "format": "date-time", "description": "Newest session report; absent when none in 30 days" },
+          "stale": { "type": "boolean" },
+          "harnesses": { "type": "array", "items": { "type": "object", "properties": { "harness": { "type": "string" }, "lastEventAt": { "type": "string", "format": "date-time" }, "sessions": { "type": "integer" } } } }
+        }
+      },
       "Setting": {
         "type": "object",
         "properties": {
@@ -56,6 +82,42 @@
         "properties": {
           "capture": { "type": "object", "properties": { "level": { "type": "string", "enum": ["off", "metadata", "prompts", "excerpt", "full"] }, "enforce": { "type": "boolean" }, "transcriptUpload": { "type": "boolean" } } },
           "reflection": { "type": "object", "properties": { "mode": { "type": "string", "enum": ["off", "agent", "worker", "both"] } } }
+        }
+      },
+      "ImportCounts": {
+        "type": "object",
+        "properties": {
+          "created": { "type": "integer" },
+          "unchanged": { "type": "integer" },
+          "conflicts": { "type": "integer" },
+          "refused": { "type": "integer" }
+        }
+      },
+      "ImportSummary": {
+        "type": "object",
+        "properties": {
+          "dryRun": { "type": "boolean" },
+          "complete": { "type": "boolean" },
+          "visibility": { "type": "string" },
+          "projects": { "type": "object", "properties": { "created": { "type": "integer" }, "existing": { "type": "integer" }, "refused": { "type": "integer" } } },
+          "kinds": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ImportCounts" } },
+          "totals": { "$ref": "#/components/schemas/ImportCounts" },
+          "items": {
+            "type": "array",
+            "description": "Lines in order up to 2000; itemsTruncated when more",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string" },
+                "id": { "type": "string" },
+                "projectId": { "type": "string" },
+                "action": { "type": "string", "enum": ["create", "unchanged", "conflict", "refused"] },
+                "reason": { "type": "string", "description": "project_missing, project_not_writable, kind_not_supported, invalid_record, session_not_owned, id_in_other_project, empty_state" }
+              }
+            }
+          },
+          "itemsTruncated": { "type": "boolean" },
+          "droppedFields": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "Per kind, line fields the server does not store" }
         }
       },
       "AccessAuditEntry": {
@@ -1316,6 +1378,80 @@
         }
       }
     },
+    "/v1/graph": {
+      "get": {
+        "summary": "Knowledge graph built from what the caller may read (S4 §10)",
+        "description": "Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json) with two server additions the export schema does not list yet: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.",
+        "parameters": [
+          { "name": "scope", "in": "query", "schema": { "type": "string", "default": "me" }, "description": "me, user:<id>, project:<id> or org" },
+          { "name": "kinds", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated node kinds (project, note, decision, attempt, handoff, session, takeaway, tag, idea, user, machine); repeatable" },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" }, "description": "Items changed at or after" },
+          { "name": "until", "in": "query", "schema": { "type": "string", "format": "date-time" }, "description": "Items created at or before" },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 2000 }, "description": "Node cap; edges are capped at 4 per node" }
+        ],
+        "responses": {
+          "200": { "description": "Graph: {nodes:[{id,kind,label,project,ts,weight}], edges:[{from,to,type,status}], truncated, stats:{nodes,edges,total_nodes,cut_edges,unavailable_kinds}}", "content": { "application/json": { "schema": { "type": "object", "properties": { "nodes": { "type": "array", "items": { "type": "object" } }, "edges": { "type": "array", "items": { "type": "object" } }, "truncated": { "type": "boolean" }, "stats": { "type": "object" } } } } } },
+          "400": { "description": "Invalid scope, kind, time or limit; access_reason_required" },
+          "403": { "description": "user:<other> or org without records.read_others_private" },
+          "404": { "description": "Unknown user, or a project the caller cannot read" },
+          "503": { "description": "audit_unavailable: the access audit of an admin scope could not be written" }
+        }
+      }
+    },
+    "/v1/logs": {
+      "get": {
+        "summary": "Recent server log lines from the in-memory ring (audit.read: admin, admin-scoped token)",
+        "description": "Structured log records of this server process, oldest first, the newest `limit` that match. Messages and attribute values are redacted before they enter the ring (and before stderr); secret-named attributes are replaced whole. The ring is bounded by count and bytes and is lost on restart. Reads are not access-audited: logs are not private user data.",
+        "parameters": [
+          { "name": "level", "in": "query", "schema": { "type": "string", "enum": ["debug", "info", "warn", "error"], "default": "info" }, "description": "Minimum level" },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 }, "description": "Case-insensitive substring of the message or an attribute" },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 500 } }
+        ],
+        "responses": {
+          "200": { "description": "Log records", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/LogEntry" } } } } } } },
+          "400": { "description": "Invalid filter" },
+          "403": { "description": "audit.read required" },
+          "503": { "description": "logs_unavailable: this server keeps no log ring" }
+        }
+      }
+    },
+    "/v1/logs/stream": {
+      "get": {
+        "summary": "Server log lines as server-sent events (audit.read)",
+        "description": "Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit. With Last-Event-ID (a record seq) the ring after it is replayed first. Events: `log` (id = seq, data = LogEntry), `dropped` (data {\"count\":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.",
+        "parameters": [
+          { "name": "level", "in": "query", "schema": { "type": "string", "enum": ["debug", "info", "warn", "error"], "default": "info" } },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 } },
+          { "name": "ticket", "in": "query", "schema": { "type": "string" } },
+          { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "text/event-stream" },
+          "400": { "description": "Invalid filter" },
+          "401": { "description": "Missing or invalid token or ticket" },
+          "403": { "description": "audit.read required" },
+          "429": { "description": "rate_limited: too many open log streams (Retry-After)" },
+          "503": { "description": "logs_unavailable" }
+        }
+      }
+    },
+    "/v1/hooks/health": {
+      "get": {
+        "summary": "Capture health of enrolled machines from work-session reports (machines.read_own)",
+        "description": "Per machine: status, engine version, last seen, the newest session report (lastEventAt) and per-harness report times and session counts of the sessions updated in the last 30 days, and stale (an active machine without a report within staleAfter). A member sees its own machines (userId is ignored); an admin (users.manage) sees every machine or one user's, and reading other users' machines writes one access-audit row per subject user (kind hook_health, with a count) that fails closed; with access.require_reason on it needs X-Access-Reason. Sessions outside a project-limited token's projects are not counted. Hook errors are not reported by clients and are not part of the answer.",
+        "parameters": [
+          { "name": "userId", "in": "query", "schema": { "type": "string" }, "description": "Admin only: one user's machines" },
+          { "name": "staleAfter", "in": "query", "schema": { "type": "string", "default": "24h" }, "description": "Go duration, 1m to 720h" }
+        ],
+        "responses": {
+          "200": { "description": "{items: [HookHealth], staleAfter, generatedAt, truncated, limitedToProjects}. truncated: the 20 000-session read cap was reached. limitedToProjects: a project-limited token counted only the sessions of its projects, so stale may mean the machine reports elsewhere.", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/HookHealth" } }, "staleAfter": { "type": "string" }, "generatedAt": { "type": "string", "format": "date-time" } } } } } },
+          "400": { "description": "Invalid staleAfter; access_reason_required" },
+          "503": { "description": "audit_unavailable" }
+        }
+      }
+    },
     "/v1/settings": {
       "get": {
         "summary": "Server settings (settings.read: admin, superadmin)",
@@ -1376,6 +1512,51 @@
           "200": { "description": "Rows, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccessAuditEntry" } } } } } } },
           "400": { "description": "Invalid filter" },
           "403": { "description": "Admin role required" }
+        }
+      }
+    },
+    "/v1/export": {
+      "post": {
+        "summary": "Export an LvEF archive of what the caller may read (S4 §10)",
+        "description": "Streams a zip (manifest.json, records.jsonl, projects.jsonl, tombstones.jsonl). scope=me needs exchange.export_own (member, admin, superadmin; token scope read) and holds the caller's own records; scope=org and scope=user:<id> need exchange.export (superadmin). Only projects the caller can read are walked; the token's project allow-list applies. Another user's private records are written to the audit of reads before the first byte (503 audit_unavailable when the sink is down; 400 access_reason_required without X-Access-Reason when access.require_reason is on). Machine-bound tokens are refused. The archive is streamed page by page within the import limits (200,000 records, 256 MiB decompressed, 4 MiB per line), so a complete export always imports; private reads that appear only while streaming are audited (and need the reason) before they are written, or cut the stream. A complete archive verifies: zip central directory, manifest.json written last, every listed file with its size and SHA-256, record counts equal to the manifest; a stream cut after the 200 fails that check. The X-Brain-Export-Status trailer is optional (proxies may drop it): when present it is complete, or error with a code. Every export, refused or not, leaves an exchange.export security audit row. Relations, takeaways and proposals are not carried; the manifest lists them in scope.omittedKinds.",
+        "parameters": [
+          { "name": "scope", "in": "query", "schema": { "type": "string", "default": "me", "description": "me, org or user:<id>" } },
+          { "name": "project", "in": "query", "schema": { "type": "string" } },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "includeSessions", "in": "query", "schema": { "type": "boolean", "default": false } },
+          { "name": "X-Access-Reason", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "The archive, streamed; verify it, and when the X-Brain-Export-Status trailer arrives require complete (X-Brain-Export-Records holds the count)",
+            "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "400": { "description": "Invalid scope or since; access_reason_required" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Missing capability or token scope; machine_token_forbidden" },
+          "404": { "description": "The project is not readable" },
+          "413": { "description": "export_too_large: over the archive limits (records, decompressed bytes, line size), detected before the first byte; narrow with project or since" },
+          "503": { "description": "audit_unavailable" }
+        }
+      }
+    },
+    "/v1/import": {
+      "post": {
+        "summary": "Import an LvEF archive as the caller (S4 §10)",
+        "description": "Needs exchange.import (superadmin; token scopes superadmin and write). The zip is bounded (64 MiB compressed, 256 MiB decompressed, 16 entries) and validated before anything is written: safe entry names, manifest format and version, per-file size and SHA-256. Every line is written through the create rules: write access to its project (the token allow-list applies), the visibility parameter (default private: LvEF carries none), session attribution, redaction, server-stamped owner and update time. Created dates are kept from the archive (an admin import). A line whose id exists with the same stored content is unchanged, other content is a conflict; nothing is overwritten, so importing the same archive again creates nothing. Kinds written: state, note, decision, attempt, handoff; other kinds are refused. Each line is its own transaction: a storage failure stops the run with 500 import_incomplete and the partial result, and importing again finishes it. Machine-bound tokens are refused.",
+        "parameters": [
+          { "name": "dryRun", "in": "query", "schema": { "type": "boolean", "default": false } },
+          { "name": "createProjects", "in": "query", "schema": { "type": "boolean", "default": false } },
+          { "name": "visibility", "in": "query", "schema": { "type": "string", "enum": ["private", "project", "org"], "default": "private" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+        "responses": {
+          "200": { "description": "Summary (the plan in a dry run)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportSummary" } } } },
+          "400": { "description": "archive_invalid, or an invalid parameter" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Missing capability or token scope; a visibility the caller cannot give; machine_token_forbidden" },
+          "413": { "description": "archive_too_large" },
+          "500": { "description": "import_incomplete, with the partial summary in result" }
         }
       }
     },

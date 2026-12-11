@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/bootstrap"
+	"github.com/levapveeskela/lv24-brain/internal/config"
 	"github.com/levapveeskela/lv24-brain/internal/exchange"
 	"github.com/levapveeskela/lv24-brain/internal/scrub"
 )
@@ -26,6 +28,8 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	includeSessions := fs.Bool("include-sessions", false, "also export session records, never event logs (off by default)")
 	scrubFlag := fs.Bool("scrub", false, "replace credentials and personal data with placeholders and print a scrub report (the bundle no longer round-trips)")
 	strict := fs.Bool("strict", false, "with --scrub: drop every record in which a credential matched instead of replacing it")
+	scope := fs.String("scope", "", "server mode: me (default), org or user:<id>; org and user need a superadmin")
+	reason := fs.String("reason", "", "server mode: access reason sent as X-Access-Reason")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -41,6 +45,21 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	cfg, err := loadRequiredConfig(*cfgPath)
 	if err != nil {
 		return reportError(stderr, "export", err)
+	}
+	if cfg.Mode == config.ModeServer {
+		flags := serverExportFlags{out: *out, project: *project, since: *since, scope: *scope, reason: *reason,
+			asJSON: *asJSON, includeSessions: *includeSessions}
+		for name, set := range map[string]bool{"--include-memos": *includeMemos, "--include-ideas": *includeIdeas, "--scrub": *scrubFlag} {
+			if set {
+				flags.localOnly = append(flags.localOnly, name)
+			}
+		}
+		slices.Sort(flags.localOnly)
+		return runServerExport(cfg, flags, stdout, stderr)
+	}
+	if *scope != "" || *reason != "" {
+		fmt.Fprintln(stderr, "brain export: --scope and --reason apply only in server mode")
+		return 2
 	}
 	runtime, err := bootstrap.Build(cfg)
 	if err != nil {
@@ -162,6 +181,7 @@ func runImport(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print JSON")
 	createProjects := fs.Bool("create-projects", false, "create missing projects")
 	rollback := fs.String("rollback", "", "rollback manifest")
+	visibility := fs.String("visibility", "", "server mode: visibility of the imported records (private by default, project, org)")
 	cfgPath := configFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -178,6 +198,14 @@ func runImport(args []string, stdout, stderr io.Writer) int {
 	cfg, err := loadRequiredConfig(*cfgPath)
 	if err != nil {
 		return reportError(stderr, "import", err)
+	}
+	if cfg.Mode == config.ModeServer {
+		return runServerImport(cfg, serverImportFlags{from: *from, visibility: *visibility,
+			dryRun: *dryRun, asJSON: *asJSON, createProjects: *createProjects}, stdout, stderr)
+	}
+	if *visibility != "" {
+		fmt.Fprintln(stderr, "brain import: --visibility applies only in server mode")
+		return 2
 	}
 	runtime, err := bootstrap.Build(cfg)
 	if err != nil {

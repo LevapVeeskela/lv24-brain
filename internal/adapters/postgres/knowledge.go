@@ -13,6 +13,8 @@ import (
 // the adapter default and values above the maximum are clamped.
 type ListOptions struct {
 	ProjectID string
+	// CreatedBy keeps only the records this user created; "" keeps all.
+	CreatedBy string
 	Limit     int
 	Offset    int
 }
@@ -45,6 +47,10 @@ func knowledgeListQuery(table, columns, orderColumn string, opts ListOptions, re
 	if opts.ProjectID != "" {
 		args = append(args, opts.ProjectID)
 		conditions = append(conditions, fmt.Sprintf("project_id = $%d", len(args)))
+	}
+	if opts.CreatedBy != "" {
+		args = append(args, opts.CreatedBy)
+		conditions = append(conditions, fmt.Sprintf("created_by = $%d", len(args)))
 	}
 	if clause := visibilityClause(reader, "", &args); clause != "" {
 		conditions = append(conditions, clause)

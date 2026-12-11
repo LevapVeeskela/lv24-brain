@@ -28,6 +28,9 @@ func TestRoleCapabilitiesMatchSpecTable(t *testing.T) {
 		CapReadOwnMachines:   {true, true, true, true},
 		CapManageOwnMachines: {true, true, true, true},
 		CapReadSettings:      {false, false, true, true},
+		CapExportOwn:         {false, true, true, true},
+		CapExportAll:         {false, false, false, true},
+		CapImport:            {false, false, false, true},
 	}
 	if len(want) != len(AllCapabilities()) {
 		t.Fatalf("table has %d rows, domain has %d capabilities", len(want), len(AllCapabilities()))
@@ -77,6 +80,9 @@ func TestCapabilityScopeAndMinRole(t *testing.T) {
 		{CapReadSettings, TokenScopeAdmin, RoleAdmin},
 		{CapReadOwnMachines, TokenScopeRead, RoleViewer},
 		{CapManageOwnMachines, TokenScopeWrite, RoleViewer},
+		{CapExportOwn, TokenScopeRead, RoleMember},
+		{CapExportAll, TokenScopeSuperadmin, RoleSuperadmin},
+		{CapImport, TokenScopeSuperadmin, RoleSuperadmin},
 		{Capability("nope"), TokenScopeSuperadmin, ""},
 	}
 	for _, tc := range cases {

@@ -1622,7 +1622,9 @@ API tokens (prefix `brain_`) are created and revoked through the API:
   `method`, `route` (the router pattern, never the raw path), `status`,
   `duration_ms`, and `user_id` for authenticated requests. Tokens, headers,
   query strings, and bodies are never logged. Server errors log at ERROR and
-  health probes at DEBUG. Other logs keep the text format.
+  health probes at DEBUG. Other logs keep the text format. Every record,
+  request log or not, is redacted before it is printed or kept in the log
+  ring (see Server logs and hook health).
 
 ### Metrics
 
@@ -1743,6 +1745,83 @@ the audit works again. During the outage each admin event-stream client
 reconnects at the advertised retry interval (`retry:`, 3 s by default) and
 is cut again before its first private record, so expect one reconnect per
 admin stream every few seconds in the request log until the audit works.
+
+### Knowledge graph on the server
+
+`GET /v1/graph` returns the knowledge graph in the JSON shape of
+`brain graph --format json`, built only from what the caller may read:
+
+```sh
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/graph"                      # own records and sessions
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/graph?scope=project:<id>"   # one project
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/graph?scope=org&limit=500"  # admin
+```
+
+`kinds`, `since`, `until` and `limit` (default 2000, at most 5000 nodes)
+narrow it; `truncated` is true when the cap cut nodes. `scope=org` and
+`scope=user:<id>` of another user need an admin, add user and machine nodes and
+write access-audit rows (one `graph` row for `user:<id>`, and one row per
+subject user and kind with a count); they answer `503 audit_unavailable`
+while the audit cannot be written and, with `access.require_reason` on,
+`400 access_reason_required` without an `X-Access-Reason` header. Ideas are not on the server
+(`stats.unavailable_kinds: ["idea"]`). `brain graph` in server mode still
+builds the graph on the client from the records it can list.
+
+### Server logs and hook health
+
+Read the recent server log records without shell access to the host (admin,
+or an admin-scoped token):
+
+```sh
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/logs?level=warn&limit=100"
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/logs?q=connector&since=2026-12-01T00:00:00Z"
+curl -sSN -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/logs/stream?level=info"
+```
+
+The ring holds the last 5000 records or 8 MiB and is empty after a restart;
+use `docker compose logs brain-server` for older output. `503 logs_unavailable`
+means the server runs without a ring (only when embedded in tests). A
+`dropped` event on the stream means the client read too slowly and records
+were skipped; read them with `GET /v1/logs`. At most 8 streams are open at
+once; more answer `429 rate_limited`. Messages and attributes are
+redacted before they are stored or printed; if a secret still shows up in a
+log line, rotate it and report the log site.
+
+Hook health shows whether the session hooks of each machine still report:
+
+```sh
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/hooks/health"
+curl -sS -H "Authorization: Bearer $BRAIN_TOKEN" "https://brain.example.test/v1/hooks/health?userId=<user-id>&staleAfter=72h"   # admin
+```
+
+`stale: true` on an active machine means no work-session report within
+`staleAfter` (default `24h`, 1m to 720h): check on that machine that the
+hooks are installed (`brain hooks status --agents`), that the client can
+reach the server and that its outbox is empty (`brain sync --outbox`).
+`harnesses` lists the newest report and the session count per harness of the
+sessions updated in the last 30 days, so a harness that stopped reporting
+while another still does stands out. `limitedToProjects: true` means the
+token only counts sessions of its projects, so a machine may look stale while
+it reports to another project; `truncated: true` means the 20 000-session read
+cap was reached. Members see their own machines; an admin's read of other
+users' machines writes one access-audit row per user, needs `X-Access-Reason`
+when `access.require_reason` is on, and is refused while the audit is down.
+
+### Backup and restore check
+
+`deploy/backup.sh BACKUP_DIR` dumps the database, restores the dump into a
+scratch database inside the Postgres container to check it and removes dumps
+older than `KEEP_DAYS` (default 14). Schedule it daily from `deploy/`, for
+example with cron:
+
+```sh
+15 2 * * * cd /opt/lv24-brain/deploy && ./backup.sh /var/backups/lv24-brain >>/var/log/lv24-brain-backup.log 2>&1
+```
+
+A non-zero exit (`restore check failed`) means the dump is not usable: keep
+the previous dumps and find the cause before the next run. Copy the dumps off
+the host; see [deploy.md](deploy.md#backup) for a manual backup and the
+restore procedure.
 
 ### Proxies and rate limits
 

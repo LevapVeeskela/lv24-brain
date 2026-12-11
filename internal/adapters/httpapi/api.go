@@ -63,6 +63,9 @@ type Config struct {
 	// Metrics enables request metrics. Nil disables them.
 	Metrics *Metrics
 	Build   BuildInfo
+	// Logs is the in-memory log ring behind GET /v1/logs (S4 §10); nil
+	// answers 503 logs_unavailable.
+	Logs LogSource
 	// TranscriptDir is where session transcripts are stored (S4 §6.2), one
 	// gzip file per session; empty refuses transcript uploads.
 	TranscriptDir string
@@ -121,6 +124,8 @@ type API struct {
 	sessionEventIdempotency *sessionEventIdempotencyCache
 	// transcriptLocks serializes concurrent transcript renames per session id.
 	transcriptLocks [64]sync.Mutex
+	// logStreams counts open GET /v1/logs/stream connections (handlers_logs.go).
+	logStreams logStreamSlots
 
 	handlerOnce sync.Once
 	handler     http.Handler
@@ -378,11 +383,20 @@ func (a *API) routes() {
 	a.authed("GET /v1/search", a.search, domain.RoleViewer, false)
 	a.authed("GET /v1/revisions", a.listRevisions, domain.RoleViewer, false)
 	a.authedCap("GET /v1/audit", a.listAudit, domain.CapReadAudit)
+	// Graph, server logs and hook health (S4 §10, handlers_{graph,logs,hooks}.go).
+	a.authed("GET /v1/graph", a.getGraph, domain.RoleViewer, false)
+	a.authedCap("GET /v1/logs", a.listLogs, domain.CapReadAudit)
+	a.authedCapStream("GET /v1/logs/stream", a.streamLogs, domain.CapReadAudit)
+	a.authedCap("GET /v1/hooks/health", a.hookHealth, domain.CapReadOwnMachines)
 
 	a.authedCap("POST /v1/connectors/run", a.runConnector, domain.CapConnectors)
 	a.authed("GET /v1/connectors/runs", a.listConnectorRuns, domain.RoleViewer, false)
 	a.authed("GET /v1/connectors/runs/{id}/markdown", a.exportConnectorRun, domain.RoleViewer, false)
 	a.authed("GET /v1/connectors/runs/{id}", a.getConnectorRun, domain.RoleViewer, false)
+
+	// LvEF export and import (S4 §10, handlers_exchange.go).
+	a.authedCap("POST /v1/export", a.exportArchive, domain.CapExportOwn)
+	a.authedCap("POST /v1/import", a.importArchive, domain.CapImport)
 
 	a.authed("POST /v1/events/ticket", a.createEventTicket, domain.RoleViewer, false)
 	a.authed("GET /v1/events", a.events, domain.RoleViewer, true)

@@ -102,6 +102,9 @@ type Config struct {
 	// RequestLogger receives the structured per-request log. Nil uses the
 	// process logger passed to New.
 	RequestLogger *slog.Logger
+	// LogRing keeps the newest redacted log records for GET /v1/logs (S4
+	// §10); nil disables the log routes (503).
+	LogRing *LogRing
 
 	OIDC            oidc.Config
 	OIDCAllowSignup bool

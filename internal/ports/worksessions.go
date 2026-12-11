@@ -72,6 +72,7 @@ type WorkSessionFilter struct {
 	Key             string
 	Status          domain.SessionStatus
 	Since           time.Time
+	UpdatedSince    time.Time // updated at or after; zero keeps all
 	Limit           int
 	Offset          int
 }

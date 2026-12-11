@@ -57,6 +57,10 @@ type Manifest struct {
 	Scope struct {
 		Projects []string `json:"projects"`
 		Kinds    []string `json:"kinds"`
+		// Omitted lists record kinds the source holds that the format
+		// cannot carry yet (a server export: relations, takeaways,
+		// proposals). Absent in a local export.
+		Omitted []string `json:"omittedKinds,omitempty"`
 	} `json:"scope"`
 	Layout struct {
 		Compression string `json:"compression"`

@@ -67,8 +67,24 @@ matching `.gitignore` into the data directory.
   carried a credential is logged (`knowledge write redacted secrets`) and
   audited as `knowledge.redacted` with the entity and count only; the text is
   never echoed. The shared pattern set cannot drift between paths.
-- Server request logs contain request id, method, path, status, and duration.
-  Authorization headers and request bodies are not logged.
+- Server request logs contain request id, method, the route pattern (never
+  the raw path or query string), status, and duration. Authorization headers
+  and request bodies are not logged.
+- Every server log record (request logs and all others) passes a redacting
+  handler before it reaches stderr or the in-memory log ring behind
+  `GET /v1/logs`. The message and every string value get the ingest pass of
+  `internal/redact` (curated patterns plus Authorization headers, bearer
+  tokens and query-string tokens) and server-only patterns for the server's
+  own credentials: `brain_` tokens, `sset_` event tickets, `?ticket=`,
+  `device_code`/`user_code`, `Cookie`/`Set-Cookie` values and key=value
+  secrets of any length (`password=`, `secret=`, `token=`, `dsn=`, ...). The
+  server-only patterns live in `internal/server`, so record redaction is
+  unchanged. An attribute whose key contains a secret hint (`password`,
+  `secret`, `token`, `authorization`, `cookie`, `api_key`, `credential`,
+  `private_key`, `ticket`, `dsn`, `device_code`, `user_code`) or whose last
+  key segment is `session` or `sid` is replaced whole by `[redacted]`; an
+  attribute with nothing to redact is passed through unchanged. The ring is
+  bounded (5000 records, 8 MiB, 4 KiB per message) and lives in memory only.
 - Client-facing server errors are short typed envelopes; internal details stay
   in server logs.
 - `httpclient` (server-mode store client) removes the configured token, the
@@ -707,6 +723,9 @@ token narrows its owner.
 | Change server settings and capture policy (WP6) | no | no | no | yes | superadmin |
 | Run dataset jobs (S6) | no | no | no | yes | superadmin |
 | Delete a user's data; legal hold | no | no | no | yes | superadmin |
+| Export own records as LvEF (`exchange.export_own`, WP8) | no | yes | yes | yes | read |
+| Export org-wide or another user's records (`exchange.export`, WP8) | no | no | no | yes | superadmin |
+| Import an LvEF archive (`exchange.import`, WP8; also needs the write scope) | no | no | no | yes | superadmin |
 
 Rows marked with a later work package are defined now but have no route yet.
 A viewer writes nothing and has no private space. Raw connector text in search
@@ -765,8 +784,8 @@ Current limits, stated plainly:
   supplied through `BRAIN_TOKEN` or `brain secret set server-token`.
 - There is no browser session/cookie flow, so CSRF-safe cookie settings do not
   apply yet. Do not add browser sessions without that work.
-- Server auto-update is not implemented. `BRAIN_SERVER_AUTO_UPDATE` is a
-  reserved placeholder; container upgrades replace the image.
+- Server auto-update is not implemented and has no variable; container
+  upgrades replace the image.
 
 ### Machines (0.33)
 
@@ -1100,6 +1119,81 @@ form; it stays project-level.
   relation end writes `access_audit` rows (entity kinds `takeaway`,
   `proposal`, and the record kind of the hidden end), fails closed with
   `503 audit_unavailable` and honours `X-Access-Reason`.
+
+### Graph, server logs and hook health (0.33)
+
+- **Graph.** `GET /v1/graph` is built from the store reads of the caller
+  (record visibility, the project ACL and the token's project limits apply
+  before the node cap and before any count). An edge is returned only when
+  both ends are nodes of the answer and `stats.dangling_edges` is never set,
+  so a hidden record leaves no id, title, edge end or count. Org records of a
+  project the caller cannot read are left out, as on project-addressed routes.
+  Members see their own sessions only; session labels carry the harness and
+  date, never machine, user, model or paths. `scope=org` and another user's
+  `scope=user:<id>` need `records.read_others_private` (admin); they add user
+  and machine nodes and write access-audit rows like other list reads: one
+  `graph` row naming the subject for `user:<id>`, plus one row per subject
+  user and kind with a count (the entity id only when the count is 1) for
+  the other users' private records, sessions and takeaways in the answer.
+  With `access.require_reason` on, both scopes need `X-Access-Reason`
+  (`400 access_reason_required`); the reason is stored in the rows. The audit
+  fails closed.
+- **Server logs.** `GET /v1/logs` and `GET /v1/logs/stream` need `audit.read`
+  (admin or superadmin with an unscoped or admin-scoped token); tokens
+  without the admin scope, including the default machine token, are
+  refused. Records are redacted before they are kept
+  (see Redaction). Reading them is not access-audited: they are server
+  operations data, not a user's private records. The stream accepts the
+  single-use event ticket.
+- **Hook health.** `GET /v1/hooks/health` (`machines.read_own`) shows machine
+  names, harness names, report times and session counts, never session
+  content. A member gets its own machines whatever `userId` says; an admin
+  (`users.manage`) reads all machines; reading other users' machines writes
+  one access-audit row per subject user (kind `hook_health`, with a count)
+  that fails closed, and needs `X-Access-Reason` when `access.require_reason`
+  is on. Sessions outside a project-limited token's projects are not counted,
+  and the answer says so (`limitedToProjects`).
+
+### LvEF export and import on the server (0.33)
+
+- **Export** (`POST /v1/export`) reads through the store's visibility filter,
+  walks only projects the caller can read (the project ACL and the token's
+  project allow-list; org records of an unreadable project stay out) and is
+  refused to machine-bound tokens. `scope=me` keeps the caller's own records;
+  `scope=org` and `scope=user:<id>` need `exchange.export` (superadmin). Every
+  other user's private record in the export is written to the audit of reads
+  (action `list`, one row per subject and kind) before the first byte; the
+  export fails closed with `503 audit_unavailable`, and needs
+  `X-Access-Reason` when `access.require_reason` is on. Private records that
+  appear only while the stream runs (made private after that first pass) are
+  audited before they are written, with the same reason rule; a refusal cuts
+  the stream. The archive is streamed page by page, bounded in records,
+  decompressed bytes (the import limits) and time. It is complete only when
+  it verifies (`manifest.json` written last, every file's size and SHA-256,
+  record counts); a cut stream has no zip central directory, the
+  `X-Brain-Export-Status` trailer (when a proxy passes it) is not `complete`,
+  and `brain export` keeps nothing it cannot verify. Every export, refused or
+  not, leaves a security audit row (`exchange.export`: caller, scope, record
+  count, outcome).
+- **Import** (`POST /v1/import`) needs `exchange.import` (superadmin) and the
+  write scope; machine-bound tokens are refused. The upload is bounded
+  (64 MiB compressed, 256 MiB decompressed, 16 entries, 4 MiB per line) and
+  validated before any write: entry names (no absolute paths, `..` or
+  backslashes), manifest format and version, per-file size and SHA-256. Each
+  line goes through the create rules: project write access, a visibility no
+  wider than the caller may give (default `private`, because LvEF carries no
+  visibility), session attribution, redaction, and owner and update time
+  stamped by the server. Existing records are never overwritten, project
+  state included (a state written while the import runs is a conflict).
+- **What an import can do** (superadmin only, every run recorded as
+  `exchange.import` in the security audit with its counts):
+  `createProjects=true` creates the archive's missing projects as open
+  projects, so their names, paths and repository URLs become visible to
+  members; `visibility=org` publishes records that were private where they
+  were exported; created dates are taken from the archive, so records can be
+  backdated; record ids are the archive's ids, so an archive can claim ids
+  before the records they came from reach this server. Review an archive with
+  `--dry-run` before importing it.
 
 ## Update integrity
 

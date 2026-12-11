@@ -223,21 +223,7 @@ func exportBundle(ctx context.Context, src Source, opts ExportOptions) (Manifest
 	// projects entries
 	projectEntries := make([]ProjectEntry, 0, len(projects))
 	for _, p := range projects {
-		pe := ProjectEntry{
-			V:              EntryVersion,
-			ID:             p.ID,
-			Name:           p.Name,
-			Paths:          p.Paths,
-			Aliases:        p.Aliases,
-			Kind:           p.Kind,
-			RepoURL:        p.RepoURL,
-			DefaultBranch:  p.DefaultBranch,
-			PathProvenance: p.PathProvenance,
-			CreatedAt:      p.CreatedAt.UTC(),
-			UpdatedAt:      p.UpdatedAt.UTC(),
-		}
-		pe.Key = projectKey(pe.ID)
-		projectEntries = append(projectEntries, pe)
+		projectEntries = append(projectEntries, projectToEntry(p))
 	}
 	var scrubReport *scrub.Report
 	if opts.Scrub != nil {
@@ -394,6 +380,25 @@ func zipDir(src, dst string) error {
 		return err
 	})
 	return err
+}
+
+// projectToEntry renders one project line.
+func projectToEntry(p domain.Project) ProjectEntry {
+	pe := ProjectEntry{
+		V:              EntryVersion,
+		ID:             p.ID,
+		Name:           p.Name,
+		Paths:          p.Paths,
+		Aliases:        p.Aliases,
+		Kind:           p.Kind,
+		RepoURL:        p.RepoURL,
+		DefaultBranch:  p.DefaultBranch,
+		PathProvenance: p.PathProvenance,
+		CreatedAt:      p.CreatedAt.UTC(),
+		UpdatedAt:      p.UpdatedAt.UTC(),
+	}
+	pe.Key = projectKey(pe.ID)
+	return pe
 }
 
 // exportKinds is the manifest kind scope: the registry default plus the
