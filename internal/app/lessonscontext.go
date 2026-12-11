@@ -187,14 +187,25 @@ func lessonSearch(ctx context.Context, searcher ports.TakeawaySearcher, projectI
 	filter := ports.TakeawayFilter{
 		ProjectID: projectID, IncludeGlobal: true, Status: domain.TakeawayAccepted, Limit: contextLessonsSearchLimit,
 	}
-	strict, err = searcher.SearchTakeaways(ctx, filter, joinWithinBytes(words, " ", domain.MaxTakeawayQueryBytes))
+	// A query cut to nothing (the first word alone exceeds the cap) would run
+	// without a filter and return the latest takeaways, which are no lessons
+	// for this task.
+	strictQuery := joinWithinBytes(words, " ", domain.MaxTakeawayQueryBytes)
+	if strictQuery == "" {
+		return nil, nil, nil
+	}
+	strict, err = searcher.SearchTakeaways(ctx, filter, strictQuery)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lessons: %w", err)
 	}
 	if len(strict) >= contextLessonsSearchLimit || len(words) < 2 {
 		return strict, nil, nil
 	}
-	more, err := searcher.SearchTakeaways(ctx, filter, joinWithinBytes(words, " or ", domain.MaxTakeawayQueryBytes))
+	relaxedQuery := joinWithinBytes(words, " or ", domain.MaxTakeawayQueryBytes)
+	if relaxedQuery == "" {
+		return strict, nil, nil
+	}
+	more, err := searcher.SearchTakeaways(ctx, filter, relaxedQuery)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lessons: %w", err)
 	}

@@ -249,7 +249,7 @@ func (c *Client) AppendNote(ctx context.Context, note domain.Note) (domain.SyncR
 	}
 	revision := revisionFromNumber(record.Revision, record.CreatedAt)
 	c.created.remember(note.ID, record.ID)
-	c.claims.recordCreate("notes", record.ID)
+	recordCreate(ctx, "notes", record.ID)
 	return revision, c.setCreatedRelations(ctx, note.ProjectID, "note", record.ID, note.Relations)
 }
 
@@ -264,7 +264,7 @@ func (c *Client) AppendDecision(ctx context.Context, decision domain.Decision) (
 	}
 	revision := revisionFromNumber(record.Revision, record.CreatedAt)
 	c.created.remember(decision.ID, record.ID)
-	c.claims.recordCreate("decisions", record.ID)
+	recordCreate(ctx, "decisions", record.ID)
 	return revision, c.setCreatedRelations(ctx, decision.ProjectID, "decision", record.ID, decision.Relations)
 }
 
@@ -301,7 +301,7 @@ func (c *Client) AppendAttempt(ctx context.Context, attempt domain.Attempt) (dom
 	}
 	revision := revisionFromNumber(record.Revision, record.CreatedAt)
 	c.created.remember(attempt.ID, record.ID)
-	c.claims.recordCreate("attempts", record.ID)
+	recordCreate(ctx, "attempts", record.ID)
 	return revision, c.setCreatedRelations(ctx, attempt.ProjectID, "attempt", record.ID, attempt.Relations)
 }
 
@@ -316,7 +316,7 @@ func (c *Client) AppendHandoff(ctx context.Context, handoff domain.Handoff) (dom
 	}
 	revision := revisionFromNumber(record.Revision, record.CreatedAt)
 	c.created.remember(handoff.ID, record.ID)
-	c.claims.recordCreate("handoffs", record.ID)
+	recordCreate(ctx, "handoffs", record.ID)
 	return revision, c.setCreatedRelations(ctx, handoff.ProjectID, "handoff", record.ID, handoff.Relations)
 }
 

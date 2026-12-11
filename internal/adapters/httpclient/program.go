@@ -455,36 +455,45 @@ func (c *Client) writeProposal(ctx context.Context, id, action string, body map[
 const proposalClaimedCode = "proposal_claimed"
 
 // proposalClaims are the promotion claims this client holds, by project and
-// proposal id. created lists the records this client created while exactly
-// one claim was held (collection path and id), so a promotion that lost its
-// claim can remove the record it made; with several claims at once no record
-// is attributed.
+// proposal id.
 type proposalClaims struct {
-	mu      sync.Mutex
-	tokens  map[[2]string]string
-	created []createdRecord
+	mu     sync.Mutex
+	tokens map[[2]string]string
 }
 
 type createdRecord struct {
 	collection, id string
 }
 
-// recordCreate attributes a record this client just created to the one
-// claim it holds, if any.
-func (p *proposalClaims) recordCreate(collection, id string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.tokens) == 1 && id != "" {
-		p.created = append(p.created, createdRecord{collection: collection, id: id})
-	}
+// promotionCreates collects the records created under one promotion claim.
+// WithProposalLock puts a fresh one into the context it hands to its
+// callback; only creates made with that context register in it, so a record
+// created by an unrelated call on a shared client is never attributed to the
+// promotion (and never removed when the promotion loses its claim).
+type promotionCreates struct {
+	mu      sync.Mutex
+	records []createdRecord
 }
 
-// takeCreated returns and forgets the records attributed so far.
-func (p *proposalClaims) takeCreated() []createdRecord {
+type promotionCreatesKey struct{}
+
+// recordCreate attributes a record just created with ctx to the promotion
+// whose collector ctx carries; without one the create is not attributed.
+func recordCreate(ctx context.Context, collection, id string) {
+	collector, _ := ctx.Value(promotionCreatesKey{}).(*promotionCreates)
+	if collector == nil || id == "" {
+		return
+	}
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	collector.records = append(collector.records, createdRecord{collection: collection, id: id})
+}
+
+func (p *promotionCreates) take() []createdRecord {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := p.created
-	p.created = nil
+	out := p.records
+	p.records = nil
 	return out
 }
 
@@ -518,8 +527,10 @@ func (p *proposalClaims) set(projectID, id, token string) {
 // path; a release that fails (the server unreachable after fn) is not
 // reported, because fn's work is done and the lease expires by itself (two
 // minutes), as it does for a process that dies holding the claim. Its state
-// changes carry the claim.
-func (c *Client) WithProposalLock(ctx context.Context, projectID, proposalID string, fn func() error) error {
+// changes carry the claim. The context fn receives carries a per-promotion
+// collector: records created with it are removed again when the promotion
+// turns out to have lost its claim.
+func (c *Client) WithProposalLock(ctx context.Context, projectID, proposalID string, fn func(ctx context.Context) error) error {
 	if err := domain.ValidateProposalID("proposal.id", proposalID); err != nil {
 		return err
 	}
@@ -537,7 +548,6 @@ func (c *Client) WithProposalLock(ctx context.Context, projectID, proposalID str
 		return proposalClaimError(err, proposalID)
 	}
 	c.claims.set(projectID, proposalID, claimed.Claim)
-	c.claims.takeCreated()
 	defer func() {
 		c.claims.set(projectID, proposalID, "")
 		release := map[string]any{"projectId": projectID, "claim": claimed.Claim}
@@ -545,8 +555,9 @@ func (c *Client) WithProposalLock(ctx context.Context, projectID, proposalID str
 		// does not hold the proposal for the whole lease.
 		_ = c.do(context.WithoutCancel(ctx), http.MethodPost, path+"/release", nil, release, nil)
 	}()
-	err := fn()
-	created := c.claims.takeCreated()
+	collector := &promotionCreates{}
+	err := fn(context.WithValue(ctx, promotionCreatesKey{}, collector))
+	created := collector.take()
 	if err == nil || !errors.Is(err, ErrProposalClaimLost) || len(created) == 0 {
 		return err
 	}

@@ -35,7 +35,7 @@ func TestProposalLockSerializesOneProposal(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			errs[i] = store.WithProposalLock(ctx, project.ID, proposalID, func() error {
+			errs[i] = store.WithProposalLock(ctx, project.ID, proposalID, func(context.Context) error {
 				current := atomic.AddInt32(&active, 1)
 				for {
 					seen := atomic.LoadInt32(&peak)
@@ -80,7 +80,7 @@ func TestProposalLockAllowsIndependentProposals(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- store.WithProposalLock(ctx, project.ID, first, func() error {
+		done <- store.WithProposalLock(ctx, project.ID, first, func(context.Context) error {
 			close(entered)
 			<-release
 			return nil
@@ -88,7 +88,7 @@ func TestProposalLockAllowsIndependentProposals(t *testing.T) {
 	}()
 	<-entered
 	// A different proposal must not wait for the first lock.
-	err = store.WithProposalLock(ctx, project.ID, stored.ID, func() error { return nil })
+	err = store.WithProposalLock(ctx, project.ID, stored.ID, func(context.Context) error { return nil })
 	close(release)
 	if err != nil {
 		t.Fatalf("independent proposal was blocked: %v", err)
@@ -112,7 +112,7 @@ func TestProposalLockReleasesOnErrorAndPanic(t *testing.T) {
 	lockPath := path + proposalLockSuffix + lockFileSuffix
 
 	failure := errors.New("promotion failed")
-	if err := store.WithProposalLock(ctx, project.ID, proposalID, func() error { return failure }); !errors.Is(err, failure) {
+	if err := store.WithProposalLock(ctx, project.ID, proposalID, func(context.Context) error { return failure }); !errors.Is(err, failure) {
 		t.Fatalf("callback error = %v, want %v unchanged", err, failure)
 	}
 	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
@@ -125,12 +125,12 @@ func TestProposalLockReleasesOnErrorAndPanic(t *testing.T) {
 				t.Fatal("callback panic did not propagate")
 			}
 		}()
-		_ = store.WithProposalLock(ctx, project.ID, proposalID, func() error { panic(failure) })
+		_ = store.WithProposalLock(ctx, project.ID, proposalID, func(context.Context) error { panic(failure) })
 	}()
 	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
 		t.Fatalf("lock file after panic: %v, want not exist", err)
 	}
-	if err := store.WithProposalLock(ctx, project.ID, proposalID, func() error { return nil }); err != nil {
+	if err := store.WithProposalLock(ctx, project.ID, proposalID, func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("lock after panic: %v", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestProposalLockFileIsReportedAsStale(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- store.WithProposalLock(ctx, project.ID, proposalID, func() error {
+		done <- store.WithProposalLock(ctx, project.ID, proposalID, func(context.Context) error {
 			close(held)
 			<-release
 			return nil

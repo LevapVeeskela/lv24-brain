@@ -676,7 +676,7 @@ func (a *App) withRestoreProposalLock(ctx context.Context, projectID, proposalID
 	if !ok {
 		return fn()
 	}
-	return locker.WithProposalLock(ctx, projectID, proposalID, fn)
+	return locker.WithProposalLock(ctx, projectID, proposalID, func(context.Context) error { return fn() })
 }
 
 // checkRestoreProposal refuses to restore a record promoted from a proposal

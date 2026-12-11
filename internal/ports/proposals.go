@@ -110,9 +110,12 @@ type ProposalDismisser interface {
 // its error is returned unchanged; the lock is released on every path,
 // including a panic in fn. A callback that re-enters with the same pair must
 // not be used: the lock is not reentrant, because the store's own SetStatus
-// takes a separate write lock for the same file.
+// takes a separate write lock for the same file. fn receives the context to
+// use for the work done under the lock: a store may attach lock-scoped state
+// to it (the server client tracks the records a promotion creates, so it can
+// remove them when the promotion lost its claim).
 type ProposalLocker interface {
-	WithProposalLock(ctx context.Context, projectID, proposalID string, fn func() error) error
+	WithProposalLock(ctx context.Context, projectID, proposalID string, fn func(ctx context.Context) error) error
 }
 
 // ProposalProblemReporter is implemented by stores whose proposal listing

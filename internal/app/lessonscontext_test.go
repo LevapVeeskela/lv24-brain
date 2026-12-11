@@ -316,6 +316,32 @@ func TestLessonSearchCutsALongTaskToTheQueryCap(t *testing.T) {
 	}
 }
 
+// TestLessonSearchWithAFirstWordOverTheCapFindsNothing: a task whose first
+// word alone exceeds the query cap is cut to an empty query; it must not run
+// as an unfiltered search that returns the latest accepted takeaways.
+func TestLessonSearchWithAFirstWordOverTheCapFindsNothing(t *testing.T) {
+	// Arrange: an accepted takeaway an unfiltered search would return.
+	f := newPackFixture(t)
+	draft := agentTakeaway(t, "demo", domain.TakeawayNegative, "Run them serially with one database")
+	draft.Trigger = "Running the kiwi integration packages"
+	created := f.createTakeaway(t, draft)
+	f.lessonsAccept(t, created.ID, domain.TakeawayReviewerHuman, nil)
+	task := strings.Repeat("k", domain.MaxTakeawayQueryBytes+1) + " kiwi integration"
+	searcher := &cappedSearcher{searchingTakeaways{TakeawayStore: f.app.deps.Takeaways}}
+	// Act
+	strict, relaxed, err := lessonSearch(context.Background(), searcher, "demo", task)
+	// Assert
+	if err != nil {
+		t.Fatalf("lessonSearch = %v", err)
+	}
+	if len(strict) != 0 || len(relaxed) != 0 {
+		t.Fatalf("lessons = %v + %v, want none", lessonIDsOfTakeaways(strict), lessonIDsOfTakeaways(relaxed))
+	}
+	if len(searcher.queries) != 0 {
+		t.Fatalf("queries = %q, want no search for an empty query", searcher.queries)
+	}
+}
+
 func lessonIDsOfTakeaways(takeaways []domain.Takeaway) []string {
 	ids := make([]string, 0, len(takeaways))
 	for _, takeaway := range takeaways {

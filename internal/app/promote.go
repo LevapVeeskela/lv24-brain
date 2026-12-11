@@ -151,7 +151,7 @@ const (
 // under the same lock after an exact-duplicate refusal.
 func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
 	admit promoteAdmit, records *promotedRecordIndex, candidates *writeCandidateIndex, onDuplicate promoteDuplicateHook) (PromoteResult, promoteLockOutcome, error) {
-	decide := func(current domain.Proposal) (PromoteResult, promoteLockOutcome, error) {
+	decide := func(ctx context.Context, current domain.Proposal) (PromoteResult, promoteLockOutcome, error) {
 		var health *proposalSourceHealth
 		if admit != nil {
 			admitted, ok := admit(current)
@@ -170,17 +170,19 @@ func (a *App) promoteUnderLock(ctx context.Context, opts PromoteOptions, proposa
 	}
 	locker, locked := a.deps.Proposals.(ports.ProposalLocker)
 	if !locked {
-		return decide(proposal)
+		return decide(ctx, proposal)
 	}
 	var result PromoteResult
 	outcome := promoteLockNotEntered
-	lockErr := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func() error {
+	// The promotion's writes use the context the lock hands out, so a store
+	// that tracks them per claim (the server client) attributes exactly these.
+	lockErr := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func(ctx context.Context) error {
 		current, err := a.deps.Proposals.Get(ctx, proposal.ProjectID, proposal.ID)
 		if err != nil {
 			outcome = promoteLockReadFailed
 			return fmt.Errorf("load proposal %s: %w", proposal.ID, err)
 		}
-		result, outcome, err = decide(current)
+		result, outcome, err = decide(ctx, current)
 		return err
 	})
 	if lockErr != nil {

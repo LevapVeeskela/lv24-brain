@@ -63,7 +63,7 @@ func (a *App) SnoozeProposal(ctx context.Context, opts SnoozeOptions) (SnoozeRes
 		return a.snoozeLocked(ctx, opts, proposal)
 	}
 	var result SnoozeResult
-	lockErr := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func() error {
+	lockErr := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func(context.Context) error {
 		current, err := a.deps.Proposals.Get(ctx, proposal.ProjectID, proposal.ID)
 		if err != nil {
 			return fmt.Errorf("load proposal %s: %w", proposal.ID, err)

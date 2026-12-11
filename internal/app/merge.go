@@ -254,7 +254,7 @@ func (a *App) withProposalLocks(ctx context.Context, projectID string, ids []str
 		if index == len(sorted) {
 			return fn()
 		}
-		return locker.WithProposalLock(ctx, projectID, sorted[index], func() error { return nest(index + 1) })
+		return locker.WithProposalLock(ctx, projectID, sorted[index], func(context.Context) error { return nest(index + 1) })
 	}
 	return nest(0)
 }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,20 @@ import (
 // created, so exactly one record remains. The server clock is fake: it
 // jumps past the lease while the slow holder's record create is in flight.
 func TestSlowPromoteAfterItsLeaseLeavesNoRecord(t *testing.T) {
+	runSlowPromoteAfterLease(t, false)
+}
+
+// TestLostPromoteKeepsAConcurrentUnrelatedCreate: while the slow promotion
+// holds its claim, the same (shared) client creates an unrelated note, as an
+// MCP server does for a parallel tool call. When the promotion loses its
+// claim only its own record is removed: the unrelated note was created
+// without the promotion's context and survives.
+func TestLostPromoteKeepsAConcurrentUnrelatedCreate(t *testing.T) {
+	runSlowPromoteAfterLease(t, true)
+}
+
+func runSlowPromoteAfterLease(t *testing.T, unrelatedCreate bool) {
+	t.Helper()
 	// Arrange
 	ctx := context.Background()
 	var clockMu sync.Mutex
@@ -58,20 +73,19 @@ func TestSlowPromoteAfterItsLeaseLeavesNoRecord(t *testing.T) {
 	}
 	runFast := make(chan struct{})
 	fastDone := make(chan struct{})
-	var slowOnce sync.Once
+	var slowHeld atomic.Bool
 	handler := api.Handler()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/notes") && r.Header.Get("X-Test-Process") == "slow" {
-			slowOnce.Do(func() {
-				clockMu.Lock()
-				clock = clock.Add(3 * time.Minute)
-				clockMu.Unlock()
-				close(runFast)
-				select {
-				case <-fastDone:
-				case <-time.After(10 * time.Second):
-				}
-			})
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/notes") && r.Header.Get("X-Test-Process") == "slow" &&
+			slowHeld.CompareAndSwap(false, true) {
+			clockMu.Lock()
+			clock = clock.Add(3 * time.Minute)
+			clockMu.Unlock()
+			close(runFast)
+			select {
+			case <-fastDone:
+			case <-time.After(10 * time.Second):
+			}
 		}
 		handler.ServeHTTP(w, r)
 	}))
@@ -115,9 +129,12 @@ func TestSlowPromoteAfterItsLeaseLeavesNoRecord(t *testing.T) {
 
 	// Act: the fast process runs while the slow one's record create waits.
 	var fastResult app.PromoteResult
-	var fastErr error
+	var fastErr, unrelatedErr error
 	go func() {
 		<-runFast
+		if unrelatedCreate {
+			_, unrelatedErr = client.AppendNote(ctx, domain.Note{ProjectID: "alpha", Title: "Unrelated note", Body: "Synthetic unrelated body."})
+		}
 		fastResult, fastErr = fast.Promote(ctx, app.PromoteOptions{ProposalID: proposal.ID, ProjectID: "alpha", Yes: true})
 		close(fastDone)
 	}()
@@ -125,6 +142,9 @@ func TestSlowPromoteAfterItsLeaseLeavesNoRecord(t *testing.T) {
 	<-fastDone
 
 	// Assert
+	if unrelatedErr != nil {
+		t.Fatalf("unrelated create = %v", unrelatedErr)
+	}
 	if fastErr != nil || fastResult.Record.ID == "" {
 		t.Fatalf("fast promote = %+v, %v", fastResult, fastErr)
 	}
@@ -132,8 +152,24 @@ func TestSlowPromoteAfterItsLeaseLeavesNoRecord(t *testing.T) {
 		t.Fatalf("slow promote = %v, want a lost claim and its record removed", slowErr)
 	}
 	notes, err := store.ListNotes(ports.WithRecordReader(ctx, domain.SystemReader()), httpapi.ListOptions{ProjectID: "alpha", Limit: 10})
-	if err != nil || len(notes) != 1 || notes[0].ID != fastResult.Record.ID {
-		t.Fatalf("notes on the server = %+v, %v; want only the fast record", notes, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fastKept, unrelatedKept int
+	for _, note := range notes {
+		switch {
+		case note.ID == fastResult.Record.ID:
+			fastKept++
+		case note.Title == "Unrelated note":
+			unrelatedKept++
+		}
+	}
+	want := 1
+	if unrelatedCreate {
+		want = 2
+	}
+	if len(notes) != want || fastKept != 1 || (unrelatedCreate && unrelatedKept != 1) {
+		t.Fatalf("notes on the server = %+v; want the fast record and, when made, the unrelated note", notes)
 	}
 	stored, err := client.Get(ctx, "alpha", proposal.ID)
 	if err != nil || stored.PromotedRecordID != fastResult.Record.ID {

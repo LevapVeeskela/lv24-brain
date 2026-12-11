@@ -128,7 +128,7 @@ func (a *App) withLockedProposal(ctx context.Context, proposal domain.Proposal,
 		return promoteLockRan, fn(proposal)
 	}
 	outcome := promoteLockNotEntered
-	err := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func() error {
+	err := locker.WithProposalLock(ctx, proposal.ProjectID, proposal.ID, func(context.Context) error {
 		current, err := a.deps.Proposals.Get(ctx, proposal.ProjectID, proposal.ID)
 		if err != nil {
 			outcome = promoteLockReadFailed

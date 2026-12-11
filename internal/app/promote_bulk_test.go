@@ -535,7 +535,7 @@ func TestBulkPromoteCountsProposalFinishedUnderItsLock(t *testing.T) {
 	held := fixture.proposalOf(t, "m-001")
 	acquired, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
-		done <- fixture.store.WithProposalLock(ctx, "demo", held.ID, func() error {
+		done <- fixture.store.WithProposalLock(ctx, "demo", held.ID, func(context.Context) error {
 			close(acquired)
 			<-release
 			_, err := fixture.store.SetStatus(ctx, "demo", held.ID, domain.ProposalDismissed, "")

@@ -1068,8 +1068,11 @@ form; it stays project-level.
   anyone who can see it. Another project writer may only reinforce it one
   step at a time (one new session, `seen` up by one, evidence only added),
   so nobody else can pin a takeaway to the top of the lessons by raising
-  `seen`. Times, the reviewer and the voter are stamped by the
-  server from the caller, never taken from the body. An `Idempotency-Key` on
+  `seen` in one write. The counted session id is not bound to the caller,
+  though: a project writer can raise `seen` once per invented session, up to
+  the cap of 256 reinforcing sessions; binding the count to the user is
+  planned with the hardening package (WP9). Times, the reviewer and the voter
+  are stamped by the server from the caller, never taken from the body. An `Idempotency-Key` on
   create is bound to the caller and the request body; a reuse with another
   body is `409 idempotency_conflict`.
   `reflection.mode` refuses takeaways whose declared origin it excludes

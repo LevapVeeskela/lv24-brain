@@ -636,7 +636,7 @@ var _ ports.ProposalLocker = (*Store)(nil)
 // one proposal. The lock is a sibling file of the proposal, so it is per
 // (project, proposal) and survives the proposal file being rewritten. See
 // ports.ProposalLocker.
-func (s *Store) WithProposalLock(ctx context.Context, projectID, proposalID string, fn func() error) error {
+func (s *Store) WithProposalLock(ctx context.Context, projectID, proposalID string, fn func(ctx context.Context) error) error {
 	if err := contextError(ctx); err != nil {
 		return err
 	}
@@ -650,7 +650,7 @@ func (s *Store) WithProposalLock(ctx context.Context, projectID, proposalID stri
 	if err != nil {
 		return err
 	}
-	return withFileLock(ctx, path+proposalLockSuffix, fn)
+	return withFileLock(ctx, path+proposalLockSuffix, func() error { return fn(ctx) })
 }
 
 // ProposalProblems reports proposal files that List skips because they are
