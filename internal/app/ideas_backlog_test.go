@@ -539,3 +539,44 @@ func TestIdeaClaimConflictNamesTheAction(t *testing.T) {
 		}
 	}
 }
+
+// A bulk confirm is not all-or-nothing: an idea of a protected project is
+// skipped as "protected" and the ids after it are still changed; --all over a
+// protected project is refused before anything is written.
+func TestIdeaOwnerBatchSkipsProtectedIdeas(t *testing.T) {
+	f := newBacklogFixture(t)
+	ctx := context.Background()
+	agentDone := func(project, title string) domain.Idea {
+		idea := f.add(t, app.IdeaInput{ProjectID: project, Title: title})
+		if _, err := f.app.StartIdea(ctx, app.IdeaStartInput{ID: idea.ID, Actor: sessionOne}); err != nil {
+			t.Fatal(err)
+		}
+		done, err := f.app.CompleteIdea(ctx, app.IdeaCompleteInput{ID: idea.ID, Actor: sessionOne})
+		if err != nil || !done.AwaitingConfirmation() {
+			t.Fatalf("CompleteIdea: %v", err)
+		}
+		return done
+	}
+	a, b, c := agentDone("p1", "First"), agentDone("p2", "Protected"), agentDone("p1", "Third")
+	cfg := config.Default()
+	cfg.Mode = config.ModeLocal
+	cfg.MachineID = "test-machine"
+	cfg.Limits.ProtectedProjects = []string{"p2"}
+	protected := app.New(cfg, app.Dependencies{Store: f.store, Now: func() time.Time { return f.clock }})
+
+	result, err := protected.ConfirmIdeas(ctx, app.IdeaOwnerBatchInput{IDs: []string{a.ID, b.ID, c.ID}})
+	if err != nil || len(result.Changed) != 2 || len(result.Skipped) != 1 ||
+		result.Skipped[0].ID != b.ID || result.Skipped[0].Reason != "protected" {
+		t.Fatalf("ConfirmIdeas = %+v, %v", result, err)
+	}
+	if got, _ := f.app.GetIdea(ctx, b.ID); got.Completion.Confirmed {
+		t.Fatal("the protected idea was confirmed")
+	}
+	only, err := protected.ConfirmIdeas(ctx, app.IdeaOwnerBatchInput{IDs: []string{b.ID}})
+	if err != nil || len(only.Changed) != 0 || len(only.Skipped) != 1 {
+		t.Fatalf("only protected = %+v, %v", only, err)
+	}
+	if _, err := protected.ConfirmIdeas(ctx, app.IdeaOwnerBatchInput{All: true, ProjectID: "p2"}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("--all over a protected project = %v", err)
+	}
+}

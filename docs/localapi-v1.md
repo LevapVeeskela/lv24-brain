@@ -107,6 +107,13 @@ rename one.
 | `DELETE` | `/v1/ideas/{id}` |
 | `POST` | `/v1/ideas/{id}/restore` |
 | `POST` | `/v1/ideas/{id}/snooze` |
+| `GET` | `/v1/ideas/plan` |
+| `POST` | `/v1/ideas/{id}/start` |
+| `POST` | `/v1/ideas/{id}/release` |
+| `POST` | `/v1/ideas/{id}/confirm` |
+| `POST` | `/v1/ideas/{id}/accept` |
+| `POST` | `/v1/ideas/confirm` |
+| `POST` | `/v1/ideas/accept` |
 | `GET` | `/v1/memos` |
 | `POST` | `/v1/memos` |
 | `GET` | `/v1/memos/{id}` |
@@ -440,10 +447,13 @@ lines (commit branch/head/subject only) and `quarantined_count`.
 
 The ideas routes are additive to `localapi-v1` and use snake_case JSON. An idea
 id is globally unique; `project` is a resolver, not part of the identity. The
-literal `/v1/ideas/brief`, `/v1/ideas/review` and `/v1/ideas/ical` paths are matched before
-`/v1/ideas/{id}`. Because the Ideas page, the session brief and the session hook
+literal `/v1/ideas/brief`, `/v1/ideas/review`, `/v1/ideas/ical`, `/v1/ideas/plan`,
+`/v1/ideas/confirm` and `/v1/ideas/accept` paths are matched before `/v1/ideas/{id}`. Because the Ideas page, the session brief and the session hook
 are global by design, these routes are not bounded by the agent's `--projects`
-memory allowlist; the bearer token and loopback rules still apply.
+memory allowlist; the bearer token and loopback rules still apply. The backlog
+owner routes (since 0.33: `plan`, `start`, `release`, `confirm`, `accept` and the
+bulk `confirm`/`accept` forms) follow the same rule: the handler's project
+allowlist does not bound them either.
 
 `GET /v1/ideas` query: `project`, `status` (repeated or comma-separated),
 `tags` (also accepted as `tag`; repeated or comma-separated, exact
@@ -463,8 +473,9 @@ Idea rows carry three optional, read-only objects (additive, engine 0.33), prese
 only when the idea has them: `claim` `{session, harness, machine, at, holder, stale}`
 on a doing idea that was started, `completion` `{session, harness, commit, by, confirmed}`
 on a done idea (`by` is `owner` or `agent`), and `deferred` `{session, harness, why, seen,
-last_seen_at}` on an idea an agent deferred. No route sets them: they are written by
-`brain idea start|release|done|defer|confirm|accept` and `brain_idea`. A status edit
+last_seen_at}` on an idea an agent deferred. `PATCH` does not set them; they are written by
+`brain idea start|release|done|defer|confirm|accept`, `brain_idea` and, since 0.33, the owner's
+backlog routes below. A status edit
 through `PATCH /v1/ideas/{id}` clears a claim when the idea leaves `doing`, clears the
 completion when it leaves `done`, and records `done` as `{by: owner, confirmed: true}`.
 
@@ -547,8 +558,57 @@ default (and `include_done`); `tags`/`tag` and `q` use the same list filters as
 `GET /v1/ideas`. Dropped ideas are terminal and are never exported, even when
 named explicitly.
 
+### Backlog routes (since 0.33)
+
+The local API caller is the owner (S9 D8): these routes act as `brain idea` without a session.
+No body accepts `session_id` or `harness`; an unknown field is `400 invalid_json`, so nobody acts
+as an agent through the local API. Bodies are JSON objects (`{}` when empty). Ids are global, as
+on every idea id route. Trust model: these routes give no more than `brain idea` without a
+session already gives to any process of the same user; the MCP refusal of confirm and accept is
+a rule for agents, not a security boundary.
+
+`GET /v1/ideas/plan?project=` returns the data of `brain plan --json` for one project. `project`
+is required (the local API has no working directory to resolve a default from): omitted is
+`400 validation` with `project is required`; unknown is `400 validation`: `{project_id, project_source,
+in_work, next, next_count, later, from_agents, unconfirmed, inbox_idea_proposals, next_action,
+active, stuck}`. `in_work` are doing ideas, oldest claim first, each with its `claim` (holder,
+`at`); `next` are the first three open ideas and `next_count` counts all of them; `later` counts
+someday ideas; `from_agents` are deferred ideas awaiting acceptance; `unconfirmed` are agents'
+completions awaiting confirmation; `inbox_idea_proposals` is the pending idea-proposal count
+(`null` without a proposal queue); `stuck` are doing ideas with a claim older than three days.
+Rows carry no body. A list filter for awaiting items is not added: `from_agents` and
+`unconfirmed` list every such idea of the project.
+
+`POST /v1/ideas/{id}/start` takes `{take_over?}`. The owner takes the idea: `doing`, with an
+owner claim (`claim.holder: "owner"`, no session). A live claim of an agent is `409 conflict`
+whose message names the holder, unless `take_over: true`; a stale claim never blocks. A done or
+dropped idea is `400 validation`; an unknown id is `404`. The response is `{idea,
+previous_claim?}`; `previous_claim` is the claim a take-over replaced.
+
+`POST /v1/ideas/{id}/release` takes `{}`. The owner releases any claim, also a live one; the
+status goes back to the claim's `from` (`open` or `someday`). An unclaimed idea is
+`400 validation`. The response is `{idea}`.
+
+`POST /v1/ideas/{id}/confirm` and `/accept` take `{}` and return `{idea}`. Confirm sets
+`completion.confirmed` on a done idea an agent completed; accept marks an agent's deferred (or
+other unreviewed agent) idea reviewed (`provenance.reviewed: true`), so it leaves `from_agents`
+and the session blocks may list it. A second call is idempotent: an idea already in the target
+state (done with nothing to confirm; reviewed or written by a person) is `200` unchanged. An idea
+that cannot reach it (confirm of an idea that is not done; accept of a done or dropped
+unreviewed idea) is `400 validation` with the reason; an idea of a protected project
+(`limits.protected_projects` or `limits.protected_globs`) is `403 forbidden`; an unknown id is `404`.
+
+`POST /v1/ideas/confirm` and `POST /v1/ideas/accept` are the bulk forms: `{"ids": [...]}`, or
+`{"project": "<id>", "all": true}` for every eligible idea of the project; both or neither, or
+`project` without `all`, is `400 validation`. A bulk call is not all-or-nothing and reports per
+id: each id is changed or skipped on its own. The response is `{changed, skipped}`: `changed` are
+the updated rows, `skipped` lists `{id, reason}` for ineligible or unknown ids and, with the reason
+`protected`, for an idea of a protected project; the other ids are still changed. So a repeated
+bulk call, or one whose every id is protected, is a `200` with nothing changed. `all` naming a
+protected project is refused up front with `403 forbidden` and writes nothing.
+
 Ideas are local/git mode only. A store without the idea capability (server
-mode) returns `400 unsupported` for every ideas route.
+mode) returns `400 unsupported` for every ideas route, the backlog routes included.
 
 ## Memo routes (Notes Widget)
 

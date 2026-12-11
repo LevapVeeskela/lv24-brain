@@ -2982,6 +2982,306 @@
           }
         }
       }
+    },
+    "/v1/ideas/plan": {
+      "get": {
+        "description": "Since 0.33. The backlog view of one project, the data of `brain plan --json`: in work with holders and claim ages, next, later, from agents awaiting acceptance, unconfirmed completions, the Inbox idea-proposal count, the state's next step and stuck claims. Read-only.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "A registered project id, alias or path. Required: the local API has no working directory to resolve a default from; omitted is 400 validation `project is required`.",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ideas/confirm": {
+      "post": {
+        "description": "Since 0.33. The owner confirms agents' completions: ids, or every done idea of project awaiting confirmation with all: true. The call is not all-or-nothing and reports per id: ineligible, unknown and protected-project ids are listed under skipped (reason `protected` for the last) and the others are still changed, so the call is 200 even when nothing changed. all over a protected project is 403 before anything is written.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaOwnerBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed and skipped ideas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaOwnerBatchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ideas/accept": {
+      "post": {
+        "description": "Since 0.33. The owner accepts agents' deferred ideas (they become reviewed): ids, or every idea of project awaiting acceptance with all: true. The call is not all-or-nothing and reports per id: ineligible, unknown and protected-project ids are listed under skipped (reason `protected` for the last) and the others are still changed, so the call is 200 even when nothing changed. all over a protected project is 403 before anything is written.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaOwnerBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed and skipped ideas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaOwnerBatchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ideas/{id}/start": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Since 0.33. The owner takes the idea: status doing, an owner claim without a session. A live claim of an agent is 409 conflict naming the holder unless take_over is true; a done or dropped idea is 400; an unknown id is 404.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The started idea with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaStartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ideas/{id}/release": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Since 0.33. The owner releases any claim, also a live one; the status goes back to the claim's from (open or someday). An unclaimed idea is 400; an unknown id is 404.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaEmpty"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The released idea with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaShow"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ideas/{id}/confirm": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Since 0.33. The owner confirms an agent's completion (completion.confirmed becomes true). A done idea with nothing to confirm or already confirmed is 200 unchanged; an idea that is not done is 400; an unknown id is 404.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaEmpty"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The idea with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaShow"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ideas/{id}/accept": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ID"
+        }
+      ],
+      "post": {
+        "description": "Since 0.33. The owner accepts an agent's deferred idea (provenance.reviewed becomes true). An idea already reviewed or written by a person is 200 unchanged; a done or dropped unreviewed idea is 400; an unknown id is 404.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaEmpty"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The idea with its body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaShow"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5451,7 +5751,7 @@
           },
           "claim": {
             "type": "object",
-            "description": "Present only on a doing idea an agent or the owner started (engine 0.33). Read-only: no write route sets it.",
+            "description": "Present only on a doing idea an agent or the owner started (engine 0.33). Read-only through PATCH: it is set by POST /v1/ideas/{id}/start and cleared by /release (since 0.33).",
             "required": [
               "at",
               "holder",
@@ -5484,7 +5784,7 @@
           },
           "completion": {
             "type": "object",
-            "description": "Present only on a done idea completed through engine 0.33 or later. Read-only.",
+            "description": "Present only on a done idea completed through engine 0.33 or later. Read-only through PATCH; POST /v1/ideas/{id}/confirm sets confirmed (since 0.33).",
             "required": [
               "by",
               "confirmed"
@@ -5513,7 +5813,7 @@
           },
           "deferred": {
             "type": "object",
-            "description": "Present only on an idea an agent deferred (engine 0.33). Read-only.",
+            "description": "Present only on an idea an agent deferred (engine 0.33). Read-only; POST /v1/ideas/{id}/accept marks the idea reviewed (since 0.33).",
             "required": [
               "why",
               "seen",
@@ -6889,6 +7189,207 @@
                 "type": "integer"
               }
             }
+          }
+        }
+      },
+      "IdeaPlan": {
+        "type": "object",
+        "description": "One project's backlog view, the data of `brain plan --json` (since 0.33). Rows carry no body.",
+        "required": [
+          "project_id",
+          "project_source",
+          "in_work",
+          "next",
+          "next_count",
+          "later",
+          "from_agents",
+          "unconfirmed",
+          "inbox_idea_proposals",
+          "next_action",
+          "active",
+          "stuck"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "project_source": {
+            "type": "string",
+            "description": "How the project was chosen: explicit, cwd or default."
+          },
+          "in_work": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            },
+            "description": "Doing ideas, oldest claim first; claim names the holder and its age (at)."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            },
+            "description": "The first three open ideas in the contract order."
+          },
+          "next_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Every open idea."
+          },
+          "later": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Someday ideas."
+          },
+          "from_agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            },
+            "description": "Deferred ideas awaiting the owner's acceptance."
+          },
+          "unconfirmed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            },
+            "description": "Done ideas an agent completed, awaiting confirmation."
+          },
+          "inbox_idea_proposals": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Pending idea proposals; null when the store keeps no proposal queue."
+          },
+          "next_action": {
+            "type": "string"
+          },
+          "active": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stuck": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            },
+            "description": "Doing ideas whose claim is older than three days."
+          }
+        }
+      },
+      "IdeaStart": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "No session fields: the local API caller is the owner.",
+        "properties": {
+          "take_over": {
+            "type": "boolean",
+            "default": false,
+            "description": "Take a live claim of an agent; without it such a claim is 409 conflict naming the holder."
+          }
+        }
+      },
+      "IdeaStartResult": {
+        "type": "object",
+        "required": [
+          "idea"
+        ],
+        "properties": {
+          "idea": {
+            "$ref": "#/components/schemas/Idea"
+          },
+          "previous_claim": {
+            "type": "object",
+            "description": "The claim a take-over replaced; absent when there was none.",
+            "required": [
+              "at",
+              "holder",
+              "stale"
+            ],
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "harness": {
+                "type": "string"
+              },
+              "machine": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "holder": {
+                "type": "string",
+                "description": "The harness, else owner (no session) or agent."
+              },
+              "stale": {
+                "type": "boolean",
+                "description": "The claim is older than three days."
+              }
+            }
+          }
+        }
+      },
+      "IdeaEmpty": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "An empty object; any field (session_id, harness) is 400 invalid_json."
+      },
+      "IdeaOwnerBatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "ids (global), or project with all: true; not both and not neither.",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "project": {
+            "type": "string"
+          },
+          "all": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IdeaOwnerBatchResult": {
+        "type": "object",
+        "required": [
+          "changed",
+          "skipped"
+        ],
+        "properties": {
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "reason"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Ids left unchanged with the reason, for example `not found`, `protected` or the eligibility reason."
           }
         }
       }

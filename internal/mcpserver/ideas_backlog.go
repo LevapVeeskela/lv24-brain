@@ -375,24 +375,15 @@ func (s *Server) writeProject(ctx context.Context, selector string) (string, err
 }
 
 // IdeaBatchSkip is one id confirm or accept left unchanged.
-type IdeaBatchSkip struct {
-	ID     string `json:"id"`
-	Reason string `json:"reason"`
-}
+type IdeaBatchSkip = ideasview.BatchSkip
 
-// IdeaOwnerBatchOutput is the confirm and accept answer of the CLI and MCP.
-type IdeaOwnerBatchOutput struct {
-	Changed []ideasview.Row `json:"changed"`
-	Skipped []IdeaBatchSkip `json:"skipped"`
-}
+// IdeaOwnerBatchOutput is the confirm and accept answer of the CLI, MCP and
+// the local API (ideasview.OwnerBatch).
+type IdeaOwnerBatchOutput = ideasview.OwnerBatch
 
 // IdeaOwnerBatchView maps a batch result to its JSON shape.
 func IdeaOwnerBatchView(result app.IdeaOwnerBatchResult) IdeaOwnerBatchOutput {
-	skipped := make([]IdeaBatchSkip, 0, len(result.Skipped))
-	for _, skip := range result.Skipped {
-		skipped = append(skipped, IdeaBatchSkip{ID: skip.ID, Reason: skip.Reason})
-	}
-	return IdeaOwnerBatchOutput{Changed: ideasview.Rows(result.Changed, false), Skipped: skipped}
+	return ideasview.OwnerBatchOf(result)
 }
 
 // ideaPlan is the read-only backlog view of one project.
@@ -418,44 +409,13 @@ func (s *Server) ideaPlan(ctx context.Context, backend IdeaBackend, args ideaArg
 	}, nil
 }
 
-// IdeaPlanOutput is the JSON shape of `brain plan --json` and
-// brain_idea(action=plan).
-type IdeaPlanOutput struct {
-	ProjectID          string          `json:"project_id"`
-	ProjectSource      string          `json:"project_source"`
-	InWork             []ideasview.Row `json:"in_work"`
-	Next               []ideasview.Row `json:"next"`
-	NextCount          int             `json:"next_count"`
-	Later              int             `json:"later"`
-	FromAgents         []ideasview.Row `json:"from_agents"`
-	Unconfirmed        []ideasview.Row `json:"unconfirmed"`
-	InboxIdeaProposals *int            `json:"inbox_idea_proposals"`
-	NextAction         string          `json:"next_action"`
-	Active             []string        `json:"active"`
-	Stuck              []ideasview.Row `json:"stuck"`
-}
+// IdeaPlanOutput is the JSON shape of `brain plan --json`,
+// brain_idea(action=plan) and GET /v1/ideas/plan (ideasview.Plan).
+type IdeaPlanOutput = ideasview.Plan
 
 // IdeaPlanView maps a plan to its JSON shape. A store without a proposal
 // queue reports inbox_idea_proposals as null.
-func IdeaPlanView(plan app.IdeaPlan) IdeaPlanOutput {
-	var inbox *int
-	if plan.InboxIdeaProposals >= 0 {
-		count := plan.InboxIdeaProposals
-		inbox = &count
-	}
-	active := plan.Active
-	if active == nil {
-		active = []string{}
-	}
-	return IdeaPlanOutput{
-		ProjectID: plan.ProjectID, ProjectSource: plan.ProjectSource,
-		InWork: ideasview.Rows(plan.InWork, false), Next: ideasview.Rows(plan.Next, false),
-		NextCount: plan.NextCount, Later: plan.Later,
-		FromAgents: ideasview.Rows(plan.FromAgents, false), Unconfirmed: ideasview.Rows(plan.Unconfirmed, false),
-		InboxIdeaProposals: inbox, NextAction: plan.NextAction, Active: active,
-		Stuck: ideasview.Rows(plan.Stuck, false),
-	}
-}
+func IdeaPlanView(plan app.IdeaPlan) IdeaPlanOutput { return ideasview.PlanOf(plan) }
 
 // ideaBacklogError maps a claim conflict to a refusal that names the holder,
 // and the owner-action and agent-done refusals to UNSUPPORTED with a hint.

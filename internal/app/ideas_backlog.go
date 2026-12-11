@@ -435,6 +435,10 @@ func (a *App) ownerIdeaBatch(ctx context.Context, action string, input IdeaOwner
 	if err != nil {
 		return IdeaOwnerBatchResult{}, err
 	}
+	// A batch is not all-or-nothing: each id is changed or skipped on its
+	// own, and an idea of a protected project is skipped ("protected") so one
+	// protected id neither fails the call after earlier writes nor hides the
+	// later ids.
 	result := IdeaOwnerBatchResult{Changed: []domain.Idea{}, Skipped: []IdeaBatchSkip{}}
 	for _, id := range ids {
 		var skipped bool
@@ -451,6 +455,8 @@ func (a *App) ownerIdeaBatch(ctx context.Context, action string, input IdeaOwner
 			result.Skipped = append(result.Skipped, IdeaBatchSkip{ID: id, Reason: notEligible})
 		case errors.Is(err, domain.ErrNotFound):
 			result.Skipped = append(result.Skipped, IdeaBatchSkip{ID: id, Reason: "not found"})
+		case errors.As(err, new(*domain.ProtectedError)):
+			result.Skipped = append(result.Skipped, IdeaBatchSkip{ID: id, Reason: ideaBatchProtected})
 		case err != nil:
 			return result, err
 		default:
@@ -459,6 +465,9 @@ func (a *App) ownerIdeaBatch(ctx context.Context, action string, input IdeaOwner
 	}
 	return result, nil
 }
+
+// ideaBatchProtected is the skip reason of an idea in a protected project.
+const ideaBatchProtected = "protected"
 
 // errBatchSkip aborts one mutation of a batch without writing.
 var errBatchSkip = errors.New("idea batch: not eligible")
@@ -479,7 +488,18 @@ func (a *App) ownerBatchIDs(ctx context.Context, action string, input IdeaOwnerB
 	if strings.TrimSpace(input.ProjectID) == "" {
 		return nil, domain.NewValidationError("project", action+" --all needs --project <id>")
 	}
-	list, err := a.ListIdeas(ctx, IdeaListOptions{ProjectID: input.ProjectID, SkipProblems: true})
+	// --all over a protected project is refused before anything is written.
+	if _, err := a.ideaStore(); err != nil {
+		return nil, err
+	}
+	project, _, err := a.resolveIdeaProject(ctx, input.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.checkWriteProtection(project.ID, recordDataPath(project.ID, ports.RecordIdea, ""), false); err != nil {
+		return nil, err
+	}
+	list, err := a.ListIdeas(ctx, IdeaListOptions{ProjectID: project.ID, SkipProblems: true})
 	if err != nil {
 		return nil, err
 	}

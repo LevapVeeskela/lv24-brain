@@ -970,16 +970,29 @@ Routes use snake_case JSON and the existing error envelope
 | `GET` | `/v1/ideas/brief` | capped session brief |
 | `GET` | `/v1/ideas/review` | weekly review sections |
 | `GET` | `/v1/ideas/ical` | `.ics` file export |
+| `GET` | `/v1/ideas/plan` | backlog view of one project (0.33) |
+| `POST` | `/v1/ideas/{id}/start` | owner takes the idea (0.33) |
+| `POST` | `/v1/ideas/{id}/release` | owner releases a claim (0.33) |
+| `POST` | `/v1/ideas/{id}/confirm` | owner confirms a completion (0.33) |
+| `POST` | `/v1/ideas/{id}/accept` | owner accepts a deferred idea (0.33) |
+| `POST` | `/v1/ideas/confirm` | bulk confirm: ids or project + all (0.33) |
+| `POST` | `/v1/ideas/accept` | bulk accept: ids or project + all (0.33) |
 
-The literal `brief`, `review` and `ical` paths are matched before `{id}`. An idea id is
+The literal `brief`, `review`, `ical`, `plan`, `confirm` and `accept` paths are matched
+before `{id}`. An idea id is
 globally unique; `project` is a resolver, not part of the identity.
 
-0.33 adds no route. Rows carry the optional read-only `claim`, `completion` and
-`deferred` objects (§9.3); no route sets them. The local API is the owner
-(§19.2): a status edit through `PATCH` clears a claim when the idea leaves
-`doing`, clears the completion when it leaves `done`, and records `done` as
-`{by: owner, confirmed: true}`. `confirm`, `accept`, `start`, `release`,
-`defer`, `match` and `plan` have no local-API route; the CLI serves them.
+Rows carry the optional `claim`, `completion` and `deferred` objects (§9.3);
+`PATCH` does not set them. The local API is the owner (§19.2): a status edit
+through `PATCH` clears a claim when the idea leaves `doing`, clears the
+completion when it leaves `done`, and records `done` as
+`{by: owner, confirmed: true}`. Since 0.33 the owner's backlog actions have
+routes: `plan` (the data of `brain plan --json`), `start` (an owner claim; a
+live agent claim is `409 conflict` naming the holder unless `take_over`),
+`release` (any claim), `confirm` and `accept` (single, idempotent, or bulk with
+`ids` or `project` + `all`). No body accepts `session_id` or `harness`
+(`400 invalid_json`): the local API never acts as an agent. `defer` and `match`
+stay agent and CLI actions. Shapes and errors: [localapi-v1.md](localapi-v1.md#backlog-routes-since-033).
 
 ### 11.1 `GET /v1/ideas`
 
@@ -1485,8 +1498,12 @@ completed. `accept <id>...` sets `reviewed: true` on unreviewed deferred
 ideas; an explicit id also accepts an unreviewed agent-origin idea whose
 `deferred` block an older engine dropped (§19.9). Both take ids or
 `--all --project <id>` (not both, not neither; `--all` takes only the ideas the
-plan lists). An id that does not qualify or does not exist is skipped with a
-reason; the rest are changed. To reject an agent's completion, `reopen` the
+plan lists). A batch is not all-or-nothing and reports per id: an id that does
+not qualify or does not exist is skipped with a reason, an idea of a protected
+project (`limits.protected_projects`/`protected_globs`) is skipped with the
+reason `protected`, and the rest are changed; the call succeeds even when every
+id was skipped. `--all --project` naming a protected project is refused up
+front and writes nothing. To reject an agent's completion, `reopen` the
 idea; to reject a deferred idea, `drop` it.
 
 ### 19.5 `defer`
@@ -1624,7 +1641,12 @@ them).
 
 The same actions serve the CLI (`brain idea <action>`, `brain plan`) and MCP
 (`brain_idea(action=…)`); §9 and §10 list the flags and arguments. The local
-API has no backlog route (§11). Exit codes: `0` success (an empty match, a
+API serves the owner's `plan`, `start`, `release`, `confirm` and `accept`
+(§11), so the Desktop app can work the backlog as the owner. On every surface a
+bulk `confirm`/`accept` is not all-or-nothing: it reports each id as changed or
+skipped (§19.4, a protected idea as `protected`); only the local API's single
+`{id}` route answers a protected idea with `403`. Exit codes: `0`
+success (an empty match, a
 duplicate defer and a batch with skipped ids included), `1` refusal or runtime
 error (a claim conflict, an owner action by an agent, a cap reached), `2` usage
 (a missing argument, `--limit` out of range, an invalid `--commit` or `--why`,

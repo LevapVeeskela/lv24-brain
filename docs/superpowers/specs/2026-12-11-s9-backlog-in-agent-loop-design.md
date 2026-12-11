@@ -209,9 +209,10 @@ which only the owner changes):
 | WP1 | Model keys, store, merge driver, compatibility proof; actions `match`, `start`, `release`, `defer`, `done --commit`, `confirm`, `accept`; review sections; `brain plan`; CLI, MCP, completion; rules text in the server instructions and tool description | `internal/domain/idea*.go`, `internal/adapters/fsstore/ideas*.go`, `internal/mergedriver`, `internal/app/ideas*.go`, `internal/mcpserver/ideas.go`, `cmd/brain/idea*.go`, `cmd/brain/plan.go` | — |
 | WP2 | Session start block, first-prompt hook, session-end handoff lines, `brain open` pointer | `cmd/brain/{session,sessionevent,agenthooks}*.go`, `internal/app/{ideas_brief,bootstrap}.go` | WP1 |
 | WP3 | Docs: ideas-contract, cli, mcp, runbook, hooks, status, `templates/AGENTS.md`, local API table; docs site pages with the release | `docs/`, `templates/` | WP1, WP2 |
-| WP4 (follow-up, not in 0.33) | Local API routes for `plan`, `confirm`, `accept`, `release` (additive in `localapi-v1`) and the Desktop backlog screen built on them; an index cache of the idea list if the first-prompt cost (230 ms p50, once per session) has to go down | `internal/adapters/localapi/`, Desktop repository | WP1 |
+| WP4a | Local API routes for the owner: `GET /v1/ideas/plan`, `POST /v1/ideas/{id}/{start,release,confirm,accept}`, bulk `POST /v1/ideas/{confirm,accept}`; additive in `localapi-v1`; session fields are rejected, so the local API has no agent path | `internal/adapters/localapi/`, `internal/ideasview/` | WP1 |
+| WP4b (follow-up, not in 0.33) | The Desktop backlog screen on those routes; an index cache of the idea list if the first-prompt cost (230 ms p50, once per session) has to go down | Desktop repository; `internal/app/` | WP4a |
 
-Status 2026-12-11: WP1 `2b7a991`, WP2 `19ac235`, WP3 written. Two points settled during
+Status 2026-12-11: WP1 `2b7a991`, WP2 `19ac235`, WP3 `ae18fbe`, WP4a written. Two points settled during
 implementation: `start` moves a `someday` item straight to `doing` (an exception to the status
 edge rule, because a claim is an explicit act), and an agent may still reopen or drop an idea
 nobody holds, since the owner asks for that through the agent.

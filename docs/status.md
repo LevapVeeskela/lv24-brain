@@ -133,7 +133,7 @@ skipped).
 
 | Item | State |
 |---|---|
-| Ideas and memos follow-ups | Server-mode storage for ideas and memos, backlog routes in the local API (Desktop), OS-scheduled reminders, stored attribution on proposals and live calendar subscriptions are candidates after 0.29.0. None has a date. |
+| Ideas and memos follow-ups | Server-mode storage for ideas and memos, the Desktop UI for the backlog routes the local API serves since 0.33, OS-scheduled reminders, stored attribution on proposals and live calendar subscriptions are candidates after 0.29.0. None has a date. |
 | Later | Server auto-update, multi-replica coordination, richer relation navigation, scheduled digest/merge for proposals. No dates committed. |
 
 ## Release history

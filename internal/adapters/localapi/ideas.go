@@ -109,18 +109,7 @@ func (h *Handler) ideaRoute(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 	if len(parts) == 2 {
-		if parts[1] != "restore" && parts[1] != "snooze" {
-			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
-			return
-		}
-		if !method(w, r, http.MethodPost) {
-			return
-		}
-		if parts[1] == "snooze" {
-			h.snoozeIdea(w, r, parts[0])
-			return
-		}
-		h.restoreIdea(w, r, parts[0])
+		h.ideaAction(w, r, parts[0], parts[1])
 		return
 	}
 	switch r.Method {
@@ -132,6 +121,32 @@ func (h *Handler) ideaRoute(w http.ResponseWriter, r *http.Request, rest string)
 		h.trashIdea(w, r, parts[0])
 	default:
 		method(w, r, http.MethodGet, http.MethodPatch, http.MethodDelete)
+	}
+}
+
+// ideaAction serves POST /v1/ideas/{id}/<action>: restore and snooze, and
+// the owner's backlog actions start, release, confirm and accept (S9).
+func (h *Handler) ideaAction(w http.ResponseWriter, r *http.Request, id, action string) {
+	switch action {
+	case "restore", "snooze", "start", "release", "confirm", "accept":
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+		return
+	}
+	if !method(w, r, http.MethodPost) {
+		return
+	}
+	switch action {
+	case "snooze":
+		h.snoozeIdea(w, r, id)
+	case "restore":
+		h.restoreIdea(w, r, id)
+	case "start":
+		h.startIdea(w, r, id)
+	case "release":
+		h.releaseIdea(w, r, id)
+	default:
+		h.ownerIdea(w, r, id, action)
 	}
 }
 

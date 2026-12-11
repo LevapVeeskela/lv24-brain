@@ -187,3 +187,29 @@ func TestIdeaMatchPrintsTheStaleNoteWithMatches(t *testing.T) {
 		t.Fatalf("match output = %q", out)
 	}
 }
+
+// A bulk confirm reports each id: an idea of a protected project is skipped
+// as "protected" and the others are confirmed.
+func TestIdeaConfirmSkipsProtectedIdeas(t *testing.T) {
+	f := newIdeaFixture(t)
+	f.register("alpha")
+	f.register("beta")
+	agentDone := func(project, title string) string {
+		id := f.add(project, title)
+		ideaCLIOK(t, "idea", "start", id, "--session", "sess-one", "--harness", "claude", "--config", f.cfg)
+		ideaCLIOK(t, "idea", "done", id, "--session", "sess-one", "--commit", "abc1234", "--config", f.cfg)
+		return id
+	}
+	a, b, c := agentDone("alpha", "First work"), agentDone("beta", "Protected work"), agentDone("alpha", "Third work")
+	raw, err := os.ReadFile(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.cfg, append(raw, []byte("\nlimits:\n  protected_projects: [beta]\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := ideaCLIOK(t, "idea", "confirm", a, b, c, "--config", f.cfg)
+	if !strings.Contains(out, "skipped "+b+": protected") || !strings.Contains(out, "confirmed 2, skipped 1") {
+		t.Fatalf("confirm output = %q", out)
+	}
+}

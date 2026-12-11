@@ -218,6 +218,8 @@ func contractPath(path string) string {
 		return "/v1/ideas/idea-contract-1/restore"
 	case "/v1/ideas/{id}/snooze":
 		return "/v1/ideas/idea-contract-1/snooze"
+	case "/v1/ideas/{id}/start", "/v1/ideas/{id}/release", "/v1/ideas/{id}/confirm", "/v1/ideas/{id}/accept":
+		return strings.Replace(path, "{id}", "idea-contract-1", 1)
 	case "/v1/memos/{id}":
 		return "/v1/memos/memo-2026-11-28-contract-01abc"
 	case "/v1/memos/{id}/restore":
@@ -283,6 +285,11 @@ func contractBody(method, path string) string {
 		return `{"title":"smoke"}`
 	case method == http.MethodPost && path == "/v1/ideas/{id}/snooze":
 		return `{"until":"tomorrow"}`
+	case method == http.MethodPost && (path == "/v1/ideas/confirm" || path == "/v1/ideas/accept"):
+		return `{"ids":["idea-contract-1"]}`
+	case method == http.MethodPost && strings.HasPrefix(path, "/v1/ideas/{id}/") &&
+		path != "/v1/ideas/{id}/restore":
+		return `{}`
 	case method == http.MethodPost && path == "/v1/memos":
 		return `{"body":"smoke"}`
 	case method == http.MethodPatch && path == "/v1/memos/{id}":

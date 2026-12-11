@@ -11,6 +11,7 @@ GET /v1/hooks
 GET /v1/ideas
 GET /v1/ideas/brief
 GET /v1/ideas/ical
+GET /v1/ideas/plan
 GET /v1/ideas/review
 GET /v1/ideas/{id}
 GET /v1/journal
@@ -46,8 +47,14 @@ POST /v1/connections/{id}/test
 POST /v1/digest
 POST /v1/engine/update
 POST /v1/ideas
+POST /v1/ideas/accept
+POST /v1/ideas/confirm
+POST /v1/ideas/{id}/accept
+POST /v1/ideas/{id}/confirm
+POST /v1/ideas/{id}/release
 POST /v1/ideas/{id}/restore
 POST /v1/ideas/{id}/snooze
+POST /v1/ideas/{id}/start
 POST /v1/memos
 POST /v1/memos/{id}/restore
 POST /v1/merge/apply
