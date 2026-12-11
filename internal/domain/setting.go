@@ -110,7 +110,7 @@ var settingDefs = []SettingDef{
 		Consumer: "PUT /v1/sessions/{id} (new sessions)", Description: "visibility of a new work session; never org"},
 	{Key: SettingVisibilityTakeaways, Type: SettingEnum, Default: string(VisibilityPrivate),
 		Allowed: visibilityValues(), Capability: CapManageSettings,
-		Description: "visibility of a new takeaway"},
+		Consumer: "POST /v1/takeaways (new takeaways)", Description: "visibility of a new takeaway"},
 	{Key: SettingVisibilityKnowledge, Type: SettingEnum, Default: string(VisibilityProject),
 		Allowed: visibilityValues(), Capability: CapManageSettings,
 		Consumer: "record creates without a visibility", Description: "visibility of a new note, decision, attempt or handoff"},

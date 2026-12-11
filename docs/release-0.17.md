@@ -157,7 +157,7 @@ One tool per intent, with actions where a resource has several verbs:
 The seven retired names return `NOT_FOUND` with the replacement in
 `try_instead`: `brain_state_get`, `brain_state_set`, `brain_journal`,
 `brain_records`, `brain_relations`, `brain_review_record`,
-`brain_decision_status`. The full mapping is in [mcp.md](mcp.md#11-migration-from-016).
+`brain_decision_status`. The full mapping is in [mcp.md](mcp.md#16-migration-from-016).
 
 ## Compatibility profiles
 
@@ -190,7 +190,7 @@ advertised until the native code index exists.
 2. Restart every MCP host (MCP loads the tool list at startup) and diff the new
    contract with `brain mcp --list-tools --json`; expect 15 tools.
 3. Rewrite client calls with the rename table in
-   [mcp.md](mcp.md#11-migration-from-016). One argument change is refused
+   [mcp.md](mcp.md#16-migration-from-016). One argument change is refused
    rather than ignored: `brain_decision(status=...)` must become
    `brain_judge(action=accept|reject|supersede)`. Retired tool names are no
    longer valid names at all.

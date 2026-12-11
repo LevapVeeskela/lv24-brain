@@ -243,4 +243,11 @@ The `reflection` block of `brain.yaml`:
 | `auto_accept_seen` | `0` (never) | accept a takeaway after that many independent sessions reinforce it (2..100) |
 | `provider.*` | – | the worker's LLM endpoint (`kind`, `base_url`, `model`, `api_key: $keychain`, `max_input_tokens`, `daily_budget_calls`, `allow_remote`); required in `worker` and `both` mode |
 
-Reflection is local and git mode only; server mode answers `unsupported`.
+In server mode (0.33) reflection is orchestrated by the client: `brain reflect`
+and `brain_reflect` read sessions through the session routes and write
+takeaways through `/v1/takeaways`, and `brain takeaway` reviews them on the
+server. The server stores the takeaways and enforces `reflection.mode` (a
+server setting) on the declared origin, which is advisory against a client that
+misstates it. The background worker does not run in server mode, and the
+server has no reflect route and no in-server worker yet (`reflection.worker`
+is stored and not read). See [deploy.md](deploy.md) for the server routes.

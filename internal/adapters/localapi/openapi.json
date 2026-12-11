@@ -6981,10 +6981,11 @@
                   "type": "string",
                   "enum": [
                     "session",
-                    "takeaway"
+                    "takeaway",
+                    "idea"
                   ]
                 },
-                "description": "Requested node kinds this brain has no store for (sessions and takeaways in server mode); omitted when empty."
+                "description": "Requested node kinds this brain has no store for (sessions and takeaways in server mode; idea in the GET /v1/graph output of a 0.33 server, which keeps no ideas); omitted when empty."
               }
             }
           }
@@ -7015,7 +7016,9 @@
               "idea",
               "session",
               "takeaway",
-              "tag"
+              "tag",
+              "user",
+              "machine"
             ]
           },
           "label": {

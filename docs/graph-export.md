@@ -61,7 +61,7 @@ ignore keys it does not know.
 | `stats.total_nodes` | additive: nodes before the node cap, only when that cap cut |
 | `stats.dangling_edges` | additive: edges dropped because one end was never a candidate node |
 | `stats.cut_edges` | additive: edges dropped by the node cap or the edge cap |
-| `stats.unavailable_kinds` | additive: requested kinds this brain cannot read (`session`, `takeaway` in server mode); omitted when empty |
+| `stats.unavailable_kinds` | additive: requested kinds this brain cannot read (`session`, `takeaway` in a server-mode export; `idea` in the server's own `GET /v1/graph`); omitted when empty |
 
 Nodes are sorted by kind (in the order of the node table below), then id;
 edges by `from`, `to`, `type`. The same data gives the same bytes.
@@ -75,6 +75,7 @@ edges by `from`, `to`, `type`. The same data gives the same bytes.
 | `session` | session records (local and git mode) |
 | `takeaway` | proposed and accepted project takeaways (local and git mode) |
 | `tag` | note and idea tags |
+| `user`, `machine` | the server's `GET /v1/graph` only, admin scopes (`user:<id>`, `org`): the owners of the sessions in the answer and the enrolled machines that ran them |
 
 | Edge type | From → to |
 |---|---|
@@ -84,6 +85,7 @@ edges by `from`, `to`, `type`. The same data gives the same bytes.
 | `evidence` | takeaway → cited record or session |
 | `in_project` | record, session or takeaway → its project |
 | `tagged` | note or idea → tag |
+| `owns`, `ran` | server `GET /v1/graph` only: user → session it owns, machine → session it ran |
 
 ## Ids
 

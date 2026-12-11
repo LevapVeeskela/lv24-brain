@@ -483,13 +483,13 @@
     "/v1/projects/{project}/records/{kind}/{id}/review": {
       "post": {
         "summary": "Review one server record's provenance",
-        "responses": { "200": { "description": "Reviewed record" } }
+        "responses": { "200": { "description": "Reviewed record" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } }
       }
     },
     "/v1/records/{kind}/{id}/review": {
       "post": {
         "summary": "Review one server record's provenance",
-        "responses": { "200": { "description": "Reviewed record" } }
+        "responses": { "200": { "description": "Reviewed record" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } }
       }
     },
     "/v1/records/{kind}/{id}/share": {
@@ -514,6 +514,7 @@
         "responses": {
           "200": { "description": "Record with its new visibility and changed" },
           "400": { "description": "Invalid visibility, or private for a record without an owner" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not the owner or an admin, or a visibility wider than the caller's role allows" },
           "404": { "description": "No such record, or one the caller cannot read" },
           "409": { "description": "Revision conflict" }
@@ -626,7 +627,8 @@
         "summary": "Revoke every login session of the caller, including the current one. The current access token is rejected immediately. API tokens are not revoked.",
         "responses": {
           "204": { "description": "All login sessions revoked" },
-          "401": { "description": "Unauthenticated" }
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Forbidden: a token without the write scope" }
         }
       }
     },
@@ -696,6 +698,7 @@
           "200": { "description": "Decision recorded", "content": { "application/json": { "schema": {
             "type": "object", "properties": { "status": { "type": "string", "enum": ["approved", "denied"] }, "machine": { "$ref": "#/components/schemas/MachineIdentity" } }
           } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not a login session (code forbidden)" },
           "404": { "description": "Unknown, expired or already decided user code (code not_found)" },
           "429": { "description": "Rate limited" }
@@ -721,6 +724,7 @@
               "expiresAt": { "type": "string", "format": "date-time" }
             }
           } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not a login session (code forbidden)" },
           "404": { "description": "Unknown, expired or already decided user code (code not_found)" },
           "429": { "description": "Rate limited" }
@@ -745,7 +749,7 @@
     "/v1/users": {
       "get": {
         "summary": "List users (admin)",
-        "responses": { "200": { "description": "Users" }, "403": { "description": "Forbidden" } }
+        "responses": { "200": { "description": "Users" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden" } }
       },
       "post": {
         "summary": "Create a user (admin; creating an admin or superadmin needs a superadmin)",
@@ -771,6 +775,7 @@
         "responses": {
           "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
           "400": { "description": "Validation error" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Forbidden; only a superadmin can create an admin or superadmin" }
         }
       }
@@ -781,6 +786,7 @@
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "responses": {
           "204": { "description": "All login sessions of the user revoked" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Admin role required; superadmin for an admin or superadmin account" },
           "404": { "description": "User not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
@@ -788,18 +794,18 @@
     },
     "/v1/users/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a user (admin)", "responses": { "200": { "description": "User" }, "404": { "description": "Not found" } } },
-      "patch": { "summary": "Update a user (admin; changing an admin or superadmin account, or granting either role, needs a superadmin; an admin may edit their own account without changing its role)", "responses": { "200": { "description": "Updated" }, "403": { "description": "Forbidden; only a superadmin can change an admin or superadmin" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin) or no superadmin (code last_superadmin)" } } },
+      "get": { "summary": "Get a user (admin)", "responses": { "200": { "description": "User" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: needs users.manage (admin) and a token with the admin scope" }, "404": { "description": "Not found" } } },
+      "patch": { "summary": "Update a user (admin; changing an admin or superadmin account, or granting either role, needs a superadmin; an admin may edit their own account without changing its role)", "responses": { "200": { "description": "Updated" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden; only a superadmin can change an admin or superadmin" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin) or no superadmin (code last_superadmin)" } } },
       "delete": {
         "summary": "Delete a user (admin; deleting an admin or superadmin needs a superadmin)",
         "parameters": [{ "name": "revision", "in": "query", "schema": { "type": "integer", "format": "int64" } }],
-        "responses": { "204": { "description": "Deleted" }, "403": { "description": "Forbidden; only a superadmin can remove an admin or superadmin" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin) or no superadmin (code last_superadmin)" } }
+        "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden; only a superadmin can remove an admin or superadmin" }, "409": { "description": "Revision conflict (code conflict), or the change would leave no admin (code last_admin) or no superadmin (code last_superadmin)" } }
       }
     },
     "/v1/tokens": {
       "get": {
         "summary": "List API tokens for the current user (admin may list all)",
-        "responses": { "200": { "description": "Tokens" } }
+        "responses": { "200": { "description": "Tokens" }, "401": { "description": "Not authenticated" } }
       },
       "post": {
         "summary": "Mint a scoped API token; the raw token is returned once",
@@ -826,6 +832,7 @@
         "responses": {
           "201": { "description": "Created token. The response is {token, apiToken}; apiToken.expiresAt is present only when the token expires, apiToken.scopes and apiToken.projectIds only when set." },
           "400": { "description": "Validation error, for example both expiry fields set, an expiry out of range, an unknown scope or project" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Forbidden. A token minted with an API token may only narrow it: scopes, project allow-list and expiry must be a subset of the calling token's. A machine-bound token cannot mint tokens (code machine_token_forbidden)." }
         }
       }
@@ -834,7 +841,7 @@
       "delete": {
         "summary": "Revoke an API token",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "204": { "description": "Revoked" }, "403": { "description": "A machine-bound token may revoke only itself (code machine_token_forbidden)" }, "404": { "description": "Not found" } }
+        "responses": { "204": { "description": "Revoked" }, "401": { "description": "Not authenticated" }, "403": { "description": "A machine-bound token may revoke only itself (code machine_token_forbidden)" }, "404": { "description": "Not found" } }
       }
     },
     "/v1/machines": {
@@ -849,7 +856,8 @@
         "responses": {
           "200": { "description": "Machines", "content": { "application/json": { "schema": {
             "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Machine" } } }
-          } } } }
+          } } } },
+          "401": { "description": "Not authenticated" }
         }
       },
       "post": {
@@ -865,6 +873,7 @@
         "responses": {
           "201": { "description": "Enrolled; the raw token is returned once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachineEnrolment" } } } },
           "400": { "description": "Invalid machine identity or scope (names refuse control and Unicode format characters)" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not a login session" },
           "409": { "description": "The machine id is enrolled by another user (code machine_owned), or someone other than the owner revoked it (code machine_revoked)" }
         }
@@ -880,6 +889,7 @@
         } } } },
         "responses": {
           "200": { "description": "Renamed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Machine" } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Insufficient scope or role" },
           "404": { "description": "Not found" },
           "409": { "description": "Revision conflict" }
@@ -896,6 +906,7 @@
         ],
         "responses": {
           "200": { "description": "Revoked", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Machine" } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Insufficient scope or role" },
           "404": { "description": "Not found" },
           "409": { "description": "Revision conflict (machine or, for an admin, the owner's account)" }
@@ -920,6 +931,7 @@
         "responses": {
           "200": { "description": "Sessions, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/WorkSession" } } } } } } },
           "400": { "description": "Invalid filter (code invalid_argument)" },
+          "401": { "description": "Not authenticated" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       }
@@ -931,6 +943,7 @@
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
         "responses": {
           "200": { "description": "Session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSession" } } } },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found or not visible" },
           "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
@@ -945,6 +958,7 @@
           "200": { "description": "Updated (or createOnly hit an existing session)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSessionPutResult" } } } },
           "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkSessionPutResult" } } } },
           "400": { "description": "Invalid session (code invalid_argument), or the id does not derive from the body" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not a machine-bound token (code machine_token_required), or no write access to the project" },
           "404": { "description": "The id belongs to another user" },
           "409": { "description": "Another machine of the same user (code session_machine_mismatch), stale expectedUpdatedAt (code session_stale), or reopening a closed session (code session_status_conflict)" }
@@ -962,6 +976,7 @@
         ],
         "responses": {
           "200": { "description": "Events", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/WorkSessionEvent" } } } } } } },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found or not visible" },
           "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
@@ -978,6 +993,7 @@
         "responses": {
           "200": { "description": "Appended", "content": { "application/json": { "schema": { "type": "object", "properties": { "inserted": { "type": "integer" }, "duplicates": { "type": "integer" }, "dropped": { "type": "integer" } } } } } },
           "400": { "description": "Invalid batch (code invalid_argument), missing key (code idempotency_key_required), or an event above capturePolicy (code capture_level_exceeded)" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not a machine-bound token (code machine_token_required)" },
           "404": { "description": "Unknown session or another user's" },
           "409": { "description": "Another machine of the same user (code session_machine_mismatch) or Idempotency-Key reused with a different body (code idempotency_conflict)" },
@@ -993,6 +1009,7 @@
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
         "responses": {
           "200": { "description": "Records" },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found or not visible" },
           "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
@@ -1008,6 +1025,7 @@
         "responses": {
           "200": { "description": "The session and whether it changed", "content": { "application/json": { "schema": { "type": "object", "properties": { "session": { "type": "object" }, "changed": { "type": "boolean" } } } } } },
           "400": { "description": "Invalid visibility (org is refused)" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Readable but not yours to share" },
           "404": { "description": "Not found or not visible" },
           "409": { "description": "session_stale: expectedUpdatedAt does not match" },
@@ -1024,6 +1042,7 @@
         "responses": {
           "201": { "description": "Stored", "content": { "application/json": { "schema": { "type": "object", "properties": { "sessionId": { "type": "string" }, "bytes": { "type": "integer" }, "decompressedBytes": { "type": "integer" }, "replaced": { "type": "boolean" } } } } } },
           "400": { "description": "Not gzip (code transcript_not_gzip) or session capture below full (code capture_level_exceeded)" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Not a machine-bound token (code machine_token_required) or transcripts not allowed (code transcript_upload_disabled)" },
           "404": { "description": "Unknown session or another user's" },
           "409": { "description": "Another machine of the same user (code session_machine_mismatch)" },
@@ -1050,6 +1069,7 @@
         "responses": {
           "200": { "description": "Relations", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object" } } } } } } },
           "400": { "description": "Invalid request (project is required), or access_reason_required on an admin read of private data" },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Project not found or not readable" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
@@ -1061,6 +1081,7 @@
         "responses": {
           "200": { "description": "Whether anything changed and the relations of the record", "content": { "application/json": { "schema": { "type": "object", "properties": { "changed": { "type": "boolean" }, "items": { "type": "array", "items": { "type": "object" } } } } } } },
           "400": { "description": "Invalid relation, or a cycle of accepted supersedes/depends_on" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Read-only access to the project" },
           "404": { "description": "Project, source or a target not found or not visible" },
           "413": { "description": "Body above the limit" },
@@ -1076,6 +1097,7 @@
         "responses": {
           "200": { "description": "The relation" },
           "400": { "description": "access_reason_required on an admin detail read of private data" },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found or not visible" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
@@ -1090,6 +1112,7 @@
         "responses": {
           "200": { "description": "The judged relation" },
           "400": { "description": "Invalid verdict or by, a cycle, or access_reason_required" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Read-only access to the project" },
           "404": { "description": "Not found or not visible" },
           "503": { "description": "audit_unavailable" }
@@ -1114,6 +1137,7 @@
         "responses": {
           "200": { "description": "Takeaways, each with createdBy and visibility" },
           "400": { "description": "Invalid filter, or access_reason_required" },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Project not found or not readable" },
           "503": { "description": "audit_unavailable" }
         }
@@ -1127,6 +1151,7 @@
           "201": { "description": "Created" },
           "200": { "description": "Idempotent replay" },
           "400": { "description": "Invalid takeaway (code of the takeaway rule)" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Read-only access, a visibility above the caller's, or reflection_off" },
           "404": { "description": "Project not found or not readable" },
           "409": { "description": "The id exists, or idempotency_conflict (the key was used with another body)" },
@@ -1141,6 +1166,7 @@
         "responses": {
           "200": { "description": "The takeaway" },
           "400": { "description": "access_reason_required" },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found or not visible" },
           "503": { "description": "audit_unavailable" }
         }
@@ -1153,6 +1179,7 @@
         "responses": {
           "200": { "description": "The stored takeaway" },
           "400": { "description": "Invalid takeaway or transition, or access_reason_required" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Read-only access, or a change this caller may not make" },
           "404": { "description": "Not found or not visible" },
           "409": { "description": "takeaway_stale (with currentUpdatedAt) or already_voted" },
@@ -1166,7 +1193,7 @@
         "description": "The owner, a maintainer of its project or an admin. The reviewer is stamped by the server from the caller (human); reviewer may only lower it to auto. updatedAt is set by the server.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string" }, "reviewer": { "type": "string" }, "reason": { "type": "string", "maxLength": 500 }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
-        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid transition or reviewer, or access_reason_required" }, "403": { "description": "Not the owner, a maintainer of its project or an admin" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid transition or reviewer, or access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "Not the owner, a maintainer of its project or an admin" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
       }
     },
     "/v1/takeaways/{id}/feedback": {
@@ -1175,7 +1202,7 @@
         "description": "Anyone who can see the takeaway (with a member role); the vote's user is the caller.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["helpful"], "properties": { "helpful": { "type": "boolean" } } } } } },
-        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid body, or access_reason_required" }, "403": { "description": "No member role" }, "404": { "description": "Not found or not visible" }, "409": { "description": "already_voted" }, "503": { "description": "audit_unavailable" } }
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid body, or access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "No member role" }, "404": { "description": "Not found or not visible" }, "409": { "description": "already_voted" }, "503": { "description": "audit_unavailable" } }
       }
     },
     "/v1/takeaways/{id}/share": {
@@ -1184,7 +1211,7 @@
         "description": "The author (records.share_own and write access) between private and project; an admin (projects.manage) any value. Each change is a record.visibility.changed audit event.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["visibility"], "properties": { "visibility": { "type": "string", "enum": ["private", "project", "org"] }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
-        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid visibility, or access_reason_required" }, "403": { "description": "Readable but not yours to share" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid visibility, or access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "Readable but not yours to share" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
       }
     },
     "/v1/proposals": {
@@ -1202,20 +1229,20 @@
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } },
           { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0 } }
         ],
-        "responses": { "200": { "description": "Proposals" }, "400": { "description": "Invalid filter, or access_reason_required" }, "403": { "description": "user given by a non-admin" }, "404": { "description": "Project not found or not readable" }, "503": { "description": "audit_unavailable" } }
+        "responses": { "200": { "description": "Proposals" }, "400": { "description": "Invalid filter, or access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "user given by a non-admin" }, "404": { "description": "Project not found or not readable" }, "503": { "description": "audit_unavailable" } }
       }
     },
     "/v1/proposals/{id}": {
       "get": {
         "summary": "Read one proposal",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "project", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "user", "in": "query", "description": "Admin only", "schema": { "type": "string" } } ],
-        "responses": { "200": { "description": "The proposal" }, "400": { "description": "access_reason_required" }, "403": { "description": "user given by a non-admin" }, "404": { "description": "Not found" }, "503": { "description": "audit_unavailable" } }
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "user given by a non-admin" }, "404": { "description": "Not found" }, "503": { "description": "audit_unavailable" } }
       },
       "put": {
         "summary": "Store a proposal in the caller's zone (idempotent by payload hash)",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "A proposal (domain schema); id must match the path" } } } },
-        "responses": { "200": { "description": "The stored proposal" }, "400": { "description": "Invalid proposal" }, "403": { "description": "Read-only access" }, "404": { "description": "Project not found or not readable" }, "409": { "description": "Another project's proposal under this id, or proposal_claimed (another process holds the promotion claim)" } }
+        "responses": { "200": { "description": "The stored proposal" }, "400": { "description": "Invalid proposal" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Project not found or not readable" }, "409": { "description": "Another project's proposal under this id, or proposal_claimed (another process holds the promotion claim)" } }
       }
     },
     "/v1/proposals/{id}/promote": {
@@ -1224,7 +1251,7 @@
         "description": "The record is created first through the record routes (with the caller as owner and the usual visibility); recordId must name a record the caller can see. A client claims the proposal first (POST .../claim) and passes the claim, so two concurrent promotions cannot both create a record.",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "recordId"], "properties": { "projectId": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or an invalid recordId" }, "403": { "description": "Read-only access" }, "404": { "description": "Proposal or record not found or not visible" }, "409": { "description": "Not pending or stale, or proposal_claimed (another process holds the claim)" } }
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or an invalid recordId" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Proposal or record not found or not visible" }, "409": { "description": "Not pending or stale, or proposal_claimed (another process holds the claim)" } }
       }
     },
     "/v1/proposals/{id}/reject": {
@@ -1232,7 +1259,7 @@
         "summary": "Dismiss a proposal",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId"], "properties": { "projectId": { "type": "string" }, "reason": { "type": "string", "maxLength": 500 }, "claim": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId or a reason above 500 bytes" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Already promoted, or proposal_claimed" } }
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId or a reason above 500 bytes" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Already promoted, or proposal_claimed" } }
       }
     },
     "/v1/proposals/{id}/status": {
@@ -1240,7 +1267,7 @@
         "summary": "Set a proposal's status",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "status"], "properties": { "projectId": { "type": "string" }, "status": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Invalid status" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Transition refused, or proposal_claimed" } }
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Invalid status" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Transition refused, or proposal_claimed" } }
       }
     },
     "/v1/proposals/{id}/snooze": {
@@ -1248,7 +1275,7 @@
         "summary": "Snooze a proposal until a time (zero time clears it)",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId"], "properties": { "projectId": { "type": "string" }, "until": { "type": "string", "format": "date-time" }, "claim": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or a promoted or dismissed proposal" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Not pending, or proposal_claimed" } }
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or a promoted or dismissed proposal" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Not pending, or proposal_claimed" } }
       }
     },
     "/v1/proposals/{id}/reopen": {
@@ -1256,7 +1283,7 @@
         "summary": "Put a promoted proposal back to pending",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "recordId"], "properties": { "projectId": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Not promoted to that record, or proposal_claimed" } }
+        "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "Not promoted to that record, or proposal_claimed" } }
       }
     },
     "/v1/proposals/{id}/claim": {
@@ -1265,7 +1292,7 @@
         "description": "Sets a promotion claim on one of the caller's proposals for two minutes. While another unexpired claim holds it, the claim and every state change without that claim are 409 proposal_claimed; a state change naming a claim the caller no longer holds (its lease ran out and another process took it) is 409 proposal_claimed too. Passing the caller's own claim extends it. The client creates the record and marks the proposal promoted while it holds the claim, then releases it.",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId"], "properties": { "projectId": { "type": "string" }, "claim": { "type": "string" } } } } } },
-        "responses": { "200": { "description": "The claim and its expiry", "content": { "application/json": { "schema": { "type": "object", "properties": { "claim": { "type": "string" }, "until": { "type": "string", "format": "date-time" } } } } } }, "400": { "description": "Missing projectId" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "proposal_claimed" } }
+        "responses": { "200": { "description": "The claim and its expiry", "content": { "application/json": { "schema": { "type": "object", "properties": { "claim": { "type": "string" }, "until": { "type": "string", "format": "date-time" } } } } } }, "400": { "description": "Missing projectId" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Not found" }, "409": { "description": "proposal_claimed" } }
       }
     },
     "/v1/proposals/{id}/release": {
@@ -1274,80 +1301,80 @@
         "description": "Clears the claim when the caller's claim holds it; any other state is left alone.",
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "claim"], "properties": { "projectId": { "type": "string" }, "claim": { "type": "string" } } } } } },
-        "responses": { "204": { "description": "Released, or nothing to release" }, "400": { "description": "Missing projectId or claim" }, "403": { "description": "Read-only access" }, "404": { "description": "Project not found or not readable" } }
+        "responses": { "204": { "description": "Released, or nothing to release" }, "400": { "description": "Missing projectId or claim" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Project not found or not readable" } }
       }
     },
     "/v1/projects": {
       "get": {
         "summary": "List projects",
-        "responses": { "200": { "description": "Projects" } }
+        "responses": { "200": { "description": "Projects" }, "401": { "description": "Not authenticated" } }
       },
       "post": {
         "summary": "Create a project (member or admin)",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
-        "responses": { "201": { "description": "Created" }, "403": { "description": "Forbidden" } }
+        "responses": { "201": { "description": "Created" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden" } }
       }
     },
     "/v1/projects/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get a project", "responses": { "200": { "description": "Project" }, "404": { "description": "Not found" } } },
+      "get": { "summary": "Get a project", "responses": { "200": { "description": "Project" }, "401": { "description": "Not authenticated" }, "404": { "description": "Not found" } } },
       "patch": {
         "summary": "Update a project with optimistic revision",
-        "responses": { "200": { "description": "Updated" }, "409": { "description": "Revision conflict" } }
+        "responses": { "200": { "description": "Updated" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" }, "409": { "description": "Revision conflict" } }
       },
       "delete": {
         "summary": "Delete a project (admin)",
         "parameters": [{ "name": "revision", "in": "query", "schema": { "type": "integer", "format": "int64" } }],
-        "responses": { "204": { "description": "Deleted" }, "409": { "description": "Revision conflict" } }
+        "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: needs projects.manage (admin) and a token with the admin scope" }, "409": { "description": "Revision conflict" } }
       }
     },
     "/v1/projects/{id}/state": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "summary": "Get project state", "responses": { "200": { "description": "State" }, "404": { "description": "Not found" } } },
-      "put": { "summary": "Replace project state (member or admin)", "responses": { "200": { "description": "State" }, "409": { "description": "Revision conflict" } } }
+      "get": { "summary": "Get project state", "responses": { "200": { "description": "State" }, "401": { "description": "Not authenticated" }, "404": { "description": "Not found" } } },
+      "put": { "summary": "Replace project state (member or admin)", "responses": { "200": { "description": "State" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" }, "409": { "description": "Revision conflict" } } }
     },
     "/v1/projects/{id}/notes": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List notes", "responses": { "200": { "description": "Notes" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create a note", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "403": { "description": "Forbidden" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List notes", "responses": { "200": { "description": "Notes" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "post": { "summary": "Create a note", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden" } } }
     },
     "/v1/notes/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a note", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Note" }, "404": { "description": "Not found" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "patch": { "summary": "Update a note", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/note/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
-      "delete": { "summary": "Delete a note", "responses": { "204": { "description": "Deleted" }, "409": { "description": "Revision conflict" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a note", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Note" }, "401": { "description": "Not authenticated" }, "404": { "description": "Not found" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "patch": { "summary": "Update a note", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/note/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
+      "delete": { "summary": "Delete a note", "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" }, "409": { "description": "Revision conflict" } } }
     },
     "/v1/projects/{id}/decisions": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List decisions", "responses": { "200": { "description": "Decisions" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create a decision", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List decisions", "responses": { "200": { "description": "Decisions" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "post": { "summary": "Create a decision", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
     },
     "/v1/decisions/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a decision", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Decision" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "patch": { "summary": "Update a decision", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/decision/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
-      "delete": { "summary": "Delete a decision", "responses": { "204": { "description": "Deleted" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a decision", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Decision" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "patch": { "summary": "Update a decision", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/decision/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
+      "delete": { "summary": "Delete a decision", "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
     },
     "/v1/projects/{id}/attempts": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List attempts", "responses": { "200": { "description": "Attempts" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create an attempt", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List attempts", "responses": { "200": { "description": "Attempts" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "post": { "summary": "Create an attempt", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
     },
     "/v1/attempts/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get an attempt", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Attempt" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "patch": { "summary": "Update an attempt", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/attempt/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
-      "delete": { "summary": "Delete an attempt", "responses": { "204": { "description": "Deleted" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get an attempt", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Attempt" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "patch": { "summary": "Update an attempt", "description": "Visibility cannot be changed here: a body that names visibility is 400; use POST /v1/records/attempt/{id}/share. A record the caller cannot see is 404 first.", "responses": { "200": { "description": "Updated" }, "400": { "description": "Invalid request, including a visibility field" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" }, "409": { "description": "Revision conflict" }, "503": { "description": "audit_unavailable: an admin update of another user's private record could not be audited; nothing was changed" } } },
+      "delete": { "summary": "Delete an attempt", "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
     },
     "/v1/projects/{id}/handoffs": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List handoffs", "responses": { "200": { "description": "Handoffs" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create an immutable handoff", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "List handoffs", "responses": { "200": { "description": "Handoffs" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "post": { "summary": "Create an immutable handoff", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created" }, "201": { "description": "Created" }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
     },
     "/v1/handoffs/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a handoff", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Handoff" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "delete": { "summary": "Delete a handoff", "responses": { "204": { "description": "Deleted" } } }
+      "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" } ], "summary": "Get a handoff", "description": "Another user's private record is 404 for a caller who may not read it, exactly like a missing one.", "responses": { "200": { "description": "Handoff" }, "400": { "description": "Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
+      "delete": { "summary": "Delete a handoff", "responses": { "204": { "description": "Deleted" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
     },
     "/v1/projects/{id}/members": {
       "get": {
@@ -1355,6 +1382,8 @@
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "responses": {
           "200": { "description": "{projectId, restricted, items: [{projectId, userId, login, role, createdAt, updatedAt}]}" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Forbidden: needs projects.manage (admin) and a token with the admin scope" },
           "404": { "description": "Project not found or outside the token's project allow-list" }
         }
       }
@@ -1371,13 +1400,15 @@
           "201": { "description": "Member added" },
           "200": { "description": "Member role changed" },
           "400": { "description": "Unknown role" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Forbidden: needs projects.manage (admin) and a token with the admin scope" },
           "404": { "description": "Project or user not found" }
         }
       },
       "delete": {
         "summary": "Remove a project member (admin, audited). The project stays restricted even without members.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }, { "name": "user", "in": "path", "required": true, "description": "User id or login", "schema": { "type": "string" } }],
-        "responses": { "204": { "description": "Removed" }, "404": { "description": "Not a member" } }
+        "responses": { "204": { "description": "Removed" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: needs projects.manage (admin) and a token with the admin scope" }, "404": { "description": "Not a member" } }
       }
     },
     "/v1/projects/{id}/access": {
@@ -1390,6 +1421,8 @@
         },
         "responses": {
           "200": { "description": "Current access record" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Forbidden: needs projects.manage (admin) and a token with the admin scope" },
           "409": { "description": "Reopening a project that still has members" }
         }
       }
@@ -1407,6 +1440,7 @@
         "responses": {
           "200": { "description": "Hits" },
           "400": { "description": "Invalid query, such as an unknown kind" },
+          "401": { "description": "Not authenticated" },
           "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" }
         }
       }
@@ -1427,6 +1461,7 @@
         "responses": {
           "200": { "description": "Audit events, newest first" },
           "400": { "description": "Invalid filter" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Admin role required" }
         }
       }
@@ -1434,7 +1469,7 @@
     "/v1/graph": {
       "get": {
         "summary": "Knowledge graph built from what the caller may read (S4 §10)",
-        "description": "Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json) with two server additions the export schema does not list yet: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.",
+        "description": "Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json), including the two kinds only the server emits: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.",
         "parameters": [
           { "name": "scope", "in": "query", "schema": { "type": "string", "default": "me" }, "description": "me, user:<id>, project:<id> or org" },
           { "name": "kinds", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated node kinds (project, note, decision, attempt, handoff, session, takeaway, tag, idea, user, machine); repeatable" },
@@ -1445,6 +1480,7 @@
         "responses": {
           "200": { "description": "Graph: {nodes:[{id,kind,label,project,ts,weight}], edges:[{from,to,type,status}], truncated, stats:{nodes,edges,total_nodes,cut_edges,unavailable_kinds}}", "content": { "application/json": { "schema": { "type": "object", "properties": { "nodes": { "type": "array", "items": { "type": "object" } }, "edges": { "type": "array", "items": { "type": "object" } }, "truncated": { "type": "boolean" }, "stats": { "type": "object" } } } } } },
           "400": { "description": "Invalid scope, kind, time or limit; access_reason_required" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "user:<other> or org without records.read_others_private" },
           "404": { "description": "Unknown user, or a project the caller cannot read" },
           "503": { "description": "audit_unavailable: the access audit of an admin scope could not be written" }
@@ -1464,6 +1500,7 @@
         "responses": {
           "200": { "description": "Log records", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/LogEntry" } } } } } } },
           "400": { "description": "Invalid filter" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "audit.read required" },
           "503": { "description": "logs_unavailable: this server keeps no log ring" }
         }
@@ -1501,6 +1538,7 @@
         "responses": {
           "200": { "description": "{items: [HookHealth], staleAfter, generatedAt, truncated, limitedToProjects}. truncated: the 20 000-session read cap was reached. limitedToProjects: a project-limited token counted only the sessions of its projects, so stale may mean the machine reports elsewhere.", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/HookHealth" } }, "staleAfter": { "type": "string" }, "generatedAt": { "type": "string", "format": "date-time" } } } } } },
           "400": { "description": "Invalid staleAfter; access_reason_required" },
+          "401": { "description": "Not authenticated" },
           "503": { "description": "audit_unavailable" }
         }
       }
@@ -1511,6 +1549,7 @@
         "description": "Every key of the closed settings table with its type, effective value, default (the environment value for retention keys, else the built-in one), whether it is set, and who set it last. datasets.* and reflection.* are stored and validated only.",
         "responses": {
           "200": { "description": "Settings", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Setting" } } } } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Admin role required" }
         }
       }
@@ -1521,6 +1560,7 @@
         "parameters": [ { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "responses": {
           "200": { "description": "Setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Admin role required" },
           "404": { "description": "Unknown key" }
         }
@@ -1533,6 +1573,7 @@
         "responses": {
           "200": { "description": "The setting after the change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
           "400": { "description": "Unknown key, missing value, or a value of the wrong type or range" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Superadmin required" }
         }
       }
@@ -1564,6 +1605,7 @@
         "responses": {
           "200": { "description": "Rows, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccessAuditEntry" } } } } } } },
           "400": { "description": "Invalid filter" },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Admin role required" }
         }
       }
@@ -1718,7 +1760,8 @@
           { "name": "offset", "in": "query", "schema": { "type": "integer" } }
         ],
         "responses": {
-          "200": { "description": "Rows where the caller is the subject, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccessAuditEntry" } } } } } } }
+          "200": { "description": "Rows where the caller is the subject, newest first", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccessAuditEntry" } } } } } } },
+          "401": { "description": "Not authenticated" }
         }
       }
     },
@@ -1732,7 +1775,7 @@
           { "name": "limit", "in": "query", "schema": { "type": "integer" } },
           { "name": "offset", "in": "query", "schema": { "type": "integer" } }
         ],
-        "responses": { "200": { "description": "Revisions" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } }
+        "responses": { "200": { "description": "Revisions" }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } }
       }
     },
     "/v1/events/ticket": {
@@ -1786,6 +1829,7 @@
             }
           },
           "400": { "description": "Invalid request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Not authenticated" },
           "403": { "description": "Admin role required" },
           "501": { "description": "Connector runner is not configured" }
         }
@@ -1814,7 +1858,8 @@
               }
             }
           },
-          "400": { "description": "Unknown status filter" }
+          "400": { "description": "Unknown status filter" },
+          "401": { "description": "Not authenticated" }
         }
       }
     },
@@ -1824,6 +1869,7 @@
         "summary": "Get one connector run",
         "responses": {
           "200": { "description": "Connector run", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorRun" } } } },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found" }
         }
       }
@@ -1837,6 +1883,7 @@
             "description": "Markdown run record",
             "content": { "text/markdown": { "schema": { "type": "string" } } }
           },
+          "401": { "description": "Not authenticated" },
           "404": { "description": "Not found" }
         }
       }

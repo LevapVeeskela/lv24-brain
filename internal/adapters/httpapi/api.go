@@ -95,7 +95,7 @@ type API struct {
 	auth   *auth.Service
 	broker *broker
 	flows  *flowStore
-	mux    *http.ServeMux
+	mux    *routeMux
 	logger *slog.Logger
 	// requestLogger writes the structured per-request log.
 	requestLogger *slog.Logger
@@ -217,7 +217,7 @@ func New(cfg Config, store Store) (*API, error) {
 		bridge:        bridge,
 		auth:          service,
 		broker:        newBroker(),
-		mux:           http.NewServeMux(),
+		mux:           newRouteMux(),
 		logger:        cfg.Logger,
 		requestLogger: cfg.RequestLogger,
 		metrics:       cfg.Metrics,
@@ -254,7 +254,7 @@ func New(cfg Config, store Store) (*API, error) {
 // Handler returns the composed HTTP handler.
 func (a *API) Handler() http.Handler {
 	a.handlerOnce.Do(func() {
-		var h http.Handler = a.instrument(a.mux)
+		var h http.Handler = a.instrument(a.mux.ServeMux)
 		h = a.logRequests(h)
 		h = a.securityHeaders(h)
 		h = a.recoverPanics(h)

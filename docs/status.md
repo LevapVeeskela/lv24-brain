@@ -22,6 +22,12 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
 | License | Apache-2.0 |
 
+## Unreleased: 0.33
+
+The branch `feat/0.33-server` holds the corporate server (Postgres schema 20) and the backlog in
+the agent loop; it is not released. The draft notes are [release-0.33.0.md](release-0.33.0.md).
+The table above and the gaps below describe the released 0.32.0 unless a line names 0.33.
+
 ## Release 0.32.0
 
 Engine 0.32.0 is one release for the work planned as 0.29.1, 0.30, 0.31 and 0.32; those intermediate
@@ -93,7 +99,8 @@ skipped).
 - **There is no CLI OIDC flow.** `brain login` supports local accounts; OIDC is browser-based.
 - **Curation is local and rule-based.** `brain digest --source` reads already-stored items and writes
   machine-local, git-ignored proposals; `brain promote` is the only path into curated records. There
-  is no scheduled digest and no proposal merge/trash.
+  is no scheduled digest and no proposal merge/trash. On a 0.33 server proposals are per user on the
+  server; one proposal is promoted, dismissed or snoozed there, `--reopen` and bulk `--source` exit 2.
 - **Raw context is local/git only.** `brain context --raw` and raw search paths require an exact
   grant in `context-allow.json`; server mode never returns raw items to viewers or members.
 - **Providers never infer deletes.** A missing item is not a tombstone unless the upstream reports
@@ -116,8 +123,9 @@ skipped).
 - **Backlog rules assume 0.33 everywhere.** A 0.32 engine reads ideas with claims or deferred
   markers but drops those keys when it rewrites the file, and merges idea files as text. The agent
   session id is a marker, not a credential: the rules keep agents from acting for the owner by
-  mistake, not against a hostile caller. The local API exposes the new keys read-only and has no
-  backlog route.
+  mistake, not against a hostile caller. The local API is the owner: it reads the new keys and
+  serves the owner's backlog routes (`GET /v1/ideas/plan`, start, release, confirm, accept), but no
+  agent-only action (`defer`, `match`).
 - **Idea reminders are desktop-only.** The scheduler runs while the desktop app is open or in the
   tray; quitting the app stops reminders, and a missed trigger becomes one digest on the next
   launch. `.ics` is a one-way file export, not a calendar subscription, and there is no two-way
@@ -125,8 +133,10 @@ skipped).
 - **Memos are local/git only.** Server mode has no memo store: the CLI reports `unsupported`, the
   local API answers `400 unsupported` and MCP refuses the call. There is no purge: removing a
   trashed memo for good is a manual file operation.
-- **Server dataset jobs are not implemented yet.** `brain dataset build` and `brain project set --dataset`
-  are refused in `server` mode; server-side jobs and per-user dataset consent arrive in a later release.
+- **Server dataset jobs have no console page yet (unreleased 0.33).** In `server` mode
+  `brain dataset build` runs a job on the server and downloads the verified result;
+  `brain project set --dataset` stays local and git mode only, because a server uses per-user
+  consent ([datasets.md](datasets.md)). The admin page for jobs ships with the web console.
 
 ## Roadmap
 

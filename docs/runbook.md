@@ -1823,10 +1823,25 @@ example with cron:
 15 2 * * * cd /opt/lv24-brain/deploy && ./backup.sh /var/backups/lv24-brain >>/var/log/lv24-brain-backup.log 2>&1
 ```
 
-A non-zero exit (`restore check failed`) means the dump is not usable: keep
-the previous dumps and find the cause before the next run. Copy the dumps off
-the host; see [deploy.md](deploy.md#backup) for a manual backup and the
-restore procedure.
+The check compares the tables of the dump with the restored ones and, for the
+core tables, the restored row counts with the counts read from the dump itself
+(the same snapshot, so writes during the run cannot fail it); a core table
+missing from the dump fails it. A non-zero exit (`restore check failed`) means
+the dump is not usable: it is kept as `<name>.dump.failed` for inspection
+(removed after `KEEP_DAYS` like the good dumps); keep the previous dumps and
+find the cause before the next run. Copy the dumps off the host; see
+[deploy.md](deploy.md#backup) for a manual backup and the restore procedure.
+
+### Export and import (LvEF)
+
+`brain export --out me.zip` and, for a superadmin, `brain import --from
+archive.zip --dry-run` move records between servers or into a local brain as
+an LvEF archive; scopes, limits, the audit and the verification of a cut stream
+are in [deploy.md](deploy.md#export-and-import-lvef). An archive carries notes,
+decisions, attempts and handoffs, project state with `--scope org` and session
+metadata with `--include-sessions`; relations, takeaways and proposals are not
+carried (the manifest lists them under `scope.omittedKinds`), nor are settings
+or accounts.
 
 ### Proxies and rate limits
 
@@ -1934,6 +1949,25 @@ brain update --rollback                 # restore brain(.exe).previous
 - The updater never changes the data repository.
 - Before ordinary commands the CLI performs a notify-only daily check. Set
   `BRAIN_NO_UPDATE=1` to disable it.
+
+### Upgrade a server to 0.33
+
+A 0.32 server is at Postgres schema 11; 0.33 applies migrations `0012` to
+`0020` (superadmin role, record visibility, machines, work sessions, settings
+and access audit, relations, takeaways, proposals, dataset jobs) in one start.
+They are forward-only, and an older image refuses the new schema.
+
+1. Run `deploy/backup.sh BACKUP_DIR` and wait for `restore check passed`.
+2. Replace the image and start it once with
+   `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; then remove the variable.
+3. Check `GET /ready`, `brain doctor --config <path>` on a client, and the
+   superadmin promotion (`GET /v1/audit?action=user.superadmin_promoted`, see
+   [Server-mode operations](#4-server-mode-operations)).
+4. Review the settings (`GET /v1/settings`): their defaults keep sessions and
+   takeaways private and records project-visible.
+
+Rollback: start the 0.32 image and restore the dump from step 1
+([deploy.md](deploy.md#restore)).
 
 ### Upgrade to 0.29
 
@@ -2154,10 +2188,11 @@ break installed binaries:
 
 ## 6. Database migrations and the upgrade gate
 
-- Server schema version: **14** (`SchemaVersion` in
+- Server schema version: **20** (`SchemaVersion` in
   `internal/adapters/postgres/postgres.go`). Migrations are embedded from
   `internal/adapters/postgres/migrations/`, from `0001_init.sql` to
-  `0014_machines.sql`.
+  `0020_dataset_jobs.sql`; a 0.32 server is at 11, so the upgrade to 0.33
+  applies `0012` to `0020` in one start.
 - On startup the server applies embedded migrations to an empty database.
 - For an existing schema with pending migrations, the server refuses to start
   unless `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. The message names the
@@ -2168,9 +2203,11 @@ break installed binaries:
 Gate procedure for an upgrade:
 
 1. Confirm that no migration or long-running job is in progress.
-2. Take a backup with `pg_dump -Fc` as described in
-   [deploy.md](deploy.md#backup). Store it outside the Docker volumes.
-   Check that it is readable with `pg_restore --list <dump-file>`.
+2. Take a backup with `deploy/backup.sh BACKUP_DIR` (dump plus restore check,
+   see [Backup and restore check](#backup-and-restore-check)) or with
+   `pg_dump -Fc` as described in [deploy.md](deploy.md#backup). Store it
+   outside the Docker volumes. Check a manual dump with
+   `pg_restore --list <dump-file>`.
 3. Start the new server with `BRAIN_DATABASE_BACKUP_CONFIRMED=1` set in its
    environment.
 4. Check `GET /ready`, and run `brain doctor --config <path>` and check the

@@ -889,9 +889,13 @@ gates a route and no existing value changes meaning.
 `localapi-v1` is additive-only:
 
 - Allowed in 1.x: new endpoints, new optional response fields, new optional
-  request fields, new error codes and new SSE event names.
-- Clients must ignore unknown JSON fields, skip unknown SSE events and fall back
-  to the HTTP status for unknown error codes.
+  request fields, new error codes, new SSE event names and new values of a
+  response enum (0.33 added the graph node kinds `user` and `machine` and
+  `idea` in `stats.unavailable_kinds` to the shared graph schema, for the
+  server's `GET /v1/graph`).
+- Clients must ignore unknown JSON fields, skip unknown SSE events, treat an
+  unknown enum value as opaque and fall back to the HTTP status for unknown
+  error codes.
 - Not allowed in 1.x: removing or renaming endpoints, fields, codes or headers;
   changing status codes, auth/Host/Origin rules, ID semantics, the 500-run cap
   or SSE framing; or changing the meaning of an existing value.
