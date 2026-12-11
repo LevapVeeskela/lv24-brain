@@ -1280,9 +1280,14 @@ in-memory store used when that variable is unset loses data and tokens on
 restart. It is for development only. Environment variables are listed in
 [deploy.md](deploy.md#environment).
 
-`brain digest --source` and `brain promote` are local/git commands only: the
-server has no proposal store, no digest endpoint and no promotion path, so both
-exit `2` in server mode.
+`brain digest --source` is a local/git command only and exits `2` in server
+mode. `brain promote <id>` promotes, dismisses or snoozes one proposal on the
+server, but `brain promote --reopen` and bulk `brain promote --source` also exit
+`2` in server mode: the server does not store a record's source, so it cannot
+tell whether a promoted record is still live. After a crash between the record
+create and the proposal status write, a rerun of `brain promote <id>` is
+stopped by the duplicate check; dismiss the proposal by hand
+(`brain promote <id> --dismiss`).
 
 ### Roles
 

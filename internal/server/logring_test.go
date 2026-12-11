@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -238,5 +240,251 @@ func TestLogRingReadsDoNotHoldTheWriteLock(t *testing.T) {
 	}
 	if got := <-done; len(got) != 1 {
 		t.Fatalf("read = %+v", got)
+	}
+}
+
+type logCredentials struct {
+	User     string
+	Password string `json:"password"`
+	TokenID  string `json:"token_id"`
+}
+
+func TestLogHandlerRedactsNonStringValuesAndSecretGroups(t *testing.T) {
+	// Arrange: synthetic values only.
+	apiToken := fakeSecret("brain_", "Z2x1ZWQtdG8tYS13b3JkLXRva2Vu")
+	password := fakeSecret("pw-", "c3RydWN0LWZpZWxk")
+	key := fakeSecret("key-", "Z3JvdXAtY2hpbGQta2V5")
+	ring := NewLogRing(10, 1<<20)
+	var out bytes.Buffer
+	logger := slog.New(NewLogHandler(slog.NewJSONHandler(&out, nil), ring))
+	// Act
+	logger.Info("glued x_"+apiToken+" end",
+		"creds", logCredentials{User: "alice", Password: password, TokenID: "tok_01"},
+		"raw", []byte("Authorization: Bearer "+apiToken),
+		slog.Group("auth", "key", key, "user", "alice"),
+		"token_id", "tok_02",
+		"settings", map[string]any{"nested": map[string]any{"api_key": key}},
+	)
+	logger.WithGroup("auth").Info("opened group", "key", key)
+	logger.WithGroup("auth").With("key", key).Info("with attrs")
+	// Assert
+	stored := ""
+	for _, entry := range ring.Logs(httpapi.LogFilter{}) {
+		stored += entry.Message + " " + fmt.Sprint(entry.Attrs) + "\n"
+	}
+	for _, secret := range []string{apiToken, password, key, base64.StdEncoding.EncodeToString([]byte("Authorization: Bearer " + apiToken))} {
+		if strings.Contains(out.String(), secret) || strings.Contains(stored, secret) {
+			t.Fatalf("%q leaked:\nstderr %s\nring %s", secret, out.String(), stored)
+		}
+	}
+	for _, kept := range []string{"tok_01", "tok_02", "alice"} {
+		if !strings.Contains(out.String(), kept) || !strings.Contains(stored, kept) {
+			t.Fatalf("%q was redacted:\nstderr %s\nring %s", kept, out.String(), stored)
+		}
+	}
+	if !strings.Contains(stored, "glued x_[redacted] end") {
+		t.Fatalf("glued token: %s", stored)
+	}
+}
+
+func TestSecretKeySegments(t *testing.T) {
+	cases := map[string]bool{
+		"token": true, "token_id": false, "api_token": true, "refresh_token_id": false,
+		"auth": true, "auth.key": true, "author": false, "session": true, "session_id": false,
+		"http.password": true, "password_policy_id": false, "request_id": false, "ticket": true,
+		"x-api-key": true, "access-key": true, "private-key": true, "access_key": true, "X-Api-Key": true,
+		"apiKey": true, "APIKey": true, "tokenID": false, "sessionId": false, "token_count": true,
+		"token_ttl": true, "token-id": false, "token_ids": false, "refreshToken": true,
+	}
+	for key, want := range cases {
+		if got := secretKey(key); got != want {
+			t.Errorf("secretKey(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
+
+// logPrincipal has unexported fields only: its JSON form is {} and only
+// the %+v form a TextHandler prints shows them.
+type logPrincipal struct {
+	user     string
+	password string
+}
+
+type logEnvelope struct {
+	Name  string
+	Inner logPrincipal
+	Extra map[string]any
+}
+
+// logBoth runs log against a TextHandler and a JSONHandler and returns, per
+// handler, the wrapped output and the ring text.
+func logBoth(t *testing.T, log func(*slog.Logger)) map[string][2]string {
+	t.Helper()
+	outputs := map[string][2]string{}
+	handlers := map[string]func(*bytes.Buffer) slog.Handler{
+		"text": func(out *bytes.Buffer) slog.Handler { return slog.NewTextHandler(out, nil) },
+		"json": func(out *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(out, nil) },
+	}
+	for name, newHandler := range handlers {
+		ring := NewLogRing(10, 1<<20)
+		var out bytes.Buffer
+		log(slog.New(NewLogHandler(newHandler(&out), ring)))
+		stored := ""
+		for _, entry := range ring.Logs(httpapi.LogFilter{}) {
+			stored += entry.Message + " " + fmt.Sprint(entry.Attrs) + "\n"
+		}
+		outputs[name] = [2]string{out.String(), stored}
+	}
+	return outputs
+}
+
+func TestLogHandlerRedactsPrintedFormsOfStructuredValues(t *testing.T) {
+	// Arrange: synthetic values only.
+	password := fakeSecret("S3", "CRET-", "dW5leHBvcnRlZA")
+	key := fakeSecret("hy", "phen-", "a2V5LXZhbHVl")
+	principal := logPrincipal{user: "alice", password: password}
+	// Act
+	outputs := logBoth(t, func(logger *slog.Logger) {
+		logger.Info("structs",
+			"principal", principal,
+			"pointer", &principal,
+			"nested", logEnvelope{Name: "outer", Inner: principal},
+			"in_map", map[string]any{"who": principal},
+			"in_slice", []any{&principal},
+		)
+		logger.Info("hyphens", "x-api-key", key, "access-key", key, "private-key", key, "access_key", key)
+	})
+	// Assert
+	for name, pair := range outputs {
+		for i, text := range pair {
+			if strings.Contains(text, password) || strings.Contains(text, key) {
+				t.Fatalf("%s output %d leaked:\n%s", name, i, text)
+			}
+			if !strings.Contains(text, "alice") || !strings.Contains(text, "outer") {
+				t.Fatalf("%s output %d lost clean fields:\n%s", name, i, text)
+			}
+		}
+	}
+}
+
+func TestLogHandlerKeepsCountsIdsAndNumbers(t *testing.T) {
+	// Arrange: the count keys of real call sites (retention.go) and the
+	// secret keys the server logs or quotes; synthetic values only.
+	secret := fakeSecret("sec", "ret-", "dmFsdWUtb25l")
+	big := uint64(12345678901234567890)
+	// Act
+	outputs := logBoth(t, func(logger *slog.Logger) {
+		logger.Info("retention", "auth_revocations", 4, "refresh_tokens", 5, "api_tokens", 6,
+			"tokens", 3, "token_count", 7, "tokenID", "tok_03", "session_id", "ses_01")
+		logger.Info("any", "settings", map[string]any{"token_ttl": 15 * time.Minute, "tokens": 8, "size": big, "api_key": secret})
+		logger.Info("secrets", "token", secret, "api_token", secret, "password", secret, "new_password", secret,
+			"user_code", secret, "device_code", secret, "ticket", secret, "cookie", secret, "sid", secret,
+			"session", secret, "secrets", secret, "refreshToken", secret)
+	})
+	// Assert
+	for name, pair := range outputs {
+		for i, text := range pair {
+			if strings.Contains(text, secret) {
+				t.Fatalf("%s output %d leaked:\n%s", name, i, text)
+			}
+			for _, kept := range []string{"refresh_tokens", "tok_03", "ses_01", "900000000000", "12345678901234567890"} {
+				if !strings.Contains(text, kept) {
+					t.Fatalf("%s output %d lost %q:\n%s", name, i, kept, text)
+				}
+			}
+			for _, count := range []string{"auth_revocations", "refresh_tokens", "api_tokens", "tokens", "token_count"} {
+				if strings.Contains(text, count+"="+redactedMarker()) || strings.Contains(text, `"`+count+`":"[redacted]"`) {
+					t.Fatalf("%s output %d dropped the count %s:\n%s", name, i, count, text)
+				}
+			}
+		}
+	}
+}
+
+func redactedMarker() string { return "[redacted]" }
+
+func TestLogHandlerKeepsTheMessageOfAnErrorWithASecret(t *testing.T) {
+	// Arrange
+	secret := fakeSecret("pw", "-", "ZXJyb3ItdmFsdWU")
+	err := fmt.Errorf("dial example.test: %w", errors.New("password="+secret+" rejected"))
+	// Act
+	outputs := logBoth(t, func(logger *slog.Logger) { logger.Error("connect", "error", err) })
+	// Assert
+	for name, pair := range outputs {
+		for i, text := range pair {
+			if strings.Contains(text, secret) || !strings.Contains(text, "dial example.test: password=[redacted] rejected") {
+				t.Fatalf("%s output %d:\n%s", name, i, text)
+			}
+		}
+	}
+}
+
+func TestLogHandlerBoundsInspectedValues(t *testing.T) {
+	// Arrange: a value past the bound is replaced with its size.
+	large := map[string]string{"body": strings.Repeat("x", maxInspectedValueBytes)}
+	// Act
+	outputs := logBoth(t, func(logger *slog.Logger) {
+		logger.Info("large", "value", large, "bytes", []byte(strings.Repeat("y", maxInspectedValueBytes+1)))
+	})
+	// Assert
+	for name, pair := range outputs {
+		for i, text := range pair {
+			if strings.Contains(text, "xxxxxxxx") || strings.Contains(text, "yyyyyyyy") {
+				t.Fatalf("%s output %d printed the large value", name, i)
+			}
+			if !strings.Contains(text, fmt.Sprintf("value of %d bytes not logged", maxInspectedValueBytes+len(`{"body":""}`))) ||
+				!strings.Contains(text, fmt.Sprintf("value of %d bytes not logged", maxInspectedValueBytes+1)) {
+				t.Fatalf("%s output %d has no size marker:\n%.300s", name, i, text)
+			}
+		}
+	}
+}
+
+func TestCountAndLifetimeNamesKeepOnlyNumbers(t *testing.T) {
+	// Arrange: _count and _ttl names keep numbers and durations only; _id
+	// and _ids names keep strings too. Synthetic values only.
+	secret := fakeSecret("S3", "CRET-", "Y291bnQtdHRs")
+	// Act
+	outputs := logBoth(t, func(logger *slog.Logger) {
+		logger.Info("counts", "api_key_count", 3, "secret_ttl", 15*time.Minute,
+			"settings", map[string]any{"api_key_count": 4, "secret_ttl": 5})
+		logger.Info("strings", "secret_ttl", secret, "api_key_count", secret, "token_ids", "tok_04",
+			"settings", map[string]any{"secret_ttl": secret, "api_key_count": secret, "token_id": "tok_05"})
+	})
+	// Assert
+	for name, pair := range outputs {
+		for i, text := range pair {
+			if strings.Contains(text, secret) || !strings.Contains(text, "tok_04") || !strings.Contains(text, "tok_05") {
+				t.Fatalf("%s output %d:\n%s", name, i, text)
+			}
+			for _, line := range strings.Split(text, "\n") {
+				if strings.Contains(line, "counts") && strings.Contains(line, "[redacted]") {
+					t.Fatalf("%s output %d dropped a count:\n%s", name, i, line)
+				}
+			}
+		}
+	}
+}
+
+// textSecret prints cleanly as JSON but carries a secret in its text form,
+// which a TextHandler prints.
+type textSecret struct{ value string }
+
+func (textSecret) MarshalJSON() ([]byte, error) { return []byte(`"clean"`), nil }
+
+func (s textSecret) MarshalText() ([]byte, error) { return []byte("password=" + s.value), nil }
+
+func TestLogHandlerInspectsTheTextForm(t *testing.T) {
+	// Arrange
+	secret := fakeSecret("tx", "t-", "bWFyc2hhbC10ZXh0")
+	// Act
+	outputs := logBoth(t, func(logger *slog.Logger) { logger.Info("text form", "value", textSecret{value: secret}) })
+	// Assert
+	for name, pair := range outputs {
+		for i, text := range pair {
+			if strings.Contains(text, secret) || !strings.Contains(text, "password=[redacted]") {
+				t.Fatalf("%s output %d:\n%s", name, i, text)
+			}
+		}
 	}
 }

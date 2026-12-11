@@ -322,11 +322,18 @@ type Store interface {
 	// RevokeUserSessions revokes every refresh-token family of a user except
 	// exceptFamilyID (empty means all) and returns how many families it covered.
 	RevokeUserSessions(ctx context.Context, userID, exceptFamilyID string, now time.Time) (int, error)
+	// RevokeUserSessionsGuarded revokes all of userID's sessions after allow
+	// accepted the user's role, atomically with that check (ErrNotFound,
+	// ErrForbidden when refused).
+	RevokeUserSessionsGuarded(ctx context.Context, userID string, now time.Time, allow AccountGuard) (int, error)
 
 	CreateAPIToken(ctx context.Context, token APITokenRecord) (APITokenRecord, error)
 	GetAPIToken(ctx context.Context, id string) (APITokenRecord, error)
 	ListAPITokens(ctx context.Context, userID string) ([]APITokenRecord, error)
 	RevokeAPIToken(ctx context.Context, id string, now time.Time) error
+	// RevokeAPITokenGuarded revokes a token after allow accepted its owner's
+	// role, atomically with that check; it returns the owner's id.
+	RevokeAPITokenGuarded(ctx context.Context, id string, now time.Time, allow AccountGuard) (string, error)
 	FindAPITokenByHash(ctx context.Context, hash string, now time.Time) (APITokenRecord, error)
 
 	CreateProject(ctx context.Context, project domain.Project) (ProjectRecord, domain.SyncRevision, error)

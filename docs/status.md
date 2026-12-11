@@ -79,8 +79,7 @@ the local API changes are additive.
   "block". `brain update --rollback` reduces the hooks to start/end first; before an older install or
   a copied binary run `brain agents sync --hooks --hooks-events start,end`
   ([hooks.md](hooks.md#downgrade-and-rollback)).
-- **Server auto-update is not implemented.** `BRAIN_SERVER_AUTO_UPDATE` is a reserved placeholder;
-  upgrade by replacing the image.
+- **Server auto-update is not implemented.** Upgrade by replacing the image.
 - **Multi-replica server deployment is unsupported.** The SSE broker and login rate limiter are
   per-process even with durable Postgres tokens.
 - **Server raw items require Postgres.** The in-memory development store returns `unsupported` for

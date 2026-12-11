@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -388,7 +389,10 @@ func (m *MemoryStore) UpdateTakeaway(ctx context.Context, id string, update port
 		program.statusLog[id] = append(program.statusLog[id], change)
 	}
 	next := ports.ServerTakeaway{Takeaway: update.Next, CreatedBy: current.CreatedBy, Visibility: current.Visibility,
-		IdempotencyKey: current.IdempotencyKey, RequestHash: current.RequestHash}
+		IdempotencyKey: current.IdempotencyKey, RequestHash: current.RequestHash, ReinforcedUsers: current.ReinforcedUsers}
+	if update.ReinforcedUsers != nil {
+		next.ReinforcedUsers = update.ReinforcedUsers
+	}
 	if update.Visibility != "" {
 		next.Visibility = update.Visibility
 	}
@@ -409,6 +413,7 @@ func (m *MemoryStore) takeawayStatusTrail(id string) []ports.ServerTakeawayStatu
 func cloneServerTakeaway(takeaway ports.ServerTakeaway) ports.ServerTakeaway {
 	takeaway.Evidence = slices.Clone(takeaway.Evidence)
 	takeaway.ReinforcedBy = slices.Clone(takeaway.ReinforcedBy)
+	takeaway.ReinforcedUsers = maps.Clone(takeaway.ReinforcedUsers)
 	return takeaway
 }
 

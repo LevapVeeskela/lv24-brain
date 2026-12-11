@@ -196,11 +196,8 @@ script is a thin shell wrapper around the same release assets.
 - Windows: helper replaces binary after process exit; keep previous binary for
   rollback. Unix: atomic rename; same rollback.
 - `brain doctor` reports engine/data schema compatibility.
-- Server auto-update is opt-in (`BRAIN_SERVER_AUTO_UPDATE=1`); default is
-  notify-only. Docker images pinned by digest; rollback to previous digest.
-  Status: server auto-update is planned; not implemented in v1.
-  `BRAIN_SERVER_AUTO_UPDATE` is a placeholder variable with no effect. Server
-  upgrades replace the image.
+- Server auto-update is not implemented; upgrade by replacing the image.
+  Docker images pinned by digest; rollback to previous digest.
   Status: base images are pinned by digest in `deploy/` (`golang:1.27-alpine`,
   `alpine:3.22` in `deploy/Dockerfile`; `postgres:17-alpine` in
   `deploy/docker-compose.yml`), keeping the readable tag next to the

@@ -181,9 +181,8 @@ mv "$(command -v brain).previous" "$(command -v brain)"
 
 ## Server updates
 
-Server auto-update is not implemented. `BRAIN_SERVER_AUTO_UPDATE` is a
-reserved placeholder and has no effect in this release. Container deployments
-upgrade by pulling or building a new image and roll back by starting the
+Server auto-update is not implemented; upgrade by replacing the image.
+Container deployments pull or build a new image and roll back by starting the
 previous tag or digest:
 
 ```sh

@@ -10,11 +10,16 @@
 #   2. copies the dump out of the container into BACKUP_DIR (mode 0600);
 #   3. restore check: restores the dump into a scratch database of its own
 #      (a unique name per run) inside the postgres container and compares it
-#      with the dump's table of contents and with the live row counts of the
-#      core tables;
+#      with the dump's table of contents and, for the core tables, with the
+#      row counts read from the dump itself. Those counts come from the same
+#      snapshot as the data, so writes or retention deletes on the live
+#      server while the backup runs cannot fail the check;
 #   4. removes dumps older than KEEP_DAYS (default 14).
 # The scratch database and the temporary dump files are removed on every
-# exit, also after a failure. It never writes to the live database. Backups
+# exit, also after a failure. A dump that fails the check is renamed to
+# <name>.dump.failed (kept for inspection, removed after KEEP_DAYS like the
+# good dumps). A core table with no data entry in the dump fails the check.
+# It never writes to the live database. Backups
 # hold private brain data: keep BACKUP_DIR outside the Docker volumes and
 # encrypted or off the host.
 set -eu
@@ -26,10 +31,10 @@ ENV_FILE=${ENV_FILE:-.env}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 SCRATCH_DB="brain_check_${stamp}_$$"
 DUMP_IN_CONTAINER="/tmp/brain-${stamp}-$$.dump"
-# Core tables whose row counts must survive the restore. Rows written between
-# the dump and the count may differ on a busy server; the live count is taken
-# first and the restored one may not be larger.
+# Core tables whose row counts must survive the restore.
 CORE_TABLES="users projects notes decisions attempts handoffs revisions"
+target=""
+checked=0
 
 compose() {
     docker compose --env-file "$ENV_FILE" -f docker-compose.yml "$@"
@@ -39,7 +44,20 @@ psql_value() {
     compose exec -T postgres psql -U brain -d "$1" -Atc "$2"
 }
 
+# dump_rows prints the rows of one table in the dump: the lines of its COPY
+# block (COPY text escapes newlines, so one line is one row). An empty table
+# still has its COPY header; a table without one is missing from the dump and
+# fails with exit status 3.
+dump_rows() {
+    compose exec -T postgres pg_restore --data-only --table="$1" -f - "$DUMP_IN_CONTAINER" |
+        awk '/^COPY /{copy=1; seen=1; next} /^\\\.$/{copy=0} copy{rows++} END{if (!seen) exit 3; print rows+0}'
+}
+
 cleanup() {
+    if [ -n "$target" ] && [ -f "$target" ] && [ "$checked" -ne 1 ]; then
+        mv -f "$target" "$target.failed" && echo "backup $target: kept as $target.failed" >&2 || true
+    fi
+    find "$BACKUP_DIR" -name 'brain-*.dump.failed' -type f -mtime +"$KEEP_DAYS" -exec rm -f {} + 2>/dev/null || true
     compose exec -T postgres dropdb -U brain --if-exists "$SCRATCH_DB" >/dev/null 2>&1 || true
     compose exec -T postgres rm -f "$DUMP_IN_CONTAINER" >/dev/null 2>&1 || true
 }
@@ -49,11 +67,6 @@ trap 'exit 1' INT TERM HUP
 mkdir -p "$BACKUP_DIR"
 target="$BACKUP_DIR/brain-$stamp.dump"
 
-# Live row counts first, then the dump.
-live_counts=""
-for table in $CORE_TABLES; do
-    live_counts="$live_counts $table=$(psql_value brain "SELECT count(*) FROM $table")"
-done
 compose exec -T postgres pg_dump -U brain -d brain -Fc -f "$DUMP_IN_CONTAINER"
 compose cp "postgres:$DUMP_IN_CONTAINER" "$target"
 chmod 600 "$target"
@@ -67,15 +80,20 @@ if [ "$listed" -eq 0 ] || [ "$restored" -lt "$listed" ]; then
     echo "backup $target: restore check failed ($restored tables restored, $listed with data in the dump)" >&2
     exit 1
 fi
-for pair in $live_counts; do
-    table=${pair%%=*}
-    live=${pair#*=}
-    copy=$(psql_value "$SCRATCH_DB" "SELECT count(*) FROM $table")
-    if [ "$copy" -lt "$live" ]; then
-        echo "backup $target: restore check failed ($table has $copy rows, live had $live)" >&2
+counts=""
+for table in $CORE_TABLES; do
+    if ! dumped=$(dump_rows "$table"); then
+        echo "backup $target: restore check failed ($table has no data entry in the dump)" >&2
         exit 1
     fi
+    copy=$(psql_value "$SCRATCH_DB" "SELECT count(*) FROM $table")
+    if [ "$copy" -ne "$dumped" ]; then
+        echo "backup $target: restore check failed ($table has $copy rows restored, $dumped in the dump)" >&2
+        exit 1
+    fi
+    counts="$counts $table=$copy"
 done
-echo "backup $target: restore check passed ($restored tables;$live_counts)"
+checked=1
+echo "backup $target: restore check passed ($restored tables;$counts)"
 
 find "$BACKUP_DIR" -name 'brain-*.dump' -type f -mtime +"$KEEP_DAYS" -exec rm -f {} +

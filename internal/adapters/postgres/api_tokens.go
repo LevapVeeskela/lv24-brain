@@ -166,6 +166,38 @@ func (s *Store) RevokeAPIToken(ctx context.Context, id string, now time.Time) er
 	return nil
 }
 
+// RevokeAPITokenGuarded revokes a token after allow accepted the role of its
+// owner (exists false when the owner is gone), in one transaction that locks
+// the owner's row first: a role change or a delete of the owner cannot land
+// between the check and the revocation. It returns the owner's id.
+func (s *Store) RevokeAPITokenGuarded(ctx context.Context, id string, now time.Time, allow func(role domain.Role, exists bool) bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var owner string
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		// The owner of a token never changes, so it is read without a lock;
+		// the user row is locked before the token row, the order a user
+		// delete takes.
+		if err := tx.QueryRow(ctx, `SELECT user_id FROM api_tokens WHERE id = $1`, id).Scan(&owner); err != nil {
+			return mapPgError("read api token", err)
+		}
+		role, exists, err := lockUserRole(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+		if !allow(role, exists) {
+			return domain.ErrForbidden
+		}
+		_, err = tx.Exec(ctx, `UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE id = $1`, id, databaseTime(now))
+		return mapPgError("revoke api token", err)
+	})
+	if err != nil {
+		return "", err
+	}
+	return owner, nil
+}
+
 // FindAPITokenByHash resolves an active token and records its last use. The
 // lookup and the last-used update are separate statements: a failure to record
 // usage must not reject an otherwise valid token. An absent, revoked or expired

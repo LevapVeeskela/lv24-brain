@@ -495,6 +495,11 @@ func (m *MemoryStore) RevokeUserSessions(_ context.Context, userID, exceptFamily
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.revokeUserSessionsLocked(userID, exceptFamilyID, now), nil
+}
+
+// revokeUserSessionsLocked is RevokeUserSessions with m.mu held.
+func (m *MemoryStore) revokeUserSessionsLocked(userID, exceptFamilyID string, now time.Time) int {
 	families := make(map[string]struct{})
 	for _, record := range m.refresh {
 		if record.UserID != userID || (exceptFamilyID != "" && record.FamilyID == exceptFamilyID) {
@@ -512,7 +517,7 @@ func (m *MemoryStore) RevokeUserSessions(_ context.Context, userID, exceptFamily
 			m.refresh[hash] = record
 		}
 	}
-	return len(families), nil
+	return len(families)
 }
 
 // CreateAPIToken stores a hashed API token.

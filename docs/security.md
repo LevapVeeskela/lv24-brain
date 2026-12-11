@@ -79,11 +79,28 @@ matching `.gitignore` into the data directory.
   `device_code`/`user_code`, `Cookie`/`Set-Cookie` values and key=value
   secrets of any length (`password=`, `secret=`, `token=`, `dsn=`, ...). The
   server-only patterns live in `internal/server`, so record redaction is
-  unchanged. An attribute whose key contains a secret hint (`password`,
-  `secret`, `token`, `authorization`, `cookie`, `api_key`, `credential`,
-  `private_key`, `ticket`, `dsn`, `device_code`, `user_code`) or whose last
-  key segment is `session` or `sid` is replaced whole by `[redacted]`; an
-  attribute with nothing to redact is passed through unchanged. The ring is
+  unchanged. An attribute is replaced whole by `[redacted]` when a segment of
+  its key (group names included, so everything under an `auth` group) holds
+  a secret hint (`password`, `secret`, `token`, `authorization`, `cookie`,
+  `api_key`, `credential`, `private_key`, `ticket`, `dsn`, `device_code`,
+  `user_code`, `access_key`) or is `session`, `sid` or `auth`, after the
+  segment is written in snake case (`x-api-key`, `apiKey` and `api_key` are
+  one name). A segment ending in `_id` or `_ids` (`token_id`, `tokenID`,
+  `session_id`) is never treated as a secret name, whatever its value; a
+  segment ending in `_count` or `_ttl` and a plural name (`refresh_tokens`)
+  keep only a number or a duration (`refresh_tokens=5` is a count), and a
+  string under them is still dropped. What is inspected is the message,
+  every string value, `[]byte` values as text, errors by their message, and
+  other structured values (structs, pointers, maps, slices) in the forms a
+  handler prints: the JSON form (secret field and map names, token
+  patterns), the `MarshalText` form and the `%+v` form (unexported fields
+  included). A structured value, byte slice or error whose printed form
+  exceeds 64 KiB is not inspected: it is replaced by `[redacted]` with its
+  size. Plain strings have no such bound: a long message or string value is
+  inspected and printed whole (the ring cuts its copy to 4 KiB and 1 KiB). Secrets in any other shape (a credential
+  under a neutral name in a form the patterns do not know) are not
+  detected. An attribute with nothing to redact is passed through
+  unchanged. The ring is
   bounded (5000 records, 8 MiB, 4 KiB per message) and lives in memory only.
 - Client-facing server errors are short typed envelopes; internal details stay
   in server logs.
@@ -1087,10 +1104,16 @@ form; it stays project-level.
   anyone who can see it. Another project writer may only reinforce it one
   step at a time (one new session, `seen` up by one, evidence only added),
   so nobody else can pin a takeaway to the top of the lessons by raising
-  `seen` in one write. The counted session id is not bound to the caller,
-  though: a project writer can raise `seen` once per invented session, up to
-  the cap of 256 reinforcing sessions; binding the count to the user is
-  planned with the hardening package (WP9). Times, the reviewer and the voter
+  `seen` in one write. Such a reinforcement is also bound to the caller: the
+  server records which user added each counted session (kept inside the
+  stored takeaway, never returned by the API, to the owner or anyone else)
+  and counts at most one reinforcement per user and takeaway; a further one
+  under another session id is accepted for its evidence but leaves `seen`
+  and `reinforced_by` unchanged. The owner and admins are not bound.
+  Reinforcements written before 0.33 carry no user, so each of those users
+  may count once more. One gap is accepted: when the owner or an admin
+  removes a session from `reinforced_by`, that user's entry is dropped with
+  it and the user can count once more. Times, the reviewer and the voter
   are stamped by the server from the caller, never taken from the body. An `Idempotency-Key` on
   create is bound to the caller and the request body; a reuse with another
   body is `409 idempotency_conflict`.
@@ -1172,9 +1195,17 @@ form; it stays project-level.
   it verifies (`manifest.json` written last, every file's size and SHA-256,
   record counts); a cut stream has no zip central directory, the
   `X-Brain-Export-Status` trailer (when a proxy passes it) is not `complete`,
-  and `brain export` keeps nothing it cannot verify. Every export, refused or
-  not, leaves a security audit row (`exchange.export`: caller, scope, record
-  count, outcome).
+  and `brain export` keeps nothing it cannot verify. Every export that
+  completes, is cut or is refused leaves a security audit row
+  (`exchange.export`: caller, scope, record count, outcome), a `404` for a
+  `project` the caller cannot read included (outcome `not_found`; it reads
+  no records, so it writes no access-audit row). A server error before the
+  stream starts (the project list or the up-front pass failing) answers
+  `500` and writes no row. One race is accepted: when, between the up-front pass and the
+  stream, one record of a user turns private while another of the same user
+  and kind turns public, the newly private record is not audited again,
+  because a row for that user and kind already exists; the row's count still
+  matches the records exported.
 - **Import** (`POST /v1/import`) needs `exchange.import` (superadmin) and the
   write scope; machine-bound tokens are refused. The upload is bounded
   (64 MiB compressed, 256 MiB decompressed, 16 entries, 4 MiB per line) and

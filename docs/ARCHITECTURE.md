@@ -359,8 +359,7 @@ Failure modes worth knowing:
 - **Unmerged git conflict:** `brain sync` exits 3 and leaves the paths visible; fix them and re-run.
 - **Raw-zone deletes:** providers never infer deletes without an authoritative tombstone. A missing
   item is not removed automatically.
-- **Server auto-update:** `BRAIN_SERVER_AUTO_UPDATE` is reserved; deployments upgrade by replacing
-  the image.
+- **Server auto-update:** not implemented; upgrade by replacing the image.
 - **Multi-replica:** unsupported. SSE events and login throttling are per process.
 
 ## 13. Extension points

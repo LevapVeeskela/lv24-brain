@@ -162,3 +162,17 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID, exceptFamilyID s
 	count, err := s.pg.RevokeUserSessions(ctx, userID, exceptFamilyID, now)
 	return count, mapError(err)
 }
+
+// RevokeUserSessionsGuarded revokes a user's sessions after allow accepted the
+// user's role, in one transaction with that check.
+func (s *Store) RevokeUserSessionsGuarded(ctx context.Context, userID string, now time.Time, allow httpapi.AccountGuard) (int, error) {
+	count, err := s.pg.RevokeUserSessionsGuarded(ctx, userID, now, allow)
+	return count, mapError(err)
+}
+
+// RevokeAPITokenGuarded revokes a token after allow accepted its owner's role,
+// in one transaction with that check.
+func (s *Store) RevokeAPITokenGuarded(ctx context.Context, id string, now time.Time, allow httpapi.AccountGuard) (string, error) {
+	owner, err := s.pg.RevokeAPITokenGuarded(ctx, id, now, allow)
+	return owner, mapError(err)
+}

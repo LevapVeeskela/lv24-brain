@@ -162,8 +162,11 @@ func (a *API) exportArchive(w http.ResponseWriter, r *http.Request) {
 		requireCapability(w, r, domain.CapExportAll, "only a superadmin can export beyond scope=me")
 		return
 	}
-	projects, ok := a.exportProjects(w, r, params.projectID)
+	projects, refusal, ok := a.exportProjects(w, r, params.projectID)
 	if !ok {
+		if refusal != "" { // a server error writes no row, as in exportUpFront
+			a.auditExport(r, params, refusal, 0)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), exportTimeout)
@@ -186,17 +189,18 @@ func (a *API) auditExport(r *http.Request, params exportParams, outcome string, 
 }
 
 // exportProjects lists the projects the caller can read, by id, narrowed
-// to projectID when set (404 when it is not readable).
-func (a *API) exportProjects(w http.ResponseWriter, r *http.Request, projectID string) ([]ProjectRecord, bool) {
+// to projectID when set (404 when it is not readable). When it writes a
+// refusal it returns the refusal code; a server error returns none.
+func (a *API) exportProjects(w http.ResponseWriter, r *http.Request, projectID string) ([]ProjectRecord, string, bool) {
 	view, err := a.accessView(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
-		return nil, false
+		return nil, "", false
 	}
 	all, err := a.store.ListProjects(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
-		return nil, false
+		return nil, "", false
 	}
 	readable := make([]ProjectRecord, 0, len(all))
 	for _, project := range all {
@@ -209,10 +213,10 @@ func (a *API) exportProjects(w http.ResponseWriter, r *http.Request, projectID s
 	}
 	if projectID != "" && len(readable) == 0 {
 		writeErrorCode(w, http.StatusNotFound, "not_found", "not found")
-		return nil, false
+		return nil, "not_found", false
 	}
 	slices.SortFunc(readable, func(x, y ProjectRecord) int { return cmp.Compare(x.ID, y.ID) })
-	return readable, true
+	return readable, "", true
 }
 
 // exportReadKey is (owner, kind) of other users' private records read.

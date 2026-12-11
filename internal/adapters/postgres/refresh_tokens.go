@@ -223,37 +223,95 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID, exceptFamilyID s
 	if userID == "" {
 		return 0, domain.NewValidationError("user.id", "is required")
 	}
-	at := databaseTime(now)
 	var covered int
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		families, err := userFamilies(ctx, tx, userID, exceptFamilyID)
-		if err != nil {
-			return err
-		}
-		if err := lockRefreshScopes(ctx, tx, families...); err != nil {
-			return err
-		}
-		for _, family := range families {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO auth_revocations (scope_kind, scope_id, revoked_at)
-				VALUES ('family', $1, $2)
-				ON CONFLICT (scope_kind, scope_id) DO NOTHING`,
-				family, at); err != nil {
-				return mapPgError("record user family revocation", err)
-			}
-			if _, err := tx.Exec(ctx,
-				`UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE family_id = $1`,
-				family, at); err != nil {
-				return mapPgError("revoke user family", err)
-			}
-		}
-		covered = len(families)
-		return nil
+		var err error
+		covered, err = revokeUserSessionsTx(ctx, tx, userID, exceptFamilyID, databaseTime(now))
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return covered, nil
+}
+
+// RevokeUserSessionsGuarded revokes every login family of userID after allow
+// accepted the user's role, in one transaction: the user row is locked
+// first, so a role change or a delete cannot land between the check and the
+// revocation. A missing user is domain.ErrNotFound; a refused role
+// domain.ErrForbidden.
+func (s *Store) RevokeUserSessionsGuarded(ctx context.Context, userID string, now time.Time, allow func(role domain.Role, exists bool) bool) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return 0, domain.NewValidationError("user.id", "is required")
+	}
+	var covered int
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		role, exists, err := lockUserRole(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return domain.ErrNotFound
+		}
+		if !allow(role, true) {
+			return domain.ErrForbidden
+		}
+		covered, err = revokeUserSessionsTx(ctx, tx, userID, "", databaseTime(now))
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return covered, nil
+}
+
+// lockUserRole reads a user's role with a row lock held to the end of the
+// transaction; exists is false when there is no such user. The lock is FOR NO
+// KEY UPDATE: it conflicts with any UPDATE (a role change) and the DELETE of
+// the row, but not with the FOR KEY SHARE a foreign-key check takes, so a
+// refresh rotation inserting a token of this user (family advisory lock
+// first, then the insert) does not deadlock with a guarded revoke (row lock
+// first, then the family advisory locks).
+func lockUserRole(ctx context.Context, tx pgx.Tx, userID string) (domain.Role, bool, error) {
+	var role string
+	err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, mapPgError("lock user", err)
+	}
+	return domain.Role(role), true, nil
+}
+
+// revokeUserSessionsTx is the body of RevokeUserSessions inside tx.
+func revokeUserSessionsTx(ctx context.Context, tx pgx.Tx, userID, exceptFamilyID string, at time.Time) (int, error) {
+	families, err := userFamilies(ctx, tx, userID, exceptFamilyID)
+	if err != nil {
+		return 0, err
+	}
+	if err := lockRefreshScopes(ctx, tx, families...); err != nil {
+		return 0, err
+	}
+	for _, family := range families {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO auth_revocations (scope_kind, scope_id, revoked_at)
+			VALUES ('family', $1, $2)
+			ON CONFLICT (scope_kind, scope_id) DO NOTHING`,
+			family, at); err != nil {
+			return 0, mapPgError("record user family revocation", err)
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE family_id = $1`,
+			family, at); err != nil {
+			return 0, mapPgError("revoke user family", err)
+		}
+	}
+	return len(families), nil
 }
 
 // userFamilies lists the distinct login families of one user, skipping

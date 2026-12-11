@@ -219,6 +219,23 @@ func (s *Store) ReplaceRelations(ctx context.Context, source ports.ServerRecordR
 
 const takeawayColumns = `data, created_by, visibility`
 
+// takeawayData is the stored data of a takeaway: the domain takeaway plus the
+// server-internal map of reinforcing users (ports.ServerTakeaway), under a
+// key the domain type does not have. Rows without the key decode with a nil
+// map.
+type takeawayData struct {
+	domain.Takeaway
+	ReinforcedUsers map[string]string `json:"serverReinforcedUsers,omitempty"`
+}
+
+func encodeTakeaway(takeaway domain.Takeaway, users map[string]string) ([]byte, error) {
+	raw, err := json.Marshal(takeawayData{Takeaway: takeaway, ReinforcedUsers: users})
+	if err != nil {
+		return nil, fmt.Errorf("encode takeaway: %w", err)
+	}
+	return raw, nil
+}
+
 func scanTakeaway(row rowScanner) (ports.ServerTakeaway, error) {
 	var raw []byte
 	var takeaway ports.ServerTakeaway
@@ -226,9 +243,11 @@ func scanTakeaway(row rowScanner) (ports.ServerTakeaway, error) {
 	if err := row.Scan(&raw, &takeaway.CreatedBy, &visibility); err != nil {
 		return ports.ServerTakeaway{}, err
 	}
-	if err := json.Unmarshal(raw, &takeaway.Takeaway); err != nil {
+	var data takeawayData
+	if err := json.Unmarshal(raw, &data); err != nil {
 		return ports.ServerTakeaway{}, fmt.Errorf("decode takeaway: %w", err)
 	}
+	takeaway.Takeaway, takeaway.ReinforcedUsers = data.Takeaway, data.ReinforcedUsers
 	takeaway.Visibility = domain.Visibility(visibility).Effective()
 	return takeaway, nil
 }
@@ -236,9 +255,9 @@ func scanTakeaway(row rowScanner) (ports.ServerTakeaway, error) {
 // CreateTakeaway inserts a takeaway create-only.
 func (s *Store) CreateTakeaway(ctx context.Context, takeaway ports.ServerTakeaway) (ports.ServerTakeaway, error) {
 	takeaway.Visibility = takeaway.Visibility.Effective()
-	raw, err := json.Marshal(takeaway.Takeaway)
+	raw, err := encodeTakeaway(takeaway.Takeaway, takeaway.ReinforcedUsers)
 	if err != nil {
-		return ports.ServerTakeaway{}, fmt.Errorf("encode takeaway: %w", err)
+		return ports.ServerTakeaway{}, err
 	}
 	_, err = s.pool.Exec(ctx, `INSERT INTO takeaways (id, project_id, scope, polarity, status, origin, fingerprint,
 		data, created_by, visibility, created_at, updated_at, idempotency_key, request_hash)
@@ -355,18 +374,26 @@ func (s *Store) ListTakeaways(ctx context.Context, filter ports.ServerTakeawayFi
 // UpdateTakeaway applies one compare-and-swap write in a transaction.
 func (s *Store) UpdateTakeaway(ctx context.Context, id string, update ports.ServerTakeawayUpdate) (ports.ServerTakeaway, error) {
 	next := update.Next
-	raw, err := json.Marshal(next)
-	if err != nil {
-		return ports.ServerTakeaway{}, fmt.Errorf("encode takeaway: %w", err)
-	}
 	now := s.nowUTC()
 	var stored ports.ServerTakeaway
-	err = s.withTx(ctx, func(tx pgx.Tx) error {
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var current time.Time
 		var owner, visibility string
-		if err := tx.QueryRow(ctx, `SELECT updated_at, created_by, visibility FROM takeaways WHERE id = $1 FOR UPDATE`, id).
-			Scan(&current, &owner, &visibility); err != nil {
+		var storedUsers []byte
+		if err := tx.QueryRow(ctx, `SELECT updated_at, created_by, visibility, data->'serverReinforcedUsers'
+			FROM takeaways WHERE id = $1 FOR UPDATE`, id).
+			Scan(&current, &owner, &visibility, &storedUsers); err != nil {
 			return mapPgError("update takeaway", err)
+		}
+		users := update.ReinforcedUsers
+		if users == nil && len(storedUsers) > 0 {
+			if err := json.Unmarshal(storedUsers, &users); err != nil {
+				return fmt.Errorf("decode takeaway reinforcing users: %w", err)
+			}
+		}
+		raw, err := encodeTakeaway(next, users)
+		if err != nil {
+			return err
 		}
 		if !update.Expected.IsZero() && !update.Expected.UTC().Equal(current.UTC()) {
 			return domain.NewRevisionConflictError(ports.RecordTakeaway, id, current.UTC())
@@ -396,7 +423,7 @@ func (s *Store) UpdateTakeaway(ctx context.Context, id string, update ports.Serv
 			next.Fingerprint, raw, visibility, next.UpdatedAt.UTC()); err != nil {
 			return mapPgError("update takeaway", err)
 		}
-		stored = ports.ServerTakeaway{Takeaway: next, CreatedBy: owner, Visibility: domain.Visibility(visibility).Effective()}
+		stored = ports.ServerTakeaway{Takeaway: next, CreatedBy: owner, Visibility: domain.Visibility(visibility).Effective(), ReinforcedUsers: users}
 		return nil
 	})
 	if err != nil {

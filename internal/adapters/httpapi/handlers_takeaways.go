@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -402,6 +403,7 @@ func (a *API) updateTakeaway(w http.ResponseWriter, r *http.Request) {
 	if !a.requireTakeawayChange(w, r, current, classifyTakeawayChange(current.Takeaway, update.Next)) {
 		return
 	}
+	bindReinforcement(r.Context(), current, &update)
 	stored, err := a.store.UpdateTakeaway(r.Context(), current.ID, update)
 	if err != nil {
 		a.writeTakeawayError(w, r, err)
@@ -706,6 +708,42 @@ func classifyTakeawayChange(current, next domain.Takeaway) takeawayChange {
 			!slices.Equal(current.Evidence, next.Evidence),
 		boundedReinforce: domain.IsSingleReinforcement(current, next),
 		vote:             current.Helpful != next.Helpful,
+	}
+}
+
+// bindReinforcement binds a counted reinforcement to the user who wrote it
+// (S4 WP9a): ports.ServerTakeaway.ReinforcedUsers maps each session a
+// non-owner, non-admin caller added to reinforced_by to that caller, and a
+// caller already in the map is not counted again: the write keeps its
+// evidence, but seen and reinforced_by stay as stored. The owner and admins
+// keep the unbounded rule and are not recorded. Entries of sessions no
+// longer in reinforced_by are dropped. Rows older than the map count each
+// user's first reinforcement from now on.
+func bindReinforcement(ctx context.Context, current ports.ServerTakeaway, update *ports.ServerTakeawayUpdate) {
+	listed := append([]string{current.Session}, current.ReinforcedBy...)
+	var added []string
+	for _, session := range update.Next.ReinforcedBy {
+		if !slices.Contains(listed, session) {
+			added = append(added, session)
+		}
+	}
+	principal, _ := principalFrom(ctx)
+	trusted := (current.CreatedBy != "" && current.CreatedBy == principal.User.ID) || callerCan(ctx, domain.CapManageProjects)
+	users := make(map[string]string, len(current.ReinforcedUsers)+1)
+	for session, user := range current.ReinforcedUsers {
+		if slices.Contains(update.Next.ReinforcedBy, session) {
+			users[session] = user
+		}
+	}
+	if !trusted && len(added) == 1 {
+		if slices.Contains(slices.Collect(maps.Values(users)), principal.User.ID) {
+			update.Next.Seen, update.Next.ReinforcedBy = current.Seen, slices.Clone(current.ReinforcedBy)
+		} else {
+			users[added[0]] = principal.User.ID
+		}
+	}
+	if len(users) != len(current.ReinforcedUsers) || !maps.Equal(users, current.ReinforcedUsers) {
+		update.ReinforcedUsers = users
 	}
 }
 

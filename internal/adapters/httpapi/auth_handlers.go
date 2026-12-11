@@ -238,18 +238,29 @@ func (a *API) revokeOwnSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 // revokeUserSessions is the admin variant of revokeOwnSessions for another
-// user. API tokens of that user are not affected.
+// user. API tokens of that user are not affected. The account check runs in
+// the store's transaction (AccountGuard), so a promotion of the target that
+// lands first is seen and refused.
 func (a *API) revokeUserSessions(w http.ResponseWriter, r *http.Request) {
-	target, err := a.store.GetUser(r.Context(), r.PathValue("id"))
+	userID := r.PathValue("id")
+	var refused domain.Role
+	revoked, err := a.store.RevokeUserSessionsGuarded(r.Context(), userID, a.cfg.Now().UTC(), func(role domain.Role, _ bool) bool {
+		refused = role
+		return canManageAccount(r.Context(), role)
+	})
+	if errors.Is(err, domain.ErrForbidden) {
+		refuseAccountChange(w, refused)
+		return
+	}
 	if err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	if !canManageAccount(r.Context(), target.Role) {
-		refuseAccountChange(w, target.Role)
-		return
-	}
-	a.revokeSessionsFor(w, r, target.User.ID, "admin")
+	a.audit(r, "", SecurityEvent{
+		Action: AuditSessionsRevoked, EntityKind: auditEntityUser, EntityID: userID,
+		Detail: map[string]any{"families_revoked": revoked, "scope": "admin"},
+	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // requireLoginSession refuses API-token callers on self-service account
@@ -677,19 +688,21 @@ func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 		}
 		// A token of an admin or superadmin is revoked only by a superadmin;
 		// a token whose owner no longer exists stays revocable by any admin.
-		owner, err := a.store.GetUser(r.Context(), record.UserID)
-		switch {
-		case err == nil:
-			if !canManageAccount(r.Context(), owner.Role) {
-				refuseAccountChange(w, owner.Role)
-				return
-			}
-		case !errors.Is(err, domain.ErrNotFound):
+		// The check runs in the store's transaction with the owner locked.
+		var refused domain.Role
+		_, err := a.store.RevokeAPITokenGuarded(r.Context(), record.ID, a.cfg.Now().UTC(), func(role domain.Role, exists bool) bool {
+			refused = role
+			return !exists || canManageAccount(r.Context(), role)
+		})
+		if errors.Is(err, domain.ErrForbidden) {
+			refuseAccountChange(w, refused)
+			return
+		}
+		if err != nil {
 			a.writeError(w, r, err)
 			return
 		}
-	}
-	if err := a.store.RevokeAPIToken(r.Context(), record.ID, a.cfg.Now().UTC()); err != nil {
+	} else if err := a.store.RevokeAPIToken(r.Context(), record.ID, a.cfg.Now().UTC()); err != nil {
 		a.writeError(w, r, err)
 		return
 	}

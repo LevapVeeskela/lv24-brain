@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -195,7 +198,11 @@ func (h *logHandler) Enabled(ctx context.Context, level slog.Level) bool {
 func (h *logHandler) Handle(ctx context.Context, record slog.Record) error {
 	message, _ := redactLogText(record.Message)
 	clean := slog.NewRecord(record.Time, record.Level, message, record.PC)
+	secretGroup := secretKey(strings.Join(h.groups, "."))
 	record.Attrs(func(attr slog.Attr) bool {
+		if secretGroup {
+			attr = dropValues(attr)
+		}
 		clean.AddAttrs(redactAttr(attr))
 		return true
 	})
@@ -206,8 +213,12 @@ func (h *logHandler) Handle(ctx context.Context, record slog.Record) error {
 }
 
 func (h *logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	secretGroup := secretKey(strings.Join(h.groups, "."))
 	clean := make([]slog.Attr, 0, len(attrs))
 	for _, attr := range attrs {
+		if secretGroup {
+			attr = dropValues(attr)
+		}
 		clean = append(clean, redactAttr(attr))
 	}
 	prefixed := make([]slog.Attr, 0, len(clean))
@@ -292,7 +303,10 @@ func redactAttr(attr slog.Attr) slog.Attr {
 // attribute (slog.Value.Equal may panic on non-comparable values).
 func redactAttrChanged(attr slog.Attr) (slog.Attr, bool) {
 	value := attr.Value.Resolve()
-	if secretKey(attr.Key) && value.Kind() != slog.KindGroup {
+	if secretKey(attr.Key) && !(countKey(attr.Key) && numericKind(value.Kind())) {
+		if value.Kind() == slog.KindGroup {
+			return dropValues(slog.Attr{Key: attr.Key, Value: value}), true
+		}
 		return slog.String(attr.Key, redact.Marker), true
 	}
 	switch value.Kind() {
@@ -313,11 +327,150 @@ func redactAttrChanged(attr slog.Attr) (slog.Attr, bool) {
 			return slog.String(attr.Key, text), true
 		}
 	case slog.KindAny:
-		if text, n := redactLogText(fmt.Sprint(value.Any())); n > 0 {
+		if text, ok := redactAny(value.Any()); ok {
 			return slog.String(attr.Key, text), true
 		}
 	}
 	return attr, false
+}
+
+// dropValues replaces every value of attr (each member of a group) by the
+// marker, keeping the keys: everything under a secret group is dropped.
+func dropValues(attr slog.Attr) slog.Attr {
+	value := attr.Value.Resolve()
+	if value.Kind() != slog.KindGroup {
+		return slog.String(attr.Key, redact.Marker)
+	}
+	members := make([]any, 0, len(value.Group()))
+	for _, member := range value.Group() {
+		members = append(members, dropValues(member))
+	}
+	return slog.Group(attr.Key, members...)
+}
+
+// maxInspectedValueBytes bounds the printed form of one structured value
+// that redaction inspects; a larger value is replaced by a marker with its
+// size and never printed.
+const maxInspectedValueBytes = 64 << 10
+
+// numericKind reports the kinds a count or a lifetime is logged with.
+func numericKind(kind slog.Kind) bool {
+	return kind == slog.KindInt64 || kind == slog.KindUint64 || kind == slog.KindFloat64 || kind == slog.KindDuration
+}
+
+// tooLargeValue is the replacement of a value past maxInspectedValueBytes.
+func tooLargeValue(size int) string {
+	return fmt.Sprintf("%s (value of %d bytes not logged)", redact.Marker, size)
+}
+
+// redactAny redacts a non-string value in every form a handler prints:
+// a []byte as text; an error by its message (and its %+v form, which a
+// TextHandler prints); anything else in its JSON form (what a JSONHandler
+// prints: field and map keys that name a secret drop their value, strings get
+// redactLogText) and its %+v form (what a TextHandler prints, unexported
+// fields and pointed-to structs included). It returns the replacement text and
+// whether the value was replaced; a clean value is left to the handler. A
+// form larger than maxInspectedValueBytes is replaced whole.
+func redactAny(value any) (string, bool) {
+	if raw, ok := value.([]byte); ok {
+		if len(raw) > maxInspectedValueBytes {
+			return tooLargeValue(len(raw)), true
+		}
+		text, n := redactLogText(string(raw))
+		return text, n > 0
+	}
+	if err, ok := value.(error); ok {
+		return redactError(err)
+	}
+	// A TextHandler prints the MarshalText form, which may differ from the
+	// JSON form (a type with its own MarshalJSON).
+	if marshaler, ok := value.(encoding.TextMarshaler); ok {
+		if raw, err := marshaler.MarshalText(); err == nil {
+			if len(raw) > maxInspectedValueBytes {
+				return tooLargeValue(len(raw)), true
+			}
+			if text, n := redactLogText(string(raw)); n > 0 {
+				return text, true
+			}
+		}
+	}
+	encoded, jsonErr := json.Marshal(value)
+	if jsonErr == nil {
+		if len(encoded) > maxInspectedValueBytes {
+			return tooLargeValue(len(encoded)), true
+		}
+		if text, changed := redactJSONText(encoded); changed {
+			return text, true
+		}
+	}
+	printed := fmt.Sprintf("%+v", value)
+	if len(printed) > maxInspectedValueBytes {
+		return tooLargeValue(len(printed)), true
+	}
+	text, n := redactLogText(printed)
+	return text, n > 0
+}
+
+// redactError checks an error's message and its %+v form; when either holds
+// a secret the replacement is the redacted message.
+func redactError(err error) (string, bool) {
+	message := err.Error()
+	printed := fmt.Sprintf("%+v", err)
+	if len(message) > maxInspectedValueBytes || len(printed) > maxInspectedValueBytes {
+		return tooLargeValue(max(len(message), len(printed))), true
+	}
+	text, n := redactLogText(message)
+	if _, found := redactLogText(printed); n > 0 || found > 0 {
+		return text, true
+	}
+	return "", false
+}
+
+// redactJSONText redacts an encoded JSON value; numbers keep their text.
+func redactJSONText(encoded []byte) (string, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var tree any
+	if decoder.Decode(&tree) != nil {
+		return "", false
+	}
+	clean, changed := redactJSON(tree)
+	if !changed {
+		return "", false
+	}
+	if out, err := json.Marshal(clean); err == nil {
+		return string(out), true
+	}
+	return redact.Marker, true
+}
+
+// redactJSON redacts a decoded JSON tree in place.
+func redactJSON(node any) (any, bool) {
+	changed := false
+	switch node := node.(type) {
+	case map[string]any:
+		for key, child := range node {
+			if _, number := child.(json.Number); secretKey(key) && !(number && countKey(key)) {
+				node[key] = redact.Marker
+				changed = true
+				continue
+			}
+			clean, childChanged := redactJSON(child)
+			node[key] = clean
+			changed = changed || childChanged
+		}
+	case []any:
+		for i, child := range node {
+			clean, childChanged := redactJSON(child)
+			node[i] = clean
+			changed = changed || childChanged
+		}
+	case string:
+		if text, n := redactLogText(node); n > 0 {
+			return text, true
+		}
+	}
+	return node, changed
 }
 
 // cutText cuts text to at most limit bytes on a rune boundary.

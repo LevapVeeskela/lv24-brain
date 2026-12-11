@@ -841,8 +841,8 @@ update directory. The check never downloads or applies anything, prints one
 stderr line when a newer release exists, and is skipped for `serve`, `init`,
 `help`, `version`, and `update`. `BRAIN_NO_UPDATE=1` opts out.
 
-Remaining gap: server auto-update (`BRAIN_SERVER_AUTO_UPDATE`) is not
-implemented — deployments upgrade by pulling a new image.
+Remaining gap: server auto-update is not implemented; upgrade by replacing
+the image.
 
 ## Migration
 
@@ -904,7 +904,7 @@ left untouched and the command exits non-zero.
 | No code graph or native code indexer yet | code symbols and impact (0.18) and optional embeddings are absent; search stays lexical, and `brain_capabilities` reports `brain_code`/`brain_graph` as false |
 | CLI index is local-only | `brain search` in server mode uses `GET /v1/search`; no local index is built |
 | Server Markdown exchange is partial | no server exchange route; `brain export`/`brain import` in server mode cover notes, decisions, attempts and handoffs only (ideas and memos skipped); the only server Markdown export is one connector run |
-| Server auto-update not implemented | upgrade by pulling a new image; `BRAIN_SERVER_AUTO_UPDATE` is reserved |
+| Server auto-update not implemented | upgrade by replacing the image |
 
 ## Non-goals v1
 

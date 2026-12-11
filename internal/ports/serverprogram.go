@@ -93,6 +93,11 @@ type ServerTakeaway struct {
 	// that created the takeaway. Server-internal, never serialized.
 	IdempotencyKey string `json:"-"`
 	RequestHash    string `json:"-"`
+	// ReinforcedUsers maps a session of reinforced_by to the user whose
+	// write added it (reinforcements by someone other than the owner or an
+	// admin): one counted reinforcement per user. Server-internal (stored in
+	// the takeaway data), never serialized; nil on rows older than it.
+	ReinforcedUsers map[string]string `json:"-"`
 }
 
 // ServerTakeawayFilter narrows a takeaway listing. ProjectID empty lists every
@@ -150,6 +155,8 @@ type ServerTakeawayUpdate struct {
 	Vote         *ServerTakeawayVote
 	StatusChange *ServerTakeawayStatusChange
 	ActorID      string
+	// ReinforcedUsers, when non-nil, replaces the stored map; nil keeps it.
+	ReinforcedUsers map[string]string
 }
 
 // ServerProposal is a proposal with its owner (S4 §8: proposals are owned by a
