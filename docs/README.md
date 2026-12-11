@@ -75,7 +75,9 @@ Chinese). This page indexes the repository docs by audience.
 | [spec-0.25-second-brain.md](spec-0.25-second-brain.md) | Second-brain correctness spec (Russian) |
 | [spec-0.27-honest-retrieval.md](spec-0.27-honest-retrieval.md) | Honest retrieval and belief lifecycle spec (Russian) |
 | [spec-0.28-ideas.md](spec-0.28-ideas.md) | Ideas/TODO layer spec; engine 0.28.0 and desktop 1.8.0 |
-| [ideas-contract.md](ideas-contract.md) | Frozen 0.28 storage, CLI, MCP and local-API contract |
+| [ideas-contract.md](ideas-contract.md) | Ideas contract: frozen 0.28 storage, CLI, MCP and local API, plus the 0.33 backlog (§19) |
+| [agents-backlog-rules.md](agents-backlog-rules.md) | Proposed backlog section of the owner's shared agent instructions (engine 0.33+) |
+| [superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md](superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md) | S9 design: the backlog in the agent loop (0.33) |
 | [plans/2026-11-27-ideas.md](plans/2026-11-27-ideas.md) | 0.28 implementation plan and workstreams |
 | [idea-scan-2026-11.md](idea-scan-2026-11.md) | Survey of eight agent-memory MCP servers |
 

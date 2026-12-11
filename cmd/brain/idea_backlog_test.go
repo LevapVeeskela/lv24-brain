@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -167,5 +169,21 @@ func TestIdeaCLIAgentStatusEditRefused(t *testing.T) {
 	row := ideaJSONRow(t, ideaJSONData(t, ideaCLIOK(t, "idea", "edit", task, "--status", "done", "--session", "", "--json", "--config", f.cfg)))
 	if row["status"] != "done" {
 		t.Fatalf("owner edit = %v", row)
+	}
+}
+
+// The stale-index note is printed after the matches too, not only when there
+// are none.
+func TestIdeaMatchPrintsTheStaleNoteWithMatches(t *testing.T) {
+	cfgPath, dataDir, _ := sessionEventFixture(t, "")
+	id := backlogAdd(t, cfgPath, "demo", "Rework the export filter for CSV files")
+	backlogRun(t, "search", "export filter", "--config", cfgPath)
+	if err := os.WriteFile(filepath.Join(dataDir, "index", "dirty"), []byte("test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := backlogRun(t, "idea", "match", "rework the export filter", "--project", "demo", "--config", cfgPath)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 2 || !strings.Contains(lines[0], id) || lines[len(lines)-1] != "note: index is stale; results may miss recent ideas" {
+		t.Fatalf("match output = %q", out)
 	}
 }

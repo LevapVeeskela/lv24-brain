@@ -490,6 +490,66 @@ brain eval --fixtures eval/fixtures --write-baseline eval/baseline.json
 3. `brain handoff "<summary>" --next "<next action>"` at the end.
 4. In git mode, run `brain sync --push` after the handoff (see section 2).
 
+### Working the backlog (0.33)
+
+A project's ideas are its backlog: `doing` is in work, `open` is next, `someday`
+is later. Agents take items into their task and write down work for later; the
+owner decides what stays. Local and git mode only. The full rules are
+[ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-033).
+
+For the owner, in a shell without a session (a command typed through a Claude
+Code session carries its `BRAIN_SESSION_ID` and acts as that agent; add
+`--session ""` there):
+
+1. **Read the view.** `brain plan <project>` shows in work (with holders),
+   next, later, what agents deferred, what agents completed, the Inbox count,
+   the state's next step and stuck claims.
+2. **Triage what agents deferred.** `brain idea review --project <id>` lists them
+   with their reason (`brain idea show <id>`). Keep with
+   `brain idea accept <id>...` or `brain idea accept --all --project <id>`;
+   reject with `brain idea drop <id> --reason "..."`. Until accepted, a deferred
+   item stays out of other agents' session context.
+3. **Confirm what agents completed.** Check the commit in `brain idea show <id>`,
+   then `brain idea confirm <id>...` or
+   `brain idea confirm --all --project <id>`; if the work is not done,
+   `brain idea reopen <id>`.
+4. **Release a stuck claim.** A claim older than three days blocks nobody and is
+   listed under Stuck. `brain idea release <id>` puts the idea back to `open` or
+   `someday`; to take it yourself, `brain idea start <id> --take-over`.
+5. **Weekly.** `brain idea review` (every project) lists overdue, stale, undated
+   and old someday ideas and the backlog sections; deferred items untouched for
+   30 days are drop candidates. Nothing changes by itself.
+6. **Merge conflicts.** The `lv24-ideas` driver merges concurrent edits of one
+   idea. A value both machines changed differently keeps the later side and
+   writes `projects/<id>/ideas/merge-conflicts/<UTC>-<field>.md`; `brain review`
+   lists it. Read it, fix the idea with `brain idea edit` if the kept value is
+   wrong, then delete the record and sync. If the driver cannot merge (both sides
+   edited the same body lines, or a side is not a valid idea), `brain sync` exits
+   3 and names the path: resolve it by hand as in
+   [Conflicts and merge drivers](#conflicts-and-merge-drivers) and check it with
+   `brain idea show <id>`. A clone that still runs 0.32 merges idea files as
+   text and drops the backlog keys when it rewrites a file; update it.
+7. **Quiet sessions.** `brain idea mute --days 7` silences the session-start
+   block (only the counter line stays) and the first-prompt match on this
+   machine; `brain idea mute --off` ends it.
+
+For agents (the hooks print the commands with the session flags):
+
+1. **Start.** Read the `## Backlog` block of the session context: this project's
+   items in work, overdue, due today or next, and counts.
+2. **Task known.** `brain idea match "<task>"`. An item in scope:
+   `brain idea start <id> --session <id> --harness <h>`, do it with the task,
+   then `brain idea done <id> --commit <sha> --session <id> --harness <h>`. An
+   item out of scope: leave it; mention it once if it is overdue or high.
+3. **Later work noticed.** Real, not urgent and outside the task:
+   `brain idea defer "<title>" --why "<one line>" --session <id> --harness <h>`.
+   Not for work done in this task anyway, vague wishes or what the owner
+   declined; at most five per session; never secrets or personal data.
+4. **End.** Finish or release what the session started
+   (`brain idea release <id> --session <id>`); a claim left open is named in the
+   automatic handoff as `still in work: …`. Never `add`, `accept`, `confirm` or
+   mark done for the owner.
+
 ## 1a. Onboard a new machine
 
 One command prepares a checkout and prints the next step for its platform:
@@ -703,6 +763,13 @@ the next sync self-heals it.
   and names the path. Update `brain` on this machine if the other side has a
   newer schema; otherwise fix the broken file on the machine that wrote it,
   sync there, and run `brain sync` here again.
+- Ideas (`projects/*/ideas/*.md`, 0.33) merge key by key: status with its claim
+  and completion, and the due fields, each come whole from one side; two starts
+  keep the later claim; tags are unioned; a value both sides changed keeps the
+  side with the later `updated_at` and writes
+  `projects/<id>/ideas/merge-conflicts/<UTC>-<field>.md`. Overlapping body
+  edits or a result the reader would refuse stay an ordinary conflict. See
+  [Working the backlog](#working-the-backlog-033).
 
 To resolve a real conflict:
 

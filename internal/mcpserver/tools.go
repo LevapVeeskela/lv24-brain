@@ -1523,10 +1523,10 @@ func optionalAttribution(tool, action string, write bool, sessionID, harness *st
 	return session, name, nil
 }
 
-// withOptionalAttribution documents the optional pair of brain_idea and
-// brain_memo writes.
+// withOptionalAttribution documents the optional pair of brain_memo writes;
+// brain_idea overrides session_id (withIdeaAttribution).
 func withOptionalAttribution(properties map[string]any, harnessDescription string) map[string]any {
-	properties["session_id"] = stringProp("Optional session id printed by the session-start context (write actions; at most 256 bytes). Accepted and validated; not required for idea and memo writes.")
+	properties["session_id"] = stringProp("Optional session id printed by the session-start context (write actions; at most 256 bytes). Accepted and validated; not required for memo writes.")
 	properties["harness"] = stringProp(harnessDescription)
 	return properties
 }

@@ -585,7 +585,7 @@ func (a *App) UpdateIdea(ctx context.Context, input IdeaUpdateInput) (IdeaUpdate
 		statusChange := input.Status != nil && *input.Status != idea.Status
 		move := strings.TrimSpace(input.ProjectID) != "" && strings.TrimSpace(input.ProjectID) != idea.ProjectID
 		if statusChange || move {
-			if err := checkIdeaClaimGuard(*idea, input.Actor, a.now().UTC(), "update"); err != nil {
+			if err := checkIdeaClaimGuard(*idea, input.Actor, a.now().UTC(), ideaUpdateGuardAction(*idea, input, move)); err != nil {
 				return err
 			}
 		}
@@ -906,4 +906,23 @@ func (a *App) finishIdeaRestore(ctx context.Context, id string) (domain.Idea, er
 		return idea, err
 	}
 	return idea, nil
+}
+
+// ideaUpdateGuardAction names a guarded update after what it does, so a claim
+// conflict says "drop", "reopen" or "move" rather than "update": `brain idea
+// drop` and `reopen` reach the guard through UpdateIdea.
+func ideaUpdateGuardAction(idea domain.Idea, input IdeaUpdateInput, move bool) string {
+	if input.Status == nil || *input.Status == idea.Status {
+		if move {
+			return "move"
+		}
+		return "update"
+	}
+	switch *input.Status {
+	case domain.IdeaDropped:
+		return "drop"
+	case domain.IdeaOpen:
+		return "reopen"
+	}
+	return "update"
 }

@@ -85,7 +85,7 @@ Same names in the CLI (`brain idea <action>`) and in `brain_idea(action=…)`.
 | `match <text>` | Ranks the project's `open`, `doing`, `someday` ideas against a text (the task, the prompt) with the existing full-text index; returns up to N with id, status, score, claim. | Read-only. Falls back to an empty list, never an error, when the index is unusable. |
 | `start <id>` | Status `doing` plus `claim`. | Refuses when another live claim exists (younger than the stale limit, default 3 days) unless `--take-over`; prints who holds it. |
 | `release <id>` | Clears the claim, status back to what it was (`open` or `someday`). | Only the holder, or anyone once the claim is stale. |
-| `defer "<title>" --why "<one line>"` | Creates a deferred item (§4). Optional `--due`, `--priority`, `--tag`, `--body-file`. | Needs a session; at most 5 per session (config); `--why` required; duplicate handling below. |
+| `defer "<title>" --why "<one line>"` | Creates a deferred item (§4). Optional `--due`, `--priority`, `--tag`, `--body-file`. | Needs a session; at most 5 per session (a fixed constant in 0.33); `--why` required; duplicate handling below. |
 | `done <id>` | As today, plus `--commit <sha>` and `completion`. | By an agent: only an item claimed by this session; sets `by: agent, confirmed: false`. By the owner (CLI without a session, Desktop): `confirmed: true`. |
 | `confirm <id>…` / `accept <id>…` | Owner actions: confirm an agent's completion; accept a deferred item (reviewed). `--all --project <id>` for both. | Refused for agent sessions (a call that carries a session id), in code. |
 | `plan` (`brain plan`) | The backlog view of §6. | Read-only. |
@@ -209,6 +209,12 @@ which only the owner changes):
 | WP1 | Model keys, store, merge driver, compatibility proof; actions `match`, `start`, `release`, `defer`, `done --commit`, `confirm`, `accept`; review sections; `brain plan`; CLI, MCP, completion; rules text in the server instructions and tool description | `internal/domain/idea*.go`, `internal/adapters/fsstore/ideas*.go`, `internal/mergedriver`, `internal/app/ideas*.go`, `internal/mcpserver/ideas.go`, `cmd/brain/idea*.go`, `cmd/brain/plan.go` | — |
 | WP2 | Session start block, first-prompt hook, session-end handoff lines, `brain open` pointer | `cmd/brain/{session,sessionevent,agenthooks}*.go`, `internal/app/{ideas_brief,bootstrap}.go` | WP1 |
 | WP3 | Docs: ideas-contract, cli, mcp, runbook, hooks, status, `templates/AGENTS.md`, local API table; docs site pages with the release | `docs/`, `templates/` | WP1, WP2 |
+| WP4 (follow-up, not in 0.33) | Local API routes for `plan`, `confirm`, `accept`, `release` (additive in `localapi-v1`) and the Desktop backlog screen built on them; an index cache of the idea list if the first-prompt cost (230 ms p50, once per session) has to go down | `internal/adapters/localapi/`, Desktop repository | WP1 |
+
+Status 2026-12-11: WP1 `2b7a991`, WP2 `19ac235`, WP3 written. Two points settled during
+implementation: `start` moves a `someday` item straight to `doing` (an exception to the status
+edge rule, because a claim is an explicit act), and an agent may still reopen or drop an idea
+nobody holds, since the owner asks for that through the agent.
 
 ## 11. Open questions (recommended answers are in §3; the owner can overrule)
 

@@ -515,3 +515,27 @@ func TestIdeaBacklogActionsUnsupportedWithoutIdeaStore(t *testing.T) {
 		}
 	}
 }
+
+// A guarded update names what it does: drop, reopen and move, not "update".
+func TestIdeaClaimConflictNamesTheAction(t *testing.T) {
+	f := newBacklogFixture(t)
+	ctx := context.Background()
+	idea := f.add(t, app.IdeaInput{Title: "Claimed work"})
+	if _, err := f.app.StartIdea(ctx, app.IdeaStartInput{ID: idea.ID, Actor: sessionOne}); err != nil {
+		t.Fatalf("StartIdea: %v", err)
+	}
+	for _, tc := range []struct {
+		status domain.IdeaStatus
+		want   string
+	}{
+		{domain.IdeaDropped, "only the holder or the owner may drop it"},
+		{domain.IdeaOpen, "only the holder or the owner may reopen it"},
+	} {
+		status := tc.status
+		_, err := f.app.UpdateIdea(ctx, app.IdeaUpdateInput{ID: idea.ID, Status: &status, Actor: sessionTwo})
+		var conflict *app.IdeaClaimConflictError
+		if !errors.As(err, &conflict) || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("UpdateIdea(%s) = %v, want %q", status, err, tc.want)
+		}
+	}
+}

@@ -23,7 +23,7 @@ brain status
 | Start and onboard | `init`, `onboard`, `doctor`, `config`, `discover`, `project`, `agents` |
 | Session context | `open`, `bootstrap`, `context`, `catchup`, `session`, `mcp` |
 | Write records | `note`, `decision`, `attempt`, `handoff`, `state` |
-| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`) |
+| Ideas | `idea` (`add`, `list`, `show`, `edit`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `mute`, `ical`, `match`, `start`, `release`, `defer`, `confirm`, `accept`), `plan` |
 | Memos | `memo` (`add`, `list`, `show`, `edit`, `rm`, `restore`, `pin`, `unpin`) |
 | Reflection | `reflect` (`prepare`, `submit`, `feedback`, `worker`), `takeaway` (`list`, `show`, `accept`, `reject`, `retire`, `promote`) |
 | Curate and review | `review`, `duplicates`, `consolidate`, `promote`, `digest`, `unify` (`report`, `verify`, `relations`), `record`, `prompt` |
@@ -225,84 +225,94 @@ records the provider refused before). Progress goes to stderr; Ctrl-C stops betw
 
 ## Ideas
 
-`brain idea` is the agent-first TODO layer; the full contract is [ideas-contract.md](ideas-contract.md).
-The 0.29 additions:
+`brain idea` is the agent-first TODO layer and, since 0.33, the project backlog that agents read,
+take from and add to; `brain plan` is the owner's view of it. The full contract, including every
+refusal, is [ideas-contract.md](ideas-contract.md) (§19 for the backlog). Ideas are local and git
+mode only: in server mode every idea command and `brain plan` answer "not supported".
 
 ```sh
-brain idea add "Call the dentist" --due "fri 9:00"        # natural-language due
-brain idea snooze <id> --until "next week" [--expected-updated-at <rfc3339>] [--json]
+# capture and manage (the owner, or an agent on the owner's explicit request)
+brain idea add "Call the dentist" --due "fri 9:00" [--project p] [--priority high] [--tag t]
+brain idea list [--open|--done|--all] [--status s,...] [--project p|all] [--due today|week|overdue] [--json]
+brain idea show <id> [--json]
+brain idea edit <id> [--title t] [--status s] [--project p] [--due <when>] [--clear-due] [--json]
+brain idea done <id> [--note "..."] [--commit <hex>]
+brain idea reopen <id>  /  brain idea drop <id> [--reason "..."]
+brain idea snooze <id> --until "next week" [--expected-updated-at <rfc3339>]
+brain idea rm <id>  /  brain idea restore <id>
+brain idea brief [--scope current|all] [--max 3] [--json]   # the workspace-root session block
+brain idea mute [--days 7] [--off]                          # silence the session greeting here
+brain idea ical [--project p|auto|all] > ideas.ics
+
+# the backlog (0.33)
+brain plan [project] [--json]                               # in work, next, from agents, unconfirmed, stuck
 brain idea review [--project p|all] [--stale-days 14] [--json]
+brain idea match "<task>" [--project p] [--limit 5]          # rank open, doing and someday ideas (max 10)
+brain idea start <id> [--take-over]
+brain idea release <id>
+brain idea defer "<title>" --why "<one line>" [--due <when>] [--at HH:MM] [--priority p] [--tag t]
+                 [--body-file f|-] [--project p]
+brain idea confirm <id>... | --all --project <p>            # owner only
+brain idea accept <id>... | --all --project <p>             # owner only
 ```
 
-- `--due` (on `add` and `edit`; on `list` it is the `today|tomorrow|week|overdue` window) and
-  `snooze --until` accept `today`, `tomorrow`,
-  `YYYY-MM-DD`, RFC3339 or a phrase (en + ru): `fri 9:00`, `in 3 days`, `in 2h`, `через 2 ч`,
-  `next week`. `today`, `tomorrow`, a date and a day phrase are all-day; a clock time or an hour
-  offset is timed. `next week` is the next Monday strictly after today (Saturday gives +2 days, a
-  Monday gives +7). `--at HH:MM` turns a date into a timed due. MCP and the local API reach the
-  same parser through `parse_due` on `add` (a trailing date phrase in the title becomes the due).
+Dates:
+
+- `--due` (on `add`, `edit` and `defer`; on `list` it is the `today|tomorrow|week|overdue` window)
+  and `snooze --until` accept `today`, `tomorrow`, `YYYY-MM-DD`, RFC3339 or a phrase (en + ru):
+  `fri 9:00`, `in 3 days`, `in 2h`, `через 2 ч`, `next week`. `today`, `tomorrow`, a date and a
+  day phrase are all-day; a clock time or an hour offset is timed. `next week` is the next Monday
+  strictly after today (Saturday gives +2 days, a Monday gives +7). `--at HH:MM` turns a date into
+  a timed due. MCP and the local API reach the same parser through `parse_due` on `add`.
 - `snooze` moves the due only: an all-day idea stays all-day, a timed one stays timed, and the
   status never changes. A stale `--expected-updated-at` refuses the write. A `someday` idea can be
   snoozed and stays `someday` (only `done` and `dropped` are refused). A timed idea moved to a
-  date keeps its local hour and minute and drops the seconds; phrase times have no seconds
-  either, so only an explicit RFC3339 `--until` keeps them.
-- `review` is read-only: overdue, stale (open or doing with no update for `--stale-days`, 1..365),
-  undated and old someday ideas, each idea in its first section only.
-- MCP `brain_idea` has the same `snooze` and `review` actions plus `propose`, which queues an idea
-  for the owner's Inbox instead of creating it. The proposal's connection id is the reserved
-  `agent`: `brain connection add` refuses that id; connections that already use it keep
-  loading their items.
+  date keeps its local hour and minute and drops the seconds.
 
-The 0.33 backlog actions (the same names as `brain_idea(action=...)`). A CLI call with `--session`
-is an agent session; a CLI call without a session is the owner's. An absent `--session` takes
-`$BRAIN_SESSION_ID` and an absent `--harness` takes `$BRAIN_HARNESS` (every `brain idea`
-command); an explicit flag wins, and `--session ""` is the owner. Every MCP call is an agent, with
-or without `session_id`:
+Who calls (0.33). `edit`, `done`, `reopen`, `drop`, `snooze`, `rm`, `start`, `release`, `defer`,
+`confirm` and `accept` take `--session <id>` and `--harness <name>`. A call with a session is an
+agent session; a call without one is the owner. An absent `--session` takes `$BRAIN_SESSION_ID`
+and an absent `--harness` takes `$BRAIN_HARNESS` (the Claude Code session hook exports both); an
+explicit flag wins and `--session ""` is the owner. Every MCP call is an agent, with or without
+`session_id`; the local API is the owner.
 
-```sh
-brain plan [project] [--json]                         # read-only backlog view of one project
-brain idea match "<task>" [--project p] [--limit 5]   # rank open, doing and someday ideas (max 10)
-brain idea start <id> --session <id> [--harness h] [--take-over]
-brain idea release <id> [--session <id>]
-brain idea done <id> [--commit <hex>] [--note "..."] [--session <id>]
-brain idea defer "<title>" --why "<one line>" --session <id> [--body-file f|-] [--due <when>] [--priority p]
-brain idea confirm <id>... | --all --project <p>      # owner only
-brain idea accept <id>... | --all --project <p>       # owner only
-```
+The backlog actions:
 
-- `start` sets the idea `doing` and records the claim (session, harness, machine, time). Another
-  session's claim younger than 3 days refuses the start (exit 1, the holder is named) unless
-  `--take-over`; an older claim blocks nobody. `release` restores the status before `start`; an
-  agent releases only its own live claim or a stale one, the owner releases any claim.
-- `start` may take a `someday` item straight to `doing`; `release` puts it back to `someday`.
-- Claims are advisory between agents: `--take-over` is open to any agent once a claim is stale,
-  and to anyone who passes the flag. With a session, `edit --status`/`--project`, `drop`,
-  `reopen`, `rm` and `snooze` of an idea another holder has a live claim on are refused (exit 1,
-  the holder is named); the owner may do all of them.
-- An agent session may not `start` an idea it deferred itself in the same session (do it within
-  the task or leave it deferred); another session may, and the item stays under "from agents"
-  until accepted.
+- `match` ranks the project's ideas against the task text with the lexical index only: it never
+  starts an index repair and never sends the text to an embedding provider. No match prints
+  `no matching backlog item`; an unusable index adds a `note:` line, never an error. Rows show the
+  status, id, title and `claimed by <holder>`, `deferred`, `unreviewed` flags.
+- `start` sets the idea `doing` (also straight from `someday`) and records the claim (session,
+  harness, machine, time). Another holder's claim younger than 3 days refuses the start (exit 1,
+  the holder is named) unless `--take-over`; an older claim blocks nobody. The owner, too, passes
+  `--take-over` to start an idea an agent holds. An agent session may not start an idea it
+  deferred itself.
+- `release` restores the status before `start` (`someday` or `open`). An agent releases its own
+  claim or a stale one; the owner releases any claim.
+- With a session, `edit --status`/`--project`, `drop`, `reopen`, `rm` and `snooze` of an idea
+  another holder has a live claim on are refused (exit 1, the holder is named), and `edit --status
+  doing|done` is refused (use `start`/`done`). The owner may do all of them.
 - `done --session` completes only an idea the same session started and records it as
-  `completion.by: agent, confirmed: false`; without a session the completion is the owner's
-  and confirmed. Over MCP, `done` without `session_id` still works as in 0.32 but records an
-  unconfirmed agent completion and is refused on another session's live claim. `confirm` and
-  `accept` are refused for an agent session (exit 1) and for every MCP call; `accept <id>` also
-  marks reviewed an agent idea whose deferred block an older engine dropped.
+  `completion.by: agent, confirmed: false` (with `--commit`); without a session the completion is
+  the owner's and confirmed. An unconfirmed completion prints `(by an agent; the owner confirms it
+  with brain idea confirm)`.
 - `defer` writes an agent-origin, unreviewed idea (`someday`, or `open` with a due; priority low
-  unless given), at most 5 per session, trashed ones included. The cap guards against a runaway
-  session, not a security boundary. The same normalised title or a near-duplicate text of a live
-  idea of the project writes nothing: a deferred idea counts the sighting (`seen + 1`, at most
-  99), and the answer names the existing id.
-- `match` uses the lexical full-text index only: it never starts an index repair and never sends
-  the task text to an embedding provider, even with hybrid search on. When the index cannot be
-  used (missing or waiting for a repair) it prints nothing and a note, never an error. Ideas stay
-  out of `brain context` and the session bootstrap.
-- `review` adds the sections from agents (deferred, not accepted), drop candidates (deferred and
-  untouched for 30 days), done by agents (unconfirmed) and stuck claims; nothing changes by itself.
-- `edit --status` (and the local API and the MCP `update`) clears a claim when the idea leaves
-  `doing` and a completion when it leaves `done`; MCP refuses a status edit to `doing` or `done`
-  with or without `session_id`, and `start`, `release` and `defer` without one. In server mode
-  every backlog action answers "not supported".
+  unless given). It requires a session and `--why` (one line, at most 200 characters; exit 2
+  otherwise), and allows at most 5 per session, trashed ones included. The same normalised title
+  or a near-duplicate text of a live idea of the project writes nothing and prints
+  `already in the backlog: idea <id> (no new idea written)`; a deferred one counts the sighting.
+- `confirm` and `accept` are owner actions: refused (exit 1) for a call with a session. Each prints
+  one `confirmed|accepted idea <id>` or `skipped <id>: <reason>` line and a total.
+- `review` adds the sections from agents, drop candidates (deferred and untouched for 30 days),
+  done by agents (unconfirmed) and stuck claims; nothing changes by itself.
+- `edit --status` (and the local API) clears a claim when the idea leaves `doing` and a completion
+  when it leaves `done`.
+
+`brain idea propose` does not exist: MCP `brain_idea(action=propose)` queues an idea for the
+owner's Inbox (`brain promote`). Engineering follow-ups an agent notices go through `defer`.
+
+Exit codes: `0` success (an empty list or match, a duplicate `defer`, a batch with skipped ids),
+`1` refusal or runtime error, `2` usage error.
 
 ## Memos
 

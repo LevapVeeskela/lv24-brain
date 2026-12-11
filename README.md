@@ -30,8 +30,8 @@ no database to run.
 
 - **Memory that survives the session.** State, decisions, attempts and handoffs are written as the
   work happens and read back at the next start by any agent, on any machine.
-- **Works with the agents you use.** Session hooks for Claude Code, Codex and OpenCode, plus an MCP
-  server with 21 tools (`brain_open`, `brain_context`, `brain_search`, `brain_idea`, …).
+- **Works with the agents you use.** Session hooks for Claude Code, Codex and OpenCode, an MCP server
+  with 21 tools, and a project backlog agents read, take from and add to (`brain plan`).
 - **Your data, your repository.** Markdown + YAML in a private git repo you own, synced with plain
   git. Secrets are redacted on every write; this public repository never holds brain data.
 - **Finds what you mean.** Full-text search matches English and Russian word forms
@@ -135,8 +135,8 @@ failed. Raw connector text stays out unless `--raw` is passed and an explicit gr
   ports and are selected by `internal/bootstrap` per mode.
 - **Files are the source of truth** in local/git modes. Markdown + YAML frontmatter under
   `projects/<id>/`; the SQLite FTS5 index is derived and rebuildable.
-- **Git is the sync protocol.** Deterministic merge drivers for state, notes, registry and raw items
-  preserve both sides in committed conflict artifacts; sync never force-pushes.
+- **Git is the sync protocol.** Deterministic merge drivers for state, notes, registry, raw items
+  and ideas preserve both sides in committed conflict artifacts; sync never force-pushes.
 - **The server is optional.** One Go binary, Postgres schema 11, JWT/API tokens/OIDC, roles,
   per-project ACL, audit log and SSE revisions.
 - **The desktop app talks to a frozen local contract.** `localapi-v1` is loopback-only, bearer-token

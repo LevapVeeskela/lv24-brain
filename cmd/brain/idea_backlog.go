@@ -154,10 +154,6 @@ func runIdeaMatch(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(result.Matches) == 0 {
 		fmt.Fprintln(stdout, "no matching backlog item")
-		if result.Note != "" {
-			fmt.Fprintf(stdout, "note: %s\n", result.Note)
-		}
-		return 0
 	}
 	for _, match := range result.Matches {
 		flags := ""
@@ -171,6 +167,10 @@ func runIdeaMatch(args []string, stdout, stderr io.Writer) int {
 			flags += " · unreviewed"
 		}
 		fmt.Fprintf(stdout, "%-8s %s  %s%s\n", match.Idea.Status, match.Idea.ID, match.Idea.Title, flags)
+	}
+	// The index note follows the matches too: they may miss recent ideas.
+	if result.Note != "" {
+		fmt.Fprintf(stdout, "note: %s\n", result.Note)
 	}
 	return 0
 }

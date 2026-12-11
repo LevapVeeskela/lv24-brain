@@ -13,8 +13,20 @@ brain data repository; secrets never do.
   block to MCP writes (`brain_note`, `brain_decision`, `brain_attempt`,
   `brain_handoff`) or add `--session`/`--harness` to the CLI writes; a record
   without them is human, legacy, imported, a manual hook run without a session
-  id, or a `brain_state` write (outside this pair); `brain_idea`/`brain_memo`
-  writes accept it optionally.
+  id, or a `brain_state` write (outside this pair); `brain_memo` and the older
+  `brain_idea` writes accept it optionally.
+- The project's ideas are its backlog (engine 0.33+; people read it with
+  `brain plan`):
+  1. Read the `## Backlog` block at session start; once the task is known,
+     `match` it (`brain idea match "<task>"`).
+  2. An item in scope: `start` it with your session, do it with the task, then
+     `done` it with the commit. Out of scope: leave it; mention it once if it is
+     overdue or high.
+  3. Real, not urgent work outside the task: `defer` it with one line of
+     `--why`. Not for work you do now, vague wishes or what the owner declined;
+     at most five per session.
+  4. Never `add` (except on the owner's explicit request), `accept`, `confirm`
+     or mark done on the owner's behalf; never defer secrets or personal data.
 - Before the final message, reflect once: call `brain_reflect` with action
   `prepare`, then `submit`, passing `session_id` and `harness` (CLI:
   `brain reflect prepare --session "<id>" --harness "<h>"`, then

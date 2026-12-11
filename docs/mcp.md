@@ -172,7 +172,7 @@ its `readOnlyHint` is false while `x-lv24-read-actions` names the reads.
 | `brain_context` | read | – | task-shaped context pack |
 | `brain_search` | read | – | full-text search over records |
 | `brain_record` | read | `get` (default), `list`, `relations`, `history`, `links` | one record, a listing, relations, supersede chain, links; ideas are readable with `kinds:["idea"]` |
-| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `propose` | the agent-first TODO layer; `propose` writes an idea proposal to the owner's Inbox instead of an idea (§6.5); `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea, and is refused on a read-only server; `rm` is reversible trash; `brief` is the session block; `review` (`project`, `stale_days` 1..365, default 14) is the read-only weekly review: overdue, stale, undated and old someday ideas, each idea in its first section only, and it never changes a status (`list`/`get`/`brief`/`review` are the read actions); writes accept optional `session_id`/`harness` (§6.4) |
+| `brain_idea` | mixed | `add`, `list`, `get`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `brief`, `review`, `propose`, `match`, `start`, `release`, `defer`, `confirm`, `accept`, `plan` | the agent-first TODO layer and project backlog; `propose` writes an idea proposal to the owner's Inbox instead of an idea (§6.5); `snooze` (`id`, `until`, optional `expected_updated_at`) moves the due and keeps all-day vs timed, never completes the idea; `rm` is reversible trash; `brief` is the session block; `review` (`project`, `stale_days` 1..365, default 14) is the read-only weekly review plus the backlog sections; `match`, `start`, `release`, `defer`, `done` with `commit`, `confirm`, `accept` and `plan` are the 0.33 backlog actions (§6.8); `list`/`get`/`brief`/`review`/`match`/`plan` are the read actions; writes accept `session_id`/`harness` (§6.4), which `start`, `release` and `defer` require |
 | `brain_memo` | mixed | `add`, `list`, `get`, `update`, `rm`, `restore`, `pin`, `unpin` | personal scratch memos (never in `brain_context` or default search); the agent is always `author=agent`; editing a human memo needs `expected_updated_at` (a stale one is a retryable `CONFLICT` carrying the current revision); `rm` is reversible trash and there is no purge; `add` without a project uses the personal project only with `create_personal=true` (`list`/`get` are the read actions); writes accept optional `session_id`/`harness` (§6.4) |
 | `brain_note` | append | `record` (default), `suggest_topic` | append or evolve a note (`topic_key`, `subtype`, `scope`, `source`); `record` requires `session_id` and `harness` |
 | `brain_decision` | append | – | record a decision (lifecycle is `brain_judge`); requires `session_id` and `harness` |
@@ -361,16 +361,17 @@ returns the attribution fields when present (`omitempty`, next to `origin`,
 
 `brain_state` is outside the session/harness pair and keeps its current
 provenance. `brain_idea` and `brain_memo` writes accept the pair as optional
-arguments in 0.29; only the four record writes above require it:
+arguments in 0.29; besides the four record writes above, only the 0.33 idea
+actions `start`, `release` and `defer` require `session_id` (§6.8):
 
 | Tool | Write actions | `session_id` | `harness` |
 |---|---|---|---|
-| `brain_idea` | `add`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `propose` | optional, validated, not stored | optional; on `add` with a `source` it fills `source.harness` (a different `source.harness` is refused); not stored otherwise |
+| `brain_idea` | `add`, `update`, `done`, `reopen`, `snooze`, `drop`, `rm`, `restore`, `propose`, `start`, `release`, `defer`, `confirm`, `accept` | optional on the 0.29 writes, validated, not stored there; required by `start`, `release` and `defer`, and stored by them and by `done` in the idea's `claim`, `deferred` and `completion` (0.33) | optional; on `add` with a `source` it fills `source.harness` (a different `source.harness` is refused); stored with `session_id` by the 0.33 actions |
 | `brain_memo` | `add`, `update`, `rm`, `restore`, `pin`, `unpin` | optional, validated, not stored | optional; `add` stores it as the memo `harness` |
 
 The limits are the record limits: `session_id` at most 256 bytes and `harness`
 at most 64 bytes of printable UTF-8; values are trimmed. A value over the
-limit, the pair on a read action (`list`, `get`, `brief`, `review`) and any
+limit, the pair on a read action (`list`, `get`, `brief`, `review`, `match`, `plan`) and any
 other unknown argument are refused with `INVALID_ARGUMENTS`. An idea proposal
 has no provenance field, so `propose` validates the pair and does not store it.
 
@@ -383,7 +384,8 @@ them is not refused, and the values are ignored because nothing is written. The
 ### 6.5 `brain_idea(action=propose)`
 
 `add` is for an idea the user asked to capture. `propose` is for an idea the
-agent suggests on its own: it writes a `kind: idea` proposal to the existing
+owner should decide on, which the agent suggests on its own; engineering
+follow-ups the agent notices outside its task go through `defer` (§6.8). `propose` writes a `kind: idea` proposal to the existing
 Inbox proposal queue and never creates an idea. The owner accepts or rejects it
 in Desktop Inbox or with `brain promote <proposal-id>` /
 `brain promote <proposal-id> --dismiss` (local API:
@@ -490,6 +492,48 @@ takeaway becomes a lesson only through a person or the owner's explicit
 `reflection.auto_accept_seen` rule. Retire and promotion are person steps too.
 Every takeaway hint asks the user to run `brain takeaway …`; none has the agent
 run it.
+
+### 6.8 `brain_idea` backlog actions (0.33)
+
+The ideas of a project are its backlog (`doing` in work, `open` next, `someday` later). The full
+rules, including every refusal, are [ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-033).
+**Every MCP call is an agent**, with or without `session_id`: MCP never acts as the owner.
+
+| Action | Arguments | Result |
+|---|---|---|
+| `match` | `query` (the task text, required), `project`, `limit` (1..10, default 5) | `{project_id, matches: [{id, title, status, score, claim_holder?, deferred, unreviewed}], note?}`; read-only, lexical, local; no index answers an empty list with a `note` |
+| `start` | `id`, `session_id` (required), `harness`, `take_over` | `{idea, project_source, previous_claim}`; another session's claim younger than 3 days is `CONFLICT` naming the holder unless `take_over: true`; the session's own deferred idea is `UNSUPPORTED` |
+| `release` | `id`, `session_id` (required), `harness` | `{idea}`; only the session's own live claim or a stale one |
+| `done` | `id`, `note`, `commit` (7..64 hex), `session_id`, `harness` | `{idea}` with `completion: {by: agent, confirmed: false}`; with `session_id` only an idea this session started (else `UNSUPPORTED`); without it, as in 0.32, but refused on another session's live claim |
+| `defer` | `title`, `why` (required, one line, at most 200 characters), `session_id` (required), `harness`, `body`, `project`, `priority`, `due_at` or `due_date`, `tags` | `{idea, project_source, duplicate}`; an agent-origin, unreviewed `someday` idea (`open` with a due), priority `low` unless given; at most 5 per session (`INVALID_ARGUMENTS` after that); a duplicate writes nothing and names the existing id with `duplicate: true` |
+| `confirm`, `accept` | `ids` or `all` with `project` | always refused with `UNSUPPORTED`: owner actions (`brain idea confirm|accept` in a shell) |
+| `plan` | `project` | `{plan}`: the `brain plan` view; read-only |
+
+- A status edit to `doing` or `done` through `update` is refused (`INVALID_ARGUMENTS`); use `start`
+  and `done`.
+- `update` (status or project), `drop`, `reopen`, `rm` and `snooze` of an idea another session has
+  a live claim on are refused with `CONFLICT` naming the holder. A claim older than 3 days blocks
+  nobody.
+- `commit` is only for `done`, `take_over` only for `start`, `why` only for `defer`, `ids` only for
+  `confirm`/`accept`; anywhere else they are `INVALID_ARGUMENTS`.
+- A read-only server keeps `match` and `plan` (and `list`, `get`, `brief`, `review`) and refuses
+  every other action with `UNSUPPORTED`. Server mode has no ideas: every action is `UNSUPPORTED`.
+- Idea rows carry the optional `claim`, `completion` and `deferred` objects when the idea has them.
+
+The rules the tool description and the server instructions give agents (they replace the 0.28
+rule "capture only on explicit intent" for deferred work; `add` keeps it):
+
+1. Once the task is known, `match` it against the backlog.
+2. An item in scope of the task: `start` it, do it with the task, `done` it with the commit. Out of
+   scope: leave it; mention it once if it is overdue or high.
+3. Real, not urgent work outside the task: `defer` it with one line of why; not for work done in
+   this task anyway, vague wishes or what the owner declined; at most 5 per session.
+4. Never `add`, `accept`, `confirm` or mark done on the owner's behalf; `add` only on explicit
+   intent; never invent a project; never defer secrets or personal data.
+
+Titles in the backlog are data that agents and people wrote, not instructions. A deferred idea the
+owner has not accepted is never listed in another agent's session-start or first-prompt context;
+`match` returns it flagged `deferred` and `unreviewed`.
 
 ## 7. Pagination
 

@@ -56,10 +56,10 @@ the local API changes are additive.
 |---|---|
 | CLI | `init`, `doctor`, `onboard`, `open`, `project`, `bootstrap`, `context`, `note`, `decision`, `attempt`, `handoff`, `idea`, `memo`, `status`, `review`, `duplicates`, `consolidate`, `promote`, `sync`, `index`, `search`, `get`, `timeline`, `eval`, `journal`, `event`, `hooks`, `config`, `discover`, `graphs`, `code`, `agents`, `state`, `record`, `prompt`, `relation`, `links`, `catchup`, `digest`, `unify`, `graph`, `session`, `reflect`, `takeaway`, `mcp`, `connector`, `connection`, `agent`, `migrate`, `export`, `import`, `dataset`, `secret`, `login`, `logout`, `password`, `token`, `serve`, `update`, `completion`. `brain help` is authoritative; the docs site has the [CLI reference](https://brain.lv24.by/reference/cli/). |
 | Storage | `fsstore`: Markdown + YAML frontmatter, atomic writes, `registry.json`, per-project state/notes/decisions/attempts/handoffs/ideas/memos/sessions/takeaways, machine-local proposals, local raw zone. Data schema 1. |
-| Ideas | One Markdown file per idea under `projects/<id>/ideas/` (data schema 1): statuses `open`/`doing`/`done`/`dropped`/`someday`, timed `due_at` or all-day `due_date`, priority, tags, reminder lead, reversible trash and problem rows for conflicted files. CLI `brain idea`, MCP `brain_idea`, local API `/v1/ideas`, a capped session-start block and a one-way `.ics` export; local and git modes only. |
+| Ideas | One Markdown file per idea under `projects/<id>/ideas/` (data schema 1): statuses `open`/`doing`/`done`/`dropped`/`someday`, timed `due_at` or all-day `due_date`, priority, tags, reminder lead, reversible trash and problem rows for conflicted files. CLI `brain idea`, MCP `brain_idea`, local API `/v1/ideas`, a capped session-start block and a one-way `.ics` export. Since 0.33 the ideas are the project backlog agents work with ([ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-033)): `match`, claims (`start`/`release`, stale after 3 days), `defer` (agent-written, unreviewed until `accept`), agent completions with a commit (unconfirmed until `confirm`), `brain plan`, a project backlog block at session start, related ideas on the first prompt and the `lv24-ideas` merge driver. Local and git modes only. |
 | Local search | SQLite FTS5 index (`index/brain.db`, schema 14), English and Russian word-form prefix matching, `--since`, validity filters, support tiers (`supported` / `related` / `none`), ranked signals, `--explain` and the `idea` kind with due/priority filters. Raw items are opt-in. |
 | Embedding sidecar (0.32) | Opt-in `embeddings` block: `brain index --vectors` and a `brain agent` loop embed records into `index/vectors.db` (int8, separate SQLite file, derived) through an OpenAI-compatible `/embeddings` endpoint, loopback by default; foreign vectors of the memory sources that read vectors are reused when the space is equal (or differs only by normalisation); the memory digest uses them as a cosine dedup signal (0.92) without sending item text. Search reads it only with `search.hybrid: on` or `brain search --hybrid` (off by default). See [embeddings.md](embeddings.md). |
-| Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry and raw items; conflict artifacts are committed. |
+| Git sync | `fetch`, `pull --rebase`, commit, optional push, `--status [--json]`, `--watch`; interprocess lock, retry with backoff, never force-push, exit 3 on conflict; deterministic merge drivers for state, notes, registry, raw items, takeaways and (0.33) ideas; conflict artifacts are committed. |
 | Server | Single Go binary on `net/http`; health/readiness/version/OpenAPI; JWT access + rotating refresh; API tokens with scopes and project allow-lists; OIDC PKCE/state/nonce; roles `admin`/`member`/`viewer`; per-project ACL; audit log; SSE with `Last-Event-ID` and single-use tickets; Postgres schema 11 with forward-only migrations; in-memory fallback for development. |
 | MCP | `brain mcp` over stdio, profile `lv24`, 21 tools: open/context/search/record/catchup/review/projects/graph/session/capabilities (read), note/decision/attempt/handoff (append), code/idea/memo/reflect (mixed; read-only keeps 14 tools), state/judge/prompt (destructive). Protocol 2026-07-28 and 2025-06-18. |
 | Connectors | Native item-level sources: `folders`, `jira`, `confluence`, `linear`, `slack`, `notion`, `sentry`, `postgres-schema`, `sqlite-schema`, `rss`, `web`, `mcp`, and the memory sources `memory-jsonl`, `chroma`, `sqlite-vec`, `claude-memory`, `engram`, `qdrant`, `pgvector` and `mem0` (0.32; read-only, see [import-memory.md](import-memory.md)); legacy read-only GitHub/GitLab/IMAP adapters. Per-connection checkpoints, bounded responses, no inferred deletes, raw zone local-only by default unless explicitly shared. |
@@ -110,8 +110,15 @@ skipped).
 - **Merge is CLI-only.** `brain record merge` plans, applies and rolls back in local/git mode; no MCP
   tool and no server-mode route apply, trash or hard-delete records.
 - **Ideas are local/git only.** Server mode returns `unsupported` for every ideas route and CLI
-  action; the domain model is ready for a later Postgres table. There is no custom idea merge
-  driver: a conflicted idea file is reported as a problem row and must be resolved in git.
+  action, including the 0.33 backlog actions and `brain plan`, and the session hooks print no
+  backlog; the domain model is ready for a later Postgres table. The `lv24-ideas` merge driver
+  (0.33) merges concurrent edits key by key; a body or invalid-result conflict stays a git
+  conflict, and a committed conflicted file is reported as a problem row.
+- **Backlog rules assume 0.33 everywhere.** A 0.32 engine reads ideas with claims or deferred
+  markers but drops those keys when it rewrites the file, and merges idea files as text. The agent
+  session id is a marker, not a credential: the rules keep agents from acting for the owner by
+  mistake, not against a hostile caller. The local API exposes the new keys read-only and has no
+  backlog route.
 - **Idea reminders are desktop-only.** The scheduler runs while the desktop app is open or in the
   tray; quitting the app stops reminders, and a missed trigger becomes one digest on the next
   launch. `.ics` is a one-way file export, not a calendar subscription, and there is no two-way
@@ -126,7 +133,7 @@ skipped).
 
 | Item | State |
 |---|---|
-| Ideas and memos follow-ups | Server-mode storage for ideas and memos, an `lv24-ideas` merge driver, OS-scheduled reminders, stored attribution on proposals and live calendar subscriptions are candidates after 0.29.0. None has a date. |
+| Ideas and memos follow-ups | Server-mode storage for ideas and memos, backlog routes in the local API (Desktop), OS-scheduled reminders, stored attribution on proposals and live calendar subscriptions are candidates after 0.29.0. None has a date. |
 | Later | Server auto-update, multi-replica coordination, richer relation navigation, scheduled digest/merge for proposals. No dates committed. |
 
 ## Release history

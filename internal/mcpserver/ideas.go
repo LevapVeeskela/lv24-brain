@@ -277,7 +277,7 @@ func (s *Server) ideaTool() tool {
 			"Every MCP call is an agent: `start`, `release` and `defer` need session_id; a status edit to doing or done is refused (use start/done). " +
 			"A claim older than 3 days blocks nobody; `release` gives a claim up; another session's live claim is not stripped by update, drop, reopen, rm or snooze. " +
 			"`confirm`/`accept` are owner actions, refused over MCP.",
-		InputSchema: objectSchema([]string{"action"}, withOptionalAttribution(map[string]any{
+		InputSchema: objectSchema([]string{"action"}, withIdeaAttribution(map[string]any{
 			"action":                enumProp("Action to run.", ideaActions),
 			"id":                    stringProp("Globally unique idea id (get, update, done, reopen, snooze, drop, rm, restore)."),
 			"title":                 stringProp("Idea title, 1..200 code points (add, update, propose)."),
@@ -310,7 +310,7 @@ func (s *Server) ideaTool() tool {
 			"why":                   stringProp("One line, at most 200 characters: why the deferred work matters (defer; required)."),
 			"ids":                   stringArrayProp("Idea ids (confirm, accept); or all=true with project."),
 			"parse_due":             boolProp("Add only: move a trailing date phrase from the title into the due when no due_at/due_date is sent (\"Call Bob fri 9:00\" -> \"Call Bob\" due Fri 09:00; en + ru: today, tomorrow, weekdays, next week, in N d|h|w, через N дн|ч|нед, optional HH:MM or H). Only a trailing phrase; an ambiguous or date-only title stays unchanged with no due."),
-		}, "Optional agent harness printed by the session-start context (write actions; at most 64 bytes). On add with a source it fills source.harness; a different source.harness is refused.")),
+		}, "Agent harness printed by the session-start context (write actions; at most 64 bytes); sent with session_id on start, release and defer. On add with a source it fills source.harness; a different source.harness is refused.")),
 		OutputSchema: ideaOutputSchema(),
 		Limits: map[string]int{
 			"list_limit":            ideaMaxListLimit,
@@ -1318,4 +1318,12 @@ func ideaError(err error) error {
 		}}
 	}
 	return err
+}
+
+// withIdeaAttribution documents session_id and harness of brain_idea: start,
+// release and defer require session_id; the other write actions accept it.
+func withIdeaAttribution(properties map[string]any, harnessDescription string) map[string]any {
+	properties = withOptionalAttribution(properties, harnessDescription)
+	properties["session_id"] = stringProp("Session id printed by the session-start context (write actions; at most 256 bytes). Required for start, release and defer; accepted and validated on the other write actions.")
+	return properties
 }

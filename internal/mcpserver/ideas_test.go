@@ -198,6 +198,11 @@ func TestBrainIdeaCatalogueAndSchema(t *testing.T) {
 			t.Fatalf("input schema is missing %q", name)
 		}
 	}
+	// start, release and defer require session_id (S9); the schema says so.
+	sessionDescription := props["session_id"].(map[string]any)["description"].(string)
+	if !strings.Contains(sessionDescription, "Required for start, release and defer") || strings.Contains(sessionDescription, "not required") {
+		t.Fatalf("session_id description = %q", sessionDescription)
+	}
 	actions := props["action"].(map[string]any)["enum"].([]string)
 	if len(actions) != 20 {
 		t.Fatalf("actions = %v, want 20", actions)

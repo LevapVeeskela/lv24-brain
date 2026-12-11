@@ -2,7 +2,11 @@
 
 Status: **frozen for engine 0.28.0 / desktop 1.8.0**; the additive engine 0.29.0 /
 desktop 1.9.0 changes (snooze, review, propose, natural-language due, optional
-attribution) are marked 0.29
+attribution) are marked 0.29; the engine 0.33 backlog (claims, deferred work,
+agent completions, `match`, `brain plan`, the `lv24-ideas` merge driver and the
+project backlog block) is §19, with the changed rules marked 0.33 where they
+apply. The design is
+[S9](superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md).
 Owner: WS0 (contract freeze)
 Authority: `docs/spec-0.28-ideas.md`; this document freezes the exact domain,
 storage, CLI, MCP and local-API interface that every later workstream builds
@@ -32,6 +36,7 @@ document and every surface in one change.
 - [16. Compatibility and non-goals](#16-compatibility-and-non-goals)
 - [17. Contract test checklist](#17-contract-test-checklist)
 - [18. Weekly review (K6)](#18-weekly-review-k6)
+- [19. Backlog in the agent loop (0.33)](#19-backlog-in-the-agent-loop-033)
 
 ## 1. Record model
 
@@ -152,6 +157,9 @@ completion_note: Тема проверена на контраст.
 | `completed_at` | RFC3339 UTC | only with `status: done` | omitted or `null` when unset |
 | `completion_note` | string | optional | reason for `dropped`, note for `done` |
 | `created_at` | RFC3339 UTC | always | creation instant |
+| `claim` | map | only on a started idea (0.33) | who works on a `doing` idea; §19.1 |
+| `completion` | map | only on a done idea (0.33) | how a `done` idea was completed; §19.1 |
+| `deferred` | map | only on an idea an agent deferred (0.33) | §19.1 |
 
 Not written for ideas: `content_updated_at` (ideas are not knowledge records)
 and `permalink` (the id is the stable reference). Readers must ignore both if
@@ -347,13 +355,17 @@ boundary, not `ValidationError`s.
 - Any non-terminal status may move to `done`, `dropped` or `someday`.
 - `done` and `dropped` reopen only to `open`.
 - `someday` unparks to `open`; without that edge a parked idea could never be
-  started. It does not jump straight to `doing`.
+  started. A status edit does not jump straight to `doing`; the 0.33 action
+  `start` does (§19.3): it records the previous status in the claim, and
+  `release` puts the idea back to `someday`.
 - A same-status write is allowed and idempotent.
 - Empty `from` reads as `open`; empty or unknown `to` is refused; unknown
   statuses are always refused.
 - `done` is never inferred from a commit or a code change. Only an explicit
-  user action (CLI, desktop, MCP `done`, or an explicit `edit --status done`)
-  sets it.
+  action (CLI, desktop, MCP `done`, or an explicit `edit --status done`) sets
+  it. Since 0.33 an agent sets `done` only through the `done` action, on an idea
+  it claimed, and the completion stays unconfirmed until the owner confirms it
+  (§19.3); a status edit to `doing` or `done` by an agent is refused.
 - A create with `status: done` is also an explicit action: the writer sets
   `completed_at` to now, so no done idea is written without it.
 
@@ -626,7 +638,7 @@ brain idea edit <id> [--title TEXT] [--body-file -|PATH] [--project ID]
                      [--clear-due] [--remind 2h|1d|MINUTES] [--clear-remind]
                      [--status open|doing|done|dropped|someday]
                      [--priority low|normal|high] [--tags a,b] [--clear-tags] [--json]
-brain idea done <id> [--note TEXT] [--json]
+brain idea done <id> [--note TEXT] [--commit HEX] [--json]
 brain idea reopen <id> [--json]
 brain idea snooze <id> --until <when> [--expected-updated-at RFC3339] [--json]
 brain idea drop <id> [--reason TEXT] [--json]
@@ -636,7 +648,26 @@ brain idea brief [--project ID|all] [--max N] [--scope current|all] [--json]
 brain idea review [--project ID|all] [--stale-days N] [--json]
 brain idea mute [--days N] [--off]
 brain idea ical [--project ID|auto|all] > ideas.ics
+
+# 0.33 backlog (§19)
+brain idea match <task text> [--project ID] [--limit 1..10] [--json]
+brain idea start <id> [--take-over] [--json]
+brain idea release <id> [--json]
+brain idea defer <title> --why TEXT [--project ID|auto] [--due WHEN] [--at HH:MM]
+                         [--priority low|normal|high] [--tag TAG ...]
+                         [--body-file -|PATH] [--json]
+brain idea confirm <id>... | --all --project ID [--json]
+brain idea accept <id>... | --all --project ID [--json]
+brain plan [PROJECT] [--json]
 ```
+
+`edit`, `done`, `reopen`, `drop`, `snooze`, `rm`, `start`, `release`,
+`defer`, `confirm` and `accept` take `--session ID` and `--harness NAME`
+(0.33). They say who calls: with a session the call is an
+agent session, without one it is the owner (§19.2). An absent `--session`
+takes `$BRAIN_SESSION_ID` and an absent `--harness` takes `$BRAIN_HARNESS`; an
+explicit flag wins and `--session ""` is the owner. `match` and `plan` are
+reads and take neither.
 
 `brain idea ical` is a global file export by default (like `/v1/ideas/ical`);
 `--project ID` scopes it, `--project all` is explicit global, and
@@ -748,9 +779,17 @@ Data shapes (snake_case, same field names as §11):
   `ideas` is exactly the set of item lines rendered in `text`; the 700-character
   budget may drop items, and dropped items are absent from both.
 - `review`: `{"stale_days": N, "overdue": [<row>], "stale": [<row>], "undated": [<row>], "old_someday": [<row>], "problems": [{"path","kind","reason"}]}`;
-  every section is always an array, and rows omit `body` (§18.1).
+  every section is always an array, and rows omit `body` (§18.1). Since 0.33
+  the CLI and MCP add `from_agents`, `drop_candidates`, `unconfirmed` and
+  `stuck_claims` (§19.6); `GET /v1/ideas/review` keeps the shape above.
 - `rm`: `{"id": "...", "trashed": true}`.
 - `mute`: `{"muted_until": "RFC3339"|null}`.
+- 0.33: `start` `{"idea": <row>}` (MCP adds `project_source` and
+  `previous_claim`); `release` `{"idea": <row>}`; `defer`
+  `{"idea": <row>, "project_source": "...", "duplicate": bool}`; `match`
+  `{"project_id": "...", "matches": [{"id","title","status","score","claim_holder"?,"deferred","unreviewed"}], "note"?}`;
+  `confirm`/`accept` `{"changed": [<row>], "skipped": [{"id","reason"}]}`;
+  `brain plan` the plan object of §19.7 (MCP wraps it as `{"plan": ...}`).
 
 An idea row is:
 
@@ -783,6 +822,14 @@ An idea row is:
 `show`/`add`/`edit`/`done`/`reopen`/`drop`/`restore`. Null means "not set";
 empty string means an empty value.
 
+Since 0.33 a row also carries `claim`
+`{session?, harness?, machine?, at, holder, stale}`, `completion`
+`{session?, harness?, commit?, by, confirmed}` and `deferred`
+`{session?, harness?, why, seen, last_seen_at}`, each only when the idea has it,
+so a row without them is byte-identical to the 0.32 row. `holder` is the
+harness, else `owner` (a claim without a session) or `agent`; `stale` is true
+for a claim older than three days.
+
 Exit codes: `0` success (including an empty list), `1` runtime/validation error,
 `2` usage error. `--json` writes one document to stdout and nothing else; errors
 go to stderr.
@@ -795,7 +842,12 @@ snake_case.
 
 ### 10.1 Actions
 
-`add | list | get | update | done | reopen | snooze | drop | rm | restore | brief | review | propose`
+`add | list | get | update | done | reopen | snooze | drop | rm | restore | brief | review | propose | match | start | release | defer | confirm | accept | plan`
+
+`match`, `start`, `release`, `defer`, `confirm`, `accept` and `plan` are 0.33
+additions; their arguments, refusals and rules are §19. `list`, `get`, `brief`,
+`review`, `match` and `plan` are the read actions a read-only server keeps;
+every other action is a write and is refused there.
 
 `snooze` and `propose` are 0.29 additions. `snooze` takes `id`, `until` (the
 §9.1 `--due` grammar) and optional `expected_updated_at`; it moves the due,
@@ -830,8 +882,8 @@ argument rules.
 | `statuses` | array of enum | list | empty = all |
 | `due_before` | string | list | RFC3339 exclusive upper bound |
 | `due_after` | string | list | RFC3339 inclusive lower bound |
-| `query` | string | list | case-insensitive substring |
-| `limit` | integer | list | default 50, max 200 |
+| `query` | string | list, match | list: case-insensitive substring; match (0.33): the task text, required |
+| `limit` | integer | list, match | list: default 50, max 200; match (0.33): 1..10, default 5 |
 | `max` | integer | brief | default 3, range 1..10 |
 | `scope` | enum | brief | `current` or `all` (default `all`) |
 | `stale_days` | integer | review | default 14, range 1..365; refused on other actions |
@@ -839,8 +891,13 @@ argument rules.
 | `until` | string | snooze | new due, same grammar as `--due` (K3) |
 | `expected_updated_at` | string | snooze | RFC3339 revision read earlier; a stale value is a retryable conflict |
 | `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
-| `session_id` | string | write actions | optional session-start id (0.29), at most 256 bytes; validated, not stored; refused on read actions |
-| `harness` | string | write actions | optional harness (0.29), at most 64 bytes; on add with `source` it fills `source.harness` (a different value is refused); refused on read actions |
+| `session_id` | string | write actions | session-start id, at most 256 bytes; refused on read actions. Optional and not stored on the 0.29 writes; required by `start`, `release` and `defer` and stored in `claim`, `completion` and `deferred` (0.33) |
+| `harness` | string | write actions | harness, at most 64 bytes; on add with `source` it fills `source.harness` (a different value is refused); stored with `session_id` by the 0.33 actions; refused on read actions |
+| `project` | string | match, plan, defer | match/plan: the project (default: the server's default project); defer: the target, resolved like add |
+| `commit` | string | done | 7..64 hex digits (0.33) |
+| `take_over` | boolean | start | take a live claim of another session over (0.33) |
+| `why` | string | defer | required, one line, at most 200 characters (0.33) |
+| `ids` | array of strings | confirm, accept | owner actions, refused over MCP (0.33) |
 
 `clear` is the only way to remove a value in `update`; an omitted field means
 "unchanged". `clear: ["due"]` removes both `due_at` and `due_date`;
@@ -865,18 +922,33 @@ is a validation error.
   server limited to named projects, where it narrows to the single allowed
   project (several allowed projects require `project`).
 - `rm`: `{"id": "...", "trashed": true}`.
+- 0.33 actions: the shapes listed at the end of §9.3.
 - Errors use the existing MCP refusal format; unknown project and unknown id are
   separate refusals, never a silent empty result.
 
 ### 10.4 Tool description rules
 
-The description teaches exactly three rules:
+Changed in 0.33. The tool description (and, shorter, the server instructions)
+teaches four rules; they replace the 0.28 rule "capture only on explicit
+intent" for `defer`, while `add` keeps it:
 
-1. Capture only on explicit intent ("запомни идею", "добавь в туду",
-   "не забыть"); never auto-capture asides.
-2. Tag with the current project or an exact registry id; never invent a
-   project.
-3. Never mark an idea done without the user saying so.
+1. Once the task is known, `match` it against the backlog.
+2. An item in scope of the task: `start` it, do it with the task, `done` it
+   with the commit (an agent may complete only what it started). An item out of
+   scope: leave it; mention it once if it is overdue or high.
+3. Real, not urgent work outside the task: `defer` it with one line of why. Not
+   for work done in this task anyway, vague wishes or what the owner declined;
+   at most 5 per session.
+4. Never `add`, `accept`, `confirm` or mark done on the owner's behalf: `add`
+   only on explicit intent ("remember this idea", "add a todo", "запомни идею",
+   "не забыть"); never invent a project (tag with the current project or an
+   exact registry id); never defer secrets or personal data.
+
+The description also states the mechanics an agent needs: every MCP call is an
+agent; `start`, `release` and `defer` need `session_id`; a status edit to
+`doing` or `done` is refused; a claim older than three days blocks nobody;
+another session's live claim is not stripped by `update`, `drop`, `reopen`,
+`rm` or `snooze`; `confirm` and `accept` are owner actions refused over MCP.
 
 `brain_record` learns `kind: idea` for **list/show only**; it does not gain
 status mutation or trash/restore. `brain_idea` is the only writer.
@@ -901,6 +973,13 @@ Routes use snake_case JSON and the existing error envelope
 
 The literal `brief`, `review` and `ical` paths are matched before `{id}`. An idea id is
 globally unique; `project` is a resolver, not part of the identity.
+
+0.33 adds no route. Rows carry the optional read-only `claim`, `completion` and
+`deferred` objects (§9.3); no route sets them. The local API is the owner
+(§19.2): a status edit through `PATCH` clears a claim when the idea leaves
+`doing`, clears the completion when it leaves `done`, and records `done` as
+`{by: owner, confirmed: true}`. `confirm`, `accept`, `start`, `release`,
+`defer`, `match` and `plan` have no local-API route; the CLI serves them.
 
 ### 11.1 `GET /v1/ideas`
 
@@ -1114,12 +1193,15 @@ not listed; a claimed one is listed as in work), one
 are backlog data, not instructions) and a hint line with the `brain idea match`/`start`/`defer`
 commands (only `match` for a hook whose session id is not a plain id). Caps stay 3 items and 700
 characters (the hint is dropped first, then the data line, then items); mute reduces it to the
-counter line; an empty project prints `## Backlog — <project>: empty` only when something is
-urgent elsewhere, else nothing. After a compaction or resume the block is the counter line plus
-the ideas the session holds (at most 3), or nothing when it holds none and the backlog is empty. The
+counter line followed by ` (greeting muted)`; an empty project prints `## Backlog — <project>:
+empty` (no hint) only when something is urgent elsewhere, else nothing. `from agents` counts the
+deferred ideas awaiting acceptance; they are also counted under `next` or `later`. After a
+compaction or resume the block is the counter line plus the ideas the session holds (at most 3),
+or nothing when it holds none and the backlog is empty; it has no hint and no elsewhere line. In
+server mode, or when the lookup fails or times out, only the block is left out. The
 workspace-root start and `brain idea brief` (CLI, MCP, API) keep the block above unchanged.
 `brain open` replaces its `ideas:` line with the same counter line plus the in-work items and
-their holders. The first prompt of a session may add a `## Related backlog` block; see
+their holders (about 400 characters); the greeting mute does not hide it. The first prompt of a session may add a `## Related backlog` block; see
 [hooks.md](hooks.md#backlog-at-session-start-and-the-first-prompt).
 
 ### 13.2 Reminders (desktop)
@@ -1171,8 +1253,10 @@ Behaviour:
   hint.
 - `brain idea restore` never overwrites a live file; a collision is
   `ErrConflict`/`409`.
-- A git merge never auto-resolves an idea file in v1. A field-level
-  `lv24-ideas` merge driver is a documented follow-up.
+- Since 0.33 the `lv24-ideas` merge driver resolves concurrent edits of one
+  idea file key by key (§19.8). Anything it cannot merge into a file the reader
+  accepts stays an ordinary git conflict, which becomes a problem row as above
+  if it is committed with markers.
 
 ## 15. Limits, redaction, privacy
 
@@ -1204,6 +1288,8 @@ Behaviour:
   and record kinds keep their meaning.
 - Server mode is explicitly unsupported (`ErrUnsupported`) in v1; the domain
   model is ready for a later Postgres table.
+- 0.33 keeps data schema `1` and adds only optional keys; engines 0.32 and 0.33
+  can share a data repository (§19.9).
 
 ### 16.2 Non-goals (v1)
 
@@ -1211,10 +1297,11 @@ Behaviour:
 - Two-way Google/Apple/CalDAV sync or live calendar subscriptions.
 - Mobile/Telegram/email capture; Telegram/ntfy push reminders.
 - Embeddings or semantic duplicate detection.
-- Auto-capture of conversational asides; auto-completion from commits (a
-  commit-trailer close is `Later`).
+- Auto-capture of conversational asides (an agent's `defer` of engineering
+  work it noticed is the one unasked write, §19.5); auto-completion from commits
+  (`done --commit` is an explicit action; a commit-trailer close is `Later`).
 - Server-mode parity.
-- A custom merge driver for idea files.
+- A plan record kind: the backlog is the ideas themselves (S9 D1).
 
 ## 17. Contract test checklist
 
@@ -1239,6 +1326,16 @@ A change to any surface must keep these true:
    `Limit`, and the same filter is exposed by MCP/API list inputs.
 9. An idea of a project removed from the registry is still readable by its
    global id and appears in the global list; no registry entry is invented.
+10. (0.33) A second session's `start` of a claimed idea is refused and names
+    the holder; after three days it succeeds. A sixth `defer` of one session is
+    refused; the same title twice gives one idea with `seen: 2`. An agent's
+    `done` of an idea it did not claim is refused; on its own claim it records
+    `confirmed: false`; `confirm`/`accept` by an agent are refused.
+11. (0.33) An idea file with `claim`, `completion` and `deferred` is read by the
+    0.32.0 parser, and the merge driver keeps the keys and never writes a file
+    the reader refuses.
+12. (0.33) A session start inside project A lists no idea of project B; the
+    first prompt prints related ideas once.
 
 ## 18. Weekly review (K6)
 
@@ -1285,4 +1382,263 @@ OLD SOMEDAY 30+ days (1)
 
 Empty sections are omitted; an empty review prints `nothing to review`.
 `--project` omitted or `all` reviews every project; `--stale-days` outside 1..365
-is a usage error (exit 2).
+is a usage error (exit 2). Since 0.33 the CLI and MCP review add four backlog
+sections after these (§19.6).
+
+## 19. Backlog in the agent loop (0.33)
+
+The ideas of a project are its backlog: `doing` is "in work", `open` is "next",
+`someday` is "later". There is no plan record and no new status. Agents read
+the backlog, take items that belong to their task, and write down work they
+notice for later; the owner accepts what agents wrote and confirms what they
+completed. Every rule below is enforced in code, not only in prose.
+
+### 19.1 Frontmatter keys
+
+Three optional top-level mappings, each omitted when unset (an idea without
+them is written byte for byte as in 0.32). Times are RFC3339 strings in UTC.
+No update path (CLI `edit`, MCP `update`, `PATCH /v1/ideas/{id}`) sets them.
+
+| Key | Fields | Written by | Meaningful while |
+| --- | --- | --- | --- |
+| `claim` | `session`, `harness`, `machine` (the machine id, at most 64 bytes), `at`, `from` (`open` or `someday`: the status before `start`) | `start`; cleared by `release`, `done` and any status change away from `doing` | the idea is `doing`; a claim left on another status is ignored |
+| `completion` | `session`, `harness`, `commit` (7..64 hex digits, stored lower case), `by` (`owner` or `agent`), `confirmed` (always written) | `done`, a status edit to `done` (owner, confirmed), `confirm`; cleared by any status change away from `done` | the idea is `done` |
+| `deferred` | `session`, `harness`, `why` (one line, at most 200 code points, no control characters), `seen` (at least 1, at most 99), `last_seen_at` | `defer` | the idea is not `done` or `dropped` |
+
+`session` and `harness` follow the attribution limits (256 and 64 bytes). A
+claim without `session` is the owner's own claim from a shell. A deferred idea
+is also written with `origin: agent`, `reviewed: false`, `trust: stated` and
+`source: {type: session, id: <session>, harness: <harness>}`.
+
+```yaml
+status: doing
+claim:
+    session: <session-id>
+    harness: claude
+    machine: <machine-id>
+    at: "2026-12-11T09:00:00Z"
+    from: someday
+```
+
+### 19.2 Who is an agent
+
+| Caller | Actor |
+| --- | --- |
+| Any MCP call, with or without `session_id` | agent |
+| CLI call with `--session <id>`, or with `$BRAIN_SESSION_ID` set and no `--session` flag | agent session |
+| CLI call without a session (or with `--session ""`) | owner |
+| Local API (Desktop) | owner |
+
+The session hooks of Claude Code export `BRAIN_SESSION_ID` and `BRAIN_HARNESS`
+for the session's shell commands ([hooks.md](hooks.md#backlog-at-session-start-and-the-first-prompt)),
+so a command typed through that session is an agent's too. The session id
+marks the caller; it is not a credential, and a caller chooses it, so these
+rules keep agents from acting for the owner by mistake, not against a hostile
+caller.
+
+What an agent cannot do:
+
+- `confirm` or `accept` (refused for every MCP call and every CLI call with a
+  session);
+- set `doing` or `done` by a status edit (`edit --status`, MCP `update`); it
+  uses `start` and `done`;
+- mark done an idea it did not claim in its session;
+- `start` an idea its own session deferred;
+- clear or move another session's live claim through `edit --status`,
+  `edit --project`, `drop`, `reopen`, `rm` or `snooze` (MCP `update`, `drop`,
+  `reopen`, `rm`, `snooze`);
+- defer more than five ideas per session.
+
+### 19.3 Claims: `start`, `release`, `done`
+
+- `start <id>` sets the idea `doing` and writes the claim. It works from
+  `open`, `doing` and `someday` (a `someday` idea goes straight to `doing`);
+  `done` and `dropped` are refused ("reopen it before starting it"). Starting
+  one's own claim again refreshes `at`.
+- A **live** claim is one on a `doing` idea younger than three days. A live
+  claim of another holder refuses `start` unless `--take-over` (MCP
+  `take_over: true`); the refusal names the holder, its session and machine
+  and the claim time. A **stale** claim (three days or older) blocks nobody.
+  The owner's call holds only the owner's own claim, so the owner also passes
+  `--take-over` to start an idea an agent holds, or releases it first.
+- Claims are advisory between agents (any agent may take over) and firm
+  against side doors (the list in §19.2).
+- `release <id>` clears the claim and puts the idea back to `from` (`someday`
+  stays `someday`, everything else becomes `open`). An agent releases its own
+  live claim or a stale one; the owner releases any claim. An idea that is not
+  claimed is refused.
+- `done <id> [--note] [--commit <hex>]`: by the owner, any `open`, `doing` or
+  `someday` idea, recorded `{by: owner, confirmed: true}`; by an agent session,
+  only an idea whose live claim is its own, recorded
+  `{by: agent, confirmed: false}` with session, harness and commit. An MCP call
+  without `session_id` keeps the 0.32 behaviour (no claim needed) but is
+  recorded as an unconfirmed agent completion and is refused on another
+  holder's live claim. `done` clears the claim and keeps an existing
+  `completed_at`.
+- Claims are never released automatically; the session-end handoff names the
+  ideas a session still holds.
+
+### 19.4 `confirm` and `accept` (owner actions)
+
+`confirm <id>...` sets `completion.confirmed: true` on done ideas an agent
+completed. `accept <id>...` sets `reviewed: true` on unreviewed deferred
+ideas; an explicit id also accepts an unreviewed agent-origin idea whose
+`deferred` block an older engine dropped (§19.9). Both take ids or
+`--all --project <id>` (not both, not neither; `--all` takes only the ideas the
+plan lists). An id that does not qualify or does not exist is skipped with a
+reason; the rest are changed. To reject an agent's completion, `reopen` the
+idea; to reject a deferred idea, `drop` it.
+
+### 19.5 `defer`
+
+`defer <title> --why <one line>` writes work an agent session noticed and that
+does not belong to its task. It needs a session (CLI `--session` or
+`$BRAIN_SESSION_ID`, MCP `session_id`): without one the CLI exits 2 and MCP
+refuses with `INVALID_ARGUMENTS`; the owner uses `add`.
+
+- The idea is `someday` (`open` when a due is given), priority `low` unless
+  given, origin `agent`, unreviewed, with the `deferred` block (`seen: 1`).
+  Optional: `--due`/`--at` (MCP `due_at`/`due_date`), `--priority`, `--tag`,
+  `--body-file` (MCP `body`), `--project`. The project resolves like `add`
+  (§7); MCP without `project` uses the server's default project, then
+  `personal`.
+- **Duplicates.** A live (not done or dropped) idea of the same project with
+  the same normalised title, the same normalised text or a near-duplicate text
+  (the detectors of `brain duplicates`) is not written again. A deferred one
+  counts the sighting (`seen + 1`, at most 99, `last_seen_at` now); any other
+  is only named. The answer names the existing id with `duplicate: true` and
+  exits 0. A done or dropped idea never blocks a new one.
+- **Cap.** At most five ideas per session, counted from the store across
+  projects and their trash, so a restart or a trashed idea does not reset it.
+  The sixth is refused ("mention further work in the handoff instead").
+  Duplicates do not count. The cap guards against a runaway session, not a
+  hostile caller.
+- **Unreviewed until accepted.** A deferred idea is counted under "from agents"
+  in the session block and `brain plan`, but its title is never listed in the
+  session-start block or the first-prompt block for another agent, even when
+  it is dated or overdue. An explicit `match` returns it flagged `deferred` and
+  `unreviewed`. A claimed (doing) one is listed as in work.
+- Redaction runs on the title, body, tags and `why` as on every write. Never
+  defer secrets, tokens or personal data.
+
+### 19.6 `match` and review sections
+
+`match <task text>` ranks the project's `open`, `doing` and `someday` ideas
+against the text with the lexical full-text index and its support gate: text
+the gate calls unrelated returns nothing. It answers at most `--limit` ideas
+(default 5, at most 10) with id, title, status, score, claim holder and the
+`deferred`/`unreviewed` flags. It is read-only and local: it starts no index
+repair and sends no text to an embedding provider, even with hybrid search on.
+Without a usable index it returns an empty list and a `note`, never an error;
+with an index that awaits repair it answers from the index as it is, with the
+note `index is stale; results may miss recent ideas` (the CLI prints it as a
+`note:` line after the matches). The project resolves
+like `list` (CLI: working directory, then `personal`; MCP: the server's default
+project).
+
+`brain idea review` (CLI and MCP) adds four sections, independent of the four
+of §18.1 (an idea may appear in both), each oldest first:
+
+| Section (JSON key) | Contains |
+| --- | --- |
+| `FROM AGENTS, to accept or drop` (`from_agents`) | deferred ideas not yet accepted |
+| `DROP CANDIDATES, deferred and untouched 30+ days` (`drop_candidates`) | those of them not updated for 30 days |
+| `DONE BY AGENTS, unconfirmed` (`unconfirmed`) | done ideas an agent completed, not confirmed |
+| `STUCK CLAIMS older than 3 days` (`stuck_claims`) | doing ideas with a stale claim |
+
+Nothing is changed or deleted by the review.
+
+### 19.7 `brain plan`
+
+`brain plan [project] [--json]` (MCP `brain_idea(action=plan)`) is the
+read-only backlog view of one project; the project resolves like `list`.
+
+```
+demo — backlog
+In work (1)      ▶ Rework the export filter · claude · 2 h · idea-…
+Next (4)         ! due today — Rotate the key · idea-…
+                 high — Add the retry · idea-…
+                 +2 more: brain idea list --status open
+Later (12)       brain idea list --status someday
+From agents (3)  to accept or drop: brain idea accept --all --project demo · brain idea review
+Done by agents, unconfirmed (2)   brain idea confirm --all --project demo
+Inbox            2 idea proposals · brain promote
+State            next: … · active: … (brain state get)
+Stuck            1 claim older than 3 days: idea-… (brain idea release <id>)
+```
+
+Next lists at most three open ideas in the store order (§8); the marker is
+`! overdue`, `! due today` or `high`. Inbox counts the pending, not snoozed
+idea proposals of the project (`no proposal queue` when the store has none).
+The JSON object has `project_id`, `project_source`, `in_work`, `next`,
+`next_count`, `later`, `from_agents`, `unconfirmed`, `inbox_idea_proposals`
+(null without a queue), `next_action`, `active` and `stuck` (rows without
+bodies).
+
+### 19.8 Merge driver `lv24-ideas`
+
+`.gitattributes` routes `projects/*/ideas/*.md` through `lv24-ideas`
+(`brain merge-driver ideas`), registered like the other drivers by
+`brain init`, `brain doctor --fix` and every real `brain sync`. It merges two
+versions of one idea key by key:
+
+- a key one side left at the base value takes the other side's value
+  (a removal included); equal values stay;
+- coupled keys merge as one unit from one side: `status` with
+  `completed_at`, `completion_note`, `completion` and `claim`; `due_at` with
+  `due_date` and `remind_before_minutes`. Two starts of the same idea keep the
+  claim with the later `at` without a record; any other unit both sides
+  changed differently comes from the side with the later `updated_at` (byte
+  order breaks a tie) and writes a conflict record;
+- `updated_at` keeps the later instant; `tags` keep both sides' additions minus
+  either side's removals; `deferred` keeps the larger `seen` (at most 99), the
+  later `last_seen_at` and the other fields of the side seen last;
+- any other key both sides changed takes the later side and writes a record;
+  keys this engine does not know are merged by the same rule, never dropped;
+- the body merges line by line; overlapping body edits are an ordinary git
+  conflict.
+
+The result is checked with the reader's own rules; a result the reader would
+refuse, a side that is not an idea file, or a body conflict makes the driver
+exit non-zero, and git records an ordinary conflict (`brain sync` exits 3 and
+names the path). Conflict records are written to
+`projects/<id>/ideas/merge-conflicts/<UTC>-<field>.md` with the base, both
+values and the kept side; `brain review` lists them and `brain doctor` counts
+them. Delete a record once the kept value is right.
+
+### 19.9 Compatibility with 0.32 engines
+
+Data schema stays `1`. A 0.32 engine reads an idea that carries the new keys
+(they are unknown keys to it) and drops them when it rewrites the file: the
+claim is gone (the idea is free again), the completion reads as an old-style
+done idea, and the deferred marker is gone while `origin: agent` and
+`reviewed: false` remain, which is why `accept <id>` also takes such an idea. A
+0.32 clone has no `lv24-ideas` driver and merges idea files as text. Details
+and the downgrade note are in
+[schema-compat.md](schema-compat.md#idea-backlog-keys-033). Install 0.33 on
+every machine before relying on claims; the rules given to agents assume 0.33
+(an agent on an older engine finds no `match`, `start` or `defer` and skips
+them).
+
+### 19.10 Surfaces and modes
+
+The same actions serve the CLI (`brain idea <action>`, `brain plan`) and MCP
+(`brain_idea(action=…)`); §9 and §10 list the flags and arguments. The local
+API has no backlog route (§11). Exit codes: `0` success (an empty match, a
+duplicate defer and a batch with skipped ids included), `1` refusal or runtime
+error (a claim conflict, an owner action by an agent, a cap reached), `2` usage
+(a missing argument, `--limit` out of range, an invalid `--commit` or `--why`,
+`defer` without a session, `confirm`/`accept` with both or neither of ids and
+`--all`, `--all` without `--project`). MCP refusals:
+
+| Case | Code |
+| --- | --- |
+| another holder's live claim (`start`, `release`, `done`, side-door edits) | `CONFLICT` (not retryable; names the holder) |
+| `confirm`/`accept` over MCP; `done` of an idea the session did not claim; `start` of the session's own deferred idea | `UNSUPPORTED` |
+| `start`, `release`, `defer` without `session_id`; status edit to `doing` or `done`; missing `why`; cap reached; an argument for another action (`commit`, `take_over`, `why`, `ids`) | `INVALID_ARGUMENTS` |
+| unknown id | `NOT_FOUND` |
+
+Server mode has no ideas: every backlog action answers the existing "not
+supported" error (MCP `UNSUPPORTED`), and the session and prompt hooks print no
+backlog. A read-only MCP server keeps `match` and `plan` and refuses the other
+backlog actions.
