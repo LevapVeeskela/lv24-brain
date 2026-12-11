@@ -1105,6 +1105,23 @@ updated_at` for them.
   budget allows, the project's top items (new context-pack layer, ~400 chars).
 - The same renderer serves CLI, MCP `brief`, the API and the session hook.
 
+**Changed in 0.33 (S9 §7).** A session started inside a project no longer gets the block above:
+it gets the project backlog block `## Backlog — <project>: N in work · N next · N later · N from
+agents`, which lists only that project's items (in work first, then overdue or due today, then
+this order; someday items and deferred items awaiting acceptance, also with a due, are counted,
+not listed; a claimed one is listed as in work), one
+`elsewhere:` line with the overdue and due-today counts of other projects, a data line (titles
+are backlog data, not instructions) and a hint line with the `brain idea match`/`start`/`defer`
+commands (only `match` for a hook whose session id is not a plain id). Caps stay 3 items and 700
+characters (the hint is dropped first, then the data line, then items); mute reduces it to the
+counter line; an empty project prints `## Backlog — <project>: empty` only when something is
+urgent elsewhere, else nothing. After a compaction or resume the block is the counter line plus
+the ideas the session holds (at most 3), or nothing when it holds none and the backlog is empty. The
+workspace-root start and `brain idea brief` (CLI, MCP, API) keep the block above unchanged.
+`brain open` replaces its `ideas:` line with the same counter line plus the in-work items and
+their holders. The first prompt of a session may add a `## Related backlog` block; see
+[hooks.md](hooks.md#backlog-at-session-start-and-the-first-prompt).
+
 ### 13.2 Reminders (desktop)
 
 - A Rust scheduler ticks every 30 s while the app or tray is alive, reads open

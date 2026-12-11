@@ -358,8 +358,23 @@ func runSessionEventHook(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), sessionTimeout)
 		defer cancel()
-		if err := recordFastSessionEvent(ctx, opts, input.sessionEvent(kind)); err != nil {
+		// The config is loaded once for the gate and the recording.
+		cfg, err := loadRequiredConfig(opts.cfgPath)
+		if err != nil {
 			logSessionEventFailure(opts, string(kind), started, err)
+			return 0
+		}
+		// The first prompt of a session gets the related backlog (S9 §7); the
+		// gate reads the prompt counter, so it runs before the event is recorded.
+		backlogProject, firstPrompt := "", false
+		if kind == domain.SessionEventPrompt {
+			backlogProject, firstPrompt = promptBacklogGate(ctx, cfg, opts)
+		}
+		if err := recordFastSessionEvent(ctx, cfg, opts, input.sessionEvent(kind)); err != nil {
+			logSessionEventFailure(opts, string(kind), started, err)
+		}
+		if firstPrompt {
+			writePromptBacklog(ctx, cfg, opts, backlogProject, input.Prompt, stdout)
 		}
 		return 0
 	}
@@ -416,16 +431,12 @@ func runSlowSessionEvent(ctx context.Context, kind domain.SessionEventKind, opts
 }
 
 // recordFastSessionEvent is the per-prompt and per-tool path (spec S1
-// §6.3): it loads the config, reads the session pointer and appends one
-// event. It opens no record store, no index and no git, and builds no App.
+// §6.3): with the config the caller loaded, it reads the session pointer
+// and appends one event. It opens no record store, no index and no git, and builds no App.
 // A missing pointer (hooks installed mid-session, an unregistered
 // directory, capture turned on mid-session) skips the event; the next stop
 // or compaction opens the session lazily.
-func recordFastSessionEvent(ctx context.Context, opts sessionOptions, event domain.SessionEvent) error {
-	cfg, err := loadRequiredConfig(opts.cfgPath)
-	if err != nil {
-		return err
-	}
+func recordFastSessionEvent(ctx context.Context, cfg config.BrainConfig, opts sessionOptions, event domain.SessionEvent) error {
 	capture := sessionCapture(cfg, opts)
 	if !capture.Level.RecordsSession() {
 		return nil

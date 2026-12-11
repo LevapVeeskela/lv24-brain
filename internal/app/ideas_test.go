@@ -785,9 +785,23 @@ func pointerFixture(t *testing.T) (*app.App, *fsstore.Store) {
 	return a, store
 }
 
+// startPointerIdea claims the first demo idea as the owner, so the pointer
+// has an in-work item to list (S9: the pointer lists in-work items only).
+func startPointerIdea(t *testing.T, a *app.App) {
+	t.Helper()
+	list, err := a.ListIdeas(context.Background(), app.IdeaListOptions{ProjectID: "demo"})
+	if err != nil || len(list.Ideas) == 0 {
+		t.Fatalf("list demo ideas: %v", err)
+	}
+	if _, err := a.StartIdea(context.Background(), app.IdeaStartInput{ID: list.Ideas[0].ID}); err != nil {
+		t.Fatalf("StartIdea: %v", err)
+	}
+}
+
 func TestIdeaPointerCountsAndBudget(t *testing.T) {
 	ctx := context.Background()
 	a, _ := pointerFixture(t)
+	startPointerIdea(t, a)
 	pointer, err := a.IdeaPointer(ctx, "demo", 3)
 	if err != nil {
 		t.Fatalf("IdeaPointer: %v", err)
@@ -795,7 +809,10 @@ func TestIdeaPointerCountsAndBudget(t *testing.T) {
 	if pointer.ProjectOpen != 4 || pointer.Open != 6 || pointer.DueToday != 2 {
 		t.Fatalf("pointer counts = %+v", pointer)
 	}
-	if !strings.HasPrefix(pointer.Text, "ideas: 4 open in this project · 6 open overall, 2 due today") {
+	if pointer.Counts != (app.IdeaBacklogCounts{InWork: 1, Next: 3}) || len(pointer.InWork) != 1 {
+		t.Fatalf("pointer backlog = %+v", pointer)
+	}
+	if !strings.HasPrefix(pointer.Text, "## Backlog — demo: 1 in work · 3 next · 0 later · 0 from agents\n- ▶ in work — Demo item") {
 		t.Fatalf("pointer text = %q", pointer.Text)
 	}
 	if utf8.RuneCountInString(pointer.Text) > app.IdeaPointerMaxCharacters {
@@ -813,14 +830,15 @@ func TestIdeaPointerCountsAndBudget(t *testing.T) {
 func TestBootstrapCarriesTheIdeasPointerAndSessionBlock(t *testing.T) {
 	ctx := context.Background()
 	a, _ := pointerFixture(t)
+	startPointerIdea(t, a)
 	packed, err := a.Bootstrap(ctx, app.BootstrapOptions{ProjectID: "demo", TokenBudget: 4000})
 	if err != nil {
 		t.Fatalf("Bootstrap packed: %v", err)
 	}
-	if !strings.Contains(packed.Summary, "ideas: 4 open in this project · 6 open overall") {
+	if !strings.Contains(packed.Summary, "## Backlog — demo: 1 in work · 3 next · 0 later · 0 from agents") {
 		t.Fatalf("packed summary has no pointer:\n%s", packed.Summary)
 	}
-	if strings.Index(packed.Summary, "ideas:") < strings.Index(packed.Summary, "## Latest handoff") {
+	if strings.Index(packed.Summary, "## Backlog") < strings.Index(packed.Summary, "## Latest handoff") {
 		t.Fatalf("pointer is above the handoff:\n%s", packed.Summary)
 	}
 	if !strings.Contains(packed.Summary, "Demo item") {
@@ -832,7 +850,7 @@ func TestBootstrapCarriesTheIdeasPointerAndSessionBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap small: %v", err)
 	}
-	if strings.Contains(small.Summary, "ideas:") {
+	if strings.Contains(small.Summary, "## Backlog") {
 		t.Fatalf("pointer crowded a 400-token answer:\n%s", small.Summary)
 	}
 

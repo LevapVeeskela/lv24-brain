@@ -295,7 +295,7 @@ func TestSessionStartLessonsBlock(t *testing.T) {
 	if since := strings.Index(out, "## Since the latest handoff"); since >= 0 && since < lessons {
 		t.Errorf("lessons come after the handoff section:\n%s", out)
 	}
-	if ideas := strings.Index(out, "## Ideas"); ideas > lessons {
+	if ideas := strings.Index(out, "## Backlog"); ideas > lessons {
 		t.Errorf("lessons come before the ideas block:\n%s", out)
 	}
 }
@@ -645,7 +645,7 @@ func TestSessionStartLessonLifecycleWithQuarantine(t *testing.T) {
 	}
 }
 
-// The ## Lessons block follows a real ## Ideas block.
+// The ## Lessons block follows a real ## Backlog block (the project ideas).
 func TestSessionStartLessonsFollowTheIdeas(t *testing.T) {
 	cfgPath, dataDir, checkout := reflectFixture(t, "")
 	addSessionIdeas(t, cfgPath, "Try the streaming parser on the large fixtures")
@@ -653,7 +653,7 @@ func TestSessionStartLessonsFollowTheIdeas(t *testing.T) {
 
 	out := startContext(t, cfgPath, checkout, "cc-i1")
 
-	ideas, lessons := strings.Index(out, "## Ideas"), strings.Index(out, "## Lessons")
+	ideas, lessons := strings.Index(out, "## Backlog"), strings.Index(out, "## Lessons")
 	if ideas < 0 || lessons < 0 || !strings.Contains(out, "["+lesson.ID+"]") {
 		t.Fatalf("start context lacks ideas or lessons:\n%s", out)
 	}

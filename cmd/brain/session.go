@@ -273,6 +273,7 @@ func openSessionTarget(ctx context.Context, opts sessionOptions) (*bootstrap.Run
 }
 
 func sessionStart(ctx context.Context, opts sessionOptions, stdout io.Writer) error {
+	exportSessionEnv(opts)
 	runtime, target, err := openSessionTarget(ctx, opts)
 	if workspace, ok := app.AsWorkspace(err); ok {
 		defer func() { _ = runtime.Close() }()
@@ -330,11 +331,18 @@ type claudeHookContext struct {
 }
 
 // sessionContext is the curated project context plus what changed since the
-// latest handoff.
+// latest handoff. It carries the project backlog block (S9 §7), the short
+// form after a compaction or resume; the workspace root keeps the Ideas brief.
 func sessionContext(ctx context.Context, a *app.App, target app.Resolved, opts sessionOptions) (string, error) {
+	// A resumed or compacted session gets the short form: the counter line
+	// and the ideas it holds, so the agent does not lose its claims.
+	// Other sources (clear) keep no block, as before.
 	ideasBlock := ""
-	if sessionSourceIsStartup(opts) {
-		ideasBlock = sessionIdeasBlock(ctx, a, target.Project.ID)
+	switch {
+	case sessionSourceIsStartup(opts):
+		ideasBlock = sessionBacklogBlock(ctx, a, target.Project.ID, opts, false)
+	case sessionSourceResumes(opts):
+		ideasBlock = sessionBacklogBlock(ctx, a, target.Project.ID, opts, true)
 	}
 	summary, err := a.Bootstrap(ctx, app.BootstrapOptions{
 		ProjectID: target.Project.ID, Budget: sessionContextBudget, IdeasBlock: ideasBlock,
@@ -396,6 +404,17 @@ func appendSessionAttribution(text string, opts sessionOptions) string {
 func sessionSourceIsStartup(opts sessionOptions) bool {
 	switch strings.ToLower(strings.TrimSpace(opts.input.Source)) {
 	case "", "startup":
+		return true
+	default:
+		return false
+	}
+}
+
+// sessionSourceResumes reports a session start after a compaction or a
+// resume, which gets the short backlog form.
+func sessionSourceResumes(opts sessionOptions) bool {
+	switch strings.ToLower(strings.TrimSpace(opts.input.Source)) {
+	case "compact", "resume":
 		return true
 	default:
 		return false
@@ -606,10 +625,19 @@ func writeEndHandoff(ctx context.Context, a *app.App, target app.Resolved, opts 
 	if err != nil {
 		return offlineEndHandoff(ctx, a, target, opts, err)
 	}
-	if summary == "" {
+	// Ideas this session still holds are named so the next session sees them
+	// (S9 §7); their claims stay until the stale limit or a release.
+	stillInWork := sessionStillInWork(ctx, a, target.Project.ID, opts)
+	if summary == "" && stillInWork == "" {
 		return "", nil, nil
 	}
-	summary = autoHandoffPrefix + truncateRunes(summary, sessionSummaryRunes)
+	if summary != "" {
+		summary = truncateRunes(summary, sessionSummaryRunes)
+	}
+	if stillInWork != "" {
+		summary = strings.TrimLeft(summary+"\n"+stillInWork, "\n")
+	}
+	summary = autoHandoffPrefix + summary
 	pending, err := writeAutoHandoff(ctx, a, target, opts, summary, stdout)
 	return summary, pending, err
 }

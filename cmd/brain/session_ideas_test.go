@@ -64,9 +64,13 @@ func runClaudeSessionStart(t *testing.T, cfgPath, cwd string, input map[string]s
 	return out.HookSpecificOutput.AdditionalContext
 }
 
-// ideasBlock extracts the single `## Ideas` block from the session context.
+// ideasBlock extracts the single ideas block from the session context: the
+// project `## Backlog` block (S9), else the workspace `## Ideas` brief.
 func ideasBlock(text string) string {
-	start := strings.Index(text, "## Ideas")
+	start := strings.Index(text, "## Backlog")
+	if start < 0 {
+		start = strings.Index(text, "## Ideas")
+	}
 	if start < 0 {
 		return ""
 	}
@@ -86,7 +90,7 @@ func TestSessionStartShowsTheIdeasBlock(t *testing.T) {
 	if block == "" {
 		t.Fatalf("no Ideas block in the session context:\n%s", text)
 	}
-	if !strings.Contains(block, "## Ideas — 4 open") {
+	if !strings.Contains(block, "## Backlog — demo: 0 in work · 4 next · 0 later · 0 from agents") {
 		t.Fatalf("block header = %q", block)
 	}
 	if items := strings.Count(block, "\n- "); items < 1 || items > 3 {
@@ -96,21 +100,23 @@ func TestSessionStartShowsTheIdeasBlock(t *testing.T) {
 		t.Fatalf("block = %d runes, cap 700:\n%s", utf8.RuneCountInString(block), block)
 	}
 	handoff := strings.Index(text, "## Latest handoff")
-	ideas := strings.Index(text, "## Ideas")
+	ideas := strings.Index(text, "## Backlog")
 	decisions := strings.Index(text, "## Recent decisions")
 	if handoff < 0 || ideas < 0 || decisions < 0 || !(handoff < ideas && ideas < decisions) {
 		t.Fatalf("block position = handoff %d, ideas %d, decisions %d:\n%s", handoff, ideas, decisions, text)
 	}
 }
 
+// After a compaction or resume the block is the short form (S9 review 6):
+// the counter line, no items of other holders and no hint.
 func TestSessionStartSkipsIdeasOnCompactAndResume(t *testing.T) {
 	cfgPath, _, checkout := sessionIdeasFixture(t)
 	addSessionIdeas(t, cfgPath, "Ship the parser")
 
 	for _, source := range []string{"compact", "resume"} {
 		text := runClaudeSessionStart(t, cfgPath, checkout, map[string]string{"source": source})
-		if block := ideasBlock(text); block != "" {
-			t.Fatalf("source=%s carried an Ideas block:\n%s", source, block)
+		if block := strings.TrimSpace(ideasBlock(text)); block != "## Backlog — demo: 0 in work · 1 next · 0 later · 0 from agents" {
+			t.Fatalf("source=%s carried more than the counter line:\n%s", source, block)
 		}
 	}
 	// A manual run without a source still behaves as a startup.
@@ -127,10 +133,10 @@ func TestSessionStartIdeasMute(t *testing.T) {
 		t.Fatalf("idea mute: %s", stderr)
 	}
 	text := runClaudeSessionStart(t, cfgPath, checkout, map[string]string{"source": "startup"})
-	if !strings.Contains(text, "ideas: 1 open (greeting muted)") {
+	if !strings.Contains(text, "## Backlog — demo: 0 in work · 1 next · 0 later · 0 from agents (greeting muted)") {
 		t.Fatalf("muted block is missing:\n%s", text)
 	}
-	if strings.Contains(text, "Ship the parser") || strings.Contains(text, "## Ideas") {
+	if strings.Contains(text, "Ship the parser") || strings.Contains(text, "## Ideas") || strings.Contains(text, "In scope of your task?") {
 		t.Fatalf("muted block still shows items or the heading:\n%s", text)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "agent", "ideas.json")); err != nil {
@@ -170,6 +176,18 @@ func TestSessionStartIdeasAtWorkspaceRoot(t *testing.T) {
 	}
 	if !strings.Contains(text, "## Ideas — 1 open") {
 		t.Fatalf("workspace has no global Ideas block:\n%s", text)
+	}
+	// S9 keeps the workspace-root brief of 0.32 byte for byte: no backlog
+	// block. The literal below pins the 0.32 text of the whole block.
+	start := strings.Index(text, "## Ideas")
+	block := text[start:]
+	if end := strings.Index(block, "\n\n"); end >= 0 {
+		block = block[:end]
+	}
+	block = strings.TrimSuffix(block, "\n")
+	const want032 = "## Ideas — 1 open\n- [ ] — Workspace idea (alpha)"
+	if block != want032 || strings.Contains(text, "## Backlog") {
+		t.Fatalf("workspace Ideas block changed:\n%q", block)
 	}
 }
 

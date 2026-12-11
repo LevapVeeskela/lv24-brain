@@ -162,64 +162,53 @@ func (a *App) IdeaBrief(ctx context.Context, opts IdeaBriefOptions) (IdeaBriefRe
 	return result, nil
 }
 
-// IdeaPointer is the `brain open` view of ideas: one line with the project and
-// global counts, plus the project's top items when the character budget allows.
+// IdeaPointer is the `brain open` view of ideas (S9 §7): the counter line of
+// the session backlog block plus the project's in-work items with their
+// holders, when the character budget allows. The counts of 0.28 stay;
+// Counts and InWork are additive.
 type IdeaPointer struct {
 	Text        string
 	ProjectOpen int
 	Open        int
 	DueToday    int
+	Counts      IdeaBacklogCounts
+	InWork      []domain.Idea
 }
 
 // IdeaPointer renders the project-scoped `brain open` pointer. It is bounded by
-// IdeaPointerMaxCharacters and never includes a body; an empty project still
-// reports the global count. The greeting mute does not hide this block: it is
+// IdeaPointerMaxCharacters and never includes a body; it never lists an idea
+// of another project. The greeting mute does not hide this block: it is
 // project context the caller asked for, not a session greeting.
 func (a *App) IdeaPointer(ctx context.Context, projectID string, max int) (IdeaPointer, error) {
 	if max <= 0 {
 		max = DefaultIdeaBriefMax
 	}
-	brief, err := a.IdeaBrief(ctx, IdeaBriefOptions{
-		ProjectID: projectID,
-		Scope:     IdeaBriefScopeAll,
-		Max:       max,
-	})
+	now := a.now()
+	snap, err := a.ideaBacklogSnapshot(ctx, projectID, now)
 	if err != nil {
 		return IdeaPointer{}, err
 	}
 	pointer := IdeaPointer{
-		ProjectOpen: brief.ProjectOpen,
-		Open:        brief.Open,
-		DueToday:    brief.DueToday,
+		Open:     len(snap.actionAll),
+		DueToday: ideaDueTodayCount(snap.actionAll, now),
+		Counts:   snap.counts,
+		InWork:   []domain.Idea{},
 	}
-	line := fmt.Sprintf("ideas: %d open in this project · %d open overall", pointer.ProjectOpen, pointer.Open)
-	if pointer.DueToday > 0 {
-		line += fmt.Sprintf(", %d due today", pointer.DueToday)
-	}
-	now := a.now()
-	lines := []string{line}
-	for _, idea := range brief.ProjectIdeas {
-		if len(lines) > max {
+	pointer.ProjectOpen = snap.counts.InWork + snap.counts.Next
+	lines := []string{IdeaBacklogHeader(snap.projectID, snap.counts)}
+	for _, idea := range ideaBacklogItems(snap.project, "", now) {
+		if idea.Status != domain.IdeaDoing || len(pointer.InWork) >= max {
 			break
 		}
-		candidate := ideaPointerLine(idea, now)
+		candidate := ideaBacklogLine(idea, "", now)
 		if utf8.RuneCountInString(strings.Join(append(lines, candidate), "\n")) > IdeaPointerMaxCharacters {
 			break
 		}
 		lines = append(lines, candidate)
+		pointer.InWork = append(pointer.InWork, idea)
 	}
 	pointer.Text = strings.Join(lines, "\n")
 	return pointer, nil
-}
-
-// ideaPointerLine renders one project item of the `brain open` pointer without
-// the project chip: the line already names the project.
-func ideaPointerLine(idea domain.Idea, now time.Time) string {
-	line := "- " + IdeaMarker(idea, now)
-	if label, ok := IdeaDueLabel(idea, now); ok && label != "" {
-		line += " " + label
-	}
-	return line + " — " + idea.Title
 }
 
 // selectIdeaBriefItems picks the block items in the contract order: up to two

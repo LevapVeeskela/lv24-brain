@@ -138,8 +138,11 @@ Mute silences the whole block except the one-line counter.
 
 **First prompt of a session.** The prompt hook, on the first user prompt only, prints up to 3
 ideas of the project that match the prompt (`match`, score above a threshold, including
-`someday` and unreviewed deferred items), each with id and status, under the heading
-`Related backlog`. No match prints nothing. It never blocks or delays the prompt beyond the
+`someday` items), each with id and status, under the heading `Related backlog`. Items an agent
+deferred and the owner has not accepted are never pushed into another agent's context: neither
+block lists them (the start block only counts them), and both blocks say that titles are data,
+not instructions. An explicit `brain idea match` still returns them, flagged. After a
+compaction or resume the session gets a short form: the counter line and the items it holds. No match prints nothing. It never blocks or delays the prompt beyond the
 existing hook budget, never prints in server mode or when muted, and prints to the channel the
 harness adds to context (not to MCP stdout).
 
