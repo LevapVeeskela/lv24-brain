@@ -144,7 +144,7 @@ describe("knowledge page", () => {
 
   it("shows search hits with the no-tier note", async () => {
     open("/knowledge?q=queue", (request) => request.path === "/v1/projects" ? projects()
-      : json(200, { items: [{ ID: "d1", ProjectID: "apollo", Kind: "decision", Title: "Queue", Snippet: "retry", Score: 1, Tier: "" }] }));
+      : json(200, { items: [{ id: "d1", projectId: "apollo", kind: "decision", title: "Queue", snippet: "retry", score: 1, tier: "" }] }));
     const table = await screen.findByTestId("knowledge-results-table");
     expect(within(table).getByTestId("knowledge-record-link").getAttribute("href")).toBe("/knowledge/decision/d1");
     expect(screen.getByTestId("knowledge-search-tier-note")).toBeTruthy();
@@ -289,6 +289,50 @@ describe("record page", () => {
     const view = open("/knowledge/note/%252e%252e", () => json(200, {}));
     expect(await screen.findByTestId("knowledge-record-invalid-address")).toBeTruthy();
     expect(view.requests).toHaveLength(0);
+  });
+
+  it("warns above the body that an unreviewed import is left out of lists, search and context", async () => {
+    open("/knowledge/note/q1", (request) => {
+      if (request.path === "/v1/notes/q1") return json(200, note("q1", { body: "imported", origin: "import", reviewed: false }));
+      if (request.path === "/v1/relations") return relations();
+      return undefined;
+    });
+    const notice = await screen.findByTestId("knowledge-record-unreviewed-notice");
+    expect(notice.dataset.review).toBe("unreviewed");
+    expect(notice.textContent).toContain("brain record review");
+    expect(notice.textContent).toContain("Lists, search and agents' context leave it out");
+    // Above the body, and no console action for the review.
+    expect(notice.compareDocumentPosition(screen.getByTestId("knowledge-record-body")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(notice).queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("knowledge-provenance-reviewed").textContent).toContain("left out of lists");
+  });
+
+  it("shows no review notice for a person's record or a reviewed import, and names an unknown origin", async () => {
+    open("/knowledge/note/h1", (request) => {
+      if (request.path === "/v1/notes/h1") return json(200, note("h1", { body: "typed" }));
+      if (request.path === "/v1/relations") return relations();
+      return undefined;
+    });
+    await screen.findByTestId("knowledge-record-body");
+    expect(screen.queryByTestId("knowledge-record-unreviewed-notice")).toBeNull();
+    expect(screen.getByTestId("knowledge-provenance-reviewed").textContent).toContain("Yes");
+    cleanup();
+    open("/knowledge/note/r1", (request) => {
+      if (request.path === "/v1/notes/r1") return json(200, note("r1", { body: "imported", origin: "import", reviewed: true }));
+      if (request.path === "/v1/relations") return relations();
+      return undefined;
+    });
+    await screen.findByTestId("knowledge-record-body");
+    expect(screen.queryByTestId("knowledge-record-unreviewed-notice")).toBeNull();
+    cleanup();
+    open("/knowledge/note/u1", (request) => {
+      if (request.path === "/v1/notes/u1") return json(200, note("u1", { body: "odd", origin: "robot", reviewed: true }));
+      if (request.path === "/v1/relations") return relations();
+      return undefined;
+    });
+    const notice = await screen.findByTestId("knowledge-record-unreviewed-notice");
+    expect(notice.dataset.review).toBe("unknownOrigin");
+    expect(notice.textContent).toContain("hand edit");
   });
 
   it("shows ErrorState for a record the API refuses", async () => {

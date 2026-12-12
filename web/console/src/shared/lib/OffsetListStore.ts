@@ -78,7 +78,7 @@ export class OffsetListStore<Item> {
       loadingMore: observable, refreshing: observable, error: observableRef, moreError: observableRef,
       refreshError: observableRef, view: computed,
       load: actionBound, loadMore: actionBound, reload: actionBound, dispose: actionBound,
-      replace: actionBound, remove: actionBound, prepend: actionBound,
+      replace: actionBound, remove: actionBound, prepend: actionBound, append: actionBound,
     });
   }
 
@@ -161,6 +161,21 @@ export class OffsetListStore<Item> {
     this.items = [row, ...this.items.filter((item) => this.#options.keyOf(item) !== key)];
     this.offset += 1;
     if (this.status !== "ready") this.status = "ready";
+  }
+
+  /**
+   * Adds rows fetched outside the paging at the end (for example events newer
+   * than the last one shown, read with a cursor). Rows already shown are
+   * skipped by key; the next page starts after the added rows. Returns how
+   * many were added.
+   */
+  append(rows: readonly Item[]): number {
+    const added = this.#unique(rows, this.items);
+    if (added.length === 0) return 0;
+    this.items = [...this.items, ...added];
+    this.offset += added.length;
+    if (this.status !== "ready") this.status = "ready";
+    return added.length;
   }
 
   /** Cancels the request in flight; the store can load again afterwards. */

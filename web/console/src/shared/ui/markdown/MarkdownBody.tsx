@@ -34,6 +34,21 @@ const LinkContext = createContext<ComponentType<InAppLinkProps>>(PlainInAppLink)
 /** Supplies the component that renders in-app links (the app passes its router link). */
 export const MarkdownLinkProvider = LinkContext.Provider;
 
+export interface InlineImageProps { src: string; alt: string }
+
+function PlainImage({ src, alt }: InlineImageProps) {
+  return <img src={src} alt={alt} />;
+}
+
+const ImageContext = createContext<ComponentType<InlineImageProps>>(PlainImage);
+
+/**
+ * Supplies the component that renders an inline image whose source passed
+ * `safeImageSrc` (default: an `<img>`). A page showing untrusted text can
+ * pass one that renders the alt text instead.
+ */
+export const MarkdownImageProvider = ImageContext.Provider;
+
 /** The image source to render, or `null` unless it is an inline raster `data:` URI. */
 export function safeImageSrc(raw: string): string | null {
   const url = raw.trim();
@@ -128,6 +143,7 @@ export function parseInline(text: string): InlineToken[] {
 
 function InlineContent({ text }: { text: string }) {
   const InAppLink = useContext(LinkContext);
+  const InlineImage = useContext(ImageContext);
   return (
     <>
       {parseInline(text).map((token, key) => {
@@ -138,7 +154,7 @@ function InlineContent({ text }: { text: string }) {
             return <code key={key}>{token.text}</code>;
           case "image": {
             const src = safeImageSrc(token.url);
-            return src ? <img key={key} src={src} alt={token.alt} /> : `[${token.alt || token.url}]`;
+            return src ? <InlineImage key={key} src={src} alt={token.alt} /> : `[${token.alt || token.url}]`;
           }
           case "link": {
             if (token.url.startsWith("#") && /^#[\w-]{1,200}$/.test(token.url)) {

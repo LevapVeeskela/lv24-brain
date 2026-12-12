@@ -12,7 +12,7 @@ import {
 import { useSession } from "@/entities/session";
 import {
   KindBadge, RecordLink, VISIBILITY_META, VisibilityBadge, canShare, givableVisibilities, isAuditedRead, isOwnRecord, isRecordKind,
-  isVisibility, narrows, toRecordRef, type KnowledgeRecord, type RecordRelation, type RecordViewer, type Visibility,
+  isVisibility, narrows, recordReview, toRecordRef, type KnowledgeRecord, type RecordRelation, type RecordViewer, type Visibility,
 } from "@/entities/record";
 import { RecordStore } from "../model/RecordStore";
 import { INVALID_ADDRESS } from "../model/address";
@@ -103,6 +103,7 @@ const RecordContent = observer(function RecordContent({ store, value, viewer, au
           {store.reason && <p data-testid="knowledge-record-audit-reason">{t("knowledge.record.auditReason", { reason: store.reason })}</p>}
         </Notice>
       )}
+      <ReviewNotice value={value} />
       <div className="knowledge-record-layout">
         <div className="knowledge-record-main">
           <Card className="knowledge-record-body" data-testid="knowledge-record-body">
@@ -210,7 +211,8 @@ function ProvenanceCard({ value, viewer }: { value: KnowledgeRecord; viewer: Rec
         : t("knowledge.provenance.otherUser", { id: value.createdBy }) },
     { label: t("knowledge.provenance.origin"), value: originText(provenance.origin, t), testId: "knowledge-provenance-origin" },
     { label: t("knowledge.provenance.trust"), value: provenance.trust || "—" },
-    { label: t("knowledge.provenance.reviewed"), value: provenance.reviewed ? t("knowledge.provenance.yes") : t("knowledge.provenance.no") },
+    { label: t("knowledge.provenance.reviewed"), testId: "knowledge-provenance-reviewed",
+      value: recordReview(provenance) === "reviewed" ? t("knowledge.provenance.yes") : t("knowledge.provenance.reviewNeeded") },
     { label: t("knowledge.provenance.session"), testId: "knowledge-provenance-session",
       value: provenance.session
         ? <Link to={`/sessions/${encodeURIComponent(provenance.session)}`} data-testid="knowledge-provenance-session-link">
@@ -230,6 +232,18 @@ function ProvenanceCard({ value, viewer }: { value: KnowledgeRecord; viewer: Rec
       <h2>{t("knowledge.provenance.title")}</h2>
       <KeyValue items={items} />
     </Card>
+  );
+}
+
+/** Quarantined records are left out of lists, search and context; the single read still returns them. */
+function ReviewNotice({ value }: { value: KnowledgeRecord }) {
+  const { t } = useI18n();
+  const review = recordReview(value.provenance);
+  if (review === "reviewed") return null;
+  return (
+    <Notice variant="warning" data-testid="knowledge-record-unreviewed-notice" data-review={review}>
+      {t(review === "unreviewed" ? "knowledge.record.unreviewed" : "knowledge.record.unknownOrigin")}
+    </Notice>
   );
 }
 

@@ -1,0 +1,5 @@
+.access-results { display: grid; gap: var(--space-3); }
+.access-page code { overflow-wrap: anywhere; }
+.access-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+.access-group summary { cursor: pointer; }
+.access-group-rows { margin: var(--space-1) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }

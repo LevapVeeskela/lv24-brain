@@ -2,6 +2,15 @@ import { homeEn } from "./parts/home";
 import { knowledgeEn } from "./parts/knowledge";
 import { recordEn } from "./parts/record";
 import { graphEn } from "./parts/graph";
+import { takeawaysEn } from "./parts/takeaways";
+import { inboxEn } from "./parts/inbox";
+import { workSessionEn } from "./parts/workSession";
+import { machineEn } from "./parts/machine";
+import { sessionsEn } from "./parts/sessions";
+import { machinesEn } from "./parts/machines";
+import { tokensEn } from "./parts/tokens";
+import { accountEn } from "./parts/account";
+import { accessEn } from "./parts/access";
 export const en = {
   "app.title": "LV24 Brain",
   "app.consoleName": "Server console",
@@ -141,6 +150,15 @@ export const en = {
   ...knowledgeEn,
   ...recordEn,
   ...graphEn,
+  ...takeawaysEn,
+  ...inboxEn,
+  ...workSessionEn,
+  ...machineEn,
+  ...sessionsEn,
+  ...machinesEn,
+  ...tokensEn,
+  ...accountEn,
+  ...accessEn,
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -2,6 +2,15 @@ import { homeZh } from "./parts/home";
 import { knowledgeZh } from "./parts/knowledge";
 import { recordZh } from "./parts/record";
 import { graphZh } from "./parts/graph";
+import { takeawaysZh } from "./parts/takeaways";
+import { inboxZh } from "./parts/inbox";
+import { workSessionZh } from "./parts/workSession";
+import { machineZh } from "./parts/machine";
+import { sessionsZh } from "./parts/sessions";
+import { machinesZh } from "./parts/machines";
+import { tokensZh } from "./parts/tokens";
+import { accountZh } from "./parts/account";
+import { accessZh } from "./parts/access";
 import type { Messages } from "./en";
 
 export const zh: Messages = {
@@ -143,4 +152,13 @@ export const zh: Messages = {
   ...knowledgeZh,
   ...recordZh,
   ...graphZh,
+  ...takeawaysZh,
+  ...inboxZh,
+  ...workSessionZh,
+  ...machineZh,
+  ...sessionsZh,
+  ...machinesZh,
+  ...tokensZh,
+  ...accountZh,
+  ...accessZh,
 };

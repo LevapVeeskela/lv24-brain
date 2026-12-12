@@ -15,6 +15,15 @@ describe("toApiError", () => {
     }
   });
 
+  it("reads details.record and ignores what it cannot use", () => {
+    const record = { kind: "note", id: "note_1", projectId: "apollo" };
+    expect(toApiError(409, { error: { code: "duplicate_record", message: "m", details: { record, extra: 1 } } }).details).toEqual({ record });
+    for (const details of [undefined, "x", { record: "x" }, { record: { kind: "note", id: "", projectId: "apollo" } }, { record: { kind: 1, id: "a", projectId: "b" } }]) {
+      expect(toApiError(409, { error: { code: "duplicate_record", message: "m", details } }).details).toEqual({});
+    }
+    expect(new ApiError(500, "x", "y").details).toEqual({});
+  });
+
   it("carries Retry-After", () => {
     expect(toApiError(429, {}, "12").retryAfterSeconds).toBe(12);
     expect(toApiError(429, {}, null).retryAfterSeconds).toBeUndefined();

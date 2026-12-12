@@ -213,4 +213,13 @@ describe("OffsetListStore", () => {
     await store.load();
     expect(store.error).toBeNull();
   });
+
+  it("appends rows read outside the paging at the end, without copies", async () => {
+    const store = new OffsetListStore<{ id: string }>(async () => ({ items: [{ id: "a" }, { id: "b" }], total: 2 }), { pageSize: 50, keyOf: (row) => row.id });
+    await store.load();
+    expect(store.append([{ id: "b" }, { id: "c" }])).toBe(1);
+    expect(store.items.map((row) => row.id)).toEqual(["a", "b", "c"]);
+    expect(store.offset).toBe(3);
+    expect(store.append([{ id: "c" }])).toBe(0);
+  });
 });

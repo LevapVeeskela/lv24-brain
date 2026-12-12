@@ -33,10 +33,11 @@ describe("record parsing", () => {
     expect(() => toRecord("note", [])).toThrow(InvalidRecordError);
   });
 
-  it("reads search hits with the Go field names the server sends today, and the documented ones", () => {
-    expect(toSearchHit({ ID: "n1", ProjectID: "apollo", Kind: "note", Title: "T", Snippet: "s", Score: 1.5, Tier: "" }))
+  it("reads search hits with the documented keys and refuses a hit without an id", () => {
+    expect(toSearchHit({ id: "n1", projectId: "apollo", kind: "note", title: "T", snippet: "s", score: 1.5, tier: "" }))
       .toEqual({ id: "n1", projectId: "apollo", kind: "note", title: "T", snippet: "s", score: 1.5, tier: "" });
     expect(toSearchHit({ id: "n2", projectId: "p", kind: "decision", title: "", snippet: "", score: 0, tier: "supported" }).tier).toBe("supported");
+    expect(() => toSearchHit({ ID: "n3", ProjectID: "p" })).toThrow(InvalidRecordError);
   });
 });
 

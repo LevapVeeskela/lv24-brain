@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/shared/api";
 import { apiError, fakeApi, json } from "@/entities/record/testing/fakeApi";
 import { EMPTY_FILTERS, FILTER_DEBOUNCE_MS, KnowledgeStore, filtersFromQuery, queryFromFilters } from "./KnowledgeStore";
-import { RecordStore, needsReason } from "./RecordStore";
+import { RecordStore } from "./RecordStore";
+import { needsAccessReason } from "@/shared/api";
 
 const PROJECTS = { items: [{ id: "apollo", name: "Apollo" }, { id: "borealis", name: "Borealis" }] };
 const note = (id: string, extra: Record<string, unknown> = {}) => ({ id, projectId: "apollo", title: `Note ${id}`, createdBy: "u1", visibility: "project", revision: 1, ...extra });
@@ -84,8 +85,8 @@ describe("KnowledgeStore", () => {
       if (request.path === "/v1/projects") return json(200, PROJECTS);
       if (request.path === "/v1/search") {
         return json(200, { items: [
-          { ID: "d2", ProjectID: "apollo", Kind: "decision", Title: "B", Snippet: "b", Score: 1, Tier: "" },
-          { ID: "n1", ProjectID: "apollo", Kind: "note", Title: "A", Snippet: "a", Score: 2, Tier: "" },
+          { id: "d2", projectId: "apollo", kind: "decision", title: "B", snippet: "b", score: 1, tier: "" },
+          { id: "n1", projectId: "apollo", kind: "note", title: "A", snippet: "a", score: 2, tier: "" },
         ] });
       }
       return json(200, { items: [] });
@@ -176,7 +177,7 @@ describe("RecordStore", () => {
     const store = new RecordStore(api, "note", "n1");
     await store.load();
     expect(store.reasonRequired).toBe(true);
-    expect(needsReason(store.record.error)).toBe(true);
+    expect(needsAccessReason(store.record.error)).toBe(true);
     await store.readWithReason("support request 17");
     expect(store.record.view).toBe("ready");
     expect(store.reasonRequired).toBe(false);

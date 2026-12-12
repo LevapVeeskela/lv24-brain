@@ -81,20 +81,33 @@ async function boundedBytes(body: ReadableStream<Uint8Array>, limit: number): Pr
 /**
  * A copy of `request` that can be sent once more, or `null`. One rule for
  * every body type: no body, or a body of at most `limit` bytes (JSON, text,
- * form data, Blob alike), read once from a clone without holding more than
- * that. A larger, consumed or locked body is not copied.
+ * form data, Blob alike). A larger, consumed or locked body is not copied.
+ *
+ * Two clones: one is read to measure the body (bounded), the other stays
+ * unread and is the replay. `clone()` is the one way the Fetch standard
+ * defines to duplicate a request: it keeps every property (method, headers,
+ * signal, credentials, mode, cache, redirect, referrer, integrity, keepalive)
+ * and never disturbs the original. The original must never be passed to the
+ * `Request` constructor: Chromium then marks it used even when `init.body`
+ * replaces the body, and the client's `fetch(request)` fails before the
+ * request leaves ("Cannot construct a Request with a Request object that has
+ * already been used").
  */
 export async function replayableCopy(request: Request, limit = MAX_REPLAY_BYTES): Promise<Request | null> {
   if (request.bodyUsed) return null;
-  let copy: Request;
+  let probe: Request;
+  let replay: Request;
   try {
-    copy = request.clone();
+    probe = request.clone();
+    replay = request.clone();
   } catch {
     return null;
   }
-  if (copy.body === null) return copy;
-  const bytes = await boundedBytes(copy.body, limit);
-  return bytes ? new Request(request, { body: bytes }) : null;
+  if (probe.body === null) return replay;
+  if (await boundedBytes(probe.body, limit)) return replay;
+  // Too large: release the unread copy's buffered data (not awaited, like the probe's cancel).
+  replay.body?.cancel().catch(() => undefined);
+  return null;
 }
 
 function withToken(request: Request, token: string): Request {

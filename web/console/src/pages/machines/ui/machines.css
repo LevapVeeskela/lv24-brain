@@ -1,0 +1,2 @@
+.machines-results { display: grid; gap: var(--space-3); }
+.machines-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }

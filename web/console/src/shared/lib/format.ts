@@ -105,3 +105,24 @@ export function formatList(items: readonly string[], locale: string, type: "and"
   const parts = items.filter((item) => item !== "");
   return new Intl.ListFormat(locale, type === "and" ? { type: "conjunction", style: "long" } : { type: "unit", style: "short" }).format(parts);
 }
+
+const unit = (value: number, name: "millisecond" | "second" | "minute" | "hour" | "day", locale: string, fraction = 0) =>
+  new Intl.NumberFormat(locale, { style: "unit", unit: name, unitDisplay: "short", maximumFractionDigits: fraction }).format(value);
+
+/**
+ * A duration in the locale's short units: milliseconds under a second, seconds
+ * (one decimal under ten) under a minute, minutes
+ * under an hour, then hours and minutes, then days and hours ("2 hr, 5 min").
+ */
+export function formatDuration(ms: number, locale: string): string {
+  if (Math.round(ms) < 1000) return unit(Math.max(0, Math.round(ms)), "millisecond", locale);
+  if (ms < 10_000) return unit(Math.round(ms / 100) / 10, "second", locale, 1);
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return unit(seconds, "second", locale);
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return unit(minutes, "minute", locale);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return formatList([unit(hours, "hour", locale), minutes % 60 ? unit(minutes % 60, "minute", locale) : ""], locale, "unit");
+  const days = Math.floor(hours / 24);
+  return formatList([unit(days, "day", locale), hours % 24 ? unit(hours % 24, "hour", locale) : ""], locale, "unit");
+}

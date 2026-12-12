@@ -1,21 +1,9 @@
 import { makeAutoObservable, runInAction } from "mobx";
-import { ApiError, type ApiClient } from "@/shared/api";
+import { isRefusal, needsAccessReason, type ApiClient } from "@/shared/api";
 import { ResourceStore, toLoadError } from "@/shared/lib";
 import {
   getRecord, listRecordRelations, shareRecord, type KnowledgeRecord, type RecordKind, type RecordRelation, type Visibility,
 } from "@/entities/record";
-
-/** The server refuses an admin's detail read of private data without a reason (access.require_reason). */
-export const ACCESS_REASON_REQUIRED = "access_reason_required";
-
-export function needsReason(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 400 && error.code === ACCESS_REASON_REQUIRED;
-}
-
-/** 403 or 404: the server will not show this to the caller (not a failure to retry). */
-export function isRefusal(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 403 || error.status === 404);
-}
 
 interface Relations {
   outgoing: RecordRelation[];
@@ -54,12 +42,12 @@ export class RecordStore {
    */
   get reasonRequired(): boolean {
     if (this.record.view !== "error") return false;
-    return needsReason(this.record.error) || (this.askedForReason && !isRefusal(this.record.error));
+    return needsAccessReason(this.record.error) || (this.askedForReason && !isRefusal(this.record.error));
   }
 
   /** Why the last read with a reason failed, shown inside the still-open dialog. */
   get reasonError(): unknown {
-    return this.reasonRequired && this.reason && !needsReason(this.record.error) ? this.record.error : null;
+    return this.reasonRequired && this.reason && !needsAccessReason(this.record.error) ? this.record.error : null;
   }
 
   /** The relations call was refused (403/404): "not available here", not an error. */
@@ -71,7 +59,7 @@ export class RecordStore {
     this.shareError = null;
     await this.record.load();
     runInAction(() => {
-      if (this.record.view === "error" && needsReason(this.record.error)) this.askedForReason = true;
+      if (this.record.view === "error" && needsAccessReason(this.record.error)) this.askedForReason = true;
     });
     if (this.record.view === "ready") await this.relations.load();
   }

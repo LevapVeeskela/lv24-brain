@@ -1,6 +1,22 @@
-/** The server's error envelope: `{ "error": { "code", "message" } }`. */
+/** The server's error envelope: `{ "error": { "code", "message", "details"? } }`. */
 export interface ErrorEnvelope {
-  error: { code: string; message: string };
+  error: { code: string; message: string; details?: ApiErrorDetails };
+}
+
+/** A record an error points at, as the server names it (kind, id and project). */
+export interface ErrorRecordRef {
+  kind: string;
+  id: string;
+  projectId: string;
+}
+
+/**
+ * The envelope's optional `details`, validated: only the members the console
+ * reads. Unknown members are ignored, as the contract asks.
+ */
+export interface ApiErrorDetails {
+  /** The existing record behind a refusal (duplicate_record, proposal_imported_elsewhere), when the caller may read it. */
+  record?: ErrorRecordRef;
 }
 
 /** An HTTP answer outside 2xx, with the envelope's code and message when present. */
@@ -11,6 +27,8 @@ export class ApiError extends Error {
     message: string,
     /** Seconds from `Retry-After`, when the server sent a number. */
     readonly retryAfterSeconds?: number,
+    /** The envelope's validated `details`; empty when the server sent none. */
+    readonly details: ApiErrorDetails = {},
   ) {
     super(message);
     this.name = "ApiError";
@@ -79,12 +97,31 @@ export function parseRetryAfter(value: string | null | undefined, now: number = 
   return Math.min(seconds, MAX_RETRY_AFTER_SECONDS);
 }
 
+function filledText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** `details.record` when all three members are non-empty strings; otherwise nothing. */
+function recordRefOf(value: unknown): ErrorRecordRef | undefined {
+  if (!isRecord(value)) return undefined;
+  const kind = filledText(value.kind);
+  const id = filledText(value.id);
+  const projectId = filledText(value.projectId);
+  return kind && id && projectId ? { kind, id, projectId } : undefined;
+}
+
+function detailsOf(value: unknown): ApiErrorDetails {
+  if (!isRecord(value)) return {};
+  const record = recordRefOf(value.record);
+  return record ? { record } : {};
+}
+
 /** Validates the envelope at the boundary: anything else becomes a generic code. */
 export function toApiError(status: number, body: unknown, retryAfter?: string | null): ApiError {
   const inner = isRecord(body) && isRecord(body.error) ? body.error : undefined;
-  const code = typeof inner?.code === "string" && inner.code.trim() ? inner.code.trim() : `http_${status}`;
-  const message = typeof inner?.message === "string" && inner.message.trim() ? inner.message.trim() : `HTTP ${status}`;
-  return new ApiError(status, code, message, parseRetryAfter(retryAfter));
+  const code = filledText(inner?.code) ?? `http_${status}`;
+  const message = filledText(inner?.message) ?? `HTTP ${status}`;
+  return new ApiError(status, code, message, parseRetryAfter(retryAfter), detailsOf(inner?.details));
 }
 
 /**

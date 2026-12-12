@@ -1,0 +1,22 @@
+/* Takeaways page (pages/takeaways). */
+.takeaways-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(10rem, 1fr); gap: var(--space-3); align-items: end; }
+.takeaways-tabs { min-width: 0; }
+.takeaways-results { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding-top: var(--space-3); }
+.takeaways-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.takeaways-card { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
+.takeaways-recommendation { margin: 0; font-size: var(--text-md); }
+.takeaways-trigger, .takeaways-body { margin: 0; }
+.takeaways-body { white-space: pre-wrap; color: var(--text-muted); }
+.takeaways-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.takeaways-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-2) var(--space-4); margin: 0; font-size: var(--text-sm); }
+.takeaways-facts dt { color: var(--text-muted); }
+.takeaways-facts dd { margin: 0; min-width: 0; }
+.takeaways-evidence h3 { margin: 0 0 var(--space-1); font-size: var(--text-sm); color: var(--text-muted); }
+.takeaways-evidence ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); }
+.takeaways-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.takeaways-vote { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.takeaways-confirm-subject { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .takeaways-filters { grid-template-columns: minmax(0, 1fr); }
+}
+.takeaways-filter-text { min-width: 0; }

@@ -1,0 +1,20 @@
+/* Proposals page (pages/inbox). */
+.inbox-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-3); align-items: end; }
+.inbox-results { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.inbox-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.inbox-card { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
+.inbox-card[data-status="dismissed"] { opacity: .8; }
+.inbox-card-title { margin: 0; font-size: var(--text-md); }
+.inbox-card-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.inbox-preview { min-width: 0; }
+.inbox-why p, .inbox-source p, .inbox-card-dates, .inbox-card-record { margin: 0; font-size: var(--text-sm); }
+.inbox-citations { margin: var(--space-1) 0 0; padding-left: var(--space-4); font-size: var(--text-sm); }
+.inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.inbox-confirm-subject { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.dialog.inbox-detail-dialog { width: min(720px, calc(100vw - 32px)); max-height: min(88vh, 900px); }
+.dialog.inbox-detail-dialog.dialog-fullscreen { width: 100vw; max-width: 100vw; max-height: 100dvh; }
+.inbox-detail { display: flex; flex-direction: column; gap: var(--space-3); color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.inbox-detail-section h3 { margin: 0 0 var(--space-1); font-size: var(--text-sm); color: var(--text-muted); }
+.inbox-detail-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-2) var(--space-4); margin: 0; font-size: var(--text-sm); }
+.inbox-detail-facts dt { color: var(--text-muted); }
+.inbox-detail-facts dd { margin: 0; min-width: 0; }

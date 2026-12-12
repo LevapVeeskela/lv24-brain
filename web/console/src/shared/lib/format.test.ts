@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatDate, formatDateTime, formatList, formatNumber, formatRelativeTime } from "./format";
+import { formatBytes, formatDate, formatDateTime, formatDuration, formatList, formatNumber, formatRelativeTime } from "./format";
 
 describe("Intl formatters", () => {
   const iso = "2026-03-04T05:06:07Z";
@@ -74,5 +74,19 @@ describe("formatList", () => {
     expect(formatList(["claude", "codex"], "ru")).toBe("claude и codex");
     expect(formatList(["a", "b"], "en", "unit")).toBe("a, b");
     expect(formatList([], "en")).toBe("");
+  });
+
+  it("formats durations in short units", () => {
+    expect(formatDuration(42_000, "en")).toBe("42 sec");
+    expect(formatDuration(5 * 60_000, "en")).toBe("5 min");
+    expect(formatDuration(125 * 60_000, "en")).toBe("2 hr, 5 min");
+    expect(formatDuration(120 * 60_000, "en")).toBe("2 hr");
+    expect(formatDuration(26 * 3_600_000, "en")).toBe("1 day, 2 hr");
+    expect(formatDuration(-5, "en")).toBe("0 ms");
+    expect(formatDuration(120, "en")).toBe("120 ms");
+    expect(formatDuration(999.6, "en")).toBe("1 sec");
+    expect(formatDuration(1500, "en")).toBe("1.5 sec");
+    expect(formatDuration(9_960, "en")).toBe("10 sec");
+    expect(formatDuration(5 * 60_000, "ru")).toBe("5 мин");
   });
 });

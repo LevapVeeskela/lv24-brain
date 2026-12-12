@@ -5,6 +5,8 @@ export type {
 } from "./model/types";
 export { RECORD_KIND_META, recordPath } from "./lib/kinds";
 export type { RecordKindMeta } from "./lib/kinds";
+export { recordReview } from "./lib/review";
+export type { RecordReview } from "./lib/review";
 export { VISIBILITY_META, canShare, givableVisibilities, isAuditedRead, isOwnRecord, narrows } from "./lib/visibility";
 export type { VisibilityMeta } from "./lib/visibility";
 export { InvalidRecordError, isRecordKind, isVisibility, toItems, toRecord, toRelation, toSearchHit } from "./api/parse";

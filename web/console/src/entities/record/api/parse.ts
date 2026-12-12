@@ -1,3 +1,4 @@
+import { fieldsOf, itemsOf, numberOf, textOf, textsOf, timeOf, type Fields } from "@/shared/lib";
 import { RECORD_KINDS, VISIBILITIES } from "../model/types";
 import type {
   KnowledgeRecord, RecordField, RecordKind, RecordListField, RecordRelation, RecordSource, SearchHit, Visibility,
@@ -11,20 +12,11 @@ export class InvalidRecordError extends Error {
   }
 }
 
-type Fields = Record<string, unknown>;
-
-function object(value: unknown, what: string): Fields {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new InvalidRecordError(what);
-  return value as Fields;
-}
-const text = (value: unknown): string => (typeof value === "string" ? value : "");
-const number = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
-/** Go zero times (`0001-01-01…`) mean "unset". */
-const time = (value: unknown): string => {
-  const raw = text(value);
-  return raw.startsWith("0001-") ? "" : raw;
-};
+const object = (value: unknown, what: string): Fields => fieldsOf(value, () => new InvalidRecordError(what));
+const text = textOf;
+const number = numberOf;
+const strings = textsOf;
+const time = timeOf;
 
 export function isRecordKind(value: unknown): value is RecordKind {
   return typeof value === "string" && (RECORD_KINDS as readonly string[]).includes(value);
@@ -107,31 +99,22 @@ export function toRecord(kind: RecordKind, value: unknown): KnowledgeRecord {
 
 /** `{items: [...]}` of a list endpoint. */
 export function toItems(value: unknown, what: string): unknown[] {
-  const raw = object(value, what);
-  if (raw.items === undefined || raw.items === null) return [];
-  if (!Array.isArray(raw.items)) throw new InvalidRecordError(what);
-  return raw.items;
+  return itemsOf(value, () => new InvalidRecordError(what));
 }
 
-/**
- * A search hit with the documented SearchHit keys. Temporary: servers before
- * 0.34 send the Go field names (`ID`, `ProjectID`, …); both are read until
- * the server package that fixes the keys is committed, then the PascalCase
- * fallback goes.
- */
+/** One hit of `GET /v1/search`, parsed at the boundary (the documented SearchHit keys). */
 export function toSearchHit(value: unknown): SearchHit {
   const raw = object(value, "search hit");
-  const pick = (camel: string, pascal: string) => raw[camel] ?? raw[pascal];
-  const id = text(pick("id", "ID"));
+  const id = text(raw.id);
   if (!id) throw new InvalidRecordError("search hit");
   return {
     id,
-    projectId: text(pick("projectId", "ProjectID")),
-    kind: text(pick("kind", "Kind")),
-    title: text(pick("title", "Title")),
-    snippet: text(pick("snippet", "Snippet")),
-    score: number(pick("score", "Score")),
-    tier: text(pick("tier", "Tier")),
+    projectId: text(raw.projectId),
+    kind: text(raw.kind),
+    title: text(raw.title),
+    snippet: text(raw.snippet),
+    score: number(raw.score),
+    tier: text(raw.tier),
   };
 }
 

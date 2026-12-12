@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderStatic } from "../../lib/testing";
-import { MAX_BODY_LENGTH, MarkdownBody, MarkdownLinkProvider, parseInline, safeImageSrc, truncateBody, type InAppLinkProps } from "./MarkdownBody";
+import {
+  MAX_BODY_LENGTH, MarkdownBody, MarkdownImageProvider, MarkdownLinkProvider, parseInline, safeImageSrc, truncateBody, type InAppLinkProps, type InlineImageProps,
+} from "./MarkdownBody";
 
 const render = (body: string) => renderStatic(<MarkdownBody body={body} />);
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
@@ -57,6 +59,13 @@ describe("MarkdownBody", () => {
     expect(render(`![dot](${PNG})`)).toContain(`<img src="${PNG}" alt="dot"/>`);
     expect(render("![svg](data:image/svg+xml;base64,PHN2Zz4=)")).not.toContain("<img");
     expect(safeImageSrc("https://example.test/a.png")).toBeNull();
+  });
+
+  it("renders an allowed image through the injected image component", () => {
+    const AltOnly = ({ alt }: InlineImageProps) => <span>alt:{alt}</span>;
+    const html = renderStatic(<MarkdownImageProvider value={AltOnly}><MarkdownBody body={`![dot](${PNG})`} /></MarkdownImageProvider>);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("alt:dot");
   });
 
   it("renders over-long labels and URLs as text", () => {

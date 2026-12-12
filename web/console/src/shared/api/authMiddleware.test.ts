@@ -293,4 +293,39 @@ describe("replayableCopy", () => {
     // The original is still sendable after the size check.
     expect(large.bodyUsed).toBe(false);
   });
+
+  it("never hands the original to the Request constructor and leaves it sendable", async () => {
+    const original = new Request(`${BASE}/v1/tokens`, { method: "POST", body: JSON.stringify({ name: "ci" }), headers: { "Content-Type": "application/json" } });
+    const Native = globalThis.Request;
+    const inputs: unknown[] = [];
+    // Chromium marks a Request used when it is the constructor's input, even with init.body.
+    class Watched extends Native {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        inputs.push(input);
+        super(input, init);
+      }
+    }
+    vi.stubGlobal("Request", Watched);
+    let copy: Request | null;
+    try {
+      copy = await replayableCopy(original);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(inputs.some((input) => input instanceof Native)).toBe(false);
+    expect(original.bodyUsed).toBe(false);
+    // What a browser fetch does with the original: it must still be usable, and carry its body.
+    expect(await new Request(original).text()).toBe(`{"name":"ci"}`);
+    expect(copy?.method).toBe("POST");
+    expect(copy?.headers.get("Content-Type")).toBe("application/json");
+    expect(await copy?.text()).toBe(`{"name":"ci"}`);
+  });
+
+  it("keeps the replay's signal tied to the original's", async () => {
+    const controller = new AbortController();
+    const original = new Request(`${BASE}/v1/tokens`, { method: "POST", body: "x", signal: controller.signal });
+    const copy = await replayableCopy(original);
+    controller.abort();
+    expect(copy?.signal.aborted).toBe(true);
+  });
 });

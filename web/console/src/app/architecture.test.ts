@@ -181,7 +181,8 @@ export function violations(): string[] {
   for (const file of walk(SRC)) {
     const from = locate(file);
     if (!from) continue;
-    const isTest = /\.test\.tsx?$/.test(file);
+    // Test files and test helpers (testing/ directories, never imported by production code: see testOnlyImports) may deep-import.
+    const isTest = isTestOnlyFile(file);
     for (const specifier of imports(readFileSync(file, "utf8"))) {
       const to = locate(resolveSpecifier(file, specifier));
       const where = `${relative(SRC, file)} → ${specifier}`;

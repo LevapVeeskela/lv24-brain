@@ -2,6 +2,15 @@ import { homeRu } from "./parts/home";
 import { knowledgeRu } from "./parts/knowledge";
 import { recordRu } from "./parts/record";
 import { graphRu } from "./parts/graph";
+import { takeawaysRu } from "./parts/takeaways";
+import { inboxRu } from "./parts/inbox";
+import { workSessionRu } from "./parts/workSession";
+import { machineRu } from "./parts/machine";
+import { sessionsRu } from "./parts/sessions";
+import { machinesRu } from "./parts/machines";
+import { tokensRu } from "./parts/tokens";
+import { accountRu } from "./parts/account";
+import { accessRu } from "./parts/access";
 import type { Messages } from "./en";
 
 export const ru: Messages = {
@@ -143,4 +152,13 @@ export const ru: Messages = {
   ...knowledgeRu,
   ...recordRu,
   ...graphRu,
+  ...takeawaysRu,
+  ...inboxRu,
+  ...workSessionRu,
+  ...machineRu,
+  ...sessionsRu,
+  ...machinesRu,
+  ...tokensRu,
+  ...accountRu,
+  ...accessRu,
 };

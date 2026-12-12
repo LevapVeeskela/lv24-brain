@@ -1,0 +1,7 @@
+.sessions-browser { display: grid; gap: var(--space-4); }
+.sessions-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-3); align-items: start; }
+.sessions-filter-user { grid-column: 1 / -1; }
+.sessions-results { display: grid; gap: var(--space-3); }
+@media (max-width: 767px) {
+  .sessions-filters { grid-template-columns: minmax(0, 1fr); }
+}

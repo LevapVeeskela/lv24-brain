@@ -5,7 +5,7 @@ import { restoreFocusIfConnected } from "../lib/focus";
 export interface ConfirmDialogProps
   extends Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "children" | "open" | "onCancel"> {
   open: boolean;
-  title: string;
+  title: ReactNode;
   children: ReactNode;
   confirmLabel: string;
   cancelLabel: string;
