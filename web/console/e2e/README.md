@@ -24,6 +24,7 @@ node web/console/e2e/stand/stand.mjs down            # stop, remove the containe
 | `--port <n>` | up | Server port; default `18451`. A port in use is refused. |
 | `--placeholder-ok` | up | Start without a console build (the server shows its placeholder page). |
 | `--login-rate-limit <n>` | up | Sign-in attempts per minute per address and per account; off by default. |
+| `--dev-port <port>` | up | The browser opens the console through `vite dev` on this port, which proxies the API to the stand: `BRAIN_CONSOLE_API=http://127.0.0.1:<stand port> npx vite --port <port> --strictPort` in `web/console`. Sets the server's public address to the dev server, so sign-in works there and not on the stand's own port. |
 | `--graph-nodes <n>` | seed | Graph fixture size, 50 to 5000; default 300. `5000` is the spec §6 fixture. |
 | `--keep-data` | down | Remove the container but keep the state directory. |
 | `--name <suffix>` | all | A second stand (see below). |

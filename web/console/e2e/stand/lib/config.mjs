@@ -29,6 +29,7 @@ export class RefusalError extends Error {}
  * @property {boolean} keepData
  * @property {number} graphNodes
  * @property {number} loginRateLimit sign-ins per minute for up; 0 turns the limit off
+ * @property {number} devPort up: the Vite dev server port the browser uses; 0 = the server itself
  * @property {string} [login] the login of `creds`
  */
 
@@ -50,6 +51,7 @@ export function parseStandArgs(argv) {
         "keep-data": { type: "boolean" },
         "graph-nodes": { type: "string" },
         "login-rate-limit": { type: "string" },
+        "dev-port": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -68,6 +70,7 @@ export function parseStandArgs(argv) {
     keepData: values["keep-data"] === true,
     graphNodes: parseGraphNodes(values["graph-nodes"]),
     loginRateLimit: parseLoginRateLimit(values["login-rate-limit"]),
+    devPort: parseDevPort(values["dev-port"]),
   };
   if (command === "creds") {
     if (rest.length !== 1) throw new UsageError("creds needs exactly one login, for example: creds carol");
@@ -87,6 +90,14 @@ export function parseName(value) {
     throw new UsageError("--name must be 1-20 characters of a-z, 0-9 and -");
   }
   return value;
+}
+
+/** @param {string | undefined} value */
+function parseDevPort(value) {
+  if (value === undefined) return 0;
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || port < 1024 || port > 65535) throw new UsageError("--dev-port must be a port from 1024 to 65535");
+  return port;
 }
 
 /** @param {string | undefined} value */
@@ -131,6 +142,7 @@ export function usage() {
     `  --port <port>       server port for up (default ${DEFAULT_PORT})`,
     "  --placeholder-ok    up: start without a console build (placeholder page)",
     "  --login-rate-limit <n>  up: sign-ins per minute per address and per account (default: off)",
+    "  --dev-port <port>   up: the browser opens the console through `vite dev` on this port (sets the public address)",
     `  --graph-nodes <n>   seed: graph size, ${DEFAULT_GRAPH_NODES} by default, up to ${MAX_GRAPH_NODES}`,
     "  --keep-data         down: stop the container and keep the state directory",
   ].join("\n");

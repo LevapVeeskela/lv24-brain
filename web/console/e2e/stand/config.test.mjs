@@ -11,6 +11,7 @@ test("parses a command with defaults", () => {
   assert.deepEqual(args, {
     command: "up", name: "", port: DEFAULT_PORT, placeholderOk: false, keepData: false, graphNodes: DEFAULT_GRAPH_NODES,
     loginRateLimit: 0,
+    devPort: 0,
   });
 });
 
@@ -85,4 +86,7 @@ test("--name accepts only [a-z0-9-]{1,20}", () => {
 test("--login-rate-limit is off by default and takes a positive number", () => {
   assert.equal(parseStandArgs(["up"]).loginRateLimit, 0);
   assert.equal(parseStandArgs(["up", "--login-rate-limit", "5"]).loginRateLimit, 5);
+  assert.equal(parseStandArgs(["up", "--dev-port", "5173"]).devPort, 5173);
+  assert.throws(() => parseStandArgs(["up", "--dev-port", "80"]), UsageError);
+  assert.throws(() => parseStandArgs(["up", "--dev-port", "x"]), UsageError);
 });

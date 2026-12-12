@@ -138,7 +138,9 @@ async function up(args, deps, names, stateDir) {
   const url = `http://127.0.0.1:${port}`;
   const env = serverEnvironment(deps.env, {
     BRAIN_ADDR: `127.0.0.1:${port}`,
-    BRAIN_PUBLIC_URL: url,
+    // With --dev-port the browser talks to `vite dev`, which proxies to this server:
+    // the public address (the Origin the cookie calls must carry) is the dev server.
+    BRAIN_PUBLIC_URL: args.devPort ? `http://127.0.0.1:${args.devPort}` : url,
     BRAIN_CONSOLE_INSECURE_COOKIES: "1",
     BRAIN_JWT_SECRET: secrets.jwtSecret,
     BRAIN_BOOTSTRAP_ADMIN_LOGIN: "alice",
