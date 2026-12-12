@@ -1,3 +1,7 @@
+import { homeRu } from "./parts/home";
+import { knowledgeRu } from "./parts/knowledge";
+import { recordRu } from "./parts/record";
+import { graphRu } from "./parts/graph";
 import type { Messages } from "./en";
 
 export const ru: Messages = {
@@ -100,6 +104,8 @@ export const ru: Messages = {
   "reason.label": "Причина",
   "reason.hint": "Не меньше {min} символов. Причина записывается в журнал доступа, который видит пользователь.",
   "reason.tooShort": "Введите не меньше {min} символов.",
+  "reason.tooLong": "Не больше {max} символов.",
+  "reason.remaining": "{count, plural, =0 {Символов больше не осталось} one {Остался # символ} few {Осталось # символа} many {Осталось # символов} other {Осталось # символа}}",
   "reason.confirm": "Продолжить",
   "markdown.truncated": "Текст длиннее 1 МиБ; показано только начало.",
   "errors.reload": "Перезагрузить",
@@ -133,4 +139,8 @@ export const ru: Messages = {
   "auth.login.pageAddress": "Адрес этой страницы: {origin}",
   "auth.login.preferences": "Настройки отображения",
   "app.roleBadge": "Роль: {role}",
+  ...homeRu,
+  ...knowledgeRu,
+  ...recordRu,
+  ...graphRu,
 };

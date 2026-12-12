@@ -23,7 +23,7 @@ export { MAX_BODY_LENGTH, MarkdownBody, MarkdownLinkProvider, parseInline, safeI
 export type { InAppLinkProps, InlineToken } from "./markdown";
 export { Notice } from "./Notice";
 export { PageHeader } from "./PageHeader";
-export { DEFAULT_REASON_MIN_LENGTH, ReasonDialog, validReason } from "./ReasonDialog";
+export { DEFAULT_REASON_MIN_LENGTH, MAX_REASON_LENGTH, normalizeReason, ReasonDialog, validReason } from "./ReasonDialog";
 export type { ReasonDialogProps } from "./ReasonDialog";
 export { Select } from "./Select";
 export { Table, tableLayoutFor } from "./Table";

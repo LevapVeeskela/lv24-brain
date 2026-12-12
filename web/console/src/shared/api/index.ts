@@ -5,6 +5,6 @@ export { createApiClient, networkAwareFetch } from "./client";
 export type { ApiClient, ApiClientOptions, ClientFetch } from "./client";
 export { ApiError, CONSOLE_CHECK_FAILED, MAX_RETRY_AFTER_SECONDS, NetworkError, SessionChangingError, SessionRetryError, describeError, parseRetryAfter, toApiError } from "./errors";
 export type { ErrorDescription, ErrorEnvelope, ErrorKind } from "./errors";
-export { expectData, expectNoContent } from "./expectData";
+export { expectBody, expectData, expectNoContent } from "./expectData";
 export type { ClientResult } from "./expectData";
 export type { components, paths } from "./generated/schema";

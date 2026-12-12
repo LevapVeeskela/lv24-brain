@@ -1,3 +1,7 @@
+import { homeEn } from "./parts/home";
+import { knowledgeEn } from "./parts/knowledge";
+import { recordEn } from "./parts/record";
+import { graphEn } from "./parts/graph";
 export const en = {
   "app.title": "LV24 Brain",
   "app.consoleName": "Server console",
@@ -98,6 +102,8 @@ export const en = {
   "reason.label": "Reason",
   "reason.hint": "At least {min} characters. The reason is written to the access log the user can read.",
   "reason.tooShort": "Enter at least {min} characters.",
+  "reason.tooLong": "At most {max} characters.",
+  "reason.remaining": "{count, plural, =0 {No characters left} one {# character left} other {# characters left}}",
   "reason.confirm": "Continue",
   "markdown.truncated": "The text is longer than 1 MiB; only the beginning is shown.",
   "errors.reload": "Reload",
@@ -131,6 +137,10 @@ export const en = {
   "auth.login.pageAddress": "Address of this page: {origin}",
   "auth.login.preferences": "Display settings",
   "app.roleBadge": "Role: {role}",
+  ...homeEn,
+  ...knowledgeEn,
+  ...recordEn,
+  ...graphEn,
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -64,6 +64,41 @@ function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 }
 
+/**
+ * Exact forms allowed in the graph chunks only (vite.config.ts groups "graph"
+ * and "vendor-graph"; reasons in src/widgets/graph/README.md). Each match is
+ * removed before the rules run, so anything else in those chunks, and the
+ * same constructs in every other chunk, are still reported.
+ * @type {Array<{ chunk: RegExp, form: RegExp, why: string }>}
+ */
+export const GRAPH_CHUNK_ALLOWANCES = [
+  {
+    chunk: /^assets\/graph-[\w-]+\.js$/,
+    form: /new Worker\(new URL\(`\/assets\/graph-layout\.worker-[\w-]+\.js`,``\+import\.meta\.url\),\{type:`module`/g,
+    why: "Vite's module worker for the layout: a same-origin file (worker-src falls back to script-src 'self')",
+  },
+  {
+    chunk: /^assets\/graph-[\w-]+\.js$/,
+    form: /URL\.createObjectURL\([\w$]+\),[\w$]+=[\w$]+\.createElement\(`a`\)/g,
+    why: "PNG and JSON export: a Blob saved through <a download>; nothing is loaded from the URL",
+  },
+  {
+    chunk: /^assets\/vendor-graph-[\w-]+\.js$/,
+    form: /new Blob\(\[[\w$]+\],\{type:`image\/svg\+xml`\}\),[\w$]+=URL\.createObjectURL\([\w$]+\)/g,
+    why: "sigma's SVG image attachments for edge labels, a feature the console does not use (img-src would block it anyway)",
+  },
+];
+
+/**
+ * The code of one chunk with its allowed graph forms removed.
+ * @param {string} name
+ * @param {string} code
+ * @returns {string}
+ */
+function withoutAllowedForms(name, code) {
+  return GRAPH_CHUNK_ALLOWANCES.reduce((text, { chunk, form }) => (chunk.test(name) ? text.replace(form, "") : text), code);
+}
+
 /** The third-party chunk (vite.config.ts codeSplitting group "vendor"). */
 /** @param {string} name */
 export const isVendorChunk = (name) => /(^|\/)vendor-[^/]*\.js$/.test(name);
@@ -92,7 +127,7 @@ const OWN_CODE_RULES = [
 export function assetProblems(name, text) {
   const problems = [];
   if (/sourceMappingURL\s*=/.test(text)) problems.push(`${name}: source-map reference`);
-  const code = stripComments(text);
+  const code = withoutAllowedForms(name, stripComments(text));
   /** @type {Array<[RegExp, string]>} */
   const rules = [
     [/\bnew\s+Function\s*\(/, "new Function"],

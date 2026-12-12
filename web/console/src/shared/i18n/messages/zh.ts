@@ -1,3 +1,7 @@
+import { homeZh } from "./parts/home";
+import { knowledgeZh } from "./parts/knowledge";
+import { recordZh } from "./parts/record";
+import { graphZh } from "./parts/graph";
 import type { Messages } from "./en";
 
 export const zh: Messages = {
@@ -100,6 +104,8 @@ export const zh: Messages = {
   "reason.label": "理由",
   "reason.hint": "至少 {min} 个字符。理由会写入用户可查看的访问日志。",
   "reason.tooShort": "请输入至少 {min} 个字符。",
+  "reason.tooLong": "最多 {max} 个字符。",
+  "reason.remaining": "{count, plural, other {还可输入 # 个字符}}",
   "reason.confirm": "继续",
   "markdown.truncated": "文本超过 1 MiB，仅显示开头部分。",
   "errors.reload": "重新加载",
@@ -133,4 +139,8 @@ export const zh: Messages = {
   "auth.login.pageAddress": "此页面的地址：{origin}",
   "auth.login.preferences": "显示设置",
   "app.roleBadge": "角色：{role}",
+  ...homeZh,
+  ...knowledgeZh,
+  ...recordZh,
+  ...graphZh,
 };

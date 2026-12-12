@@ -55,7 +55,17 @@ export default defineConfig({
     cssCodeSplit: true,
     rolldownOptions: {
       // Third-party code in its own chunk, so the build scan can hold our chunks to stricter rules.
-      output: { codeSplitting: { groups: [{ name: "vendor", test: /[\\/]node_modules[\\/]/ }] } },
+      // The graph renderer libraries and the graph widget get chunks of their own (loaded only by the
+      // graph pages), named so the build scan can scope its allowances to them; earlier groups win.
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-graph", test: /[\\/]node_modules[\\/](?:sigma|graphology[^\\/]*|events|mnemonist|pandemonium|obliterator)[\\/]/ },
+            { name: "graph", test: /[\\/]src[\\/]widgets[\\/]graph[\\/](?!renderer[\\/])/, includeDependenciesRecursively: false },
+            { name: "vendor", test: /[\\/]node_modules[\\/]/ },
+          ],
+        },
+      },
     },
   },
   test: {

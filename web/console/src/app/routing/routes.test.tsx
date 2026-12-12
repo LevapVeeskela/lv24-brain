@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import type { RouteObject } from "react-router";
 import { InMemorySessionGateway, SessionProvider, SessionStore } from "@/entities/session";
+import { ApiProvider, createApiClient } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 import { renderStatic } from "@/shared/lib/testing";
 import { PAGE_LOADERS } from "./pageLoaders";
@@ -32,6 +33,9 @@ describe("router", () => {
     const Component = await PAGE_LOADERS[id]();
     const session = new SessionStore(new InMemorySessionGateway(null));
     session.setPrincipal(null);
-    expect(renderStatic(createElement(SessionProvider, { session }, createElement(Component)))).toContain(`data-testid="${testId}"`);
+    // Pages read the client from context; a static render never calls it.
+    const client = createApiClient({ baseUrl: "http://console.example.test", fetch: () => Promise.reject(new Error("no network in this test")) });
+    const page = createElement(ApiProvider, { client }, createElement(SessionProvider, { session }, createElement(Component)));
+    expect(renderStatic(page)).toContain(`data-testid="${testId}"`);
   });
 });

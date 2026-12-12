@@ -38,4 +38,15 @@ describe("ReasonDialog", () => {
     expect(html).toMatch(/disabled=""[^>]*data-testid="reason-dialog-confirm-btn"/);
     expect(html).toContain('minLength="12"');
   });
+
+  it("describes the textarea by the last failure when there is one", () => {
+    const html = renderStatic(<ReasonDialog open={false} onConfirm={() => undefined} onCancel={() => undefined} error={<p>Network down</p>} />);
+    const describedIds = /aria-describedby="([^"]+)"[^>]*data-testid="reason-dialog-input"/.exec(html)?.[1]?.split(" ") ?? [];
+    const failureId = /<div id="([^"]+)" data-testid="reason-dialog-failure"><p>Network down<\/p><\/div>/.exec(html)?.[1];
+    expect(failureId).toBeTruthy();
+    expect(describedIds).toContain(failureId);
+    const clean = renderStatic(<ReasonDialog open={false} onConfirm={() => undefined} onCancel={() => undefined} />);
+    expect(clean).not.toContain("reason-dialog-failure");
+    expect(clean).not.toMatch(/aria-describedby="[^"]*-failure/);
+  });
 });

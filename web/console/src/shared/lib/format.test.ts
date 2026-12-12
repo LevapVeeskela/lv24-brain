@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatDate, formatDateTime, formatNumber, formatRelativeTime } from "./format";
+import { formatBytes, formatDate, formatDateTime, formatList, formatNumber, formatRelativeTime } from "./format";
 
 describe("Intl formatters", () => {
   const iso = "2026-03-04T05:06:07Z";
@@ -64,5 +64,15 @@ describe("Intl formatters", () => {
     expect(formatBytes(512, "en")).toBe("512 byte");
     expect(formatBytes(1500, "en")).toBe("1.5 kB");
     expect(formatBytes(5_000_000, "en")).toBe("5 MB");
+  });
+});
+
+describe("formatList", () => {
+  it("joins items the locale's way and drops empty ones", () => {
+    expect(formatList(["claude", "codex"], "en")).toBe("claude and codex");
+    expect(formatList(["claude", "", "codex", "cursor"], "en")).toBe("claude, codex, and cursor");
+    expect(formatList(["claude", "codex"], "ru")).toBe("claude и codex");
+    expect(formatList(["a", "b"], "en", "unit")).toBe("a, b");
+    expect(formatList([], "en")).toBe("");
   });
 });

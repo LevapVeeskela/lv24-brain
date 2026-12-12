@@ -162,7 +162,10 @@ small on purpose: one store per page, no shared query cache.
 3. **The call:** `expectData(api.GET(path, { params, signal }))` (`@/shared/api`) resolves the
    data or throws the `ApiError` with the server's envelope and `Retry-After`; a success
    without a body (204) is not cast to data, it throws. For calls that answer 204 use
-   `expectNoContent(...)`. Pass the store's `signal`, always.
+   `expectNoContent(...)`. Pass the store's `signal`, always. For an operation whose OpenAPI
+   entry declares no response schema (`data` typed `never`), `expectBody(...)` resolves the
+   parsed JSON as `unknown`: parse it at the boundary (the record pages do, in
+   `entities/record/api/parse.ts`).
 4. **Lists:** `OffsetListStore<Row>(loader, { pageSize, keyOf })` (`@/shared/lib`):
    - `load()`: a new query (first load, filter change, retry of a failed first page): rows
      cleared, the loading view;

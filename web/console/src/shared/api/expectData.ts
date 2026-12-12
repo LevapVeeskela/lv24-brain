@@ -25,3 +25,16 @@ export async function expectNoContent(call: Promise<ClientResult<unknown>>): Pro
   const { error, response } = await call;
   if (!response.ok) throw toApiError(response.status, error, response.headers.get("Retry-After"));
 }
+
+/**
+ * The parsed JSON of a successful call whose OpenAPI operation declares no
+ * response schema (`content?: never`): openapi-fetch still parses the body,
+ * but types it as nothing. Returned as `unknown`, so the caller validates it
+ * at the boundary (a parse function per resource). Failures throw the ApiError.
+ */
+export async function expectBody(call: Promise<ClientResult<unknown>>): Promise<unknown> {
+  const { data, error, response } = await call;
+  if (!response.ok) throw toApiError(response.status, error, response.headers.get("Retry-After"));
+  if (data === undefined) throw new ApiError(response.status, "empty_response", "the server answered without a body");
+  return data;
+}

@@ -96,3 +96,12 @@ export function formatBytes(value: number | undefined, locale: string): string {
     maximumFractionDigits: index === 0 ? 0 : 1,
   }).format(amount);
 }
+
+/**
+ * A list joined the locale's way: `"and"` ("a, b and c") or `"unit"` for
+ * parts of one line ("claude, laptop, 5 min ago"). Empty items are dropped.
+ */
+export function formatList(items: readonly string[], locale: string, type: "and" | "unit" = "and"): string {
+  const parts = items.filter((item) => item !== "");
+  return new Intl.ListFormat(locale, type === "and" ? { type: "conjunction", style: "long" } : { type: "unit", style: "short" }).format(parts);
+}
