@@ -57,6 +57,19 @@ func maxWritableVisibility(ctx context.Context) domain.Visibility {
 	}
 }
 
+// visibilityNotAllowedCode is the 403 code of a visibility wider than the
+// caller's role may give (mayGiveVisibility). It is distinct from the
+// generic "forbidden" of a role, scope or project refusal so a client can
+// offer a narrower visibility; the status stays 403, so a client that maps
+// by status is unaffected.
+const visibilityNotAllowedCode = "visibility_not_allowed"
+
+// writeVisibilityNotAllowed answers the refusal of a visibility the caller's
+// role cannot give to what ("record", "takeaway", "session").
+func writeVisibilityNotAllowed(w http.ResponseWriter, what string, v domain.Visibility) {
+	writeErrorCode(w, http.StatusForbidden, visibilityNotAllowedCode, "your role cannot give a "+what+" visibility "+string(v))
+}
+
 // mayGiveVisibility reports whether the caller may give a record visibility v.
 func mayGiveVisibility(ctx context.Context, v domain.Visibility) bool {
 	max := maxWritableVisibility(ctx)
@@ -92,7 +105,7 @@ func (a *API) createVisibility(w http.ResponseWriter, r *http.Request, raw *stri
 		}
 	}
 	if !mayGiveVisibility(ctx, requested) {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "your role cannot give a record visibility "+string(requested))
+		writeVisibilityNotAllowed(w, "record", requested)
 		return nil, false
 	}
 	return ports.WithWriteVisibility(ctx, requested), true
@@ -313,7 +326,7 @@ func (a *API) shareRecord(w http.ResponseWriter, r *http.Request) {
 func (a *API) allowShare(w http.ResponseWriter, r *http.Request, current reviewRecordShape, target domain.Visibility) bool {
 	ctx := r.Context()
 	if !mayGiveVisibility(ctx, target) {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "your role cannot give a record visibility "+string(target))
+		writeVisibilityNotAllowed(w, "record", target)
 		return false
 	}
 	if !callerCan(ctx, domain.CapManageProjects) && !a.allowOwnerShare(w, r, current) {

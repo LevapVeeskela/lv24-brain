@@ -111,7 +111,8 @@ func withCode(err error, code string) error {
 }
 
 // ErrorCode returns the server's error code carried by err: the code of a
-// 400 or 403 envelope, of a ConflictError or of an APIError; "" when none.
+// 400, 403 or 404 envelope, of a ConflictError or of an APIError; "" when
+// none (a body that is not the JSON error envelope).
 func ErrorCode(err error) string {
 	var coded *codedError
 	if errors.As(err, &coded) {
@@ -464,7 +465,9 @@ func (c *Client) responseError(method, path string, status int, payload []byte, 
 	case http.StatusForbidden:
 		return withCode(fmt.Errorf("httpclient: %s %s: %w", method, path, ErrForbidden), code)
 	case http.StatusNotFound:
-		return fmt.Errorf("httpclient: %s %s: %w", method, path, domain.ErrNotFound)
+		// The code is kept (ErrorCode) so a caller can tell a server's JSON
+		// 404 from the plain 404 of a route the server does not have.
+		return withCode(fmt.Errorf("httpclient: %s %s: %w", method, path, domain.ErrNotFound), code)
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		if message == "" {
 			return withCode(fmt.Errorf("httpclient: %s %s: %w", method, path, domain.ErrValidation), code)

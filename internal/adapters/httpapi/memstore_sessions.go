@@ -116,6 +116,9 @@ func workSessionMatches(session ports.WorkSession, filter ports.WorkSessionFilte
 		filter.Key != "" && !strings.HasSuffix(session.ID, "-"+filter.Harness+"-"+filter.Key),
 		filter.Status != "" && session.Status != filter.Status,
 		!filter.Since.IsZero() && session.StartedAt.Before(filter.Since),
+		!filter.Until.IsZero() && session.StartedAt.After(filter.Until),
+		filter.Outcome != "" && session.Outcome != string(filter.Outcome),
+		filter.NativeID != "" && session.NativeID != filter.NativeID,
 		!filter.UpdatedSince.IsZero() && session.UpdatedAt.Before(filter.UpdatedSince):
 		return false
 	}

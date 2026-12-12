@@ -113,6 +113,10 @@ func (a *API) graphRequest(w http.ResponseWriter, r *http.Request) (graphRequest
 			req.scope = graphScopeMe
 			break
 		}
+		// Order: the capability first (403, so a member learns nothing about
+		// which users exist), then the subject's existence (404), then the
+		// reason (400), as for a record: a missing one is 404 whatever the
+		// headers say.
 		if !callerCan(r.Context(), domain.CapReadOthersPrivate) {
 			writeErrorCode(w, http.StatusForbidden, "forbidden", "the graph of another user needs an admin")
 			return req, false

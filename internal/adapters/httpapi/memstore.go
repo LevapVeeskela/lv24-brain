@@ -821,6 +821,12 @@ func (m *MemoryStore) CreateNote(ctx context.Context, note domain.Note) (NoteRec
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createNoteLocked(ctx, note)
+}
+
+// createNoteLocked stores a validated note with an id; the caller holds
+// m.mu.
+func (m *MemoryStore) createNoteLocked(ctx context.Context, note domain.Note) (NoteRecord, domain.SyncRevision, error) {
 	if _, ok := m.projects[note.ProjectID]; !ok {
 		return NoteRecord{}, domain.SyncRevision{}, domain.ErrNotFound
 	}
@@ -944,6 +950,12 @@ func (m *MemoryStore) CreateDecision(ctx context.Context, decision domain.Decisi
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createDecisionLocked(ctx, decision)
+}
+
+// createDecisionLocked stores a validated decision with an id; the caller holds
+// m.mu.
+func (m *MemoryStore) createDecisionLocked(ctx context.Context, decision domain.Decision) (DecisionRecord, domain.SyncRevision, error) {
 	if _, ok := m.projects[decision.ProjectID]; !ok {
 		return DecisionRecord{}, domain.SyncRevision{}, domain.ErrNotFound
 	}
@@ -1077,6 +1089,12 @@ func (m *MemoryStore) CreateAttempt(ctx context.Context, attempt domain.Attempt)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createAttemptLocked(ctx, attempt)
+}
+
+// createAttemptLocked stores a validated attempt with an id; the caller holds
+// m.mu.
+func (m *MemoryStore) createAttemptLocked(ctx context.Context, attempt domain.Attempt) (AttemptRecord, domain.SyncRevision, error) {
 	if _, ok := m.projects[attempt.ProjectID]; !ok {
 		return AttemptRecord{}, domain.SyncRevision{}, domain.ErrNotFound
 	}

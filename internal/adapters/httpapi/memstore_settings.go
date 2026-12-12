@@ -134,6 +134,12 @@ func (m *MemoryStore) ListAccessAudit(ctx context.Context, filter AccessAuditFil
 			filter.Until != nil && !entry.At.Before(*filter.Until):
 			continue
 		}
+		if actor, ok := m.users[entry.ActorID]; ok {
+			entry.ActorLogin, entry.ActorDisplayName = actor.Login, actor.DisplayName
+		}
+		if subject, ok := m.users[entry.SubjectUserID]; ok {
+			entry.SubjectLogin, entry.SubjectDisplayName = subject.Login, subject.DisplayName
+		}
 		out = append(out, entry)
 	}
 	offset := max(filter.Offset, 0)

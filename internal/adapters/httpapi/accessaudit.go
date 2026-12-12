@@ -87,6 +87,13 @@ type AccessAuditEntry struct {
 	Route         string    `json:"route,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
 	Count         int       `json:"count"`
+	// The reader's and the owner's login and display name, resolved by the
+	// store when the rows are listed (one join, never stored in the row).
+	// Empty when the account no longer exists; the ids stay.
+	ActorLogin         string `json:"actorLogin,omitempty"`
+	ActorDisplayName   string `json:"actorDisplayName,omitempty"`
+	SubjectLogin       string `json:"subjectLogin,omitempty"`
+	SubjectDisplayName string `json:"subjectDisplayName,omitempty"`
 }
 
 // AccessAuditFilter narrows an access-audit listing; rows come newest first.

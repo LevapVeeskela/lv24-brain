@@ -24,6 +24,9 @@ type faultStore struct {
 	*MemoryStore
 	failAudit    atomic.Bool
 	failSettings atomic.Bool
+	// beforePromote, when set, runs before PromoteProposal: between the
+	// promotion route's precheck and its transaction.
+	beforePromote atomic.Pointer[func(ctx context.Context, ownerID, id string)]
 }
 
 func (s *faultStore) RecordAccessAudit(ctx context.Context, entries []AccessAuditEntry) error {

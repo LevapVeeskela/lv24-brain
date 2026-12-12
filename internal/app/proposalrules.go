@@ -23,7 +23,7 @@ const (
 	// ProposalRuleMemory turns an imported memory (item kind memory) into a
 	// note or decision candidate (spec S3 §4.3). It is the only rule that
 	// matches memory items, and memory items match no other rule.
-	ProposalRuleMemory = "memory"
+	ProposalRuleMemory = domain.ProposalRuleMemory
 
 	// maxProposalExcerptRunes bounds copied source text in a proposal section.
 	maxProposalExcerptRunes = 2000

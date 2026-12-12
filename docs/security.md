@@ -979,7 +979,17 @@ form; it stays project-level.
   default (`project`). A client may ask for a narrower value, never a wider
   one than its role allows: members may write `private` or `project`, only an
   admin may write `org`, a viewer writes nothing (`403`). An unknown value is
-  `400`. An update (`PATCH`) that names `visibility` is refused with `400`
+  `400`.
+- **`visibility_not_allowed` (0.34).** A visibility wider than the caller's
+  role may give answers `403` with the code `visibility_not_allowed` (before
+  0.34 the code was the generic `forbidden`); every other `403` (role, token
+  scope, project access, not the owner) keeps `forbidden`. The status is
+  unchanged, so a client that maps by status keeps working; the CLI's HTTP
+  client maps 403 by status. The routes that check it: the record creates
+  (`POST /v1/projects/{id}/notes`, `/decisions`, `/attempts`, `/handoffs`),
+  `POST /v1/proposals/{id}/promotion`, `POST /v1/takeaways`,
+  `POST /v1/records/{kind}/{id}/share`, `POST /v1/takeaways/{id}/share`,
+  `POST /v1/sessions/{id}/share` and `POST /v1/import`. An update (`PATCH`) that names `visibility` is refused with `400`
   pointing to the share route, after the record was found and the caller
   authorised (a hidden record is still `404`).
 - **Sharing.** `POST /v1/records/{kind}/{id}/share` with `{"visibility": ...}`
@@ -1099,7 +1109,9 @@ form; it stays project-level.
   `GET /v1/stats/mine` counts only the caller's own rows and writes no audit
   row either.
 - **Reading the audit.** `GET /v1/access-audit/mine` lists the rows where
-  the caller is the subject; `GET /v1/access-audit` (admin) filters by actor,
+  the caller is the subject, with the reader's login and display name
+  (unreleased 0.34; S4: a user sees who looked at their data); a deleted
+  reader's rows keep the id only; `GET /v1/access-audit` (admin) filters by actor,
   subject, entity kind, since and until. Reading the audit is not audited.
   Rows are kept for `retention.audit_days`. Through the API that key is at
   least 30 days, so the settings capability cannot erase the audit trail
@@ -1402,6 +1414,31 @@ through the same routes as the CLI, in cookie mode:
   `127.0.0.0/8` or `[::1]`; startup is refused when it is empty, `https`
   (secure cookies work there) or any other host. `BRAIN_ADDR` is not
   consulted, since a container listens on `0.0.0.0` by design.
+
+### Server-side proposal promotion (unreleased, 0.34)
+
+- `POST /v1/proposals/{id}/promotion` takes only the choices `brain promote`
+  leaves to the user (`projectId`, `as`, `status`, `visibility`, `force`,
+  `allowDuplicate`, `claim`). The record's text, its source and its
+  provenance come from the proposal the server stores; a body with `title`,
+  `body`, `provenance` or any other field is refused with 400. The route
+  takes no provenance from the client: quarantine follows the stored
+  proposal's rule, so a `memory` proposal is promoted with
+  `origin: import, reviewed: false` and stays quarantined like a local
+  import. The older four-call flow (claim, record create, mark) still
+  accepts provenance on the record create, as every record create does.
+- The proposal is addressed in the caller's own zone; another user's
+  proposal is 404 for everyone, admins included. A viewer and a token
+  without the write scope get 403. The record write, the promoted mark and
+  the audit row (`proposal.promote`) commit in one transaction under the
+  proposal's lock, so a failure leaves the proposal pending and concurrent
+  calls create one record.
+- The server cannot check what lives on the client: a removed connection
+  or item, a `local-only` source (`--yes`), protected projects and size caps
+  from the local configuration, and memories imported through the local
+  identity index. `brain promote` checks those before it calls the route; a
+  console has none of them to check. The exact-duplicate check covers only
+  the records the caller can see.
 
 ## Update integrity
 

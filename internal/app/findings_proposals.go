@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/connectorbuild"
@@ -24,7 +23,7 @@ const (
 const (
 	// proposalStaleAfter is the age at which an unrefreshed candidate looks
 	// stale even when its source item is unchanged.
-	proposalStaleAfter = 14 * 24 * time.Hour
+	proposalStaleAfter = domain.ProposalStaleAfter
 	// proposalReviewLimit caps the proposal list rendered by review.
 	proposalReviewLimit = 20
 )
@@ -89,32 +88,12 @@ func (a *App) proposalSourceHealth(ctx context.Context, proposal domain.Proposal
 func (a *App) proposalSourceHealthWith(ctx context.Context, proposal domain.Proposal,
 	known *domain.Connection) (proposalSourceHealth, error) {
 	health := proposalSourceHealth{}
-	updated := proposal.UpdatedAt
-	if updated.IsZero() {
-		updated = proposal.CreatedAt
-	}
-	if !updated.IsZero() {
-		age := a.now().Sub(updated)
-		if age > proposalStaleAfter {
-			health.Stale = true
-			health.Reason = fmt.Sprintf("not refreshed for %d days", int(age.Hours()/24))
-		}
-	}
-	if proposal.StatusOrPending() == domain.ProposalStale {
-		health.Stale = true
-		if health.Reason == "" {
-			health.Reason = "marked stale"
-		}
-	}
+	health.Stale, health.Reason = domain.ProposalFreshness(proposal, a.now())
 	if proposal.Kind == domain.ProposalIdea {
 		// An agent idea proposal has no source connection or item to go
 		// stale, orphaned or local-only, and it does not age out: only an
-		// explicit stale status counts.
-		explicit := proposalSourceHealth{}
-		if proposal.StatusOrPending() == domain.ProposalStale {
-			explicit.Stale, explicit.Reason = true, "marked stale"
-		}
-		return explicit, nil
+		// explicit stale status counts (domain.ProposalFreshness).
+		return health, nil
 	}
 
 	connection := domain.Connection{ID: proposal.ConnectionID}
@@ -347,52 +326,18 @@ func proposalContradiction(proposal domain.Proposal, decisions []domain.Decision
 
 // proposalSourceRef builds the provenance recorded on a promoted record.
 func proposalSourceRef(proposal domain.Proposal) *domain.SourceRef {
-	source := &domain.SourceRef{
-		ProjectID:    proposal.ProjectID,
-		ConnectionID: proposal.ConnectionID,
-		ExternalID:   proposal.ExternalID,
-		ProposalID:   proposal.ID,
-		Confidence:   proposal.Confidence,
-	}
-	for _, citation := range proposal.Citations {
-		if citation.ItemKey != "" {
-			source.ItemKey = citation.ItemKey
-		}
-		if source.URL == "" && citation.URL != "" {
-			source.URL = citation.URL
-		}
-		if source.ObservedAt.IsZero() && !citation.ObservedAt.IsZero() {
-			source.ObservedAt = citation.ObservedAt
-		}
-	}
-	return source
+	return domain.ProposalSourceRef(proposal)
 }
 
 // proposalSection returns the first section with the given heading.
 func proposalSection(proposal domain.Proposal, heading string) string {
-	for _, section := range proposal.Sections {
-		if strings.EqualFold(strings.TrimSpace(section.Heading), heading) {
-			return section.Body
-		}
-	}
-	return ""
+	return domain.ProposalSectionBody(proposal, heading)
 }
 
 // proposalNoteBody keeps the bounded source excerpt and appends the ordered
 // sections so a promoted note does not lose provenance.
 func proposalNoteBody(proposal domain.Proposal) string {
-	var out strings.Builder
-	out.WriteString(proposal.Body)
-	for _, section := range proposal.Sections {
-		if strings.TrimSpace(section.Body) == "" {
-			continue
-		}
-		if out.Len() > 0 {
-			out.WriteString("\n\n")
-		}
-		fmt.Fprintf(&out, "## %s\n\n%s", section.Heading, section.Body)
-	}
-	return out.String()
+	return domain.ProposalNoteBody(proposal)
 }
 
 // loadProposalConnection returns known when it is the connection asked for,

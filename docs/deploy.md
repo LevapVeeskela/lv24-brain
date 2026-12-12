@@ -247,6 +247,68 @@ All are additive except the search keys; `openapi.json` documents each.
 - **`GET /v1/admin/status`** (`audit.read`): build, readiness and the
   database schema version (`schemaVersion`, `supportedSchemaVersion`). The
   public `/health`, `/ready` and `/version` are unchanged.
+- **`user.authSource` is the account's source.** `GET /v1/auth/me` now
+  reports `local` or `oidc` for the account, like the login and refresh
+  answers already did; before 0.34 it reported `jwt` for a login session
+  and `api_token` for an API token there. How the request authenticated stays in the
+  top-level `authSource` of `GET /v1/auth/me` (`jwt` or `api_token`), which
+  the CLI reads; nothing in the server or the CLI compared `user.authSource`.
+- **Work session answers are fully documented.** The `WorkSession` schema
+  lists `git`, `counters`, `endReason`, `model`, `outcome`, `outcomeNote`,
+  `summary` and `user`, which the server always returned, and marks every
+  field the server always sends as required.
+- **`GET /v1/sessions`** takes `until` (RFC 3339, started at or before) and
+  `outcome` (`success`, `partial`, `failed`, `abandoned`).
+- **`GET /v1/takeaways`** takes `session`, the first producing session
+  (sessions that only reinforced a takeaway do not match), and with it
+  `harness` (compared case-insensitively). A takeaway stores that session as
+  the work-session id when the engine knew it, else as the native id; one
+  request matches both forms: a work-session id (`ses-...`) also matches the
+  native id of that session with its harness, and a native id with
+  `harness` also matches the work-session ids of the sessions with that
+  native id and harness (at most the 50 newest such sessions; older ones of
+  the same native id are not matched). Only sessions the caller may read add their other
+  form (an unreadable session answers like an unknown one); reading another
+  user's private session writes its access-audit row. Both are applied
+  before `limit` and combine with `createdBy`.
+- **Access-audit rows name people.** `GET /v1/access-audit/mine` and
+  `GET /v1/access-audit` add `actorLogin`, `actorDisplayName`,
+  `subjectLogin` and `subjectDisplayName`, resolved when listed; a deleted
+  account keeps its id and has no name.
+- **One-call proposal promotion.** `POST /v1/proposals/{id}/promotion`
+  (body `projectId`, optional `as`, `status`, `visibility`, `force`,
+  `allowDuplicate`, `claim`) builds the record on the server from the stored
+  proposal with the mapping and provenance of `brain promote` and, in one
+  transaction under the proposal's lock, writes the record, marks the
+  proposal promoted and writes the audit row. A repeat answers 200 with the
+  same record. Refusals: `409 proposal_dismissed`, `proposal_stale` (pass
+  `force`), `proposal_claimed`, `proposal_changed` (retry),
+  `duplicate_record` and `proposal_imported_elsewhere` (pass
+  `allowDuplicate`), `422 proposal_kind_unsupported` (ideas). For
+  `duplicate_record` and `proposal_imported_elsewhere`, `error.details.record`
+  (`{kind, id, projectId}`) names the existing record when the caller may
+  read it; the error envelope's `details` object is new and additive. The
+  answer's `record` carries `reviewed` (false for a promoted memory import,
+  which stays quarantined) and `visibility`. The four-call
+  flow (claim, record create, `.../promote`, release) keeps working;
+  `brain promote` in server mode uses the new route and falls back to the
+  four calls against an older server, which it recognises by the router's
+  plain 404 or 405 (no JSON error code); a JSON error from a server that has
+  the route is reported, never retried another way. Replaying an already
+  promoted proposal answers its record even while another client holds a
+  claim on it, and a promotion ends the proposal's claim.
+- **`visibility_not_allowed`.** A visibility wider than the caller's role
+  may give is still `403`, now with the code `visibility_not_allowed`
+  instead of `forbidden`, on the record creates, the promotion route, the
+  takeaway create, the three share routes and `POST /v1/import`
+  ([security.md](security.md#visibility-033) lists them). Other `403`s keep
+  `forbidden`; clients that map by status are unaffected.
+- **Record create bodies are documented.** `NoteCreate`, `DecisionCreate`
+  and `AttemptCreate` describe the bodies of the three create routes, and the
+  takeaway `PUT` documents its `takeaway` object (`Takeaway`).
+- **Graph answers are typed.** `GET /v1/graph` documents its node, edge and
+  stats objects. For `scope=user:<id>` the order is 403 (no admin right,
+  whether or not the user exists), then 404, then `access_reason_required`.
 
 ## Work sessions
 
@@ -358,6 +420,13 @@ default, so PostgreSQL does not rewrite `users`; the lock on `users` is
 short and bounded by `lock_timeout = 5s`. Forward-only: take a backup and set
 `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; an older `brain-server` refuses a
 schema-20 database.
+
+Schema 21 (`0021_dataset_consent_check`) adds the `users.dataset_consent`
+check constraint where 0020 left it out: 0020 looked the constraint up by
+name in the whole database, so a schema migrated while another schema of
+the same database already had it got no check. 0021 adds it to the `users`
+table of the current schema when that table lacks it, and does nothing
+otherwise. Forward-only, like every migration.
 
 Dataset jobs (0.33). `brain-server` runs one dataset job at a time, in its
 own process, writing into `$BRAIN_DATA_DIR/datasets/<job id>/`; with
@@ -581,8 +650,8 @@ docker compose --env-file .env -f docker-compose.yml up -d brain-server
 Before an upgrade, take a backup. The server applies embedded migrations on
 startup; an existing schema with pending migrations refuses to start until
 `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set in the server environment. Upgrading
-a 0.32 server (schema 11) to 0.33 (schema 20: migrations `0012_superadmin_role.sql`
-through `0020_dataset_jobs.sql`) is such a migration: back up first
+a 0.32 server (schema 11) to 0.33 (schema 21: migrations `0012_superadmin_role.sql`
+through `0021_dataset_consent_check.sql`) is such a migration: back up first
 (`deploy/backup.sh`, which also checks the dump), set the confirmation variable for the upgrade start, and unset
 it afterwards if you prefer to keep the gate explicit for the next migration.
 An update must not run while migrations or active jobs are in progress. Roll
@@ -672,7 +741,7 @@ Current limits:
 
 - Pending migrations on an existing schema require a backup and
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; migrations are forward-only. Upgrading a
-  0.32 server to schema 20 therefore needs a backup first, and an older image
+  0.32 server to schema 21 therefore needs a backup first, and an older image
   refuses a newer schema, so a rollback restores that backup.
 - Multi-replica deployment is not supported: the SSE broker and login rate
   limiter are per-process, so events and throttling are not shared between
@@ -685,6 +754,12 @@ Current limits:
   only by `POST /v1/auth/refresh` and `POST /v1/auth/logout` and needs HTTPS
   unless `BRAIN_CONSOLE_INSECURE_COOKIES=1` on a loopback stand; see
   [Web console](#web-console).
+- The exact-duplicate check of `POST /v1/proposals/{id}/promotion` (unreleased,
+  0.34) runs before the promotion's transaction and outside the proposal's
+  lock, so two different proposals with identical text promoted at the same
+  instant can both pass it and create two identical records. One proposal
+  promoted twice still creates one record. `brain record merge` removes such a
+  duplicate.
 
 ## Client login
 

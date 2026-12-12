@@ -216,6 +216,7 @@
       },
       "AccessAuditEntry": {
         "type": "object",
+        "required": ["id", "at", "actorId", "subjectUserId", "entityKind", "action", "count"],
         "properties": {
           "id": { "type": "integer", "format": "int64" },
           "at": { "type": "string", "format": "date-time" },
@@ -226,7 +227,206 @@
           "action": { "type": "string", "enum": ["read", "list", "stream", "write"] },
           "route": { "type": "string" },
           "reason": { "type": "string", "description": "X-Access-Reason, trimmed, at most 200 characters" },
-          "count": { "type": "integer" }
+          "count": { "type": "integer" },
+          "actorLogin": { "type": "string", "description": "The reader's login, resolved when listed; absent when that account no longer exists (actorId stays)" },
+          "actorDisplayName": { "type": "string", "description": "The reader's display name; absent when empty or the account no longer exists" },
+          "subjectLogin": { "type": "string", "description": "The owner's login, resolved when listed; absent when that account no longer exists" },
+          "subjectDisplayName": { "type": "string", "description": "The owner's display name; absent when empty or the account no longer exists" }
+        }
+      },
+      "ProvenanceInput": {
+        "type": "object",
+        "description": "The provenance a create may state. Absent means a human write (origin human, reviewed, trust verified). session and harness attribute the record to an agent session; a session of another user is 403 session_not_owned.",
+        "properties": {
+          "origin": { "type": "string", "enum": ["human", "agent", "connector", "import"] },
+          "reviewed": { "type": "boolean" },
+          "trust": { "type": "string", "enum": ["verified", "stated", "inferred"] },
+          "session": { "type": "string" },
+          "harness": { "type": "string" },
+          "lastSession": { "type": "string" },
+          "lastHarness": { "type": "string" }
+        }
+      },
+      "NoteCreate": {
+        "type": "object",
+        "description": "Body of POST /v1/projects/{id}/notes. Unknown fields are refused (400).",
+        "properties": {
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "permalink": { "type": "string" },
+          "provenance": { "$ref": "#/components/schemas/ProvenanceInput" },
+          "visibility": { "oneOf": [{ "$ref": "#/components/schemas/Visibility" }, { "type": "null" }], "description": "Absent or null takes the server default" }
+        }
+      },
+      "DecisionCreate": {
+        "type": "object",
+        "description": "Body of POST /v1/projects/{id}/decisions. Unknown fields are refused (400). An empty status is proposed.",
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string" },
+          "status": { "type": "string", "enum": ["proposed", "accepted", "rejected", "superseded"] },
+          "context": { "type": "string" },
+          "alternatives": { "type": "array", "items": { "type": "string" } },
+          "consequences": { "type": "array", "items": { "type": "string" } },
+          "evidence": { "type": "array", "items": { "type": "string" } },
+          "permalink": { "type": "string" },
+          "provenance": { "$ref": "#/components/schemas/ProvenanceInput" },
+          "visibility": { "oneOf": [{ "$ref": "#/components/schemas/Visibility" }, { "type": "null" }], "description": "Absent or null takes the server default" }
+        }
+      },
+      "AttemptCreate": {
+        "type": "object",
+        "description": "Body of POST /v1/projects/{id}/attempts. Unknown fields are refused (400).",
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string" },
+          "hypothesis": { "type": "string" },
+          "result": { "type": "string" },
+          "reason": { "type": "string" },
+          "permalink": { "type": "string" },
+          "provenance": { "$ref": "#/components/schemas/ProvenanceInput" },
+          "visibility": { "oneOf": [{ "$ref": "#/components/schemas/Visibility" }, { "type": "null" }], "description": "Absent or null takes the server default" }
+        }
+      },
+      "Takeaway": {
+        "type": "object",
+        "description": "A takeaway (one lesson of a session). In PUT /v1/takeaways/{id} the identity fields (id, projectId, scope, origin, session, harness) must equal the stored ones; createdAt, updatedAt, reviewed and trust are set by the server. The text (trigger, recommendation, body, category, polarity, confidence, model) may be changed by its owner or an admin; status by the owner, a maintainer of its project or an admin; seen, reinforcedBy and evidence (reinforcement) by a project writer; helpful by one vote per user.",
+        "required": ["id", "schemaVersion", "polarity", "category", "scope", "status", "trigger", "recommendation", "confidence", "fingerprint", "seen", "helpful", "origin", "evidence", "createdAt", "updatedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "projectId": { "type": "string" },
+          "schemaVersion": { "type": "integer" },
+          "polarity": { "type": "string", "enum": ["positive", "negative"] },
+          "category": { "type": "string", "enum": ["approach", "tooling", "codebase", "process", "environment", "verification"] },
+          "scope": { "type": "string", "enum": ["project", "harness", "global"] },
+          "status": { "type": "string", "enum": ["proposed", "accepted", "rejected", "retired"] },
+          "trigger": { "type": "string" },
+          "recommendation": { "type": "string" },
+          "confidence": { "type": "number" },
+          "fingerprint": { "type": "string" },
+          "seen": { "type": "integer" },
+          "helpful": { "type": "object", "required": ["up", "down"], "properties": { "up": { "type": "integer" }, "down": { "type": "integer" } } },
+          "origin": { "type": "string" },
+          "reviewed": { "type": "boolean" },
+          "trust": { "type": "string" },
+          "session": { "type": "string", "description": "The first producing session: the work-session id when the engine knew it, else the native id" },
+          "harness": { "type": "string" },
+          "model": { "type": "string" },
+          "evidence": { "type": "array", "items": { "type": "object", "required": ["kind", "id"], "properties": { "kind": { "type": "string" }, "id": { "type": "string" } } } },
+          "reinforcedBy": { "type": "array", "items": { "type": "string" } },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "body": { "type": "string" }
+        }
+      },
+      "Proposal": {
+        "type": "object",
+        "description": "A proposal of the caller (or, for an admin read, of the user named by user=). Proposals are private to their owner.",
+        "required": ["schemaVersion", "projectId", "id", "kind", "rule", "confidence", "connectionId", "externalId", "title", "payloadHash", "status"],
+        "properties": {
+          "schemaVersion": { "type": "integer" },
+          "projectId": { "type": "string" },
+          "id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["decision", "attempt", "note", "idea"] },
+          "rule": { "type": "string" },
+          "confidence": { "type": "number" },
+          "connectionId": { "type": "string" },
+          "externalId": { "type": "string" },
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "sections": { "type": "array", "items": { "type": "object", "required": ["heading"], "properties": { "heading": { "type": "string" }, "body": { "type": "string" } } } },
+          "citations": { "type": "array", "items": { "type": "object", "properties": { "connectionId": { "type": "string" }, "itemKey": { "type": "string" }, "externalId": { "type": "string" }, "url": { "type": "string" }, "title": { "type": "string" }, "observedAt": { "type": "string", "format": "date-time" } } } },
+          "payloadHash": { "type": "string" },
+          "status": { "type": "string", "enum": ["pending", "promoted", "dismissed", "stale"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "promotedRecordId": { "type": "string" },
+          "promotedAt": { "type": "string", "format": "date-time" },
+          "snoozedUntil": { "type": "string", "format": "date-time" },
+          "nearDuplicateOf": { "type": "string" },
+          "dismissReason": { "type": "string" },
+          "ownerId": { "type": "string" }
+        }
+      },
+      "ProposalPromotionRequest": {
+        "type": "object",
+        "description": "Body of POST /v1/proposals/{id}/promotion: only the choices brain promote leaves to the user. The record's text and provenance are built by the server from the stored proposal; unknown fields (title, body, provenance, ...) are refused with 400.",
+        "required": ["projectId"],
+        "properties": {
+          "projectId": { "type": "string" },
+          "as": { "type": "string", "enum": ["decision", "attempt", "note"], "description": "Record kind; absent keeps the proposal's" },
+          "status": { "type": "string", "enum": ["proposed", "accepted"], "description": "Decision status (decisions only); absent is proposed" },
+          "visibility": { "oneOf": [{ "$ref": "#/components/schemas/Visibility" }, { "type": "null" }], "description": "Visibility of the record, as on a record create; absent or null takes the server default" },
+          "force": { "type": "boolean", "description": "Promote a stale proposal" },
+          "allowDuplicate": { "type": "boolean", "description": "Promote over an exact duplicate or a memory already promoted into another project" },
+          "claim": { "type": "string", "description": "The caller's promotion claim (POST .../claim), when it holds one; not needed otherwise" }
+        }
+      },
+      "RecordRef": {
+        "type": "object",
+        "description": "Names a record: its kind, id and project",
+        "required": ["kind", "id", "projectId"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["decision", "attempt", "note"] },
+          "id": { "type": "string" },
+          "projectId": { "type": "string" }
+        }
+      },
+      "PromotionRecord": {
+        "type": "object",
+        "description": "The record of a promotion. reviewed is false for a promoted memory import, which stays quarantined until a person reviews it.",
+        "required": ["kind", "id", "projectId", "reviewed"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["decision", "attempt", "note"] },
+          "id": { "type": "string" },
+          "projectId": { "type": "string" },
+          "reviewed": { "type": "boolean", "description": "The record's provenance review flag; false when the record is missing (recordMissing)" },
+          "visibility": { "$ref": "#/components/schemas/Visibility", "description": "Absent when the record is missing" }
+        }
+      },
+      "ProposalPromotion": {
+        "type": "object",
+        "required": ["proposal", "record", "already"],
+        "properties": {
+          "proposal": { "$ref": "#/components/schemas/Proposal" },
+          "record": { "$ref": "#/components/schemas/PromotionRecord" },
+          "already": { "type": "boolean", "description": "The proposal was promoted before; nothing was written" },
+          "recordMissing": { "type": "boolean", "description": "Set with already when the caller cannot find the record any more (deleted)" }
+        }
+      },
+      "GraphNode": {
+        "type": "object",
+        "required": ["id", "kind", "label", "weight"],
+        "properties": {
+          "id": { "type": "string", "description": "Record id, project:<id>, tag:<name>, a session id, or a user or machine id" },
+          "kind": { "type": "string", "enum": ["project", "note", "decision", "attempt", "handoff", "idea", "session", "takeaway", "tag", "user", "machine"] },
+          "label": { "type": "string", "description": "Title or name, at most 80 characters (cut with an ellipsis)" },
+          "project": { "type": "string", "description": "Project id; absent for a shared tag node and for user and machine nodes" },
+          "ts": { "type": "string", "format": "date-time", "description": "Creation time (start time for a session); absent for tags" },
+          "weight": { "type": "integer", "description": "Degree of the node in this answer" }
+        }
+      },
+      "GraphEdge": {
+        "type": "object",
+        "required": ["from", "to", "type", "status"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "type": { "type": "string", "description": "links, written_in, evidence, in_project, tagged, owns (user to machine), ran (machine to session), or a relation kind such as supersedes or depends_on" },
+          "status": { "type": "string", "enum": ["accepted", "pending"] }
+        }
+      },
+      "GraphStats": {
+        "type": "object",
+        "required": ["nodes", "edges"],
+        "properties": {
+          "nodes": { "type": "integer" },
+          "edges": { "type": "integer" },
+          "total_nodes": { "type": "integer", "description": "Nodes before the node cap; set only when the cap cut" },
+          "dangling_edges": { "type": "integer", "description": "Never set by the server" },
+          "cut_edges": { "type": "integer", "description": "Edges dropped by the node or edge cap" },
+          "unavailable_kinds": { "type": "array", "items": { "type": "string" }, "description": "Requested kinds this server cannot read (idea)" }
         }
       },
       "Error": {
@@ -240,7 +440,14 @@
               "code": { "type": "string", "example": "invalid_argument" },
               "message": { "type": "string" },
               "currentRevision": { "type": "integer", "format": "int64" },
-              "mergeHint": { "type": "string" }
+              "mergeHint": { "type": "string" },
+              "details": {
+                "type": "object",
+                "description": "Structured facts of some refusals; absent for most errors. Clients must ignore unknown members.",
+                "properties": {
+                  "record": { "$ref": "#/components/schemas/RecordRef", "description": "The existing record the refusal is about (duplicate_record, proposal_imported_elsewhere), only when the caller may read it" }
+                }
+              }
             }
           }
         }
@@ -252,7 +459,7 @@
           "login": { "type": "string" },
           "displayName": { "type": "string" },
           "role": { "type": "string", "enum": ["superadmin", "admin", "member", "viewer"] },
-          "authSource": { "type": "string" },
+          "authSource": { "type": "string", "enum": ["local", "oidc"], "description": "Where the account signs in: local (password) or oidc. Before 0.34, GET /v1/auth/me answered jwt or api_token here; use the top-level authSource of that answer for the sign-in method" },
           "revision": { "type": "integer", "format": "int64" },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" }
@@ -283,7 +490,7 @@
         "required": ["user", "authSource", "capabilities"],
         "properties": {
           "user": { "$ref": "#/components/schemas/User" },
-          "authSource": { "type": "string", "enum": ["jwt", "api_token"] },
+          "authSource": { "type": "string", "enum": ["jwt", "api_token"], "description": "How this request authenticated: jwt (a login session, including the console cookie session) or api_token. The account's own source is user.authSource" },
           "expiresAt": { "type": "string", "format": "date-time", "description": "Expiry of the access token (login sessions)" },
           "tokenId": { "type": "string", "description": "API-token callers only" },
           "machineId": { "type": "string", "description": "Machine-bound API tokens only" },
@@ -323,7 +530,7 @@
       "WorkSession": {
         "type": "object",
         "description": "A harness work session (S1 session record plus server ownership). visibility is private or project.",
-        "required": ["id", "harness", "session", "machineId", "status", "startedAt"],
+        "required": ["id", "projectId", "schemaVersion", "harness", "session", "machine", "machineId", "status", "startedAt", "git", "counters", "capture", "updatedAt", "userId", "visibility"],
         "properties": {
           "id": { "type": "string" },
           "projectId": { "type": "string" },
@@ -332,10 +539,39 @@
           "session": { "type": "string", "description": "Native harness session id" },
           "machine": { "type": "string" },
           "machineId": { "type": "string" },
+          "user": { "type": "string", "description": "The harness's user label as captured on the machine; userId is the server account" },
           "status": { "type": "string", "enum": ["open", "closed", "abandoned"] },
           "startedAt": { "type": "string", "format": "date-time" },
-          "endedAt": { "type": "string", "format": "date-time" },
-          "capture": { "type": "string", "enum": ["metadata", "prompts", "excerpt", "full"] },
+          "endedAt": { "type": "string", "format": "date-time", "description": "Absent while open" },
+          "endReason": { "type": "string", "enum": ["exit", "clear", "logout", "idle", "compact", "unknown"], "description": "Absent while open or when the harness gave none" },
+          "git": {
+            "type": "object",
+            "description": "Git range of the session in its checkout",
+            "properties": {
+              "branch": { "type": "string" },
+              "headStart": { "type": "string", "description": "Commit at the start" },
+              "headEnd": { "type": "string", "description": "Commit at the end; absent while open" },
+              "commits": { "type": "integer", "description": "Commits between headStart and headEnd" }
+            }
+          },
+          "counters": {
+            "type": "object",
+            "description": "Event counts",
+            "properties": {
+              "prompts": { "type": "integer" },
+              "toolCalls": { "type": "integer" },
+              "toolErrors": { "type": "integer" },
+              "filesTouched": { "type": "integer" },
+              "compactions": { "type": "integer" },
+              "subagents": { "type": "integer" },
+              "recordsWritten": { "type": "integer" }
+            }
+          },
+          "model": { "type": "string", "description": "Model name reported by the harness" },
+          "capture": { "type": "string", "enum": ["off", "metadata", "prompts", "excerpt", "full"] },
+          "outcome": { "type": "string", "enum": ["success", "partial", "failed", "abandoned"], "description": "Set by reflection; absent means unknown" },
+          "outcomeNote": { "type": "string", "description": "One sentence explaining outcome; only with an outcome" },
+          "summary": { "type": "string", "description": "The handoff summary of the session, or absent" },
           "visibility": { "type": "string", "enum": ["private", "project"] },
           "userId": { "type": "string" },
           "updatedAt": { "type": "string", "format": "date-time" }
@@ -774,7 +1010,7 @@
           "200": { "description": "Record with its new visibility and changed" },
           "400": { "description": "Invalid visibility, or private for a record without an owner" },
           "401": { "description": "Not authenticated" },
-          "403": { "description": "Not the owner or an admin, or a visibility wider than the caller's role allows" },
+          "403": { "description": "Not the owner or an admin (forbidden), or a visibility wider than the caller's role allows (code visibility_not_allowed)" },
           "404": { "description": "No such record, or one the caller cannot read" },
           "409": { "description": "Revision conflict" }
         }
@@ -1210,6 +1446,8 @@
           { "name": "key", "in": "query", "description": "Session key (16 hex characters); needs harness", "schema": { "type": "string" } },
           { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "closed", "abandoned"] } },
           { "name": "since", "in": "query", "description": "RFC 3339; sessions started at or after it", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "until", "in": "query", "description": "RFC 3339; sessions started at or before it", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "outcome", "in": "query", "description": "Only sessions with this reflection outcome; sessions without an outcome never match", "schema": { "type": "string", "enum": ["success", "partial", "failed", "abandoned"] } },
           { "name": "limit", "in": "query", "schema": { "type": "integer" } },
           { "name": "offset", "in": "query", "schema": { "type": "integer" } }
         ],
@@ -1308,10 +1546,10 @@
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^ses-" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["visibility"], "additionalProperties": false, "properties": { "visibility": { "type": "string", "enum": ["private", "project"] }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
         "responses": {
-          "200": { "description": "The session and whether it changed", "content": { "application/json": { "schema": { "type": "object", "properties": { "session": { "type": "object" }, "changed": { "type": "boolean" } } } } } },
+          "200": { "description": "The session and whether it changed", "content": { "application/json": { "schema": { "type": "object", "properties": { "session": { "$ref": "#/components/schemas/WorkSession" }, "changed": { "type": "boolean" } } } } } },
           "400": { "description": "Invalid visibility (org is refused)" },
           "401": { "description": "Not authenticated" },
-          "403": { "description": "Readable but not yours to share" },
+          "403": { "description": "Readable but not yours to share (forbidden), or a visibility wider than the caller's role may give (code visibility_not_allowed)" },
           "404": { "description": "Not found or not visible" },
           "409": { "description": "session_stale: expectedUpdatedAt does not match" },
           "503": { "description": "audit_unavailable: an admin's read of another user's private session could not be audited" }
@@ -1417,6 +1655,8 @@
           { "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["project", "harness", "global"] } },
           { "name": "polarity", "in": "query", "schema": { "type": "string", "enum": ["positive", "negative"] } },
           { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["proposed", "accepted", "rejected", "retired"] } },
+          { "name": "session", "in": "query", "description": "Only takeaways whose first producing session is this one (later sessions that reinforced a takeaway do not match). A takeaway stores that session as the work-session id when the engine knew it, else as the native id, and both forms match in one read: a work-session id (ses-...) also matches the native id of that session with its harness, and a native id with harness also matches the work-session ids of the sessions with that native id and harness (at most the 50 newest such sessions). Only sessions the caller may read (as GET /v1/sessions/{id}) add their other form; an unreadable session answers like an unknown one, and reading another user's private session writes its access-audit row. Applied before limit and offset; combines with createdBy", "schema": { "type": "string" } },
+          { "name": "harness", "in": "query", "description": "With session, the producing harness must match too (case-insensitive) and a native id also matches the work-session ids of that harness; without session it is 400", "schema": { "type": "string" } },
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } },
           { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0 } }
         ],
@@ -1438,7 +1678,7 @@
           "200": { "description": "Idempotent replay" },
           "400": { "description": "Invalid takeaway (code of the takeaway rule)" },
           "401": { "description": "Not authenticated" },
-          "403": { "description": "Read-only access, a visibility above the caller's, or reflection_off" },
+          "403": { "description": "Read-only access (forbidden), a visibility wider than the caller's role may give (code visibility_not_allowed), or reflection_off" },
           "404": { "description": "Project not found or not readable" },
           "409": { "description": "The id exists, or idempotency_conflict (the key was used with another body)" },
           "413": { "description": "Body above the limit" }
@@ -1461,7 +1701,7 @@
         "summary": "Replace a takeaway (compare-and-swap)",
         "description": "expectedUpdatedAt must equal the stored revision. Identity fields and createdAt are fixed; updatedAt, reviewed and trust are set by the server. The text may be changed by its owner or an admin; a status change (logged, following the takeaway transitions) by the owner, a maintainer of its project or an admin; reinforcement by a project writer; a helpful vote by anyone who can see it, once per user per takeaway.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["takeaway", "expectedUpdatedAt"], "properties": { "takeaway": { "type": "object" }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["takeaway", "expectedUpdatedAt"], "properties": { "takeaway": { "$ref": "#/components/schemas/Takeaway" }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
         "responses": {
           "200": { "description": "The stored takeaway" },
           "400": { "description": "Invalid takeaway or transition, or access_reason_required" },
@@ -1497,7 +1737,7 @@
         "description": "The author (records.share_own and write access) between private and project; an admin (projects.manage) any value. Each change is a record.visibility.changed audit event.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["visibility"], "properties": { "visibility": { "type": "string", "enum": ["private", "project", "org"] }, "expectedUpdatedAt": { "type": "string", "format": "date-time" } } } } } },
-        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid visibility, or access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "Readable but not yours to share" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
+        "responses": { "200": { "description": "The takeaway" }, "400": { "description": "Invalid visibility, or access_reason_required" }, "401": { "description": "Not authenticated" }, "403": { "description": "Readable but not yours to share (forbidden), or a visibility wider than the caller's role may give (code visibility_not_allowed)" }, "404": { "description": "Not found or not visible" }, "409": { "description": "takeaway_stale" }, "503": { "description": "audit_unavailable" } }
       }
     },
     "/v1/proposals": {
@@ -1538,6 +1778,15 @@
         "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["projectId", "recordId"], "properties": { "projectId": { "type": "string" }, "recordId": { "type": "string" }, "claim": { "type": "string" } } } } } },
         "responses": { "200": { "description": "The proposal" }, "400": { "description": "Missing projectId, or an invalid recordId" }, "401": { "description": "Not authenticated" }, "403": { "description": "Read-only access" }, "404": { "description": "Proposal or record not found or not visible" }, "409": { "description": "Not pending or stale, or proposal_claimed (another process holds the claim)" } }
+      }
+    },
+    "/v1/proposals/{id}/promotion": {
+      "post": {
+        "summary": "Promote a proposal into a record in one transaction",
+        "description": "Under the proposal's lock the server re-reads the proposal, builds the record with the mapping and provenance of brain promote (a memory import stays unreviewed: origin import, so it is quarantined), checks the exact duplicate among the records of the project the caller can see and a memory the caller already promoted into another project, writes the record (owner: the caller), marks the proposal promoted to it and writes the audit row, all in one transaction: a failure writes nothing. A promoted proposal answers 200 with its record (idempotent), whatever claim another client holds on it; a promotion ends the proposal's claim. Ideas are refused (proposal_kind_unsupported): promote them with brain promote. The proposal is addressed in the caller's own zone, so another user's proposal is 404 for everyone, admins included. POST .../promote stays the mark-only route of the step-by-step flow.",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalPromotionRequest" } } } },
+        "responses": { "200": { "description": "Already promoted: the proposal and its record (Idempotent-Replay: true)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalPromotion" } } } }, "201": { "description": "Promoted: the proposal and the new record", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProposalPromotion" } } } }, "400": { "description": "Missing projectId, an invalid id, as or status, status for a kind other than decision, or an unknown field" }, "401": { "description": "Not authenticated" }, "403": { "description": "A viewer or a token without the write scope (forbidden), or a visibility wider than the caller's role may give (code visibility_not_allowed)" }, "404": { "description": "No such proposal of the caller in this project, or the project is not visible" }, "409": { "description": "proposal_dismissed, proposal_stale (pass force), proposal_claimed (another process holds the claim on a proposal not yet promoted), proposal_changed (it changed during the call; retry), duplicate_record (an existing record holds the same text; pass allowDuplicate) or proposal_imported_elsewhere (pass allowDuplicate). For the last two error.details.record names the existing record when the caller may read it", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }, "422": { "description": "proposal_kind_unsupported: an idea proposal" } }
       }
     },
     "/v1/proposals/{id}/reject": {
@@ -1622,7 +1871,7 @@
     "/v1/projects/{id}/notes": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "$ref": "#/components/parameters/ListLimit" }, { "$ref": "#/components/parameters/ListOffset" }, { "$ref": "#/components/parameters/IncludeUnreviewed" }, { "$ref": "#/components/parameters/CreatedBy" } ], "summary": "List notes", "description": "Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.", "responses": { "400": { "description": "invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid" }, "403": { "description": "forbidden: createdBy names another user and the caller may not read other users' private data" }, "404": { "description": "not_found: the project does not exist or the caller may not read it (the same answer for both)" }, "200": { "description": "Notes", "content": { "application/json": { "schema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Note" } } } } } } }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create a note", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Note" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Note" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden" } } }
+      "post": { "summary": "Create a note", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteCreate" } } } }, "responses": { "200": { "description": "Idempotent replay: the note an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Note" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Note" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed)" } } }
     },
     "/v1/notes/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -1633,7 +1882,7 @@
     "/v1/projects/{id}/decisions": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "$ref": "#/components/parameters/ListLimit" }, { "$ref": "#/components/parameters/ListOffset" }, { "$ref": "#/components/parameters/IncludeUnreviewed" }, { "$ref": "#/components/parameters/CreatedBy" } ], "summary": "List decisions", "description": "Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.", "responses": { "400": { "description": "invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid" }, "403": { "description": "forbidden: createdBy names another user and the caller may not read other users' private data" }, "404": { "description": "not_found: the project does not exist or the caller may not read it (the same answer for both)" }, "200": { "description": "Decisions", "content": { "application/json": { "schema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Decision" } } } } } } }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create a decision", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Decision" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Decision" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
+      "post": { "summary": "Create a decision", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DecisionCreate" } } } }, "responses": { "200": { "description": "Idempotent replay: the decision an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Decision" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Decision" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed)" } } }
     },
     "/v1/decisions/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -1644,7 +1893,7 @@
     "/v1/projects/{id}/attempts": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "$ref": "#/components/parameters/ListLimit" }, { "$ref": "#/components/parameters/ListOffset" }, { "$ref": "#/components/parameters/IncludeUnreviewed" }, { "$ref": "#/components/parameters/CreatedBy" } ], "summary": "List attempts", "description": "Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.", "responses": { "400": { "description": "invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid" }, "403": { "description": "forbidden: createdBy names another user and the caller may not read other users' private data" }, "404": { "description": "not_found: the project does not exist or the caller may not read it (the same answer for both)" }, "200": { "description": "Attempts", "content": { "application/json": { "schema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Attempt" } } } } } } }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create an attempt", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attempt" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attempt" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
+      "post": { "summary": "Create an attempt", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AttemptCreate" } } } }, "responses": { "200": { "description": "Idempotent replay: the attempt an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attempt" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attempt" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed)" } } }
     },
     "/v1/attempts/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -1655,7 +1904,7 @@
     "/v1/projects/{id}/handoffs": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": { "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" }, { "$ref": "#/components/parameters/ListLimit" }, { "$ref": "#/components/parameters/ListOffset" }, { "$ref": "#/components/parameters/IncludeUnreviewed" }, { "$ref": "#/components/parameters/CreatedBy" } ], "summary": "List handoffs", "description": "Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.", "responses": { "400": { "description": "invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid" }, "403": { "description": "forbidden: createdBy names another user and the caller may not read other users' private data" }, "404": { "description": "not_found: the project does not exist or the caller may not read it (the same answer for both)" }, "200": { "description": "Handoffs", "content": { "application/json": { "schema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Handoff" } } } } } } }, "401": { "description": "Not authenticated" }, "503": { "description": "audit_unavailable: an admin read of another user's private data could not be audited" } } },
-      "post": { "summary": "Create an immutable handoff", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Handoff" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Handoff" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope" } } }
+      "post": { "summary": "Create an immutable handoff", "description": "The body may carry visibility (private, project, org; see Visibility). Absent means the server default; a member may set private or project, only an admin org (403 otherwise).", "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }], "responses": { "200": { "description": "Idempotent replay: the handoff an earlier request with the same key created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Handoff" } } } }, "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Handoff" } } } }, "400": { "description": "Invalid request or Idempotency-Key" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed)" } } }
     },
     "/v1/handoffs/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -1757,7 +2006,7 @@
     "/v1/graph": {
       "get": {
         "summary": "Knowledge graph built from what the caller may read (S4 §10)",
-        "description": "Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json), including the two kinds only the server emits: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.",
+        "description": "Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json), including the two kinds only the server emits: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; for user:<id> the checks run in this order: 403 without records.read_others_private (whether or not the user exists), then 404 for an unknown user, then 400 access_reason_required; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" },
           { "name": "scope", "in": "query", "schema": { "type": "string", "default": "me" }, "description": "me, user:<id>, project:<id> or org" },
           { "name": "kinds", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated node kinds (project, note, decision, attempt, handoff, session, takeaway, tag, idea, user, machine); repeatable" },
@@ -1766,7 +2015,7 @@
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 2000 }, "description": "Node cap; edges are capped at 4 per node" }
         ],
         "responses": {
-          "200": { "description": "Graph: {nodes:[{id,kind,label,project,ts,weight}], edges:[{from,to,type,status}], truncated, stats:{nodes,edges,total_nodes,cut_edges,unavailable_kinds}}", "content": { "application/json": { "schema": { "type": "object", "properties": { "nodes": { "type": "array", "items": { "type": "object" } }, "edges": { "type": "array", "items": { "type": "object" } }, "truncated": { "type": "boolean" }, "stats": { "type": "object" } } } } } },
+          "200": { "description": "Graph: {nodes:[{id,kind,label,project,ts,weight}], edges:[{from,to,type,status}], truncated, stats:{nodes,edges,total_nodes,cut_edges,unavailable_kinds}}", "content": { "application/json": { "schema": { "type": "object", "required": ["nodes", "edges", "truncated", "stats"], "properties": { "nodes": { "type": "array", "items": { "$ref": "#/components/schemas/GraphNode" } }, "edges": { "type": "array", "items": { "$ref": "#/components/schemas/GraphEdge" } }, "truncated": { "type": "boolean" }, "stats": { "$ref": "#/components/schemas/GraphStats" } } } } } },
           "400": { "description": "Invalid scope, kind, time or limit; access_reason_required" },
           "401": { "description": "Not authenticated" },
           "403": { "description": "user:<other> or org without records.read_others_private" },
@@ -1973,7 +2222,7 @@
           "200": { "description": "Summary (the plan in a dry run)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportSummary" } } } },
           "400": { "description": "archive_invalid, or an invalid parameter" },
           "401": { "description": "Not authenticated" },
-          "403": { "description": "Missing capability or token scope; a visibility the caller cannot give; machine_token_forbidden" },
+          "403": { "description": "Missing capability or token scope (forbidden); a visibility the caller's role cannot give (code visibility_not_allowed); machine_token_forbidden" },
           "413": { "description": "archive_too_large" },
           "500": { "description": "import_incomplete, with the partial summary in result" }
         }

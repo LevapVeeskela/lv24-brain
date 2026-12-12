@@ -639,7 +639,7 @@ Persistence:
   refuses to start until a backup is taken and
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. A fresh database migrates
   immediately.
-- `postgres.SchemaVersion` is 20. Migration `0002_auth_tokens.sql` adds the
+- `postgres.SchemaVersion` is 21. Migration `0002_auth_tokens.sql` adds the
   `api_tokens` and `refresh_tokens` tables, so API tokens and refresh-token
   families survive restarts. Migration `0003_auth_revocations.sql` adds durable
   family/session revocation tombstones with no expiry, so pruning expired token
@@ -671,10 +671,10 @@ Persistence:
   `last_harness` to the same four tables, so server reads, exchange imports and
   the create endpoints keep attribution. `project_state` has no provenance
   columns yet, so server state writes store no provenance.
-- Migrations `0012` to `0020` (0.33) add the `superadmin` role, record
+- Migrations `0012` to `0021` (0.33) add the `superadmin` role, record
   visibility, machines, work sessions, settings and the audit of reads,
   relations, takeaways, proposals, and dataset jobs with the user dataset
-  consent ([deploy.md](deploy.md) describes each).
+  consent (0021 repairs the consent check 0020 could skip) ([deploy.md](deploy.md) describes each).
 - The authenticated login is attached to the request context through
   `ports.WithActor`, which both the HTTP layer and the Postgres adapter use, so
   every revision and audit row records who made the change.

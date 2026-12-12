@@ -336,6 +336,7 @@ func (a *API) routes() {
 	a.authed("GET /v1/proposals/{id}", a.getProposal, domain.RoleViewer, false)
 	a.authed("PUT /v1/proposals/{id}", a.putProposal, domain.RoleMember, false)
 	a.authed("POST /v1/proposals/{id}/promote", a.promoteProposal, domain.RoleMember, false)
+	a.authed("POST /v1/proposals/{id}/promotion", a.promoteProposalRecord, domain.RoleMember, false)
 	a.authed("POST /v1/proposals/{id}/reject", a.rejectProposal, domain.RoleMember, false)
 	a.authed("POST /v1/proposals/{id}/status", a.setProposalStatus, domain.RoleMember, false)
 	a.authed("POST /v1/proposals/{id}/snooze", a.snoozeProposal, domain.RoleMember, false)

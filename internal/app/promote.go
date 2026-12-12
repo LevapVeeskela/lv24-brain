@@ -106,8 +106,82 @@ func (a *App) Promote(ctx context.Context, opts PromoteOptions) (PromoteResult, 
 	if err != nil {
 		return PromoteResult{}, err
 	}
+	if promoter, ok := a.deps.Proposals.(ports.ProposalPromoter); ok && serverPromotable(opts, proposal) {
+		result, err := a.promoteOnServer(ctx, promoter, opts, proposal)
+		if !errors.Is(err, ports.ErrProposalPromotionUnsupported) {
+			return result, err
+		}
+		// An older server: promote step by step below.
+	}
 	result, _, err := a.promoteUnderLock(ctx, opts, proposal, nil, nil, nil, nil)
 	return result, err
+}
+
+// serverPromotable reports whether a promotion can use the server's one-call
+// route: a plain promotion of a decision, attempt or note candidate. A
+// dismissal, a dry run, an idea and a --title override (the route takes no
+// record text from the client) keep the step-by-step flow.
+func serverPromotable(opts PromoteOptions, proposal domain.Proposal) bool {
+	return !opts.Dismiss && !opts.DryRun && strings.TrimSpace(opts.Title) == "" &&
+		proposal.Kind != domain.ProposalIdea && opts.As != domain.ProposalIdea
+}
+
+// promoteOnServer promotes through ports.ProposalPromoter (server mode): the
+// server builds and writes the record and marks the proposal in one
+// transaction. The checks only this machine can run (an orphaned or local-only
+// source, a protected project, the configured size caps and the local identity
+// index) run first, as in promoteLocked; the server repeats the stale check
+// and runs its own duplicate and imported-elsewhere checks under the lock.
+func (a *App) promoteOnServer(ctx context.Context, promoter ports.ProposalPromoter, opts PromoteOptions,
+	proposal domain.Proposal) (PromoteResult, error) {
+	targetKind, status, err := promoteTarget(proposal, opts)
+	if err != nil {
+		return PromoteResult{}, err
+	}
+	if current := proposal.StatusOrPending(); current != domain.ProposalPromoted && current != domain.ProposalDismissed {
+		if err := a.promoteLocalChecks(ctx, opts, proposal, targetKind, status); err != nil {
+			return PromoteResult{}, err
+		}
+	}
+	request := ports.ProposalPromotionRequest{
+		ProjectID:      proposal.ProjectID,
+		ProposalID:     proposal.ID,
+		As:             opts.As,
+		Force:          opts.Force,
+		AllowDuplicate: opts.AllowDuplicate,
+	}
+	if targetKind == domain.ProposalDecision {
+		request.Status = opts.Status
+	}
+	outcome, err := promoter.PromoteProposal(ctx, request)
+	if err != nil {
+		return PromoteResult{}, err
+	}
+	return PromoteResult{
+		Proposal:      outcome.Proposal,
+		Record:        PromoteRecord{Kind: outcome.RecordKind, ID: outcome.RecordID, Title: outcome.Proposal.Title},
+		Already:       outcome.Already,
+		RecordMissing: outcome.RecordMissing,
+	}, nil
+}
+
+// promoteLocalChecks runs the refusals of promoteLocked that need this
+// machine's data, in its order: source health (--force, --yes), the identity
+// index (--allow-duplicate) and the write's protection, validation and size
+// caps (--allow-protected).
+func (a *App) promoteLocalChecks(ctx context.Context, opts PromoteOptions, proposal domain.Proposal,
+	kind domain.ProposalKind, status domain.DecisionStatus) error {
+	health, err := a.proposalSourceHealth(ctx, proposal)
+	if err != nil {
+		return err
+	}
+	if err := healthRefusal(proposal, health, opts); err != nil {
+		return err
+	}
+	if err := a.checkNotImportedElsewhere(ctx, proposal, opts); err != nil {
+		return err
+	}
+	return a.checkPromoteWrite(proposal.ProjectID, promoteWriteFor(proposal, kind, status, proposal.Title, opts))
 }
 
 // promoteAdmit sees the proposal as re-read under the lock. It returns false
@@ -265,19 +339,8 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 		} else if health, err = a.proposalSourceHealth(ctx, proposal); err != nil {
 			return PromoteResult{}, err
 		}
-		if health.Orphan || health.Stale {
-			if !opts.Force {
-				kind := "stale"
-				if health.Orphan {
-					kind = "orphaned"
-				}
-				return PromoteResult{}, fmt.Errorf("%w: proposal %s is %s (%s); pass --force to promote it anyway",
-					domain.ErrConflict, proposal.ID, kind, health.Reason)
-			}
-		}
-		if health.LocalOnly && !opts.Yes {
-			return PromoteResult{}, domain.NewValidationError("source",
-				"connection "+proposal.ConnectionID+" is local-only; pass --yes to confirm that its content may enter curated records")
+		if err := healthRefusal(proposal, health, opts); err != nil {
+			return PromoteResult{}, err
 		}
 	}
 
@@ -354,6 +417,24 @@ func (a *App) promoteLocked(ctx context.Context, opts PromoteOptions, proposal d
 	return PromoteResult{Proposal: updated, Record: planned}, nil
 }
 
+// healthRefusal refuses a stale or orphaned proposal without --force and a
+// local-only source without --yes.
+func healthRefusal(proposal domain.Proposal, health proposalSourceHealth, opts PromoteOptions) error {
+	if (health.Orphan || health.Stale) && !opts.Force {
+		kind := "stale"
+		if health.Orphan {
+			kind = "orphaned"
+		}
+		return fmt.Errorf("%w: proposal %s is %s (%s); pass --force to promote it anyway",
+			domain.ErrConflict, proposal.ID, kind, health.Reason)
+	}
+	if health.LocalOnly && !opts.Yes {
+		return domain.NewValidationError("source",
+			"connection "+proposal.ConnectionID+" is local-only; pass --yes to confirm that its content may enter curated records")
+	}
+	return nil
+}
+
 // promoteTarget validates --as/--status/--dismiss combinations and returns the
 // effective record kind and decision status.
 func promoteTarget(proposal domain.Proposal, opts PromoteOptions) (domain.ProposalKind, domain.DecisionStatus, error) {
@@ -399,49 +480,51 @@ type promoteWrite struct {
 	note     *NoteInput
 }
 
-// promoteWriteFor builds the write input of one promotion. It is the single
-// place that maps proposal fields to record fields, so single and bulk
-// promotion (and the bulk dry-run duplicate preview) cannot drift apart.
+// promoteWriteFor builds the write input of one promotion. The mapping of
+// proposal fields to record fields is domain.BuildProposalRecord, shared with
+// the server's promotion route, so single and bulk promotion (and the bulk
+// dry-run duplicate preview) and the server cannot drift apart.
 func promoteWriteFor(proposal domain.Proposal, kind domain.ProposalKind, status domain.DecisionStatus,
 	title string, opts PromoteOptions) promoteWrite {
-	source := proposalSourceRef(proposal)
-	provenance := proposalProvenance(proposal)
-	switch kind {
-	case domain.ProposalDecision:
+	record, ok := domain.BuildProposalRecord(proposal, kind, status, title)
+	if !ok {
+		return promoteWrite{}
+	}
+	switch {
+	case record.Decision != nil:
+		d := record.Decision
 		return promoteWrite{decision: &DecisionInput{
-			ProjectID:      proposal.ProjectID,
-			Title:          title,
-			Status:         status,
-			Context:        promoteDecisionContext(proposal),
-			Evidence:       promoteEvidence(proposal),
-			Source:         source,
-			Provenance:     provenance,
+			ProjectID:      d.ProjectID,
+			Title:          d.Title,
+			Status:         d.Status,
+			Context:        d.Context,
+			Evidence:       d.Evidence,
+			Source:         d.Source,
+			Provenance:     d.Provenance,
 			AllowProtected: opts.AllowProtected,
 			AllowDuplicate: opts.AllowDuplicate,
 		}}
-	case domain.ProposalAttempt:
+	case record.Attempt != nil:
+		t := record.Attempt
 		return promoteWrite{attempt: &AttemptInput{
-			ProjectID:      proposal.ProjectID,
-			Title:          title,
-			Hypothesis:     promoteAttemptHypothesis(proposal),
-			Result:         proposalSection(proposal, "Result"),
-			Reason:         promoteAttemptReason(proposal),
-			Source:         source,
-			Provenance:     provenance,
+			ProjectID:      t.ProjectID,
+			Title:          t.Title,
+			Hypothesis:     t.Hypothesis,
+			Result:         t.Result,
+			Reason:         t.Reason,
+			Source:         t.Source,
+			Provenance:     t.Provenance,
 			AllowProtected: opts.AllowProtected,
 			AllowDuplicate: opts.AllowDuplicate,
 		}}
-	case domain.ProposalNote:
-		body := proposalNoteBody(proposal)
-		if strings.TrimSpace(body) == "" {
-			body = title
-		}
+	case record.Note != nil:
+		n := record.Note
 		return promoteWrite{note: &NoteInput{
-			ProjectID:      proposal.ProjectID,
-			Title:          title,
-			Body:           body,
-			Source:         source,
-			Provenance:     provenance,
+			ProjectID:      n.ProjectID,
+			Title:          n.Title,
+			Body:           n.Body,
+			Source:         n.Source,
+			Provenance:     n.Provenance,
 			AllowProtected: opts.AllowProtected,
 			AllowDuplicate: opts.AllowDuplicate,
 		}}
@@ -717,82 +800,36 @@ func (a *App) plannedRecordID(kind domain.ProposalKind, title string, now time.T
 	return domain.NewRecordID(string(kind), now, domain.Slugify(title), ulid), nil
 }
 
-// promotedProvenance is the provenance of a record created from a proposal.
-// Promotion is the review, so the record is reviewed; the connector stated the
-// claim, so its trust is stated rather than verified.
-func promotedProvenance() domain.Provenance {
-	return domain.Provenance{Origin: domain.OriginConnector, Reviewed: true, Trust: domain.TrustStated}
-}
-
-// proposalProvenance is promotedProvenance except for a memory proposal
-// (spec S3 §4.3): an import of another tool's memory is promoted with origin
-// import and stays unreviewed, so it is quarantined (kept out of trusted
-// context) until a person marks it reviewed.
-func proposalProvenance(proposal domain.Proposal) domain.Provenance {
-	if proposal.Rule == ProposalRuleMemory {
-		return domain.Provenance{Origin: domain.OriginImport, Reviewed: false, Trust: domain.TrustStated}
-	}
-	return promotedProvenance()
-}
+// promotedProvenance is domain.PromotedProvenance.
+func promotedProvenance() domain.Provenance { return domain.PromotedProvenance() }
 
 // proposalRecordKind recovers the kind from a curated record id prefix, which
-// is needed when the record itself is no longer listed.
+// is needed when the record itself is no longer listed. A local id is
+// "<kind>-...", a server id "<kind>_<hex>".
 func proposalRecordKind(recordID string, fallback domain.ProposalKind) domain.ProposalKind {
-	for _, kind := range []domain.ProposalKind{domain.ProposalDecision, domain.ProposalAttempt, domain.ProposalNote, domain.ProposalIdea} {
-		if strings.HasPrefix(recordID, string(kind)+"-") {
-			return kind
-		}
-	}
-	return fallback
+	return domain.RecordKindOfID(recordID, fallback)
 }
 
 func promoteDecisionContext(proposal domain.Proposal) string {
-	for _, value := range []string{
-		proposalSection(proposal, "Context"),
-		proposalSection(proposal, "Hypothesis"),
-		proposalSection(proposal, "Reason"),
-		proposal.Body,
-	} {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return proposal.Title
-}
-
-func promoteEvidence(proposal domain.Proposal) []string {
-	if evidence := strings.TrimSpace(proposalSection(proposal, "Evidence")); evidence != "" {
-		return []string{evidence}
-	}
-	return nil
+	return domain.ProposalDecisionContext(proposal)
 }
 
 func promoteAttemptHypothesis(proposal domain.Proposal) string {
-	if hypothesis := strings.TrimSpace(proposalSection(proposal, "Hypothesis")); hypothesis != "" {
-		return hypothesis
-	}
-	return proposal.Title
+	return domain.ProposalAttemptHypothesis(proposal)
 }
 
 func promoteAttemptReason(proposal domain.Proposal) string {
-	var parts []string
-	for _, heading := range []string{"Reason", "Evidence"} {
-		if body := strings.TrimSpace(proposalSection(proposal, heading)); body != "" {
-			parts = append(parts, body)
-		}
-	}
-	if len(parts) == 0 {
-		return proposal.Body
-	}
-	return strings.Join(parts, "\n\n")
+	return domain.ProposalAttemptReason(proposal)
 }
 
 // ErrImportedElsewhere refuses the promotion of a memory proposal whose
 // external id a live record of another project already carries (two
 // connections over one store, mapped to different projects): promoting it
-// would put the same memory into two projects. The error never names the
-// other project or its record.
-var ErrImportedElsewhere = errors.New("a live record of another project already carries this memory")
+// would put the same memory into two projects. The error text never names
+// the other project or its record. The server's promotion route checks the
+// caller's own earlier promotions only and names that record in the error's
+// details when the caller may still read it.
+var ErrImportedElsewhere = ports.ErrImportedElsewhere
 
 // checkNotImportedElsewhere applies the identity check of follow-up F1 at
 // promotion time, under the proposal lock: the digest checked the memory when

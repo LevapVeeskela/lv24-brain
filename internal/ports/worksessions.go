@@ -79,9 +79,15 @@ type WorkSessionFilter struct {
 	Key          string
 	Status       domain.SessionStatus
 	Since        time.Time
+	Until        time.Time // started at or before; zero keeps all
 	UpdatedSince time.Time // updated at or after; zero keeps all
-	Limit        int
-	Offset       int
+	// Outcome keeps sessions with this reflection outcome; "" keeps all.
+	Outcome domain.SessionOutcome
+	// NativeID keeps the sessions with this harness-native session id; ""
+	// keeps all. It is used with Harness.
+	NativeID string
+	Limit    int
+	Offset   int
 }
 
 // WorkSessionEvent is one uploaded event: the event of the S1 log plus the

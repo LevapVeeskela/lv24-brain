@@ -137,6 +137,35 @@ Routes use the history API. Every page has a `data-testid` root named `<area>-<p
 Menu items a role cannot use are not rendered, and a direct URL to one shows the API's `403` as a
 "not available for your role" state.
 
+### 5.4 Promoting a proposal from the console (added 2026-12-12)
+
+`brain promote` in server mode runs four calls from the client: claim, create the record, mark the
+proposal promoted, release. A browser tab cannot do that safely: it can close between the calls, the
+server keeps no link from a record back to its proposal, so a later promote from another client
+creates a second record, and the checks the CLI runs before writing (stale proposal, the same memory
+imported elsewhere, an exact duplicate) are skipped. The review of WP6 refused that design.
+
+The server therefore gets one route that does the whole promotion in one transaction, and the
+console calls only it:
+
+- It addresses the proposal the way the other proposal routes do and takes the visibility to give
+  the record (optional; the server default otherwise), a `force` flag for a stale proposal and an
+  `allowDuplicate` flag.
+- Under the proposal's lock it re-reads the proposal, refuses a dismissed one, refuses a stale one
+  without `force`, and answers an already promoted one with its existing record (the call is
+  idempotent).
+- It builds the record on the server from the proposal with the same mapping as `brain promote`,
+  sets the provenance itself (a client cannot mark an imported memory as reviewed), runs the
+  duplicate and imported-elsewhere checks the server has data for, writes the record and marks the
+  proposal promoted in the same transaction, and answers with the proposal and the record's kind
+  and id.
+- Kinds the server has no record type for (ideas) are refused with a stable code; the page explains
+  that they are promoted with the CLI.
+- A proposal claimed by another client is `409 proposal_claimed`, as on the other routes.
+
+`brain promote` in server mode uses the route when the server offers it and keeps the four-call flow
+against an older server. The four separate routes stay (they are part of the published API).
+
 ## 6. Graph page
 
 - Data: `GET /v1/graph` (S4 §10), JSON of S3 §7. The page asks for at most 5,000 nodes and shows

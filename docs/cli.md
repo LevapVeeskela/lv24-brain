@@ -162,7 +162,12 @@ are machine-local, so reopen on the machine that promoted. In server mode they
 live on the server: `brain promote <id>` promotes, dismisses or snoozes one
 proposal there, while `--reopen` and bulk `--source` exit 2, because the server
 does not store a record's source and cannot tell whether a promoted record is
-still live.
+still live. From 0.34 a promotion (without `--title`, `--dry-run` or `--dismiss`,
+and not of an idea) runs the local checks and then calls
+`POST /v1/proposals/{id}/promotion`, which writes the record and the promoted
+mark in one server transaction; against an older server, which answers that
+route with 404 or 405, it falls back to the claim, record create and mark
+calls of earlier releases.
 `brain record review --source <connection> [--project <id>] [--limit N] [--dry-run] --yes [--json]`
 marks reviewed every unreviewed record whose primary origin is that connection, like
 `brain record review <id>`; other origins are never touched, a malformed origin is counted as

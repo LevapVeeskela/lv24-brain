@@ -24,7 +24,9 @@ import (
 // proposal against one server at the same time. The server's compare-and-set
 // claim lets exactly one create the record; the other gets a clear conflict.
 // The server holds the winner's record create until the loser has tried to
-// claim, so the two promotions always overlap.
+// claim, so the two promotions always overlap. The server answers the
+// one-call promotion route with the plain 404 of a server that predates it,
+// so this is also the client's fallback to the step-by-step flow.
 func TestConcurrentServerPromotesCreateOneRecord(t *testing.T) {
 	// Arrange
 	ctx := context.Background()
@@ -48,12 +50,16 @@ func TestConcurrentServerPromotesCreateOneRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var claims atomic.Int64
+	var claims, promotionCalls atomic.Int64
 	bothClaimed := make(chan struct{})
 	var once sync.Once
 	handler := api.Handler()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/promotion"):
+			promotionCalls.Add(1)
+			http.NotFound(w, r)
+			return
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim"):
 			handler.ServeHTTP(w, r)
 			if claims.Add(1) == 2 {
@@ -145,5 +151,12 @@ func TestConcurrentServerPromotesCreateOneRecord(t *testing.T) {
 	again, err := second.Promote(ctx, app.PromoteOptions{ProposalID: proposal.ID, ProjectID: "alpha", Yes: true})
 	if err != nil || !again.Already || again.Record.ID != notes[0].ID {
 		t.Fatalf("rerun = %+v, %v", again, err)
+	}
+	if promotionCalls.Load() != 3 {
+		t.Fatalf("one-call route tried %d times, want 3 (each promote, then the fallback)", promotionCalls.Load())
+	}
+	// The rerun found the record through the server id prefix ("note_").
+	if again.Record.Kind != domain.ProposalNote {
+		t.Fatalf("rerun record kind = %q, want note", again.Record.Kind)
 	}
 }

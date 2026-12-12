@@ -19,6 +19,15 @@ type errorBody struct {
 	Message         string `json:"message"`
 	CurrentRevision *int64 `json:"currentRevision,omitempty"`
 	MergeHint       string `json:"mergeHint,omitempty"`
+	// Details carries structured facts of some refusals (additive; absent
+	// for most errors).
+	Details *errorDetails `json:"details,omitempty"`
+}
+
+// errorDetails are the structured facts of a refusal. Record names an
+// existing record the refusal is about, only when the caller may read it.
+type errorDetails struct {
+	Record *promotedRecordRef `json:"record,omitempty"`
 }
 
 type errorEnvelope struct {

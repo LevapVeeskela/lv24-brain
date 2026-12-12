@@ -88,6 +88,12 @@ func (s *Store) ClaimProposal(ctx context.Context, ownerID, projectID, id, token
 	return mapError(s.pg.ClaimProposal(ctx, ownerID, projectID, id, token, until))
 }
 
+// PromoteProposal implements httpapi.ProgramStore.
+func (s *Store) PromoteProposal(ctx context.Context, ownerID, id, claim string, plan ports.ProposalPromotionPlan) (ports.ServerProposalPromotion, error) {
+	promotion, err := s.pg.PromoteProposal(ctx, ownerID, id, claim, plan)
+	return promotion, mapError(err)
+}
+
 // ReleaseProposal implements httpapi.ProgramStore.
 func (s *Store) ReleaseProposal(ctx context.Context, ownerID, id, token string) error {
 	return mapError(s.pg.ReleaseProposal(ctx, ownerID, id, token))

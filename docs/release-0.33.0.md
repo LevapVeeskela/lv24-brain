@@ -125,8 +125,8 @@ are [agents-backlog-rules.md](agents-backlog-rules.md).
 
 ## Compatibility and upgrade notes
 
-- **Server migrations `0012` to `0020` are forward-only.** A 0.32 server is
-  at schema 11; the 0.33 server applies the nine migrations in one start, only
+- **Server migrations `0012` to `0021` are forward-only.** A 0.32 server is
+  at schema 11; the 0.33 server applies the ten migrations in one start, only
   with `BRAIN_DATABASE_BACKUP_CONFIRMED=1`. A 0.32 image refuses the new
   schema, so a rollback restores the backup. Run `deploy/backup.sh` first; see
   [runbook.md](runbook.md#upgrade-a-server-to-033).

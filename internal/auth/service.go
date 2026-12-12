@@ -312,7 +312,6 @@ func (s *Service) AuthenticateJWT(ctx context.Context, accessToken string) (Prin
 		Login:       claims.Login,
 		DisplayName: claims.DisplayName,
 		Role:        role,
-		AuthSource:  "jwt",
 	}
 	// A logged-out session or a family revoked after refresh-token reuse must
 	// not keep working until the access token expires.
@@ -338,6 +337,9 @@ func (s *Service) AuthenticateJWT(ctx context.Context, accessToken string) (Prin
 		user.Login = current.Login
 		user.DisplayName = current.DisplayName
 		user.Role = current.Role
+		// user.AuthSource is the account's source (local, oidc), as on every
+		// other path; how the caller signed in is Principal.AuthSource ("jwt").
+		user.AuthSource = current.AuthSource
 	}
 	return Principal{
 		User:       user,

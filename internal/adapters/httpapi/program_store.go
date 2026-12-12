@@ -82,6 +82,13 @@ type ProgramStore interface {
 	// ReleaseProposal clears the claim of ownerID's proposal when token
 	// holds it; any other state is left alone without an error.
 	ReleaseProposal(ctx context.Context, ownerID, id, token string) error
+	// PromoteProposal is the one-call promotion of ownerID's proposal (S5
+	// §5.4): under the proposal's lock and the claim rules of WriteProposal
+	// it re-reads the proposal, runs plan and, unless plan answers Already,
+	// writes the record plan built (as the actor, with the write visibility
+	// of ctx) and marks the proposal promoted to it, atomically: an error
+	// writes nothing.
+	PromoteProposal(ctx context.Context, ownerID, id, claim string, plan ports.ProposalPromotionPlan) (ports.ServerProposalPromotion, error)
 }
 
 // Listing caps of the program routes.
@@ -119,6 +126,11 @@ func takeawayFilterAllows(filter ports.ServerTakeawayFilter, takeaway ports.Serv
 		return false
 	}
 	if filter.CreatedBy != "" && takeaway.CreatedBy != filter.CreatedBy {
+		return false
+	}
+	if matches := filter.SessionMatches(); len(matches) > 0 && !slices.ContainsFunc(matches, func(m ports.TakeawaySessionMatch) bool {
+		return m.Matches(takeaway.Session, takeaway.Harness)
+	}) {
 		return false
 	}
 	if filter.Polarity != "" && takeaway.Polarity != filter.Polarity {

@@ -1953,8 +1953,9 @@ brain update --rollback                 # restore brain(.exe).previous
 ### Upgrade a server to 0.33
 
 A 0.32 server is at Postgres schema 11; 0.33 applies migrations `0012` to
-`0020` (superadmin role, record visibility, machines, work sessions, settings
-and access audit, relations, takeaways, proposals, dataset jobs) in one start.
+`0021` (superadmin role, record visibility, machines, work sessions, settings
+and access audit, relations, takeaways, proposals, dataset jobs, the dataset
+consent check repair) in one start.
 They are forward-only, and an older image refuses the new schema.
 
 1. Run `deploy/backup.sh BACKUP_DIR` and wait for `restore check passed`.
@@ -2188,11 +2189,11 @@ break installed binaries:
 
 ## 6. Database migrations and the upgrade gate
 
-- Server schema version: **20** (`SchemaVersion` in
+- Server schema version: **21** (`SchemaVersion` in
   `internal/adapters/postgres/postgres.go`). Migrations are embedded from
   `internal/adapters/postgres/migrations/`, from `0001_init.sql` to
-  `0020_dataset_jobs.sql`; a 0.32 server is at 11, so the upgrade to 0.33
-  applies `0012` to `0020` in one start.
+  `0021_dataset_consent_check.sql`; a 0.32 server is at 11, so the upgrade to 0.33
+  applies `0012` to `0021` in one start.
 - On startup the server applies embedded migrations to an empty database.
 - For an existing schema with pending migrations, the server refuses to start
   unless `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. The message names the

@@ -2,6 +2,7 @@ package ports
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -129,8 +130,39 @@ type ServerTakeawayFilter struct {
 	Allowed       []string
 	// CreatedBy keeps only the takeaways this user created; "" keeps all.
 	CreatedBy string
-	Limit     int
-	Offset    int
+	// Session keeps only the takeaways whose first producing session
+	// (domain.Takeaway.Session: the work-session id when the engine knew the
+	// session, else the harness's native id) is this one; Harness, when set as
+	// well, must match too (case-insensitively). "" keeps all.
+	Session string
+	Harness string
+	// SessionAliases are further forms of the same session, matched with OR:
+	// the native id of a work session named by Session, or the work-session
+	// ids of a native Session. Ignored without Session.
+	SessionAliases []TakeawaySessionMatch
+	Limit          int
+	Offset         int
+}
+
+// TakeawaySessionMatch is one stored form of a producing session: the
+// session value and, when set, the harness it must carry.
+type TakeawaySessionMatch struct {
+	Session string
+	Harness string
+}
+
+// Matches reports whether a takeaway stored with session and harness is of
+// this form.
+func (m TakeawaySessionMatch) Matches(session, harness string) bool {
+	return session == m.Session && (m.Harness == "" || strings.EqualFold(harness, m.Harness))
+}
+
+// SessionMatches is the primary form of the filter followed by its aliases.
+func (f ServerTakeawayFilter) SessionMatches() []TakeawaySessionMatch {
+	if f.Session == "" {
+		return nil
+	}
+	return append([]TakeawaySessionMatch{{Session: f.Session, Harness: f.Harness}}, f.SessionAliases...)
 }
 
 // ServerTakeawayVote is one vote of a user on a takeaway.
@@ -182,4 +214,46 @@ type ServerProposalFilter struct {
 	Rule         string
 	Limit        int
 	Offset       int
+}
+
+// ProposalPromotionFacts are what the store found under the proposal's lock
+// that the plan cannot read itself.
+type ProposalPromotionFacts struct {
+	// ImportedElsewhere: the owner has a promoted proposal in another project
+	// with the same external id (or one of its legacy forms) whose record
+	// still exists. It is computed only for a memory proposal with an
+	// external id.
+	ImportedElsewhere bool
+	// ImportedProjectID and ImportedRecordID name one such record when
+	// ImportedElsewhere is set; the caller decides whether it may name it.
+	ImportedProjectID string
+	ImportedRecordID  string
+}
+
+// ProposalPromotionStep is the plan's answer for the proposal as re-read under
+// its lock. Already says it is promoted: nothing is written. Otherwise Record
+// is the record to create (its id empty: the store draws one) and Now the
+// time of the promoted mark.
+type ProposalPromotionStep struct {
+	Already bool
+	Record  domain.ProposalRecord
+	Now     time.Time
+}
+
+// ProposalPromotionPlan decides a one-call promotion under the proposal's
+// lock. current is nil when the owner has no proposal with the id. An error
+// is returned unchanged and nothing is written.
+type ProposalPromotionPlan func(current *domain.Proposal, facts ProposalPromotionFacts) (ProposalPromotionStep, error)
+
+// ServerProposalPromotion is the result of a one-call promotion: the proposal
+// as stored and the record it was promoted to. Revision, Visibility and
+// CreatedBy describe a record written by this call (zero when Already).
+type ServerProposalPromotion struct {
+	Proposal   ServerProposal
+	RecordKind domain.ProposalKind
+	RecordID   string
+	Already    bool
+	Revision   domain.SyncRevision
+	Visibility domain.Visibility
+	CreatedBy  string
 }

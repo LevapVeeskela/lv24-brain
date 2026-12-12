@@ -186,6 +186,8 @@ func (a *API) takeawayFilter(w http.ResponseWriter, r *http.Request) (ports.Serv
 		Polarity:      domain.TakeawayPolarity(queryString(r, "polarity")),
 		Status:        domain.TakeawayStatus(queryString(r, "status")),
 		Query:         strings.TrimSpace(queryString(r, "query")),
+		Session:       queryString(r, "session"),
+		Harness:       strings.ToLower(queryString(r, "harness")),
 		Limit:         clampProgramLimit(limit),
 		Offset:        max(offset, 0),
 	}
@@ -213,6 +215,9 @@ func (a *API) takeawayFilter(w http.ResponseWriter, r *http.Request) (ports.Serv
 		filter.Allowed = append([]string{}, grant.projects...)
 		filter.NoGlobal = true
 	}
+	if !a.takeawaySessionAliases(w, r, &filter, view) {
+		return filter, false
+	}
 	return filter, true
 }
 
@@ -225,6 +230,9 @@ func validateTakeawayFilter(filter ports.ServerTakeawayFilter) error {
 	}
 	if filter.Status != "" && !filter.Status.Valid() {
 		return domain.NewValidationError("status", fmt.Sprintf("unknown status %q", filter.Status))
+	}
+	if filter.Harness != "" && filter.Session == "" {
+		return domain.NewValidationError("harness", "needs session")
 	}
 	if len(filter.Query) > maxTakeawayQueryBytes || !utf8.ValidString(filter.Query) {
 		return domain.NewValidationError("query", fmt.Sprintf("must be valid UTF-8 of at most %d bytes", maxTakeawayQueryBytes))
@@ -380,7 +388,7 @@ func (a *API) takeawayVisibility(w http.ResponseWriter, r *http.Request, raw *st
 		}
 	}
 	if !mayGiveVisibility(ctx, requested) {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "your role cannot give a takeaway visibility "+string(requested))
+		writeVisibilityNotAllowed(w, "takeaway", requested)
 		return "", false
 	}
 	return requested, true
@@ -657,7 +665,7 @@ func (a *API) shareTakeaway(w http.ResponseWriter, r *http.Request) {
 func (a *API) allowTakeawayShare(w http.ResponseWriter, r *http.Request, current ports.ServerTakeaway, target domain.Visibility) bool {
 	ctx := r.Context()
 	if !mayGiveVisibility(ctx, target) {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "your role cannot give a takeaway visibility "+string(target))
+		writeVisibilityNotAllowed(w, "takeaway", target)
 		return false
 	}
 	if callerCan(ctx, domain.CapManageProjects) {

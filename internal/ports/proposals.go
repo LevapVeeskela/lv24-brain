@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -116,6 +117,59 @@ type ProposalDismisser interface {
 // remove them when the promotion lost its claim).
 type ProposalLocker interface {
 	WithProposalLock(ctx context.Context, projectID, proposalID string, fn func(ctx context.Context) error) error
+}
+
+// ErrImportedElsewhere refuses the promotion of a memory proposal whose
+// external id a live record of another project already carries (two
+// connections over one store, mapped to different projects): promoting it
+// would put the same memory into two projects. The error text never names
+// the other project or its record; the server's promotion route may name the
+// record in structured details (see httpapi's proposal promotion).
+var ErrImportedElsewhere = errors.New("a live record of another project already carries this memory")
+
+// ErrProposalPromotionUnsupported is returned by a ProposalPromoter whose
+// server has no one-call promotion route (an older server); the caller falls
+// back to promoting the proposal step by step.
+var ErrProposalPromotionUnsupported = errors.New("the server has no one-call proposal promotion")
+
+// ProposalPromotionRequest is one promotion a ProposalPromoter runs on its
+// server. The server builds the record from the proposal it stores; the
+// request carries only the choices brain promote leaves to the user.
+type ProposalPromotionRequest struct {
+	ProjectID  string
+	ProposalID string
+	// As overrides the record kind; empty keeps the proposal's.
+	As domain.ProposalKind
+	// Status is the decision status (proposed or accepted); empty is
+	// proposed. Only valid for a decision.
+	Status domain.DecisionStatus
+	// Force promotes a stale proposal.
+	Force bool
+	// AllowDuplicate promotes over an exact duplicate or a memory imported
+	// into another project.
+	AllowDuplicate bool
+}
+
+// ProposalPromotionOutcome is the answer of a one-call promotion.
+type ProposalPromotionOutcome struct {
+	Proposal   domain.Proposal
+	RecordKind domain.ProposalKind
+	RecordID   string
+	// Already is true when the proposal was promoted before: nothing was
+	// written and RecordID is the record of that promotion.
+	Already bool
+	// RecordMissing is true for an already promoted proposal whose record is
+	// gone (deleted).
+	RecordMissing bool
+}
+
+// ProposalPromoter is implemented by a proposal store whose server promotes a
+// proposal in one transaction (POST /v1/proposals/{id}/promotion): the record
+// write, the proposal's promoted mark and the audit commit together, under the
+// proposal's lock. ErrProposalPromotionUnsupported means the server predates
+// the route.
+type ProposalPromoter interface {
+	PromoteProposal(ctx context.Context, request ProposalPromotionRequest) (ProposalPromotionOutcome, error)
 }
 
 // ProposalProblemReporter is implemented by stores whose proposal listing

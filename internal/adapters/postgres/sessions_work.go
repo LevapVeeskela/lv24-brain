@@ -248,6 +248,16 @@ func (s *Store) ListWorkSessions(ctx context.Context, filter ports.WorkSessionFi
 	if !filter.Since.IsZero() {
 		add("started_at >= $%d", databaseTime(filter.Since))
 	}
+	if !filter.Until.IsZero() {
+		add("started_at <= $%d", databaseTime(filter.Until))
+	}
+	if filter.Outcome != "" {
+		// outcome is nullable; a NULL never equals a value, which is right here.
+		add("outcome = $%d", string(filter.Outcome))
+	}
+	if filter.NativeID != "" {
+		add("native_id = $%d", filter.NativeID)
+	}
 	if !filter.UpdatedSince.IsZero() {
 		add("updated_at >= $%d", databaseTime(filter.UpdatedSince))
 	}

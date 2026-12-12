@@ -293,3 +293,25 @@ func TestGraphNodeCapComesAfterTheFilter(t *testing.T) {
 		t.Fatalf("a graph without ideas reports them unavailable: %+v", notes.Stats)
 	}
 }
+
+// TestGraphUserScopeCheckOrder: the capability comes first, so a member
+// learns nothing about whether a user exists (403 for both); for an admin
+// the subject's existence comes before the reason, as for records, where a
+// missing record is 404 whatever the headers say and the reason is asked
+// only for data that exists.
+func TestGraphUserScopeCheckOrder(t *testing.T) {
+	// Arrange
+	f := newGraphFixture(t, nil)
+	f.do(t, http.MethodPut, "/v1/settings/"+domain.SettingRequireReason, map[string]any{"value": true}, f.sessions["super"].AccessToken, http.StatusOK)
+	member, admin := f.sessions["member"].AccessToken, f.sessions["admin"].AccessToken
+	missing := "/v1/graph?scope=user:01jd0000000000000000000099"
+	existing := "/v1/graph?scope=user:" + f.users["other"].ID
+	// Act + Assert
+	requireErrorCode(t, f.do(t, http.MethodGet, missing, nil, member, http.StatusForbidden), "forbidden")
+	requireErrorCode(t, f.do(t, http.MethodGet, existing, nil, member, http.StatusForbidden), "forbidden")
+	requireErrorCode(t, f.do(t, http.MethodGet, missing, nil, admin, http.StatusNotFound), "not_found")
+	requireErrorCode(t, f.do(t, http.MethodGet, existing, nil, admin, http.StatusBadRequest), accessReasonRequiredCode)
+	if status, payload := headerRequest(t, http.MethodGet, f.ts.URL+existing, nil, admin, map[string]string{AccessReasonHeader: "support case"}); status != http.StatusOK {
+		t.Fatalf("with a reason = %d %s", status, payload)
+	}
+}

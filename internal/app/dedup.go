@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -338,7 +337,7 @@ func duplicateMembers(records []dupRecord) []DuplicateMember {
 // must share to be duplicates. It is the curated claim, not its metadata:
 // evidence, paths, tags and provenance may legitimately differ.
 func recordDedupText(texts ...string) string {
-	return strings.Join(texts, "\n")
+	return domain.RecordDedupText(texts...)
 }
 
 // duplicateCandidate is one live record prepared for the write-time check.
@@ -405,12 +404,11 @@ func handoffDuplicateCandidates(handoffs []domain.Handoff) []duplicateCandidate 
 }
 
 func decisionDedupText(decision domain.Decision) string {
-	return recordDedupText(decision.Title, decision.Context,
-		strings.Join(decision.Alternatives, " "), strings.Join(decision.Consequences, " "))
+	return domain.DecisionDedupText(decision)
 }
 
 func attemptDedupText(attempt domain.Attempt) string {
-	return recordDedupText(attempt.Title, attempt.Hypothesis, attempt.Result, attempt.Reason)
+	return domain.AttemptDedupText(attempt)
 }
 
 func handoffDedupText(handoff domain.Handoff) string {

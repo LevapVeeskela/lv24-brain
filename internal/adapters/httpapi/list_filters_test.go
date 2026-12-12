@@ -299,3 +299,22 @@ func TestProjectlessSessionIsNeverHidden(t *testing.T) {
 		t.Fatalf("listed %d sessions, counted %d (%v); want 1 and 1", len(listed), stats.Sessions, err)
 	}
 }
+
+// TestTakeawaySessionFilterParameters: session= is accepted alone and with
+// createdBy and harness; harness without session is 400.
+func TestTakeawaySessionFilterParameters(t *testing.T) {
+	f := newACLFixture(t)
+	alice := f.tokens["alice"]
+	f.do(t, http.MethodGet, "/v1/takeaways?session=native-1", nil, alice, http.StatusOK)
+	f.do(t, http.MethodGet, "/v1/takeaways?session=native-1&harness=claude&createdBy=me", nil, alice, http.StatusOK)
+	f.do(t, http.MethodGet, "/v1/takeaways?harness=claude", nil, alice, http.StatusBadRequest)
+}
+
+// TestSessionListUntilAndOutcomeParameters validates the new filters.
+func TestSessionListUntilAndOutcomeParameters(t *testing.T) {
+	f := newACLFixture(t)
+	alice := f.tokens["alice"]
+	f.do(t, http.MethodGet, "/v1/sessions?since=2026-11-01T00:00:00Z&until=2026-12-01T00:00:00Z&outcome=success", nil, alice, http.StatusOK)
+	f.do(t, http.MethodGet, "/v1/sessions?until=yesterday", nil, alice, http.StatusBadRequest)
+	f.do(t, http.MethodGet, "/v1/sessions?outcome=great", nil, alice, http.StatusBadRequest)
+}

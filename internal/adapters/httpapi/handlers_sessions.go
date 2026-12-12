@@ -470,6 +470,19 @@ func sessionFilterFromQuery(r *http.Request) (ports.WorkSessionFilter, error) {
 		}
 		filter.Since = since.UTC()
 	}
+	if raw := queryString(r, "until"); raw != "" {
+		until, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return filter, domain.NewValidationError("until", "must be an RFC 3339 time")
+		}
+		filter.Until = until.UTC()
+	}
+	if raw := queryString(r, "outcome"); raw != "" {
+		filter.Outcome = domain.SessionOutcome(raw)
+		if !filter.Outcome.Valid() {
+			return filter, domain.NewValidationError("outcome", "must be success, partial, failed or abandoned")
+		}
+	}
 	return filter, nil
 }
 

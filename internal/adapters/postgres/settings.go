@@ -153,6 +153,11 @@ type AccessAuditEntry struct {
 	Route         string
 	Reason        string
 	Count         int
+	// Resolved on listing from users; empty for a deleted account.
+	ActorLogin         string
+	ActorDisplayName   string
+	SubjectLogin       string
+	SubjectDisplayName string
 }
 
 // AccessAuditFilter narrows an access-audit listing; empty fields keep every
@@ -167,8 +172,15 @@ type AccessAuditFilter struct {
 	Offset        int
 }
 
-const accessAuditColumns = `id, at, actor_id, subject_user_id, entity_kind, coalesce(entity_id, ''), action,
-	coalesce(route, ''), coalesce(reason, ''), count`
+const accessAuditColumns = `aa.id, aa.at, aa.actor_id, aa.subject_user_id, aa.entity_kind, coalesce(aa.entity_id, ''), aa.action,
+	coalesce(aa.route, ''), coalesce(aa.reason, ''), aa.count,
+	coalesce(actor.login, ''), coalesce(actor.display_name, ''), coalesce(subject.login, ''), coalesce(subject.display_name, '')`
+
+// accessAuditFrom joins the reader's and the owner's account in the same
+// query (no lookup per row). LEFT JOIN: a deleted account keeps its rows.
+const accessAuditFrom = ` FROM access_audit aa
+	LEFT JOIN users actor ON actor.id = aa.actor_id
+	LEFT JOIN users subject ON subject.id = aa.subject_user_id`
 
 // RecordAccessAudit inserts entries in one transaction: all or none. A zero
 // At takes the store clock.
@@ -203,7 +215,7 @@ func (s *Store) RecordAccessAudit(ctx context.Context, entries []AccessAuditEntr
 
 // ListAccessAudit returns access-audit rows newest first.
 func (s *Store) ListAccessAudit(ctx context.Context, filter AccessAuditFilter) ([]AccessAuditEntry, error) {
-	query := "SELECT " + accessAuditColumns + " FROM access_audit"
+	query := "SELECT " + accessAuditColumns + accessAuditFrom
 	var args []any
 	var conditions []string
 	add := func(condition string, value any) {
@@ -211,25 +223,25 @@ func (s *Store) ListAccessAudit(ctx context.Context, filter AccessAuditFilter) (
 		conditions = append(conditions, fmt.Sprintf(condition, len(args)))
 	}
 	if filter.ActorID != "" {
-		add("actor_id = $%d", filter.ActorID)
+		add("aa.actor_id = $%d", filter.ActorID)
 	}
 	if filter.SubjectUserID != "" {
-		add("subject_user_id = $%d", filter.SubjectUserID)
+		add("aa.subject_user_id = $%d", filter.SubjectUserID)
 	}
 	if filter.EntityKind != "" {
-		add("entity_kind = $%d", filter.EntityKind)
+		add("aa.entity_kind = $%d", filter.EntityKind)
 	}
 	if filter.Since != nil {
-		add("at >= $%d", filter.Since.UTC())
+		add("aa.at >= $%d", filter.Since.UTC())
 	}
 	if filter.Until != nil {
-		add("at < $%d", filter.Until.UTC())
+		add("aa.at < $%d", filter.Until.UTC())
 	}
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 	args = append(args, clampLimit(filter.Limit), normalizeOffset(filter.Offset))
-	query += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	query += fmt.Sprintf(" ORDER BY aa.id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPgError("list access audit", err)
@@ -240,7 +252,8 @@ func (s *Store) ListAccessAudit(ctx context.Context, filter AccessAuditFilter) (
 func scanAccessAudit(row rowScanner) (AccessAuditEntry, error) {
 	var entry AccessAuditEntry
 	if err := row.Scan(&entry.ID, &entry.At, &entry.ActorID, &entry.SubjectUserID, &entry.EntityKind,
-		&entry.EntityID, &entry.Action, &entry.Route, &entry.Reason, &entry.Count); err != nil {
+		&entry.EntityID, &entry.Action, &entry.Route, &entry.Reason, &entry.Count,
+		&entry.ActorLogin, &entry.ActorDisplayName, &entry.SubjectLogin, &entry.SubjectDisplayName); err != nil {
 		return AccessAuditEntry{}, err
 	}
 	entry.At = entry.At.UTC()

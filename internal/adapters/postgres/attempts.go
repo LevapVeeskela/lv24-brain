@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -25,15 +26,33 @@ type AttemptRecord struct {
 
 // CreateAttempt inserts an attempt record.
 func (s *Store) CreateAttempt(ctx context.Context, attempt domain.Attempt) (AttemptRecord, domain.SyncRevision, error) {
+	record, at, err := s.prepareAttempt(ctx, attempt)
+	if err != nil {
+		return AttemptRecord{}, domain.SyncRevision{}, err
+	}
+	var revision domain.SyncRevision
+	err = s.withTx(ctx, func(tx pgx.Tx) error {
+		revision, err = insertAttemptTx(ctx, tx, &record, at)
+		return err
+	})
+	if err != nil {
+		return AttemptRecord{}, domain.SyncRevision{}, err
+	}
+	return record, revision, nil
+}
+
+// prepareAttempt fills the id, the timestamps and the owner of an attempt to
+// create and validates it.
+func (s *Store) prepareAttempt(ctx context.Context, attempt domain.Attempt) (AttemptRecord, time.Time, error) {
 	if attempt.ID == "" {
 		id, err := newID("attempt")
 		if err != nil {
-			return AttemptRecord{}, domain.SyncRevision{}, err
+			return AttemptRecord{}, time.Time{}, err
 		}
 		attempt.ID = id
 	}
 	if err := attempt.Validate(); err != nil {
-		return AttemptRecord{}, domain.SyncRevision{}, err
+		return AttemptRecord{}, time.Time{}, err
 	}
 
 	at := s.nowUTC()
@@ -43,41 +62,38 @@ func (s *Store) CreateAttempt(ctx context.Context, attempt domain.Attempt) (Atte
 		attempt.CreatedAt = databaseTime(attempt.CreatedAt)
 	}
 	attempt.UpdatedAt = at
-	actor := ActorFromContext(ctx)
-	record := AttemptRecord{Attempt: attempt, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
-	var revision domain.SyncRevision
+	return AttemptRecord{Attempt: attempt, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}, at, nil
+}
 
-	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "attempt", attempt.ID, recordStamp(attempt.ProjectID, record.Visibility, record.CreatedBy, nil), at)
-		if err != nil {
-			return err
-		}
-		record.Revision = revisionID
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO attempts
+// insertAttemptTx writes a prepared attempt, its revision and its audit row
+// in tx.
+func insertAttemptTx(ctx context.Context, tx pgx.Tx, record *AttemptRecord, at time.Time) (domain.SyncRevision, error) {
+	attempt := record.Attempt
+	actor := ActorFromContext(ctx)
+	revisionID, err := insertRevisionTx(ctx, tx, actor, "attempt", attempt.ID, recordStamp(attempt.ProjectID, record.Visibility, record.CreatedBy, nil), at)
+	if err != nil {
+		return domain.SyncRevision{}, err
+	}
+	record.Revision = revisionID
+	if _, err := tx.Exec(
+		ctx,
+		`INSERT INTO attempts
 			 (id, project_id, title, hypothesis, result, reason, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by, visibility)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-			attempt.ID, attempt.ProjectID, attempt.Title, attempt.Hypothesis, attempt.Result,
-			attempt.Reason, attempt.Permalink, attempt.Provenance.Origin, attempt.Provenance.Reviewed, attempt.Provenance.Trust,
-			attempt.Provenance.Session, attempt.Provenance.Harness, attempt.Provenance.LastSession, attempt.Provenance.LastHarness,
-			revisionID, attempt.CreatedAt, attempt.UpdatedAt, record.CreatedBy, record.Visibility,
-		); err != nil {
-			return mapPgError("create attempt", err)
-		}
-		if err := insertAuditTx(ctx, tx, auditEntry{
-			Revision: revisionID, Actor: actor, Action: "attempt.create",
-			EntityKind: "attempt", EntityID: attempt.ID, At: at,
-		}); err != nil {
-			return err
-		}
-		revision = RevisionFromValue(revisionID, at)
-		return nil
-	})
-	if err != nil {
-		return AttemptRecord{}, domain.SyncRevision{}, err
+		attempt.ID, attempt.ProjectID, attempt.Title, attempt.Hypothesis, attempt.Result,
+		attempt.Reason, attempt.Permalink, attempt.Provenance.Origin, attempt.Provenance.Reviewed, attempt.Provenance.Trust,
+		attempt.Provenance.Session, attempt.Provenance.Harness, attempt.Provenance.LastSession, attempt.Provenance.LastHarness,
+		revisionID, attempt.CreatedAt, attempt.UpdatedAt, record.CreatedBy, record.Visibility,
+	); err != nil {
+		return domain.SyncRevision{}, mapPgError("create attempt", err)
 	}
-	return record, revision, nil
+	if err := insertAuditTx(ctx, tx, auditEntry{
+		Revision: revisionID, Actor: actor, Action: "attempt.create",
+		EntityKind: "attempt", EntityID: attempt.ID, At: at,
+	}); err != nil {
+		return domain.SyncRevision{}, err
+	}
+	return RevisionFromValue(revisionID, at), nil
 }
 
 // AppendAttempt implements ports.Store by creating an attempt.

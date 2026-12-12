@@ -179,6 +179,75 @@ func runListFiltersContract(t *testing.T, store httpapi.Store) {
 		if err != nil || len(got) != 1 || got[0].ID != mine.ID {
 			t.Fatalf("createdBy owner = %+v %v, want only %s", got, err, mine.ID)
 		}
+		// session= keeps one producing session, before the limit, alone or
+		// with createdBy; harness narrows it further.
+		var fromSession []string
+		for i, author := range []httpapi.UserRecord{other, owner, owner, other} {
+			takeaway := contractTakeaway(t, fmt.Sprintf("Lesson %d of the session", i))
+			takeaway.ProjectID, takeaway.Session, takeaway.Harness = "lf_open", "native-lf-1", "claude"
+			if i == 3 {
+				takeaway.Harness = "codex"
+			}
+			if _, err := store.CreateTakeaway(ctx, ports.ServerTakeaway{Takeaway: takeaway, CreatedBy: author.ID, Visibility: domain.VisibilityProject}); err != nil {
+				t.Fatal(err)
+			}
+			fromSession = append(fromSession, takeaway.ID)
+		}
+		ids := func(filter ports.ServerTakeawayFilter) []string {
+			items, err := store.ListTakeaways(asSystem, filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := make([]string, 0, len(items))
+			for _, item := range items {
+				out = append(out, item.ID)
+			}
+			return slices.Sorted(slices.Values(out))
+		}
+		if got := ids(ports.ServerTakeawayFilter{Session: "native-lf-1", Limit: 10}); !slices.Equal(got, slices.Sorted(slices.Values(fromSession))) {
+			t.Fatalf("session = %v, want %v", got, fromSession)
+		}
+		if got := ids(ports.ServerTakeawayFilter{Session: "native-lf-1", Harness: "claude", Limit: 10}); len(got) != 3 {
+			t.Fatalf("session and harness = %v, want 3", got)
+		}
+		mineOfSession := slices.Sorted(slices.Values(fromSession[1:3]))
+		if got := ids(ports.ServerTakeawayFilter{Session: "native-lf-1", CreatedBy: owner.ID, Limit: 10}); !slices.Equal(got, mineOfSession) {
+			t.Fatalf("session and createdBy = %v, want %v", got, mineOfSession)
+		}
+		if got := ids(ports.ServerTakeawayFilter{Session: "native-lf-1", CreatedBy: owner.ID, Limit: 1}); len(got) != 1 || !slices.Contains(mineOfSession, got[0]) {
+			t.Fatalf("limit 1 = %v, want one of %v (filtered before the limit)", got, mineOfSession)
+		}
+		// One session stored in both forms: the work-session id (when the
+		// engine knew the session) and the native id. Aliases are ORed, each
+		// with its harness, in one read before the limit.
+		workID := "ses-2026-12-02-claude-0123456789abcdef"
+		var bothForms []string
+		for i, form := range []struct{ session, harness string }{{workID, "claude"}, {"native-lf-2", "Claude"}, {"native-lf-2", "codex"}} {
+			takeaway := contractTakeaway(t, fmt.Sprintf("Lesson %d in two forms", i))
+			takeaway.ProjectID, takeaway.Session, takeaway.Harness = "lf_open", form.session, form.harness
+			if _, err := store.CreateTakeaway(ctx, ports.ServerTakeaway{Takeaway: takeaway, CreatedBy: owner.ID, Visibility: domain.VisibilityProject}); err != nil {
+				t.Fatal(err)
+			}
+			bothForms = append(bothForms, takeaway.ID)
+		}
+		wantBoth := slices.Sorted(slices.Values(bothForms[:2]))
+		byWorkID := ports.ServerTakeawayFilter{Session: workID, Limit: 10,
+			SessionAliases: []ports.TakeawaySessionMatch{{Session: "native-lf-2", Harness: "claude"}}}
+		if got := ids(byWorkID); !slices.Equal(got, wantBoth) {
+			t.Fatalf("work-session id with its native alias = %v, want %v", got, wantBoth)
+		}
+		byNative := ports.ServerTakeawayFilter{Session: "native-lf-2", Harness: "claude", Limit: 10,
+			SessionAliases: []ports.TakeawaySessionMatch{{Session: workID, Harness: "claude"}}}
+		if got := ids(byNative); !slices.Equal(got, wantBoth) {
+			t.Fatalf("native id with its work-session alias = %v, want %v", got, wantBoth)
+		}
+		if got := ids(ports.ServerTakeawayFilter{Session: workID, Limit: 10}); !slices.Equal(got, bothForms[:1]) {
+			t.Fatalf("work-session id alone = %v, want %v", got, bothForms[:1])
+		}
+		byWorkID.Limit = 1
+		if got := ids(byWorkID); len(got) != 1 || !slices.Contains(wantBoth, got[0]) {
+			t.Fatalf("limit 1 = %v, want one of %v", got, wantBoth)
+		}
 	})
 	t.Run("own row counts and the schema version", func(t *testing.T) {
 		filter := httpapi.MyStatsFilter{UserID: owner.ID, SessionsSince: time.Date(2026, 12, 2, 7, 0, 0, 0, time.UTC)}
@@ -247,6 +316,74 @@ func runListFiltersContract(t *testing.T, store httpapi.Store) {
 		}
 		if got := search(10, ""); len(got) != 6 {
 			t.Fatalf("without the filter = %v, want 6 hits", got)
+		}
+	})
+	t.Run("sessions filter by until and outcome before the limit", func(t *testing.T) {
+		base := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+		outcomes := []string{"success", "failed", "", "success", "success"}
+		var successBeforeCut []string
+		for i, outcome := range outcomes {
+			session := contractSession(t, fmt.Sprintf("lf-outcome-%d", i), contractMachine, base.Add(time.Duration(i)*time.Hour))
+			session.ProjectID, session.Outcome = "lf_open", outcome
+			if _, _, err := store.PutWorkSession(ctx, ports.WorkSessionPut{
+				Session: ports.WorkSession{Session: session, UserID: owner.ID, Visibility: domain.VisibilityProject}, Now: session.StartedAt,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if outcome == "success" && i <= 3 {
+				successBeforeCut = append(successBeforeCut, session.ID)
+			}
+		}
+		list := func(filter ports.WorkSessionFilter) []string {
+			filter.ProjectID = "lf_open"
+			items, err := store.ListWorkSessions(asSystem, filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := make([]string, 0, len(items))
+			for _, item := range items {
+				out = append(out, item.ID)
+			}
+			return slices.Sorted(slices.Values(out))
+		}
+		window := ports.WorkSessionFilter{Since: base, Until: base.Add(3 * time.Hour), Outcome: domain.SessionOutcomeSuccess, Limit: 10}
+		if got := list(window); !slices.Equal(got, slices.Sorted(slices.Values(successBeforeCut))) {
+			t.Fatalf("until and outcome = %v, want %v", got, successBeforeCut)
+		}
+		window.Limit = 1
+		if got := list(window); len(got) != 1 || !slices.Contains(successBeforeCut, got[0]) {
+			t.Fatalf("limit 1 = %v, want one of %v", got, successBeforeCut)
+		}
+		if got := list(ports.WorkSessionFilter{Since: base, Until: base.Add(30 * time.Minute), Limit: 10}); len(got) != 1 {
+			t.Fatalf("until the first half hour = %v, want 1", got)
+		}
+	})
+	t.Run("access-audit rows name the reader and the owner", func(t *testing.T) {
+		reader, _, err := store.CreateUser(ctx, domain.User{Login: "lf-reader@example.test", DisplayName: "Reader Name", Role: domain.RoleAdmin, AuthSource: "local"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone := contractUser(t, ctx, store, "lf-gone@example.test")
+		at := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+		if err := store.RecordAccessAudit(ctx, []httpapi.AccessAuditEntry{
+			{At: at, ActorID: reader.ID, SubjectUserID: owner.ID, EntityKind: "note", EntityID: "n-1", Action: "list", Count: 1},
+			{At: at.Add(time.Minute), ActorID: gone.ID, SubjectUserID: owner.ID, EntityKind: "note", EntityID: "n-2", Action: "detail", Count: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.DeleteUser(ctx, gone.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := store.ListAccessAudit(ctx, httpapi.AccessAuditFilter{SubjectUserID: owner.ID, Limit: 10})
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("rows = %+v %v, want 2", rows, err)
+		}
+		deleted, named := rows[0], rows[1]
+		if named.ActorLogin != "lf-reader@example.test" || named.ActorDisplayName != "Reader Name" || named.SubjectLogin != owner.Login {
+			t.Fatalf("named row = %+v", named)
+		}
+		if deleted.ActorID != gone.ID || deleted.ActorLogin != "" || deleted.ActorDisplayName != "" || deleted.SubjectLogin != owner.Login {
+			t.Fatalf("row of a deleted reader = %+v, want the id and no name", deleted)
 		}
 	})
 }

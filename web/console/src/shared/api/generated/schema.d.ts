@@ -175,7 +175,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Not the owner or an admin, or a visibility wider than the caller's role allows */
+                /** @description Not the owner or an admin (forbidden), or a visibility wider than the caller's role allows (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1910,6 +1910,10 @@ export interface paths {
                     status?: "open" | "closed" | "abandoned";
                     /** @description RFC 3339; sessions started at or after it */
                     since?: string;
+                    /** @description RFC 3339; sessions started at or before it */
+                    until?: string;
+                    /** @description Only sessions with this reflection outcome; sessions without an outcome never match */
+                    outcome?: "success" | "partial" | "failed" | "abandoned";
                     limit?: number;
                     offset?: number;
                 };
@@ -2408,7 +2412,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            session?: Record<string, never>;
+                            session?: components["schemas"]["WorkSession"];
                             changed?: boolean;
                         };
                     };
@@ -2427,7 +2431,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Readable but not yours to share */
+                /** @description Readable but not yours to share (forbidden), or a visibility wider than the caller's role may give (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2935,6 +2939,10 @@ export interface paths {
                     scope?: "project" | "harness" | "global";
                     polarity?: "positive" | "negative";
                     status?: "proposed" | "accepted" | "rejected" | "retired";
+                    /** @description Only takeaways whose first producing session is this one (later sessions that reinforced a takeaway do not match). A takeaway stores that session as the work-session id when the engine knew it, else as the native id, and both forms match in one read: a work-session id (ses-...) also matches the native id of that session with its harness, and a native id with harness also matches the work-session ids of the sessions with that native id and harness (at most the 50 newest such sessions). Only sessions the caller may read (as GET /v1/sessions/{id}) add their other form; an unreadable session answers like an unknown one, and reading another user's private session writes its access-audit row. Applied before limit and offset; combines with createdBy */
+                    session?: string;
+                    /** @description With session, the producing harness must match too (case-insensitive) and a native id also matches the work-session ids of that harness; without session it is 400 */
+                    harness?: string;
                     limit?: number;
                     offset?: number;
                 };
@@ -3042,7 +3050,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Read-only access, a visibility above the caller's, or reflection_off */
+                /** @description Read-only access (forbidden), a visibility wider than the caller's role may give (code visibility_not_allowed), or reflection_off */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3160,7 +3168,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        takeaway: Record<string, never>;
+                        takeaway: components["schemas"]["Takeaway"];
                         /** Format: date-time */
                         expectedUpdatedAt: string;
                     };
@@ -3472,7 +3480,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Readable but not yours to share */
+                /** @description Readable but not yours to share (forbidden), or a visibility wider than the caller's role may give (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3806,6 +3814,104 @@ export interface paths {
                 };
                 /** @description Not pending or stale, or proposal_claimed (another process holds the claim) */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{id}/promotion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote a proposal into a record in one transaction
+         * @description Under the proposal's lock the server re-reads the proposal, builds the record with the mapping and provenance of brain promote (a memory import stays unreviewed: origin import, so it is quarantined), checks the exact duplicate among the records of the project the caller can see and a memory the caller already promoted into another project, writes the record (owner: the caller), marks the proposal promoted to it and writes the audit row, all in one transaction: a failure writes nothing. A promoted proposal answers 200 with its record (idempotent), whatever claim another client holds on it; a promotion ends the proposal's claim. Ideas are refused (proposal_kind_unsupported): promote them with brain promote. The proposal is addressed in the caller's own zone, so another user's proposal is 404 for everyone, admins included. POST .../promote stays the mark-only route of the step-by-step flow.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProposalPromotionRequest"];
+                };
+            };
+            responses: {
+                /** @description Already promoted: the proposal and its record (Idempotent-Replay: true) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProposalPromotion"];
+                    };
+                };
+                /** @description Promoted: the proposal and the new record */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProposalPromotion"];
+                    };
+                };
+                /** @description Missing projectId, an invalid id, as or status, status for a kind other than decision, or an unknown field */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A viewer or a token without the write scope (forbidden), or a visibility wider than the caller's role may give (code visibility_not_allowed) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such proposal of the caller in this project, or the project is not visible */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description proposal_dismissed, proposal_stale (pass force), proposal_claimed (another process holds the claim on a proposal not yet promoted), proposal_changed (it changed during the call; retry), duplicate_record (an existing record holds the same text; pass allowDuplicate) or proposal_imported_elsewhere (pass allowDuplicate). For the last two error.details.record names the existing record when the caller may read it */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description proposal_kind_unsupported: an idea proposal */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4721,7 +4827,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NoteCreate"];
+                };
+            };
             responses: {
                 /** @description Idempotent replay: the note an earlier request with the same key created */
                 200: {
@@ -4755,7 +4865,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden */
+                /** @description Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5055,7 +5165,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DecisionCreate"];
+                };
+            };
             responses: {
                 /** @description Idempotent replay: the decision an earlier request with the same key created */
                 200: {
@@ -5089,7 +5203,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden: a viewer, or a token without the write scope */
+                /** @description Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5375,7 +5489,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AttemptCreate"];
+                };
+            };
             responses: {
                 /** @description Idempotent replay: the attempt an earlier request with the same key created */
                 200: {
@@ -5409,7 +5527,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden: a viewer, or a token without the write scope */
+                /** @description Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5729,7 +5847,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Forbidden: a viewer, or a token without the write scope */
+                /** @description Forbidden: a viewer, or a token without the write scope (forbidden); a visibility wider than the caller's role may give (code visibility_not_allowed) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6247,7 +6365,7 @@ export interface paths {
         };
         /**
          * Knowledge graph built from what the caller may read (S4 §10)
-         * @description Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json), including the two kinds only the server emits: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.
+         * @description Same shape as `brain graph --format json` (docs/schemas/knowledge-graph.schema.json), including the two kinds only the server emits: the user and machine node kinds (admin scopes) and idea in stats.unavailable_kinds. Nodes come from records, relations (accepted and pending), sessions and accepted takeaways after the visibility filter, the project ACL and the token's project limits; the node cap applies after every filter. An edge is returned only when both ends are nodes of the answer, and stats.dangling_edges is never set, so a hidden record leaves no id, title or count. Ideas stay on the machines and are listed in stats.unavailable_kinds. scope=me (default) is the caller's own records and sessions; for user:<id> the checks run in this order: 403 without records.read_others_private (whether or not the user exists), then 404 for an unknown user, then 400 access_reason_required; project:<id> everything the caller reads in one project (404 when it cannot read it); user:<id> of another user and org need records.read_others_private (admin), add user and machine nodes, and write access-audit rows: one `graph` row naming the subject for user:<id>, plus one row per subject user and kind (with a count) for the other users' private records, sessions and takeaways in the answer. With access.require_reason on they need an X-Access-Reason header (400 access_reason_required), stored in the rows. The audit fails closed (503 audit_unavailable). For scope=me and user:<id> the store returns only the subject's records, so other users' records never spend the 50 000-candidate read budget; relations count against it.
          */
         get: {
             parameters: {
@@ -6281,10 +6399,10 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            nodes?: Record<string, never>[];
-                            edges?: Record<string, never>[];
-                            truncated?: boolean;
-                            stats?: Record<string, never>;
+                            nodes: components["schemas"]["GraphNode"][];
+                            edges: components["schemas"]["GraphEdge"][];
+                            truncated: boolean;
+                            stats: components["schemas"]["GraphStats"];
                         };
                     };
                 };
@@ -7153,7 +7271,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Missing capability or token scope; a visibility the caller cannot give; machine_token_forbidden */
+                /** @description Missing capability or token scope (forbidden); a visibility the caller's role cannot give (code visibility_not_allowed); machine_token_forbidden */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -8380,20 +8498,242 @@ export interface components {
         };
         AccessAuditEntry: {
             /** Format: int64 */
-            id?: number;
+            id: number;
             /** Format: date-time */
-            at?: string;
-            actorId?: string;
-            subjectUserId?: string;
-            entityKind?: string;
+            at: string;
+            actorId: string;
+            subjectUserId: string;
+            entityKind: string;
             /** @description Set when the row covers one entity */
             entityId?: string;
             /** @enum {string} */
-            action?: "read" | "list" | "stream" | "write";
+            action: "read" | "list" | "stream" | "write";
             route?: string;
             /** @description X-Access-Reason, trimmed, at most 200 characters */
             reason?: string;
-            count?: number;
+            count: number;
+            /** @description The reader's login, resolved when listed; absent when that account no longer exists (actorId stays) */
+            actorLogin?: string;
+            /** @description The reader's display name; absent when empty or the account no longer exists */
+            actorDisplayName?: string;
+            /** @description The owner's login, resolved when listed; absent when that account no longer exists */
+            subjectLogin?: string;
+            /** @description The owner's display name; absent when empty or the account no longer exists */
+            subjectDisplayName?: string;
+        };
+        /** @description The provenance a create may state. Absent means a human write (origin human, reviewed, trust verified). session and harness attribute the record to an agent session; a session of another user is 403 session_not_owned. */
+        ProvenanceInput: {
+            /** @enum {string} */
+            origin?: "human" | "agent" | "connector" | "import";
+            reviewed?: boolean;
+            /** @enum {string} */
+            trust?: "verified" | "stated" | "inferred";
+            session?: string;
+            harness?: string;
+            lastSession?: string;
+            lastHarness?: string;
+        };
+        /** @description Body of POST /v1/projects/{id}/notes. Unknown fields are refused (400). */
+        NoteCreate: {
+            title?: string;
+            body?: string;
+            tags?: string[];
+            permalink?: string;
+            provenance?: components["schemas"]["ProvenanceInput"];
+            /** @description Absent or null takes the server default */
+            visibility?: components["schemas"]["Visibility"] | null;
+        };
+        /** @description Body of POST /v1/projects/{id}/decisions. Unknown fields are refused (400). An empty status is proposed. */
+        DecisionCreate: {
+            title: string;
+            /** @enum {string} */
+            status?: "proposed" | "accepted" | "rejected" | "superseded";
+            context?: string;
+            alternatives?: string[];
+            consequences?: string[];
+            evidence?: string[];
+            permalink?: string;
+            provenance?: components["schemas"]["ProvenanceInput"];
+            /** @description Absent or null takes the server default */
+            visibility?: components["schemas"]["Visibility"] | null;
+        };
+        /** @description Body of POST /v1/projects/{id}/attempts. Unknown fields are refused (400). */
+        AttemptCreate: {
+            title: string;
+            hypothesis?: string;
+            result?: string;
+            reason?: string;
+            permalink?: string;
+            provenance?: components["schemas"]["ProvenanceInput"];
+            /** @description Absent or null takes the server default */
+            visibility?: components["schemas"]["Visibility"] | null;
+        };
+        /** @description A takeaway (one lesson of a session). In PUT /v1/takeaways/{id} the identity fields (id, projectId, scope, origin, session, harness) must equal the stored ones; createdAt, updatedAt, reviewed and trust are set by the server. The text (trigger, recommendation, body, category, polarity, confidence, model) may be changed by its owner or an admin; status by the owner, a maintainer of its project or an admin; seen, reinforcedBy and evidence (reinforcement) by a project writer; helpful by one vote per user. */
+        Takeaway: {
+            id: string;
+            projectId?: string;
+            schemaVersion: number;
+            /** @enum {string} */
+            polarity: "positive" | "negative";
+            /** @enum {string} */
+            category: "approach" | "tooling" | "codebase" | "process" | "environment" | "verification";
+            /** @enum {string} */
+            scope: "project" | "harness" | "global";
+            /** @enum {string} */
+            status: "proposed" | "accepted" | "rejected" | "retired";
+            trigger: string;
+            recommendation: string;
+            confidence: number;
+            fingerprint: string;
+            seen: number;
+            helpful: {
+                up: number;
+                down: number;
+            };
+            origin: string;
+            reviewed?: boolean;
+            trust?: string;
+            /** @description The first producing session: the work-session id when the engine knew it, else the native id */
+            session?: string;
+            harness?: string;
+            model?: string;
+            evidence: {
+                kind: string;
+                id: string;
+            }[];
+            reinforcedBy?: string[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            body?: string;
+        };
+        /** @description A proposal of the caller (or, for an admin read, of the user named by user=). Proposals are private to their owner. */
+        Proposal: {
+            schemaVersion: number;
+            projectId: string;
+            id: string;
+            /** @enum {string} */
+            kind: "decision" | "attempt" | "note" | "idea";
+            rule: string;
+            confidence: number;
+            connectionId: string;
+            externalId: string;
+            title: string;
+            body?: string;
+            sections?: {
+                heading: string;
+                body?: string;
+            }[];
+            citations?: {
+                connectionId?: string;
+                itemKey?: string;
+                externalId?: string;
+                url?: string;
+                title?: string;
+                /** Format: date-time */
+                observedAt?: string;
+            }[];
+            payloadHash: string;
+            /** @enum {string} */
+            status: "pending" | "promoted" | "dismissed" | "stale";
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            promotedRecordId?: string;
+            /** Format: date-time */
+            promotedAt?: string;
+            /** Format: date-time */
+            snoozedUntil?: string;
+            nearDuplicateOf?: string;
+            dismissReason?: string;
+            ownerId?: string;
+        };
+        /** @description Body of POST /v1/proposals/{id}/promotion: only the choices brain promote leaves to the user. The record's text and provenance are built by the server from the stored proposal; unknown fields (title, body, provenance, ...) are refused with 400. */
+        ProposalPromotionRequest: {
+            projectId: string;
+            /**
+             * @description Record kind; absent keeps the proposal's
+             * @enum {string}
+             */
+            as?: "decision" | "attempt" | "note";
+            /**
+             * @description Decision status (decisions only); absent is proposed
+             * @enum {string}
+             */
+            status?: "proposed" | "accepted";
+            /** @description Visibility of the record, as on a record create; absent or null takes the server default */
+            visibility?: components["schemas"]["Visibility"] | null;
+            /** @description Promote a stale proposal */
+            force?: boolean;
+            /** @description Promote over an exact duplicate or a memory already promoted into another project */
+            allowDuplicate?: boolean;
+            /** @description The caller's promotion claim (POST .../claim), when it holds one; not needed otherwise */
+            claim?: string;
+        };
+        /** @description Names a record: its kind, id and project */
+        RecordRef: {
+            /** @enum {string} */
+            kind: "decision" | "attempt" | "note";
+            id: string;
+            projectId: string;
+        };
+        /** @description The record of a promotion. reviewed is false for a promoted memory import, which stays quarantined until a person reviews it. */
+        PromotionRecord: {
+            /** @enum {string} */
+            kind: "decision" | "attempt" | "note";
+            id: string;
+            projectId: string;
+            /** @description The record's provenance review flag; false when the record is missing (recordMissing) */
+            reviewed: boolean;
+            /** @description Absent when the record is missing */
+            visibility?: components["schemas"]["Visibility"];
+        };
+        ProposalPromotion: {
+            proposal: components["schemas"]["Proposal"];
+            record: components["schemas"]["PromotionRecord"];
+            /** @description The proposal was promoted before; nothing was written */
+            already: boolean;
+            /** @description Set with already when the caller cannot find the record any more (deleted) */
+            recordMissing?: boolean;
+        };
+        GraphNode: {
+            /** @description Record id, project:<id>, tag:<name>, a session id, or a user or machine id */
+            id: string;
+            /** @enum {string} */
+            kind: "project" | "note" | "decision" | "attempt" | "handoff" | "idea" | "session" | "takeaway" | "tag" | "user" | "machine";
+            /** @description Title or name, at most 80 characters (cut with an ellipsis) */
+            label: string;
+            /** @description Project id; absent for a shared tag node and for user and machine nodes */
+            project?: string;
+            /**
+             * Format: date-time
+             * @description Creation time (start time for a session); absent for tags
+             */
+            ts?: string;
+            /** @description Degree of the node in this answer */
+            weight: number;
+        };
+        GraphEdge: {
+            from: string;
+            to: string;
+            /** @description links, written_in, evidence, in_project, tagged, owns (user to machine), ran (machine to session), or a relation kind such as supersedes or depends_on */
+            type: string;
+            /** @enum {string} */
+            status: "accepted" | "pending";
+        };
+        GraphStats: {
+            nodes: number;
+            edges: number;
+            /** @description Nodes before the node cap; set only when the cap cut */
+            total_nodes?: number;
+            /** @description Never set by the server */
+            dangling_edges?: number;
+            /** @description Edges dropped by the node or edge cap */
+            cut_edges?: number;
+            /** @description Requested kinds this server cannot read (idea) */
+            unavailable_kinds?: string[];
         };
         Error: {
             error: {
@@ -8403,6 +8743,11 @@ export interface components {
                 /** Format: int64 */
                 currentRevision?: number;
                 mergeHint?: string;
+                /** @description Structured facts of some refusals; absent for most errors. Clients must ignore unknown members. */
+                details?: {
+                    /** @description The existing record the refusal is about (duplicate_record, proposal_imported_elsewhere), only when the caller may read it */
+                    record?: components["schemas"]["RecordRef"];
+                };
             };
         };
         User: {
@@ -8411,7 +8756,11 @@ export interface components {
             displayName?: string;
             /** @enum {string} */
             role?: "superadmin" | "admin" | "member" | "viewer";
-            authSource?: string;
+            /**
+             * @description Where the account signs in: local (password) or oidc. Before 0.34, GET /v1/auth/me answered jwt or api_token here; use the top-level authSource of that answer for the sign-in method
+             * @enum {string}
+             */
+            authSource?: "local" | "oidc";
             /** Format: int64 */
             revision?: number;
             /** Format: date-time */
@@ -8438,7 +8787,10 @@ export interface components {
         };
         Principal: {
             user: components["schemas"]["User"];
-            /** @enum {string} */
+            /**
+             * @description How this request authenticated: jwt (a login session, including the console cookie session) or api_token. The account's own source is user.authSource
+             * @enum {string}
+             */
             authSource: "jwt" | "api_token";
             /**
              * Format: date-time
@@ -8476,26 +8828,67 @@ export interface components {
         /** @description A harness work session (S1 session record plus server ownership). visibility is private or project. */
         WorkSession: {
             id: string;
-            projectId?: string;
-            schemaVersion?: number;
+            projectId: string;
+            schemaVersion: number;
             harness: string;
             /** @description Native harness session id */
             session: string;
-            machine?: string;
+            machine: string;
             machineId: string;
+            /** @description The harness's user label as captured on the machine; userId is the server account */
+            user?: string;
             /** @enum {string} */
             status: "open" | "closed" | "abandoned";
             /** Format: date-time */
             startedAt: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Absent while open
+             */
             endedAt?: string;
+            /**
+             * @description Absent while open or when the harness gave none
+             * @enum {string}
+             */
+            endReason?: "exit" | "clear" | "logout" | "idle" | "compact" | "unknown";
+            /** @description Git range of the session in its checkout */
+            git: {
+                branch?: string;
+                /** @description Commit at the start */
+                headStart?: string;
+                /** @description Commit at the end; absent while open */
+                headEnd?: string;
+                /** @description Commits between headStart and headEnd */
+                commits?: number;
+            };
+            /** @description Event counts */
+            counters: {
+                prompts?: number;
+                toolCalls?: number;
+                toolErrors?: number;
+                filesTouched?: number;
+                compactions?: number;
+                subagents?: number;
+                recordsWritten?: number;
+            };
+            /** @description Model name reported by the harness */
+            model?: string;
             /** @enum {string} */
-            capture?: "metadata" | "prompts" | "excerpt" | "full";
+            capture: "off" | "metadata" | "prompts" | "excerpt" | "full";
+            /**
+             * @description Set by reflection; absent means unknown
+             * @enum {string}
+             */
+            outcome?: "success" | "partial" | "failed" | "abandoned";
+            /** @description One sentence explaining outcome; only with an outcome */
+            outcomeNote?: string;
+            /** @description The handoff summary of the session, or absent */
+            summary?: string;
             /** @enum {string} */
-            visibility?: "private" | "project";
-            userId?: string;
+            visibility: "private" | "project";
+            userId: string;
             /** Format: date-time */
-            updatedAt?: string;
+            updatedAt: string;
         };
         WorkSessionPutResult: {
             session?: components["schemas"]["WorkSession"];

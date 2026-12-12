@@ -328,6 +328,21 @@ func (s *Store) ListTakeaways(ctx context.Context, filter ports.ServerTakeawayFi
 	if filter.CreatedBy != "" {
 		query += " AND created_by = " + add(filter.CreatedBy)
 	}
+	// The producing session lives in the stored record (data); no column or
+	// index, so this filter narrows rows the other conditions already chose.
+	// A stored harness is not normalised on every write path, so it is
+	// compared case-insensitively. The forms of one session are ORed.
+	if matches := filter.SessionMatches(); len(matches) > 0 {
+		forms := make([]string, 0, len(matches))
+		for _, match := range matches {
+			form := "data->>'session' = " + add(match.Session)
+			if match.Harness != "" {
+				form += " AND lower(data->>'harness') = " + add(strings.ToLower(match.Harness))
+			}
+			forms = append(forms, "("+form+")")
+		}
+		query += " AND (" + strings.Join(forms, " OR ") + ")"
+	}
 	order := " ORDER BY updated_at DESC, id"
 	if filter.Query != "" {
 		// The configuration of the record search (0007, 0018). Every filter
@@ -541,32 +556,9 @@ func (s *Store) WriteProposal(ctx context.Context, ownerID, id, claim string, pl
 	}
 	var stored ports.ServerProposal
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		// The advisory lock serialises the first write of an id, which has no
-		// row to lock yet.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "proposal:"+ownerID+":"+id); err != nil {
-			return mapPgError("lock proposal", err)
-		}
-		// FOR UPDATE holds the row, so a claim cannot land between this
-		// check and the write.
-		// A write is refused while another unexpired claim holds the
-		// proposal, and when the caller names a claim it no longer holds.
-		var claimed bool
-		err := tx.QueryRow(ctx, `SELECT coalesce(claim_token <> '' AND claim_token <> $3 AND claimed_until > $4, false)
-				OR ($3 <> '' AND claim_token <> $3)
-			FROM proposals WHERE created_by = $1 AND id = $2 FOR UPDATE`, ownerID, id, claim, s.nowUTC()).Scan(&claimed)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return mapPgError("check proposal claim", err)
-		}
-		if claimed {
-			return ports.ErrProposalClaimed
-		}
-		var current *domain.Proposal
-		existing, err := scanProposal(tx.QueryRow(ctx, `SELECT created_by, data FROM proposals WHERE created_by = $1 AND id = $2`, ownerID, id))
-		switch {
-		case err == nil:
-			current = &existing.Proposal
-		case !errors.Is(err, pgx.ErrNoRows):
-			return mapPgError("load proposal", err)
+		current, err := lockProposalTx(ctx, tx, ownerID, id, claim, s.nowUTC())
+		if err != nil {
+			return err
 		}
 		next, write, err := plan(current)
 		if err != nil {
@@ -576,23 +568,74 @@ func (s *Store) WriteProposal(ctx context.Context, ownerID, id, claim string, pl
 		if !write {
 			return nil
 		}
-		raw, err := json.Marshal(next)
-		if err != nil {
-			return fmt.Errorf("encode proposal: %w", err)
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO proposals (created_by, id, project_id, kind, status, connection_id, rule, data, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-			ON CONFLICT (created_by, id) DO UPDATE SET project_id = EXCLUDED.project_id, kind = EXCLUDED.kind,
-				status = EXCLUDED.status, connection_id = EXCLUDED.connection_id, rule = EXCLUDED.rule,
-				data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
-			ownerID, id, next.ProjectID, string(next.Kind), string(next.StatusOrPending()), next.ConnectionID, next.Rule,
-			raw, next.CreatedAt.UTC(), next.UpdatedAt.UTC())
-		return mapPgError("write proposal", err)
+		return upsertProposalTx(ctx, tx, ownerID, id, next)
 	})
 	if err != nil {
 		return ports.ServerProposal{}, err
 	}
 	return stored, nil
+}
+
+// lockProposalTx locks one proposal of ownerID for the rest of tx and
+// returns it (nil when there is none). It is ports.ErrProposalClaimed while
+// another unexpired claim holds the proposal, and when the caller names a
+// claim it no longer holds.
+func lockProposalTx(ctx context.Context, tx pgx.Tx, ownerID, id, claim string, now time.Time) (*domain.Proposal, error) {
+	current, claimed, err := lockProposalRowTx(ctx, tx, ownerID, id, claim, now)
+	if err != nil {
+		return nil, err
+	}
+	if claimed {
+		return nil, ports.ErrProposalClaimed
+	}
+	return current, nil
+}
+
+// lockProposalRowTx takes the proposal's locks and loads it (nil when it does
+// not exist). claimed reports what lockProposalTx refuses: another client
+// holds an unexpired claim, or the caller names a claim it no longer holds.
+// The caller decides; the promotion route answers an already promoted
+// proposal before it looks at the claim.
+func lockProposalRowTx(ctx context.Context, tx pgx.Tx, ownerID, id, claim string, now time.Time) (*domain.Proposal, bool, error) {
+	// The advisory lock serialises the first write of an id, which has no
+	// row to lock yet.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "proposal:"+ownerID+":"+id); err != nil {
+		return nil, false, mapPgError("lock proposal", err)
+	}
+	// FOR UPDATE holds the row, so a claim cannot land between this check
+	// and the write.
+	var claimed bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(claim_token <> '' AND claim_token <> $3 AND claimed_until > $4, false)
+			OR ($3 <> '' AND claim_token <> $3)
+		FROM proposals WHERE created_by = $1 AND id = $2 FOR UPDATE`, ownerID, id, claim, now).Scan(&claimed)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, mapPgError("check proposal claim", err)
+	}
+	existing, err := scanProposal(tx.QueryRow(ctx, `SELECT created_by, data FROM proposals WHERE created_by = $1 AND id = $2`, ownerID, id))
+	switch {
+	case err == nil:
+		return &existing.Proposal, claimed, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, claimed, nil
+	default:
+		return nil, false, mapPgError("load proposal", err)
+	}
+}
+
+// upsertProposalTx stores proposal as ownerID's proposal id.
+func upsertProposalTx(ctx context.Context, tx pgx.Tx, ownerID, id string, proposal domain.Proposal) error {
+	raw, err := json.Marshal(proposal)
+	if err != nil {
+		return fmt.Errorf("encode proposal: %w", err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO proposals (created_by, id, project_id, kind, status, connection_id, rule, data, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (created_by, id) DO UPDATE SET project_id = EXCLUDED.project_id, kind = EXCLUDED.kind,
+			status = EXCLUDED.status, connection_id = EXCLUDED.connection_id, rule = EXCLUDED.rule,
+			data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+		ownerID, id, proposal.ProjectID, string(proposal.Kind), string(proposal.StatusOrPending()), proposal.ConnectionID, proposal.Rule,
+		raw, proposal.CreatedAt.UTC(), proposal.UpdatedAt.UTC())
+	return mapPgError("write proposal", err)
 }
 
 // stringsOf converts a slice of string-typed values.

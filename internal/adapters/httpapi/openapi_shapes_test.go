@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
@@ -168,6 +169,20 @@ func TestOpenAPIResponseShapesMatchHandlers(t *testing.T) {
 		{"GET /v1/relations", []string{"items", "[]"}, filled[ports.ServerRelation]()},
 		{"GET /v1/relations/{id}", nil, filled[ports.ServerRelation]()},
 		{"POST /v1/relations/{id}/judge", nil, filled[ports.ServerRelation]()},
+		{"GET /v1/sessions", []string{"items", "[]"}, filled[ports.WorkSession]()},
+		{"GET /v1/sessions/{id}", nil, filled[ports.WorkSession]()},
+		{"GET /v1/sessions/{id}", []string{"git"}, filled[domain.SessionGit]()},
+		{"GET /v1/sessions/{id}", []string{"counters"}, filled[domain.SessionCounters]()},
+		{"POST /v1/sessions/{id}/share", []string{"session"}, filled[ports.WorkSession]()},
+		{"GET /v1/access-audit", []string{"items", "[]"}, filled[AccessAuditEntry]()},
+		{"GET /v1/graph", nil, filled[domain.KnowledgeGraph]()},
+		{"GET /v1/graph", []string{"nodes", "[]"}, filled[domain.GraphNode]()},
+		{"GET /v1/graph", []string{"edges", "[]"}, filled[domain.GraphEdge]()},
+		{"GET /v1/graph", []string{"stats"}, filled[domain.GraphStats]()},
+		{"GET /v1/access-audit/mine", []string{"items", "[]"}, filled[AccessAuditEntry]()},
+		{"POST /v1/proposals/{id}/promotion", nil, filled[proposalPromotionResponse]()},
+		{"POST /v1/proposals/{id}/promotion", []string{"proposal"}, filled[ports.ServerProposal]()},
+		{"POST /v1/proposals/{id}/promotion", []string{"record"}, filled[promotionRecord]()},
 	}
 	for _, tc := range cases {
 		name := tc.operation + " " + strings.Join(tc.steps, ".")

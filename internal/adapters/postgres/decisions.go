@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -25,10 +26,28 @@ type DecisionRecord struct {
 
 // CreateDecision inserts a decision. An empty status defaults to proposed.
 func (s *Store) CreateDecision(ctx context.Context, decision domain.Decision) (DecisionRecord, domain.SyncRevision, error) {
+	record, at, err := s.prepareDecision(ctx, decision)
+	if err != nil {
+		return DecisionRecord{}, domain.SyncRevision{}, err
+	}
+	var revision domain.SyncRevision
+	err = s.withTx(ctx, func(tx pgx.Tx) error {
+		revision, err = insertDecisionTx(ctx, tx, &record, at)
+		return err
+	})
+	if err != nil {
+		return DecisionRecord{}, domain.SyncRevision{}, err
+	}
+	return record, revision, nil
+}
+
+// prepareDecision fills the id, the default status, the timestamps and the
+// owner of a decision to create and validates it.
+func (s *Store) prepareDecision(ctx context.Context, decision domain.Decision) (DecisionRecord, time.Time, error) {
 	if decision.ID == "" {
 		id, err := newID("decision")
 		if err != nil {
-			return DecisionRecord{}, domain.SyncRevision{}, err
+			return DecisionRecord{}, time.Time{}, err
 		}
 		decision.ID = id
 	}
@@ -36,7 +55,7 @@ func (s *Store) CreateDecision(ctx context.Context, decision domain.Decision) (D
 		decision.Status = domain.DecisionProposed
 	}
 	if err := decision.Validate(); err != nil {
-		return DecisionRecord{}, domain.SyncRevision{}, err
+		return DecisionRecord{}, time.Time{}, err
 	}
 	decision.Alternatives = nonNilStrings(decision.Alternatives)
 	decision.Consequences = nonNilStrings(decision.Consequences)
@@ -49,43 +68,40 @@ func (s *Store) CreateDecision(ctx context.Context, decision domain.Decision) (D
 		decision.CreatedAt = databaseTime(decision.CreatedAt)
 	}
 	decision.UpdatedAt = at
-	actor := ActorFromContext(ctx)
-	record := DecisionRecord{Decision: decision, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}
-	var revision domain.SyncRevision
+	return DecisionRecord{Decision: decision, CreatedBy: ports.ActorIDFromContext(ctx), Visibility: ports.WriteVisibilityFromContext(ctx)}, at, nil
+}
 
-	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", decision.ID, recordStamp(decision.ProjectID, record.Visibility, record.CreatedBy, map[string]any{"status": string(decision.Status)}), at)
-		if err != nil {
-			return err
-		}
-		record.Revision = revisionID
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO decisions
+// insertDecisionTx writes a prepared decision, its revision and its audit row
+// in tx.
+func insertDecisionTx(ctx context.Context, tx pgx.Tx, record *DecisionRecord, at time.Time) (domain.SyncRevision, error) {
+	decision := record.Decision
+	actor := ActorFromContext(ctx)
+	revisionID, err := insertRevisionTx(ctx, tx, actor, "decision", decision.ID, recordStamp(decision.ProjectID, record.Visibility, record.CreatedBy, map[string]any{"status": string(decision.Status)}), at)
+	if err != nil {
+		return domain.SyncRevision{}, err
+	}
+	record.Revision = revisionID
+	if _, err := tx.Exec(
+		ctx,
+		`INSERT INTO decisions
 			 (id, project_id, title, status, decision_context, alternatives, consequences, evidence, permalink, origin, reviewed, trust, session, harness, last_session, last_harness, revision, created_at, updated_at, created_by, visibility)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
-			decision.ID, decision.ProjectID, decision.Title, string(decision.Status), decision.Context,
-			decision.Alternatives, decision.Consequences, decision.Evidence, decision.Permalink,
-			decision.Provenance.Origin, decision.Provenance.Reviewed, decision.Provenance.Trust,
-			decision.Provenance.Session, decision.Provenance.Harness, decision.Provenance.LastSession, decision.Provenance.LastHarness,
-			revisionID, decision.CreatedAt, decision.UpdatedAt, record.CreatedBy, record.Visibility,
-		); err != nil {
-			return mapPgError("create decision", err)
-		}
-		if err := insertAuditTx(ctx, tx, auditEntry{
-			Revision: revisionID, Actor: actor, Action: "decision.create",
-			EntityKind: "decision", EntityID: decision.ID,
-			Detail: map[string]any{"status": string(decision.Status)}, At: at,
-		}); err != nil {
-			return err
-		}
-		revision = RevisionFromValue(revisionID, at)
-		return nil
-	})
-	if err != nil {
-		return DecisionRecord{}, domain.SyncRevision{}, err
+		decision.ID, decision.ProjectID, decision.Title, string(decision.Status), decision.Context,
+		decision.Alternatives, decision.Consequences, decision.Evidence, decision.Permalink,
+		decision.Provenance.Origin, decision.Provenance.Reviewed, decision.Provenance.Trust,
+		decision.Provenance.Session, decision.Provenance.Harness, decision.Provenance.LastSession, decision.Provenance.LastHarness,
+		revisionID, decision.CreatedAt, decision.UpdatedAt, record.CreatedBy, record.Visibility,
+	); err != nil {
+		return domain.SyncRevision{}, mapPgError("create decision", err)
 	}
-	return record, revision, nil
+	if err := insertAuditTx(ctx, tx, auditEntry{
+		Revision: revisionID, Actor: actor, Action: "decision.create",
+		EntityKind: "decision", EntityID: decision.ID,
+		Detail: map[string]any{"status": string(decision.Status)}, At: at,
+	}); err != nil {
+		return domain.SyncRevision{}, err
+	}
+	return RevisionFromValue(revisionID, at), nil
 }
 
 // AppendDecision implements ports.Store by creating a decision.

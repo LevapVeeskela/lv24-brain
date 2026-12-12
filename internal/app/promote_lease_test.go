@@ -76,6 +76,12 @@ func runSlowPromoteAfterLease(t *testing.T, unrelatedCreate bool) {
 	var slowHeld atomic.Bool
 	handler := api.Handler()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The lease is a property of the step-by-step flow: answer the
+		// one-call promotion route as a server that predates it.
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/promotion") {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/notes") && r.Header.Get("X-Test-Process") == "slow" &&
 			slowHeld.CompareAndSwap(false, true) {
 			clockMu.Lock()

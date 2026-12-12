@@ -24,12 +24,14 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Unreleased: 0.33
 
-The branch `feat/0.33-server` holds the corporate server (Postgres schema 20) and the backlog in
+The branch `feat/0.33-server` holds the corporate server (Postgres schema 21) and the backlog in
 the agent loop; it is not released. The draft notes are [release-0.33.0.md](release-0.33.0.md).
+Migration 0021 repairs a schema that 0020 left without `users_dataset_consent_check` (0020 skipped it when another schema of the same database already had a constraint of that name); 0020 itself is unchanged.
 The table above and the gaps below describe the released 0.32.0 unless a line names 0.33.
 
-- **Web console (unreleased 0.34, branch `feat/0.34-console`).** `brain-server` embeds a browser console at `/` (`BRAIN_CONSOLE=off` disables it) with cookie-mode sign-in on `POST /v1/auth/login|refresh|logout`, `GET /v1/auth/methods` and capabilities in `GET /v1/auth/me`; the pages are in progress ([deploy.md](deploy.md#web-console), [security.md](security.md#web-console-sign-in-unreleased-034)).
+- **Web console (unreleased 0.34, branch `feat/0.34-console`).** `brain-server` embeds a browser console at `/` (`BRAIN_CONSOLE=off` disables it) with cookie-mode sign-in on `POST /v1/auth/login|refresh|logout`, `GET /v1/auth/methods` and capabilities in `GET /v1/auth/me`; the pages are in progress ([deploy.md](deploy.md#web-console), [security.md](security.md#web-console-sign-in-unreleased-034)). Proposals are promoted in one server transaction by `POST /v1/proposals/{id}/promotion`, which `brain promote` in server mode uses with a fallback to the step-by-step flow against older servers ([security.md](security.md#server-side-proposal-promotion-unreleased-034)).
   - Behaviour change: an unknown route now answers the JSON `404` envelope instead of Go's plain-text `404`; clients must branch on the status code, not the body.
+  - Behaviour change: `user.authSource` in `GET /v1/auth/me` is the account's source (`local`, `oidc`) instead of `jwt`/`api_token`; the sign-in method stays in the top-level `authSource` ([deploy.md](deploy.md#api-changes-for-the-console-unreleased-034)).
   - Behaviour change: `GET /v1/search` items use the documented camelCase keys (`id`, `projectId`, ...) instead of Go field names; every released CLI decodes both, raw-HTTP scripts must switch ([deploy.md](deploy.md#api-changes-for-the-console-unreleased-034)).
   - Closed for the console: pages of record and session lists no longer shrink after quarantined or unreadable rows; `createdBy=me` on the list routes and search (`user=me`, `userId=me` on hooks health); `X-Access-Reason-Encoded` for non-Latin reasons; relations of an `org` record for readers without project access; `GET /v1/stats/mine` and `GET /v1/admin/status` (schema version).
   - Known gap: notes, decisions, attempts and handoffs have no `created_by` index, so `GET /v1/stats/mine` and `createdBy` lists and search scan those tables. The index needs a forward-only migration and is planned with the next schema change.

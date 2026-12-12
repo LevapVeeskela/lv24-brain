@@ -117,7 +117,7 @@ func (a *API) loadShareableSession(w http.ResponseWriter, r *http.Request, id st
 func (a *API) allowSessionShare(w http.ResponseWriter, r *http.Request, current ports.WorkSession, target domain.Visibility) bool {
 	ctx := r.Context()
 	if !mayGiveVisibility(ctx, target) {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "your role cannot give a session visibility "+string(target))
+		writeVisibilityNotAllowed(w, "session", target)
 		return false
 	}
 	if callerCan(ctx, domain.CapManageProjects) {

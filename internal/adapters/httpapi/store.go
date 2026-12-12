@@ -496,6 +496,7 @@ func (b authBridge) authenticateAPIToken(ctx context.Context, rawToken string) (
 	if record.Role.Rank() < principal.Role.Rank() {
 		principal.Role = record.Role
 	}
-	principal.AuthSource = "api_token"
+	// principal.AuthSource stays the account's source (local, oidc); the
+	// caller's method, "api_token", is set on auth.Principal by authenticate.
 	return principal, record, nil
 }

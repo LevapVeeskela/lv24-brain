@@ -699,7 +699,7 @@ func (a *API) importOptions(w http.ResponseWriter, r *http.Request) (importOptio
 		opts.visibility = domain.VisibilityPrivate
 	}
 	if !mayGiveVisibility(r.Context(), opts.visibility) {
-		writeErrorCode(w, http.StatusForbidden, "forbidden", "your role cannot give a record visibility "+string(opts.visibility))
+		writeVisibilityNotAllowed(w, "record", opts.visibility)
 		return opts, false
 	}
 	return opts, true
