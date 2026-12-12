@@ -124,14 +124,13 @@ func (m *Metrics) Handler() http.Handler {
 // dispatch, records the request, and stores the route for the request log.
 func (a *API) instrument(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, pattern := mux.Handler(r)
-		route := routeLabel(pattern)
+		handler, route := a.dispatch(mux, r)
 		if state := requestStateFrom(r.Context()); state != nil {
 			state.route = route
 		}
 		m := a.metrics
 		if m == nil {
-			mux.ServeHTTP(w, r)
+			handler.ServeHTTP(w, r)
 			return
 		}
 		m.inFlight.Add(1)
@@ -147,7 +146,7 @@ func (a *API) instrument(mux *http.ServeMux) http.Handler {
 			}
 			m.observe(r.Method, route, code, time.Since(started))
 		}()
-		mux.ServeHTTP(recorder, r)
+		handler.ServeHTTP(recorder, r)
 		completed = true
 	})
 }

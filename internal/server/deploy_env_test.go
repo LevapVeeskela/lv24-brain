@@ -152,6 +152,9 @@ func composeServerVars(t *testing.T) (keys, required []string) {
 		if !strings.HasPrefix(line, "      ") {
 			break
 		}
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue // a comment inside the environment block
+		}
 		key, _, ok := strings.Cut(strings.TrimSpace(line), ":")
 		if ok {
 			keys = append(keys, key)

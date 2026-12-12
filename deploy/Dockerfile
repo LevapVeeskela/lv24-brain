@@ -3,7 +3,32 @@
 #   docker build -f deploy/Dockerfile -t lv24-brain-server:local .
 # Release images (linux/amd64, linux/arm64) are published to
 # ghcr.io/levapveeskela/lv24-brain-server by .github/workflows/release.yml.
-# The build stage runs on the build host and cross-compiles for TARGETARCH.
+# The build stages run on the build host; Go cross-compiles for TARGETARCH.
+#
+# The web console (web/console) is built by Node and embedded into the
+# binary. An API-only image skips that stage and embeds the placeholder page:
+#   docker build -f deploy/Dockerfile --build-arg CONSOLE=off -t lv24-brain-server:api .
+# CONSOLE is on or off. Only BuildKit skips the unused stage: the legacy
+# builder (DOCKER_BUILDKIT=0) builds the Node stage even with CONSOLE=off.
+ARG CONSOLE=on
+
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS console-on
+# The same layout as the repository, so the console's relative paths work.
+WORKDIR /src/web/console
+COPY web/console/package.json web/console/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web/console ./
+COPY internal/adapters/httpapi/openapi.json /src/internal/adapters/httpapi/openapi.json
+ENV BRAIN_CONSOLE_OUT_DIR=/out/console
+RUN npm run build && test -f /out/console/index.html
+
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS console-off
+RUN mkdir -p /out/console
+
+# CONSOLE must be "on" or "off". Any other value fails on this line with
+# "pull access denied" for an image named console-<value>.
+FROM console-${CONSOLE} AS console
+
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS build
 
 WORKDIR /src
@@ -12,6 +37,7 @@ RUN go mod download
 
 COPY cmd ./cmd
 COPY internal ./internal
+COPY --from=console /out/console/ ./internal/adapters/webconsole/dist/
 
 ARG VERSION=dev
 ARG COMMIT=dev

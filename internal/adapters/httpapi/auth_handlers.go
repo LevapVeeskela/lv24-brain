@@ -38,6 +38,9 @@ type meResponse struct {
 	// machine it is bound to, so a CLI can revoke its own token on logout.
 	TokenID   string `json:"tokenId,omitempty"`
 	MachineID string `json:"machineId,omitempty"`
+	// Capabilities are what the caller may do: the role's capability table
+	// narrowed by the token's scopes. The console builds its menu from it.
+	Capabilities []domain.Capability `json:"capabilities"`
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -48,9 +51,15 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Login    string `json:"login"`
 		Password string `json:"password"`
+		// Client "web" selects cookie mode (S5 §4.1).
+		Client string `json:"client"`
 	}
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)
+		return
+	}
+	web, ok := a.webClient(w, r, body.Client)
+	if !ok {
 		return
 	}
 	// A second budget per account stops one login being brute-forced from
@@ -74,34 +83,88 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		Action: AuditLoginSucceeded, EntityKind: auditEntityUser, EntityID: session.User.ID,
 		Detail: map[string]any{"method": "password"},
 	})
-	writeJSON(w, http.StatusOK, newSessionResponse(session))
+	if web {
+		a.retireIncomingCookie(r)
+	}
+	a.writeSession(w, session, web)
+}
+
+// webClient validates the "client" field of a login: empty is the token
+// mode of CLI clients, "web" the cookie mode of the console, which also
+// needs the console header and Origin so a cross-site form cannot plant a
+// session cookie (login CSRF). It writes the error and returns false.
+func (a *API) webClient(w http.ResponseWriter, r *http.Request, client string) (bool, bool) {
+	switch strings.TrimSpace(client) {
+	case "":
+		return false, true
+	case clientWeb:
+		if !a.consoleRequestAllowed(r) {
+			refuseConsoleRequest(w)
+			return false, false
+		}
+		return true, true
+	default:
+		a.writeError(w, r, domain.NewValidationError("client", "must be web or omitted"))
+		return false, false
+	}
+}
+
+// writeSession answers a new session: in cookie mode the refresh token goes
+// into the cookie and is left out of the body.
+func (a *API) writeSession(w http.ResponseWriter, session ports.Session, web bool) {
+	if !web {
+		writeJSON(w, http.StatusOK, newSessionResponse(session))
+		return
+	}
+	a.setRefreshCookie(w, session.RefreshToken)
+	writeJSON(w, http.StatusOK, webSessionResponse{AccessToken: session.AccessToken, ExpiresAt: session.ExpiresAt, User: session.User})
 }
 
 func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refreshToken"`
 	}
-	if err := a.decodeJSON(w, r, &body); err != nil {
+	cookie, hasCookie := a.refreshCookie(r)
+	decode := a.decodeJSON
+	if hasCookie {
+		// The console may send no body: the cookie is the credential.
+		decode = a.decodeOptionalJSON
+	}
+	if err := decode(w, r, &body); err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	session, err := a.auth.Refresh(r.Context(), body.RefreshToken)
+	// A body token wins and the cookie is ignored (never both sources).
+	web := hasCookie && strings.TrimSpace(body.RefreshToken) == ""
+	token := body.RefreshToken
+	if web {
+		if !a.consoleRequestAllowed(r) {
+			refuseConsoleRequest(w)
+			return
+		}
+		token = cookie
+	}
+	session, err := a.auth.Refresh(r.Context(), token)
 	if err != nil {
 		// Only credential failures are the caller's fault. Infrastructure
 		// failures must not be reported as a bad refresh token.
-		if errors.Is(err, auth.ErrRefreshReused) {
+		var reuse *auth.RefreshReuseError
+		if errors.As(err, &reuse) {
 			// Reuse of a rotated refresh token means it leaked; the auth
 			// service revokes the family. Record it for admins.
-			a.audit(r, "", SecurityEvent{Action: AuditRefreshReused, EntityKind: auditEntityUser})
+			a.audit(r, "", SecurityEvent{Action: AuditRefreshReused, EntityKind: auditEntityUser, EntityID: reuse.UserID})
 		}
 		if isRefreshCredentialError(err) {
+			if web {
+				a.clearRefreshCookie(w)
+			}
 			writeErrorCode(w, http.StatusUnauthorized, "invalid_refresh", "refresh token is invalid")
 			return
 		}
 		a.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newSessionResponse(session))
+	a.writeSession(w, session, web)
 }
 
 // isRefreshCredentialError reports whether a refresh failure is a bad
@@ -127,7 +190,13 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The bearer session is over: audit it before the console cookie, whose
+	// revocation failure must neither skip the audit row nor fail the logout.
 	a.audit(r, "", SecurityEvent{Action: AuditLogout, EntityKind: auditEntityUser, EntityID: principal.User.ID})
+	if err := a.endCookieSession(w, r); err != nil {
+		a.logger.Error("revoking the console cookie during logout failed",
+			"request_id", requestIDFrom(r.Context()), "user_id", principal.User.ID, "error", err)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -137,8 +206,12 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w)
 		return
 	}
-	response := meResponse{User: principal.User, AuthSource: principal.AuthSource}
-	if grant := grantFrom(r.Context()); grant != nil {
+	grant := grantFrom(r.Context())
+	response := meResponse{
+		User: principal.User, AuthSource: principal.AuthSource,
+		Capabilities: effectiveCapabilities(principal.User.Role, grant),
+	}
+	if grant != nil {
 		response.TokenID = grant.tokenID
 		response.MachineID = grant.machineID
 	}
@@ -293,6 +366,18 @@ type oidcFlow struct {
 	Nonce     string
 	Verifier  string
 	CreatedAt time.Time
+	// Web is set when the flow was started with client=web: the callback
+	// answers with the refresh cookie and a redirect to ReturnTo. It is
+	// bound to the state, so the callback's query cannot switch it.
+	Web      bool
+	ReturnTo string
+	// RetireRefreshHash is the hash (auth.HashToken) of the console cookie
+	// the browser sent to the web start, a same-site navigation where the
+	// SameSite=Strict cookie is present. The callback, a cross-site
+	// navigation from the provider, never sees that cookie, so it retires
+	// the family by this hash after a successful exchange. The token itself
+	// is never stored, and nothing of it goes into the state cookie or URL.
+	RetireRefreshHash string
 }
 
 type flowStore struct {
@@ -345,6 +430,11 @@ func (a *API) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusNotImplemented, "unsupported", "OIDC is not configured")
 		return
 	}
+	web, returnTo, err := oidcWebFlow(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	state, err := auth.RandomToken(24)
 	if err != nil {
 		a.writeError(w, r, err)
@@ -360,7 +450,11 @@ func (a *API) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if err := a.flows.put(state, oidcFlow{Nonce: nonce, Verifier: verifier, CreatedAt: a.cfg.Now()}); err != nil {
+	flow := oidcFlow{Nonce: nonce, Verifier: verifier, CreatedAt: a.cfg.Now(), Web: web, ReturnTo: returnTo}
+	if raw, ok := a.refreshCookie(r); ok && web {
+		flow.RetireRefreshHash = auth.HashToken(raw)
+	}
+	if err := a.flows.put(state, flow); err != nil {
 		writeErrorCode(w, http.StatusTooManyRequests, "rate_limited", "too many pending OIDC logins")
 		return
 	}
@@ -413,7 +507,40 @@ func (a *API) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	if flow.Web {
+		// No token in the URL: the console reads the access token with a
+		// cookie refresh after the redirect.
+		a.retireRefreshHash(r, flow.RetireRefreshHash)
+		a.setRefreshCookie(w, session.RefreshToken)
+		http.Redirect(w, r, flow.ReturnTo, http.StatusSeeOther)
+		return
+	}
 	writeJSON(w, http.StatusOK, newSessionResponse(session))
+}
+
+// oidcWebFlow reads client=web and return_to of an OIDC start. return_to is
+// accepted only for web flows and only as a same-origin path; it defaults
+// to "/".
+func oidcWebFlow(r *http.Request) (bool, string, error) {
+	query := r.URL.Query()
+	returnTo := query.Get("return_to")
+	switch strings.TrimSpace(query.Get("client")) {
+	case "":
+		if returnTo != "" {
+			return false, "", domain.NewValidationError("return_to", "is accepted only with client=web")
+		}
+		return false, "", nil
+	case clientWeb:
+		if returnTo == "" {
+			return true, "/", nil
+		}
+		if !validReturnTo(returnTo) {
+			return false, "", domain.NewValidationError("return_to", "must be a path on this server starting with a single /")
+		}
+		return true, returnTo, nil
+	default:
+		return false, "", domain.NewValidationError("client", "must be web or omitted")
+	}
 }
 
 func (a *API) resolveOIDCUser(r *http.Request, claims auth.OIDCClaims) (domain.User, error) {

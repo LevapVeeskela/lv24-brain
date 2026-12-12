@@ -78,6 +78,17 @@ type Config struct {
 	// validated by New.
 	SettingDefaults map[string]any
 
+	// OIDCDisplayName names the identity provider on the console's sign-in
+	// page (GET /v1/auth/methods); empty uses "Single sign-on".
+	OIDCDisplayName string
+	// Console serves the browser console (S5 §4) for GET and HEAD requests
+	// that no API or probe route matched, outside /v1/. Nil disables it: such
+	// requests answer the JSON 404 envelope.
+	Console http.Handler
+	// ConsoleInsecureCookies drops Secure and the __Host- prefix from the
+	// console's refresh cookie, for a loopback test stand over plain HTTP.
+	ConsoleInsecureCookies bool
+
 	// privateReadHook receives the reads of other users' private records
 	// (see API.recordPrivateReads); nil selects the access audit
 	// (accessaudit.go). Package tests set it to record or fail the calls.
@@ -280,7 +291,8 @@ func (a *API) routes() {
 
 	a.mux.HandleFunc("POST /v1/auth/login", a.login)
 	a.mux.HandleFunc("POST /v1/auth/refresh", a.refresh)
-	a.authed("POST /v1/auth/logout", a.logout, domain.RoleViewer, false)
+	a.mux.HandleFunc("GET /v1/auth/methods", a.signInMethods)
+	a.authedOrRefreshCookie("POST /v1/auth/logout", a.logout, domain.RoleViewer)
 	a.authed("GET /v1/auth/me", a.me, domain.RoleViewer, false)
 	a.authed("POST /v1/auth/password", a.changePassword, domain.RoleViewer, false)
 	a.authed("POST /v1/auth/sessions/revoke-all", a.revokeOwnSessions, domain.RoleViewer, false)
@@ -427,6 +439,25 @@ func (a *API) authed(pattern string, handler http.HandlerFunc, min domain.Role, 
 	a.patterns = append(a.patterns, pattern)
 	check := func(role domain.Role) bool { return role.AtLeast(min) }
 	a.mux.Handle(pattern, a.withAuth(check, requiredScope(pattern, min), allowTicket, handler))
+}
+
+// authedOrRefreshCookie registers a handler like authed and additionally
+// answers a request that carries no bearer token but the console's refresh
+// cookie through cookieLogout (S5 §4.1). It is used by POST /v1/auth/logout
+// only: the cookie authenticates nothing else.
+func (a *API) authedOrRefreshCookie(pattern string, handler http.HandlerFunc, min domain.Role) {
+	a.patterns = append(a.patterns, pattern)
+	check := func(role domain.Role) bool { return role.AtLeast(min) }
+	bearer := a.withAuth(check, requiredScope(pattern, min), false, handler)
+	a.mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bearerToken(r) == "" {
+			if _, ok := a.refreshCookie(r); ok {
+				a.cookieLogout(w, r)
+				return
+			}
+		}
+		bearer.ServeHTTP(w, r)
+	}))
 }
 
 // authedCapScopeInHandler registers a handler that admits every role holding

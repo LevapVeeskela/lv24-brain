@@ -1,0 +1,25 @@
+# Build context of deploy/Dockerfile (docker build -f deploy/Dockerfile .).
+# The image needs only go.mod, go.sum, cmd/, internal/ and the web/console
+# sources (every COPY in deploy/Dockerfile); everything else stays out. The
+# image builds the console itself, so local build output and dependencies
+# never enter the context.
+.git
+.github
+bin
+dist
+docs
+eval
+ideas
+installers
+integrations
+npm
+python
+scripts
+templates
+tmp*
+**/*.exe
+**/node_modules
+**/testdata
+web/console/dist
+internal/adapters/webconsole/dist/*
+!internal/adapters/webconsole/dist/.keep

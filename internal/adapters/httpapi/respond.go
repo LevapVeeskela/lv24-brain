@@ -89,6 +89,16 @@ func (a *API) writeError(w http.ResponseWriter, r *http.Request, err error) {
 // decodeJSON reads one JSON object with a size cap and rejects unknown fields
 // and trailing data.
 func (a *API) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return a.decodeJSONBody(w, r, dst, false)
+}
+
+// decodeOptionalJSON is decodeJSON for a request whose body may be empty;
+// dst then keeps its zero value.
+func (a *API) decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return a.decodeJSONBody(w, r, dst, true)
+}
+
+func (a *API) decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) error {
 	r.Body = http.MaxBytesReader(w, r.Body, a.cfg.MaxBodyBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -98,6 +108,9 @@ func (a *API) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error 
 			return errBodyTooLarge
 		}
 		if errors.Is(err, io.EOF) {
+			if optional {
+				return nil
+			}
 			return domain.NewValidationError("body", "is required")
 		}
 		return domain.NewValidationError("body", "invalid JSON")

@@ -52,3 +52,8 @@ __pycache__/
 
 # Tool caches
 .vigil/
+
+# Web console build output (S5): embedded by internal/adapters/webconsole;
+# only the .keep file is committed so go:embed always has a directory.
+/internal/adapters/webconsole/dist/*
+!/internal/adapters/webconsole/dist/.keep

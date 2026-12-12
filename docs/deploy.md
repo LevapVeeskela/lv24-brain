@@ -9,7 +9,7 @@ managed by Docker Compose. There is no cloud dependency and no paid service.
 
 | File | Purpose |
 |---|---|
-| `deploy/Dockerfile` | Multi-stage build of `brain-server`; non-root Alpine runtime. Release images are published from it to `ghcr.io/levapveeskela/lv24-brain-server`. |
+| `deploy/Dockerfile` | Multi-stage build of `brain-server`: a Node stage builds the web console, the Go stage embeds it; non-root Alpine runtime. Release images are published from it to `ghcr.io/levapveeskela/lv24-brain-server`. |
 | `deploy/docker-compose.yml` | `brain-server` + Postgres, healthchecks, volumes. |
 | `deploy/.env.example` | Environment template. Copy to `deploy/.env`; never commit it. |
 | `deploy/nginx.conf.example` | Reverse-proxy example: TLS, server-sent events, transcript upload size, forwarded headers. |
@@ -114,6 +114,9 @@ runs as UID/GID `10001` and drops new privileges.
 | `BRAIN_OIDC_DEFAULT_ROLE` | no | Role when no group mapping matches: `viewer`, `member` or `admin`; default `viewer`. |
 | `BRAIN_OIDC_GROUP_ROLES` | no | Comma-separated `group=role` mappings; empty maps no groups. |
 | `BRAIN_OIDC_ALLOW_SIGNUP` | no | `false` refuses the first OIDC login of a user unknown locally; default `true`. |
+| `BRAIN_OIDC_DISPLAY_NAME` | no | Name of the identity provider on the web console's sign-in button (`GET /v1/auth/methods`); default `Single sign-on`. |
+| `BRAIN_CONSOLE` | no | `off` disables the embedded web console: `/` answers `404` and the API is unchanged. Default on. See [Web console](#web-console). |
+| `BRAIN_CONSOLE_INSECURE_COOKIES` | no | `1` sends the console's refresh cookie without `Secure` and under the name `brain_rt` instead of `__Host-brain_rt`, for a loopback test stand over plain HTTP; logs a warning at start. Needs `BRAIN_PUBLIC_URL` set to an `http` URL on `localhost`, `127.0.0.0/8` or `[::1]`; startup is refused when it is empty, `https` or another host. |
 | `BRAIN_LOGIN_RATE_LIMIT` | no | Login attempts per minute, applied per client address and per account; default `20`, `0` disables. |
 | `BRAIN_TRUSTED_PROXIES` | no | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Under Compose the peer is the Docker network gateway (for example `172.16.0.0/12`). Empty ignores the header. |
 | `BRAIN_PUBLIC_URL` | no | External origin (`https://host[:port]`, no path) for links the server hands out, such as the device verification link. Set it behind a reverse proxy; empty derives the origin from the request (forwarded headers only from trusted proxies). |
@@ -145,6 +148,56 @@ The Compose file always supplies `BRAIN_DATABASE_URL`, so the stack uses
 Postgres. Running `brain-server` without that URL (or `DATABASE_URL`) uses the
 in-memory store, which is development-only and loses data on restart. See
 [quickstart.md](quickstart.md) for the standalone server path.
+
+## Web console
+
+Unreleased (0.34). `brain-server` serves a browser console at `/` from the
+same port and origin as the API: sign-in, the user pages and, by role, the
+admin pages. It is built from `web/console` and embedded into the binary, so
+there is no second service. Every API and probe route (`/v1/...`, `/health`,
+`/ready`, `/version`, `/openapi.json`) keeps precedence. An unknown route
+now answers the JSON `404` envelope (`{"error":{"code":"not_found",...}}`);
+before 0.34 it answered Go's plain-text `404`. A binary built without the
+console (plain `go build`) serves a placeholder page at `/` that says how to
+build it.
+
+- **Off switch.** `BRAIN_CONSOLE=off` removes the console; `/` answers `404`.
+- **Paths that never fall back to the console.** These answer their real
+  route or the JSON `404`, never the console page: anything under `/v1/`,
+  `/api/`, `/.well-known/`, `/health/`, `/ready/` and `/version/`; anything
+  starting with `/openapi`; and exactly `/health`, `/ready`, `/version`,
+  `/healthz`, `/readyz`, `/livez`, `/metrics`, `/status` and `/ping` (case
+  is ignored). Every other extension-less `GET` path answers the console's
+  `index.html` with `200`, so a probe on a mistyped path looks healthy:
+  point liveness and readiness probes at `/health` and `/ready` only. A
+  method other than `GET` or `HEAD` on a path that is no route answers the
+  JSON `404`; a real route with the wrong method answers `405`.
+- **HTTPS.** The console keeps its refresh token in an `HttpOnly`, `Secure`,
+  `SameSite=Strict` cookie named `__Host-brain_rt`. Browsers store `Secure`
+  cookies only over HTTPS (and on `localhost`), so serve the console through
+  the TLS proxy. For a loopback test stand over plain HTTP set
+  `BRAIN_CONSOLE_INSECURE_COOKIES=1` together with
+  `BRAIN_PUBLIC_URL=http://localhost:<port>` (or `127.0.0.1`, `[::1]`). The
+  server refuses the switch when `BRAIN_PUBLIC_URL` is empty, `https` or any
+  other host. It does not look at `BRAIN_ADDR`: inside the container that is
+  `0.0.0.0` by design, so keep `BRAIN_BIND_ADDR=127.0.0.1` on such a stand.
+- **Behind a proxy, set `BRAIN_PUBLIC_URL`.** Cookie requests must carry an
+  `Origin` equal to the server's own origin. The server uses
+  `BRAIN_PUBLIC_URL` when it is set, otherwise the request's scheme and
+  `Host` (forwarded headers only from `BRAIN_TRUSTED_PROXIES`). Set it to the
+  origin users type in the browser, for example `https://brain.example.com`.
+  The proxy must pass `Origin`, `Cookie`, `X-Brain-Console` and `Set-Cookie`
+  unchanged and add no CORS headers: the console is same-origin.
+- **API-only image.** `docker build -f deploy/Dockerfile --build-arg CONSOLE=off
+  -t lv24-brain-server:api .` skips the Node build and embeds the
+  placeholder; run it with `BRAIN_CONSOLE=off` to answer `404` at `/`.
+  `CONSOLE` takes only `on` or `off`. Only BuildKit (the default builder)
+  skips the unused stage; the legacy builder (`DOCKER_BUILDKIT=0`) builds the
+  Node stage even with `CONSOLE=off`.
+
+The security model of the cookie (the two required headers, the CSP, what is
+never stored in the browser) is in
+[security.md](security.md#web-console-sign-in-unreleased-034).
 
 ## Work sessions
 
@@ -579,8 +632,10 @@ Current limits:
   local to the replica that built them, and the restart recovery of one
   replica marks another replica's running job `interrupted`.
 - Server auto-update is not implemented; upgrade by replacing the image.
-- There is no browser cookie session flow, so CSRF-safe cookie settings do not
-  apply yet.
+- The browser cookie session of the web console (unreleased, 0.34) is read
+  only by `POST /v1/auth/refresh` and `POST /v1/auth/logout` and needs HTTPS
+  unless `BRAIN_CONSOLE_INSECURE_COOKIES=1` on a loopback stand; see
+  [Web console](#web-console).
 
 ## Client login
 

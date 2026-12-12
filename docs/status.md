@@ -28,6 +28,10 @@ The branch `feat/0.33-server` holds the corporate server (Postgres schema 20) an
 the agent loop; it is not released. The draft notes are [release-0.33.0.md](release-0.33.0.md).
 The table above and the gaps below describe the released 0.32.0 unless a line names 0.33.
 
+- **Web console (unreleased 0.34, branch `feat/0.34-console`).** `brain-server` embeds a browser console at `/` (`BRAIN_CONSOLE=off` disables it) with cookie-mode sign-in on `POST /v1/auth/login|refresh|logout`, `GET /v1/auth/methods` and capabilities in `GET /v1/auth/me`; the pages are in progress ([deploy.md](deploy.md#web-console), [security.md](security.md#web-console-sign-in-unreleased-034)).
+  - Behaviour change: an unknown route now answers the JSON `404` envelope instead of Go's plain-text `404`; clients must branch on the status code, not the body.
+  - Known limit: refresh is strict; two tabs refreshing with one cookie at once look like a replay and revoke the family (both tabs signed out). Browser clients must serialise refresh across tabs (the console does); there is no server grace window.
+
 ## Release 0.32.0
 
 Engine 0.32.0 is one release for the work planned as 0.29.1, 0.30, 0.31 and 0.32; those intermediate

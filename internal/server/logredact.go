@@ -36,6 +36,9 @@ var serverLogPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(\b(?:device_code|user_code|devicecode|usercode)["']?\s*[:=]\s*["']?)[^\s"'&,;\[]+`),
 	// Cookie and Set-Cookie header values, to the end of the line.
 	regexp.MustCompile(`(?i)(\b(?:set-)?cookie["']?\s*[:=]\s*)[^\r\n\[][^\r\n]*`),
+	// The web console's refresh cookie (httpapi.RefreshCookieName and its
+	// loopback variant brain_rt) quoted outside a Cookie header.
+	regexp.MustCompile(`((?:__Host-)?brain_rt["']?\s*[:=]\s*["']?)[^\s"'&,;\[]+`),
 	// key=value secrets of any length (the shared pattern needs eight
 	// characters); a DSN password is covered by the URL-credential pattern.
 	regexp.MustCompile(`(?i)(\b[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|ticket|dsn)["']?\s*[:=]\s*["']?)[^\s"'&,;\[]+`),

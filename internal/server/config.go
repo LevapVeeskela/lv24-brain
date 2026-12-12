@@ -108,6 +108,17 @@ type Config struct {
 
 	OIDC            oidc.Config
 	OIDCAllowSignup bool
+	// OIDCDisplayName (BRAIN_OIDC_DISPLAY_NAME) names the identity provider
+	// on the console's sign-in page.
+	OIDCDisplayName string
+
+	// ConsoleDisabled (BRAIN_CONSOLE=off) turns the embedded web console
+	// off for API-only deployments; the console is on by default.
+	ConsoleDisabled bool
+	// ConsoleInsecureCookies (BRAIN_CONSOLE_INSECURE_COOKIES) drops Secure
+	// and the __Host- prefix from the console's refresh cookie, for a
+	// loopback test stand over plain HTTP only.
+	ConsoleInsecureCookies bool
 
 	Now            func() time.Time
 	PasswordParams auth.Argon2Params
@@ -235,6 +246,9 @@ func (c Config) Validate() error {
 		return errors.New("server: machine idle expiry must be 0 (disabled) or at least 1h")
 	}
 	if err := validatePublicURL(c.PublicURL); err != nil {
+		return err
+	}
+	if err := validateConsoleCookies(c.ConsoleInsecureCookies, c.PublicURL); err != nil {
 		return err
 	}
 	if c.ConnectorTimeout < 10*time.Second || c.ConnectorTimeout > time.Hour {
@@ -428,6 +442,10 @@ func applyEnvironment(cfg *Config, getenv func(string) string) error {
 			return roleErr
 		}
 		cfg.OIDC.GroupRoles = roles
+	}
+	cfg.OIDCDisplayName = strings.TrimSpace(getenv("BRAIN_OIDC_DISPLAY_NAME"))
+	if err := applyConsoleEnvironment(cfg, getenv); err != nil {
+		return err
 	}
 	if value := strings.TrimSpace(getenv("BRAIN_OIDC_ALLOW_SIGNUP")); value != "" {
 		allow, boolErr := strconv.ParseBool(value)

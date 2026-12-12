@@ -800,8 +800,9 @@ Current limits, stated plainly:
   `brain login --device` (below), which needs a browser login session to
   approve; there is no other CLI OIDC flow. A static API token can still be
   supplied through `BRAIN_TOKEN` or `brain secret set server-token`.
-- There is no browser session/cookie flow, so CSRF-safe cookie settings do not
-  apply yet. Do not add browser sessions without that work.
+- The only browser session is the web console's refresh cookie (unreleased,
+  0.34), described in [Web console sign-in](#web-console-sign-in-unreleased-034). Do not let
+  any other route read a cookie without the same checks.
 - Server auto-update is not implemented and has no variable; container
   upgrades replace the image.
 
@@ -1287,6 +1288,88 @@ form; it stays project-level.
   job expires (`datasets.retention_days`, default 7), is deleted, or its
   account is deleted (the rows go with the account; the hourly sweep removes
   files that have no row).
+
+### Web console sign-in (unreleased, 0.34)
+
+The console served at `/` (S5 §4.1) is same-origin with the API and signs in
+through the same routes as the CLI, in cookie mode:
+
+- **What the cookie is.** `POST /v1/auth/login` with `"client": "web"`, the
+  OIDC start with `client=web` and its callback set the rotating refresh
+  token as `__Host-brain_rt`: `HttpOnly`, `Secure`, `SameSite=Strict`,
+  `Path=/`, no `Domain`, lifetime of the refresh token (`BRAIN_REFRESH_TTL`).
+  The refresh token is not in the response body, and the OIDC callback
+  redirects to a validated console path (`return_to`: one leading `/`, no
+  scheme, no backslash, no percent-encoded dot, slash or backslash, equal
+  to its cleaned form so no `.`, `..` or empty segment and no trailing
+  slash, and none of the paths reserved for the API and probes or
+  `/assets/`) without any token in the URL. The web flag is
+  stored with the flow's `state`, so the callback's query cannot switch it.
+  A web sign-in replaces any live cookie and revokes that cookie's family,
+  so the replaced session does not stay usable. The password login reads
+  the cookie on its own request. The OIDC flow reads it at the start (a
+  same-site navigation from the console) and keeps only its hash with the
+  flow state on the server, never the token and nothing in the state cookie
+  or URL; the callback, a cross-site navigation from the provider that
+  carries no `SameSite=Strict` cookie, revokes that family after a
+  successful exchange. A cross-site page that sends the browser to the
+  start carries no cookie, so it cannot revoke anything. Only the configured
+  cookie name counts (`__Host-brain_rt`, or `brain_rt` on a test stand); a
+  cookie under the other name is ignored and left alone.
+- **What reads it.** Only `POST /v1/auth/refresh` (when the body carries no
+  `refreshToken`) and `POST /v1/auth/logout` (when there is no bearer token,
+  or to end the console session alongside it). Every other route
+  authenticates by the `Authorization` header only; a request carrying only
+  the cookie gets `401`.
+- **The two required headers.** A cookie request must carry
+  `X-Brain-Console: 1` and an `Origin` equal to the server's own origin
+  (`BRAIN_PUBLIC_URL`, otherwise the request's scheme and `Host`, forwarded
+  headers only from `BRAIN_TRUSTED_PROXIES`). Otherwise it answers `403
+  console_check_failed` and the cookie is neither consumed nor cleared.
+  Login with `"client": "web"` needs the same headers, so a cross-site form
+  cannot plant a session cookie (login CSRF).
+- **Why no other CSRF handling is needed.** The guarantee is the custom
+  header plus the `Origin` check: a cross-site page cannot set
+  `X-Brain-Console` without a CORS preflight, which the server never grants
+  (it enables no CORS at all), and it cannot forge the browser's `Origin`.
+  `SameSite=Strict` is defence in depth only: it does not stop a sibling
+  subdomain, which is the same site. The two routes the cookie reaches only
+  rotate or end the session, and a refreshed access token is returned in a
+  body the attacker's page cannot read. No other route accepts the cookie,
+  so nothing else can be triggered by it.
+- **One refresh at a time per browser.** The server is strict: a rotated
+  refresh token used a second time is a replay, and the whole family is
+  revoked. Two tabs, or two parallel retries, that refresh with the same
+  cookie at once therefore sign the browser out: at most one request gets a
+  new cookie, the others get `401 invalid_refresh` with the cookie cleared,
+  and the family, including any new cookie, is revoked. There is no grace
+  window. This is a contract on browser clients: a browser client must
+  serialise refresh across tabs, for example with the Web Locks API; the
+  console does.
+- **Body tokens win.** A CLI client sending `refreshToken` in the body is
+  served exactly as before; a cookie on the same request is ignored, never
+  merged. Rotation, reuse detection (a replayed cookie revokes its family)
+  and the per-address and per-account login limits are the same code path
+  in both modes.
+- **What the browser never stores.** No refresh token in script-readable
+  storage, `localStorage` or `sessionStorage`; the access token lives in
+  memory only and a reload gets a new one through the cookie. API tokens are
+  shown once at creation and never stored by the console.
+- **Content Security Policy.** Console responses (pages and assets) carry
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src
+  'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none';
+  base-uri 'none'`, `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: no-referrer`. No inline scripts or styles, no remote
+  images, no framing.
+- **Logs.** The request log labels console requests `console`, never with
+  the path or query; `Cookie` and `Set-Cookie` values, including
+  `__Host-brain_rt` and `brain_rt`, are redacted from every log record.
+- **Test stands.** `BRAIN_CONSOLE_INSECURE_COOKIES=1` drops `Secure` and the
+  `__Host-` prefix (`brain_rt`) for plain HTTP on loopback and logs a warning
+  at start. It needs `BRAIN_PUBLIC_URL` set to an `http` URL on `localhost`,
+  `127.0.0.0/8` or `[::1]`; startup is refused when it is empty, `https`
+  (secure cookies work there) or any other host. `BRAIN_ADDR` is not
+  consulted, since a container listens on `0.0.0.0` by design.
 
 ## Update integrity
 

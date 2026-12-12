@@ -276,6 +276,38 @@ func TestRefreshReuseRevokesFamilyAndRejects(t *testing.T) {
 	}
 }
 
+func TestRefreshReuseNamesTheTokensUser(t *testing.T) {
+	// Arrange
+	sessions := testSessions{
+		consume: func(context.Context, string, time.Time) (RefreshRecord, error) {
+			return RefreshRecord{UserID: "user_1", FamilyID: "fam_1"}, ErrRefreshReused
+		},
+		revokeFamily: func(context.Context, string, time.Time) error { return nil },
+	}
+	service := newRefreshService(t, testUsers{}, sessions)
+	// Act
+	_, err := service.Refresh(context.Background(), "token")
+	// Assert: still ErrInvalidRefresh for the client, visibly a replay for the caller.
+	var reuse *RefreshReuseError
+	if !errors.Is(err, ErrInvalidRefresh) || !errors.Is(err, ErrRefreshReused) || !errors.As(err, &reuse) {
+		t.Fatalf("error = %v, want a RefreshReuseError matching both sentinels", err)
+	}
+	if reuse.UserID != "user_1" {
+		t.Fatalf("UserID = %q, want user_1", reuse.UserID)
+	}
+}
+
+func TestRefreshOfAnInvalidTokenIsNoReplay(t *testing.T) {
+	sessions := testSessions{consume: func(context.Context, string, time.Time) (RefreshRecord, error) {
+		return RefreshRecord{}, ErrInvalidRefresh
+	}}
+	service := newRefreshService(t, testUsers{}, sessions)
+	_, err := service.Refresh(context.Background(), "token")
+	if !errors.Is(err, ErrInvalidRefresh) || errors.Is(err, ErrRefreshReused) {
+		t.Fatalf("error = %v, want ErrInvalidRefresh only", err)
+	}
+}
+
 func TestRefreshPropagatesUserLookupInfrastructureError(t *testing.T) {
 	infra := errors.New("db down")
 	sessions := testSessions{consume: func(context.Context, string, time.Time) (RefreshRecord, error) {

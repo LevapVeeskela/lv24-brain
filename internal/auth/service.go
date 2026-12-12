@@ -202,7 +202,9 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (ports.Sessi
 					return ports.Session{}, fmt.Errorf("revoke family after refresh token reuse: %w", revokeErr)
 				}
 			}
-			return ports.Session{}, ErrInvalidRefresh
+			// Still ErrInvalidRefresh for the client; the type tells the
+			// caller it was a replay and whose token it was.
+			return ports.Session{}, &RefreshReuseError{UserID: record.UserID}
 		}
 		if isInvalidRefreshError(err) {
 			return ports.Session{}, ErrInvalidRefresh
@@ -226,6 +228,48 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (ports.Sessi
 func isInvalidRefreshError(err error) bool {
 	return errors.Is(err, ErrInvalidRefresh) ||
 		errors.Is(err, ErrRefreshReused)
+}
+
+// LogoutRefresh signs out by a refresh token instead of an access token (the
+// web console's cookie): the token is consumed and its whole family revoked,
+// so no new session is issued. It returns the token's user. A token that was
+// already used revokes its family too and returns ErrRefreshReused; an
+// unknown, expired or revoked one returns ErrInvalidRefresh.
+func (s *Service) LogoutRefresh(ctx context.Context, refreshToken string) (string, error) {
+	raw := strings.TrimSpace(refreshToken)
+	if raw == "" {
+		return "", ErrInvalidRefresh
+	}
+	return s.LogoutRefreshHash(ctx, HashToken(raw))
+}
+
+// LogoutRefreshHash is LogoutRefresh for a token known only by its hash
+// (HashToken), as an OIDC flow keeps it between start and callback.
+func (s *Service) LogoutRefreshHash(ctx context.Context, tokenHash string) (string, error) {
+	if strings.TrimSpace(tokenHash) == "" {
+		return "", ErrInvalidRefresh
+	}
+	now := s.now().UTC()
+	record, err := s.sessions.ConsumeRefresh(ctx, tokenHash, now)
+	if err != nil {
+		if errors.Is(err, ErrRefreshReused) {
+			if record.FamilyID != "" {
+				if revokeErr := s.sessions.RevokeFamily(ctx, record.FamilyID, now); revokeErr != nil {
+					return "", fmt.Errorf("revoke family after refresh token reuse: %w", revokeErr)
+				}
+			}
+			// The owner of the reused token is named for the audit row.
+			return record.UserID, ErrRefreshReused
+		}
+		if isInvalidRefreshError(err) {
+			return "", ErrInvalidRefresh
+		}
+		return "", fmt.Errorf("consume refresh token: %w", err)
+	}
+	if err := s.sessions.RevokeFamily(ctx, record.FamilyID, now); err != nil {
+		return "", fmt.Errorf("revoke refresh family: %w", err)
+	}
+	return record.UserID, nil
 }
 
 // Logout revokes one refresh session.

@@ -18,3 +18,18 @@ var (
 	// ErrForbidden reports an authenticated principal without enough rights.
 	ErrForbidden = errors.New("forbidden")
 )
+
+// RefreshReuseError is the answer of Service.Refresh to a rotated refresh
+// token presented again; the token's family is already revoked. It matches
+// ErrInvalidRefresh, which is what the client is told, and ErrRefreshReused,
+// so the caller can audit the replay. UserID names the token's owner.
+type RefreshReuseError struct {
+	UserID string
+}
+
+func (e *RefreshReuseError) Error() string { return ErrRefreshReused.Error() }
+
+// Is matches ErrInvalidRefresh and ErrRefreshReused.
+func (e *RefreshReuseError) Is(target error) bool {
+	return target == ErrInvalidRefresh || target == ErrRefreshReused
+}

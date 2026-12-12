@@ -19,6 +19,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/adapters/postgres"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/secrets"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/serverstore"
+	"github.com/levapveeskela/lv24-brain/internal/adapters/webconsole"
 	"github.com/levapveeskela/lv24-brain/internal/auth"
 )
 
@@ -98,6 +99,12 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		)
 	}
 
+	console, err := newConsole(cfg, logger)
+	if err != nil {
+		closeStore()
+		return nil, err
+	}
+
 	connectorRunner := newConnectorRunner(store, secrets.Default(), cfg.ConnectorTimeout, logger)
 	var logs httpapi.LogSource
 	if cfg.LogRing != nil {
@@ -122,12 +129,16 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		PasswordParams:    cfg.PasswordParams,
 		OIDC:              provider,
 		OIDCAllowSignup:   cfg.OIDCAllowSignup,
+		OIDCDisplayName:   cfg.OIDCDisplayName,
+		Console:           console,
 		ConnectorRunner:   connectorRunner,
 		Now:               cfg.Now,
 		Logger:            logger,
 		RequestLogger:     cfg.RequestLogger,
 		Metrics:           metrics,
 		Logs:              logs,
+
+		ConsoleInsecureCookies: cfg.ConsoleInsecureCookies,
 	}, store)
 	if err != nil {
 		closeStore()
@@ -143,6 +154,25 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		retention:  retention,
 		closeStore: closeStore,
 	}, nil
+}
+
+// newConsole builds the embedded web console handler, or nil when
+// BRAIN_CONSOLE=off. A binary built without the console serves a
+// placeholder page at /.
+func newConsole(cfg Config, logger *slog.Logger) (http.Handler, error) {
+	if cfg.ConsoleInsecureCookies {
+		logger.Warn("BRAIN_CONSOLE_INSECURE_COOKIES is set: the console's refresh cookie is sent without Secure; use it only on a loopback test stand")
+	}
+	if cfg.ConsoleDisabled {
+		logger.Info("web console disabled", "setting", "BRAIN_CONSOLE=off")
+		return nil, nil
+	}
+	console, err := webconsole.New(webconsole.Options{Files: webconsole.Embedded(), NotFound: httpapi.NotFoundHandler()})
+	if err != nil {
+		return nil, fmt.Errorf("server: web console: %w", err)
+	}
+	logger.Info("web console enabled", "built", console.Built())
+	return console, nil
 }
 
 // Close releases SSE subscribers and the database pool. It is idempotent.

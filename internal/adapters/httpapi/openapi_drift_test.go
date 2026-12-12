@@ -36,7 +36,7 @@ type routeGate struct {
 // below the floor or a token scope below what the route needs.
 func (g routeGate) canRefuse(pattern string) bool {
 	switch g.helper {
-	case "authed":
+	case "authed", "authedOrRefreshCookie":
 		return g.role != domain.RoleViewer || requiredScope(pattern, g.role) != domain.TokenScopeRead
 	default:
 		return domain.MinRoleFor(g.capability) != domain.RoleViewer || g.capability.Scope() != domain.TokenScopeRead
@@ -71,7 +71,9 @@ func registrationGates(t *testing.T) map[string]routeGate {
 			pattern := stringLiteral(t, call.Args[0])
 			gateIdent := call.Args[2].(*ast.SelectorExpr).Sel.Name
 			gate := routeGate{helper: selector.Sel.Name}
-			if gate.helper == "authed" {
+			// authedOrRefreshCookie (POST /v1/auth/logout) gates by role like
+			// authed; its cookie path is the console sign-out (S5 §4.1).
+			if gate.helper == "authed" || gate.helper == "authedOrRefreshCookie" {
 				gate.role = roles[gateIdent]
 			} else {
 				gate.capability = capabilities[gateIdent]

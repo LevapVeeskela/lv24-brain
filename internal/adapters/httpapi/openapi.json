@@ -31,6 +31,12 @@
         "scheme": "bearer",
         "bearerFormat": "JWT or brain API token",
         "description": "A machine-bound API token (from brain login --server) whose machine was not seen for longer than the server's idle limit (BRAIN_MACHINE_IDLE_EXPIRY, 90 days by default) answers 401 with code machine_expired: run brain login --server again."
+      },
+      "consoleRefreshCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-brain_rt",
+        "description": "The web console's rotating refresh token (brain_rt when the server runs with BRAIN_CONSOLE_INSECURE_COOKIES=1). HttpOnly, Secure, SameSite=Strict, Path=/. Read only by POST /v1/auth/refresh and POST /v1/auth/logout, and only on requests with the header X-Brain-Console: 1 and an Origin equal to the server's own origin; otherwise 403 console_check_failed and the cookie is left untouched. It authenticates no other route."
       }
     },
     "schemas": {
@@ -225,6 +231,48 @@
           "refreshToken": { "type": "string" },
           "expiresAt": { "type": "string", "format": "date-time" },
           "user": { "$ref": "#/components/schemas/User" }
+        }
+      },
+      "WebSession": {
+        "type": "object",
+        "description": "Cookie-mode session (client web): the refresh token is set as the consoleRefreshCookie and never returned in the body. The access token is kept in memory only.",
+        "required": ["accessToken", "expiresAt", "user"],
+        "properties": {
+          "accessToken": { "type": "string" },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "Expiry of the access token" },
+          "user": { "$ref": "#/components/schemas/User" }
+        }
+      },
+      "Principal": {
+        "type": "object",
+        "required": ["user", "authSource", "capabilities"],
+        "properties": {
+          "user": { "$ref": "#/components/schemas/User" },
+          "authSource": { "type": "string", "enum": ["jwt", "api_token"] },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "Expiry of the access token (login sessions)" },
+          "tokenId": { "type": "string", "description": "API-token callers only" },
+          "machineId": { "type": "string", "description": "Machine-bound API tokens only" },
+          "capabilities": { "type": "array", "items": { "$ref": "#/components/schemas/Capability" }, "description": "What the caller may do: the role's capability table narrowed by the token's scopes. The console builds its menu from it." }
+        }
+      },
+      "Capability": {
+        "type": "string",
+        "enum": ["records.read_shared", "records.read_own_private", "records.write", "records.share_own", "records.read_others_private", "users.manage", "projects.manage", "connectors.run", "audit.read", "admins.manage", "settings.manage", "datasets.run", "userdata.delete", "machines.read_own", "machines.manage_own", "settings.read", "exchange.export_own", "exchange.export", "exchange.import", "datasets.own"]
+      },
+      "SignInMethods": {
+        "type": "object",
+        "required": ["password"],
+        "properties": {
+          "password": { "type": "boolean", "description": "Local login and password (POST /v1/auth/login); always true" },
+          "oidc": {
+            "type": "object",
+            "description": "Present only when OIDC is configured",
+            "required": ["displayName", "loginPath"],
+            "properties": {
+              "displayName": { "type": "string", "description": "BRAIN_OIDC_DISPLAY_NAME, or Single sign-on" },
+              "loginPath": { "type": "string", "description": "Start path; add client=web and an optional return_to for the console" }
+            }
+          }
         }
       },
       "MachineIdentity": {
@@ -563,14 +611,20 @@
               "schema": {
                 "type": "object",
                 "required": ["login", "password"],
-                "properties": { "login": { "type": "string" }, "password": { "type": "string", "format": "password" } }
+                "properties": {
+                  "login": { "type": "string" },
+                  "password": { "type": "string", "format": "password" },
+                  "client": { "type": "string", "enum": ["web"], "description": "web selects cookie mode: the refresh token is set as the consoleRefreshCookie, the body is a WebSession, and the request needs X-Brain-Console: 1 and the server's own Origin. Omit for token mode." }
+                }
               }
             }
           }
         },
         "responses": {
-          "200": { "description": "Session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
+          "200": { "description": "Session (token mode) or WebSession (client web, with Set-Cookie)", "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/Session" }, { "$ref": "#/components/schemas/WebSession" }] } } } },
+          "400": { "description": "Invalid body or client value (code invalid_argument)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "description": "Invalid credentials" },
+          "403": { "description": "client web without X-Brain-Console: 1 or with a foreign Origin (code console_check_failed)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Rate limited" }
         }
       }
@@ -578,31 +632,36 @@
     "/v1/auth/refresh": {
       "post": {
         "summary": "Rotate a refresh token",
+        "description": "Token mode: the body carries refreshToken and the answer is a Session. Cookie mode (web console): no refreshToken in the body (the body may be empty), the consoleRefreshCookie is the credential, the request needs X-Brain-Console: 1 and the server's own Origin, the cookie is rotated with Set-Cookie and the answer is a WebSession. A body token wins: the cookie is then ignored.",
         "security": [],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["refreshToken"],
-                "properties": { "refreshToken": { "type": "string" } }
+                "properties": { "refreshToken": { "type": "string", "description": "Required unless the consoleRefreshCookie is sent" } }
               }
             }
           }
         },
         "responses": {
-          "200": { "description": "Session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
-          "401": { "description": "Invalid refresh token" }
+          "200": { "description": "Session (token mode) or WebSession (cookie mode, with Set-Cookie)", "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/Session" }, { "$ref": "#/components/schemas/WebSession" }] } } } },
+          "400": { "description": "Invalid body (code invalid_argument)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Invalid refresh token (code invalid_refresh); in cookie mode the cookie is cleared" },
+          "403": { "description": "Cookie mode without X-Brain-Console: 1 or with a foreign Origin (code console_check_failed); the cookie is not consumed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
     "/v1/auth/logout": {
       "post": {
         "summary": "Revoke the current session family",
+        "description": "With a bearer access token: revokes its family as before; when the request also carries the consoleRefreshCookie, X-Brain-Console: 1 and the server's own Origin, the cookie's family is revoked too and the cookie cleared. Without a bearer token the consoleRefreshCookie alone signs the browser out (same header and Origin rule); an unknown or already revoked cookie is cleared and answers 204.",
+        "security": [{ "bearerAuth": [] }, { "consoleRefreshCookie": [] }],
         "responses": {
           "204": { "description": "Revoked" },
-          "401": { "description": "Unauthenticated" }
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Cookie sign-out without X-Brain-Console: 1 or with a foreign Origin (code console_check_failed); the cookie is left untouched", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
@@ -636,8 +695,17 @@
       "get": {
         "summary": "Current principal",
         "responses": {
-          "200": { "description": "Principal; an API-token caller also gets tokenId and, for a machine-bound token, machineId" },
+          "200": { "description": "Principal; an API-token caller also gets tokenId and, for a machine-bound token, machineId", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Principal" } } } },
           "401": { "description": "Unauthenticated" }
+        }
+      }
+    },
+    "/v1/auth/methods": {
+      "get": {
+        "summary": "Sign-in methods the server offers, for the console's sign-in page. Names nothing but the methods and the identity provider's display name.",
+        "security": [],
+        "responses": {
+          "200": { "description": "Methods", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignInMethods" } } } }
         }
       }
     },
@@ -645,15 +713,20 @@
       "get": {
         "summary": "Start OIDC authorization code + PKCE login",
         "security": [],
+        "parameters": [
+          { "name": "client", "in": "query", "required": false, "schema": { "type": "string", "enum": ["web"] }, "description": "web: the callback sets the consoleRefreshCookie and redirects to return_to instead of returning a Session. Bound to the flow's state." },
+          { "name": "return_to", "in": "query", "required": false, "schema": { "type": "string" }, "description": "client web only: a clean console path starting with a single / (no scheme, no backslash, no percent-encoded . / or \\, no ., .. or empty segment, no trailing slash; not /v1/, /assets/, /openapi*, /health, /ready, /version or another path reserved for probes); default /" }
+        ],
         "responses": {
           "302": { "description": "Redirect to the identity provider" },
+          "400": { "description": "Invalid client or return_to (code invalid_argument)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "501": { "description": "OIDC is not configured" }
         }
       }
     },
     "/v1/auth/oidc/callback": {
       "get": {
-        "summary": "OIDC callback; returns a session",
+        "summary": "OIDC callback; returns a session, or for a flow started with client=web sets the consoleRefreshCookie and answers 303 to its return_to (no token in the URL)",
         "security": [],
         "parameters": [
           { "name": "code", "in": "query", "required": true, "schema": { "type": "string" } },
@@ -661,6 +734,7 @@
         ],
         "responses": {
           "200": { "description": "Session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
+          "303": { "description": "client=web flow: Set-Cookie with the refresh token and Location set to the flow's return_to" },
           "400": { "description": "Invalid state or code" },
           "401": { "description": "Identity provider rejected the login" }
         }
