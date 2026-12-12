@@ -1,0 +1,9 @@
+.admin-capture-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-3); align-items: end; }
+.admin-capture-actions { display: flex; align-items: end; }
+.admin-capture-results { display: grid; gap: var(--space-3); }
+.admin-capture-results > p { margin: 0; }
+.admin-capture-badges { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+.admin-capture-harnesses { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+@media (max-width: 767px) {
+  .admin-capture-filters { grid-template-columns: minmax(0, 1fr); }
+}

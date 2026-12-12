@@ -78,11 +78,6 @@ export const GRAPH_CHUNK_ALLOWANCES = [
     why: "Vite's module worker for the layout: a same-origin file (worker-src falls back to script-src 'self')",
   },
   {
-    chunk: /^assets\/graph-[\w-]+\.js$/,
-    form: /URL\.createObjectURL\([\w$]+\),[\w$]+=[\w$]+\.createElement\(`a`\)/g,
-    why: "PNG and JSON export: a Blob saved through <a download>; nothing is loaded from the URL",
-  },
-  {
     chunk: /^assets\/vendor-graph-[\w-]+\.js$/,
     form: /new Blob\(\[[\w$]+\],\{type:`image\/svg\+xml`\}\),[\w$]+=URL\.createObjectURL\([\w$]+\)/g,
     why: "sigma's SVG image attachments for edge labels, a feature the console does not use (img-src would block it anyway)",
@@ -90,13 +85,30 @@ export const GRAPH_CHUNK_ALLOWANCES = [
 ];
 
 /**
- * The code of one chunk with its allowed graph forms removed.
+ * The one allowance for a blob: URL in our own code: `src/shared/lib/download.ts`
+ * (`saveBlob`), which vite.config.ts puts in a chunk of its own named
+ * `download-*.js`. A Blob saved through `<a download>` (CSV, LvEF export,
+ * graph PNG and JSON); nothing is loaded from the URL. Any other chunk with
+ * `URL.createObjectURL` still fails the scan.
+ * @type {{ chunk: RegExp, form: RegExp, why: string }}
+ */
+export const DOWNLOAD_CHUNK_ALLOWANCE = {
+  chunk: /^assets\/download-[\w-]+\.js$/,
+  form: /URL\.createObjectURL\([\w$]+\)/g,
+  why: "saveBlob: a Blob saved through <a download> and revoked on the next tick; never a script, worker, image or navigation",
+};
+
+/** Every chunk-scoped allowance. */
+const CHUNK_ALLOWANCES = [...GRAPH_CHUNK_ALLOWANCES, DOWNLOAD_CHUNK_ALLOWANCE];
+
+/**
+ * The code of one chunk with its allowed forms removed.
  * @param {string} name
  * @param {string} code
  * @returns {string}
  */
 function withoutAllowedForms(name, code) {
-  return GRAPH_CHUNK_ALLOWANCES.reduce((text, { chunk, form }) => (chunk.test(name) ? text.replace(form, "") : text), code);
+  return CHUNK_ALLOWANCES.reduce((text, { chunk, form }) => (chunk.test(name) ? text.replace(form, "") : text), code);
 }
 
 /** The third-party chunk (vite.config.ts codeSplitting group "vendor"). */

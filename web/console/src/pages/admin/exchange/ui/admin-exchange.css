@@ -1,0 +1,12 @@
+.admin-exchange-card { display: grid; gap: var(--space-3); }
+.admin-exchange-card h2 { margin: 0; font-size: var(--text-lg); }
+.admin-exchange-card h3 { margin: 0; font-size: var(--text-md); }
+.admin-exchange-card > p { margin: 0; }
+.admin-exchange-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: var(--space-3); align-items: end; }
+.admin-exchange-check { display: inline-flex; gap: var(--space-2); align-items: center; min-height: var(--control-min); }
+.admin-exchange-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; }
+.admin-exchange-result, .admin-exchange-summary { display: grid; gap: var(--space-3); }
+.admin-exchange-id { overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .admin-exchange-form { grid-template-columns: minmax(0, 1fr); }
+}

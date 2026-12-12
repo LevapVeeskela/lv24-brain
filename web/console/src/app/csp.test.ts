@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { assetProblems, cspProblems } from "../../scripts/scan-build.mjs";
+import { assetProblems, cspProblems, DOWNLOAD_CHUNK_ALLOWANCE } from "../../scripts/scan-build.mjs";
 
 /**
  * The server sends: default-src 'self'; script-src 'self'; style-src 'self';
@@ -85,5 +85,32 @@ describe("Content-Security-Policy compatibility", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("allows a blob: URL only in the download chunk; a stray createObjectURL in any other chunk fails the scan", () => {
+    const saved = "function s(e,t,n=c()){let r=n.createObjectURL(e);try{l(n.document,r,t)}finally{setTimeout(()=>n.revokeObjectURL(r),0)}}const c=()=>({createObjectURL:e=>URL.createObjectURL(e)});";
+    expect(assetProblems("assets/download-Bx1y2Z3a.js", saved)).toEqual([]);
+    expect(assetProblems("assets/download-Bx1y2Z3a.js", "u='blob:abc-123'")).toEqual(["assets/download-Bx1y2Z3a.js: blob: URL"]);
+    expect(assetProblems("assets/index-abc.js", saved)).toEqual(["assets/index-abc.js: blob: URL"]);
+    expect(assetProblems("assets/AdminAuditPage-abc.js", "let u=URL.createObjectURL(b)")).toEqual(["assets/AdminAuditPage-abc.js: blob: URL"]);
+    expect(assetProblems("assets/vendor-download-abc.js", "URL.createObjectURL(b)")).toEqual(["assets/vendor-download-abc.js: blob: URL"]);
+    expect(DOWNLOAD_CHUNK_ALLOWANCE.why.length).toBeGreaterThan(0);
+  });
+
+  // Any mention of the name counts: a call, URL["createObjectURL"], a destructuring, an alias.
+  const OBJECT_URL = /createObjectURL/;
+
+  it("the source scan catches every form of reaching createObjectURL", () => {
+    for (const form of ["URL.createObjectURL(b)", 'URL["createObjectURL"](b)', "URL['createObjectURL'](b)", "const { createObjectURL } = URL;",
+      "const make = URL.createObjectURL.bind(URL);", "window.URL?.createObjectURL?.(b)"]) {
+      expect(OBJECT_URL.test(form), form).toBe(true);
+    }
+  });
+
+  it("only shared/lib/download.ts reaches URL.createObjectURL in the sources", () => {
+    const callers = sourceFiles(join(ROOT, "src"))
+      .filter((file) => OBJECT_URL.test(readFileSync(file, "utf8")))
+      .map((file) => file.slice(ROOT.length + 1).replace(/\\/g, "/"));
+    expect(callers).toEqual(["src/shared/lib/download.ts"]);
   });
 });

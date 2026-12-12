@@ -66,9 +66,13 @@ describe("build scan allowances for the graph chunks", () => {
   const sigmaSvg = "p=new Blob([r],{type:`image/svg+xml`}),m=URL.createObjectURL(p)";
 
   it("allows the exact forms in their chunks", () => {
-    expect(assetProblems("assets/graph-BydbmDW4.js", viteWorker + download)).toEqual([]);
+    expect(assetProblems("assets/graph-BydbmDW4.js", viteWorker)).toEqual([]);
     expect(assetProblems("assets/vendor-graph-BfQHquoC.js", sigmaSvg)).toEqual([]);
     expect(GRAPH_CHUNK_ALLOWANCES.every((allowance) => allowance.why.length > 0)).toBe(true);
+  });
+
+  it("no longer allows a blob: URL in the graph chunks: their downloads go through shared/lib/download", () => {
+    expect(assetProblems("assets/graph-BydbmDW4.js", download)).toEqual(["assets/graph-BydbmDW4.js: blob: URL"]);
   });
 
   it("still reports the same forms elsewhere and other workers in the graph chunks", () => {

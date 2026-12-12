@@ -15,6 +15,15 @@ export interface SeenRequest {
   signal: AbortSignal;
 }
 
+/** A JSON body parsed; any other body (a zip upload) kept as its text. */
+function parseBody(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
 export type FakeHandler = (request: SeenRequest) => Response | Promise<Response> | undefined;
 
 export function json(status: number, body: unknown): Response {
@@ -37,7 +46,7 @@ export function fakeApi(handler: FakeHandler): { api: ApiClient; requests: SeenR
     const text = input.method === "GET" ? "" : await input.text();
     const seen: SeenRequest = {
       method: input.method, path: url.pathname, query: url.searchParams, headers: input.headers,
-      body: text ? JSON.parse(text) as unknown : undefined, signal: input.signal,
+      body: text ? parseBody(text) : undefined, signal: input.signal,
     };
     requests.push(seen);
     if (input.signal.aborted) throw new DOMException("aborted", "AbortError");

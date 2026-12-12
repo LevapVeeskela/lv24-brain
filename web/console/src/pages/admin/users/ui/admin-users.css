@@ -1,0 +1,8 @@
+.admin-users-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.admin-users-filters .field { min-width: 12rem; flex: 1 1 12rem; }
+.admin-users-results, .admin-user-section { display: grid; gap: var(--space-3); }
+.admin-users-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
+.admin-users-password-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.admin-users-created { margin: 0; }
+.admin-user-header-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
+.admin-user-links { display: flex; flex-wrap: wrap; gap: var(--space-3); }

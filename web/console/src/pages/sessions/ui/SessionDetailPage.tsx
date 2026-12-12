@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { observer } from "mobx-react-lite";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { useApi } from "@/shared/api";
 import { routeById } from "@/shared/config";
 import { useI18n, type MessageKey } from "@/shared/i18n";
@@ -14,7 +14,8 @@ import {
   SessionOutcomeBadge, SessionStatusBadge, SessionVisibilityBadge, canShareSession, isAuditedSessionRead, sessionDurationMs,
   SESSION_COUNTERS, sessionEndReasonKey, type SessionViewer, type SessionVisibility, type WorkSession,
 } from "@/entities/work-session";
-import { INVALID_SESSIONS_ADDRESS } from "@/widgets/sessions-list";
+import { INVALID_SESSIONS_ADDRESS, auditState } from "@/widgets/sessions-list";
+import { backTarget } from "../model/back";
 import { SessionDetailStore, TAKEAWAY_LIMIT } from "../model/SessionDetailStore";
 import { EventRow } from "./EventRow";
 import "./sessions.css";
@@ -47,9 +48,10 @@ const SessionView = observer(function SessionView({ id, viewer }: { id: string; 
   const { t } = useI18n();
   const { session } = store;
   const audits = readsOthersPrivate(viewer);
+  const back = backTarget(useLocation().state);
   return (
     <div className="page session-detail-page" data-testid={ROOT}>
-      <Link to={routeById("sessions").path} className="sessions-back" data-testid="session-back-link">{t("sessions.detail.back")}</Link>
+      <Link to={back.path} state={auditState(back.audit)} className="sessions-back" data-testid="session-back-link">{t(back.labelKey)}</Link>
       {/* From the first paint, before the read leaves: opening this page may be an audited read. */}
       {audits && session.view !== "ready" && (
         <Notice variant="warning" data-testid="session-access-notice">{t("sessions.detail.accessNotice")}</Notice>

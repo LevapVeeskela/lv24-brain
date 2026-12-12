@@ -60,6 +60,8 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            // saveBlob alone: the only chunk of ours the build scan allows a blob: URL in (scripts/scan-build.mjs).
+            { name: "download", test: /[\\/]src[\\/]shared[\\/]lib[\\/]download\.ts$/ },
             { name: "vendor-graph", test: /[\\/]node_modules[\\/](?:sigma|graphology[^\\/]*|events|mnemonist|pandemonium|obliterator)[\\/]/ },
             { name: "graph", test: /[\\/]src[\\/]widgets[\\/]graph[\\/](?!renderer[\\/])/, includeDependenciesRecursively: false },
             { name: "vendor", test: /[\\/]node_modules[\\/]/ },

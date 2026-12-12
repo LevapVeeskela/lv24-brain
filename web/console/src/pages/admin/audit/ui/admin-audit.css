@@ -1,0 +1,10 @@
+.admin-audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-3); align-items: end; }
+.admin-audit-filter-actions { display: flex; align-items: end; }
+.admin-audit-export { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+.admin-audit-export p { margin: 0; }
+.admin-audit-results { display: grid; gap: var(--space-3); }
+.admin-audit-value { overflow-wrap: anywhere; white-space: pre-wrap; }
+.admin-audit-detail summary { cursor: pointer; }
+@media (max-width: 767px) {
+  .admin-audit-filters { grid-template-columns: minmax(0, 1fr); }
+}

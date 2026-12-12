@@ -6,6 +6,7 @@ import { listProjects, type ProjectRef } from "@/entities/record";
 import { listMachines, machineLabel, type Machine } from "@/entities/machine";
 import { listSessions, type SessionListQuery, type SessionOutcome, type SessionStatus, type WorkSession } from "@/entities/work-session";
 import { isHarnessSlug, sameSessionFilters, type SessionFilters } from "./filters";
+import { auditTarget } from "./audit";
 
 export const HARNESS_DEBOUNCE_MS = 300;
 /** Machines read for the machine filter (one page). */
@@ -23,6 +24,15 @@ export interface SessionsListOptions {
    * Without it the list is the caller's own (`createdBy=me`), also for an admin.
    */
   userFilter?: boolean;
+  /**
+   * The list of another user's (or every user's) sessions is an audited read
+   * of their private sessions (the server records a row per private session
+   * listed): it is read only once the admin confirmed that target, and asked
+   * again whenever the target changes. The own sessions are never held.
+   */
+  auditGate?: boolean;
+  /** A target already confirmed (from the list entry's history state). */
+  confirmed?: string | null;
 }
 
 /** The sessions list: filters, the paged list, and the projects and machines the filters offer. */
@@ -33,19 +43,24 @@ export class SessionsListStore {
   readonly machines: ResourceStore<Machine[]>;
   readonly userFilter: boolean;
   readonly viewerId: string;
+  readonly auditGate: boolean;
+  /** The audited target the admin confirmed (a user id or EVERY_USER); see the option. */
+  confirmed: string | null;
   #debounce: ReturnType<typeof setTimeout> | undefined;
 
   constructor(api: ApiClient, filters: SessionFilters, options: SessionsListOptions) {
     this.filters = filters;
     this.userFilter = options.userFilter === true;
     this.viewerId = options.viewerId;
+    this.auditGate = options.auditGate === true;
+    this.confirmed = options.confirmed ?? null;
     this.list = new OffsetListStore<WorkSession>(
       ({ limit, offset, signal }) => listSessions(api, { ...this.query, limit, offset }, { signal }).then((items) => ({ items })),
       { pageSize: PAGE_SIZE, keyOf: (session) => session.id },
     );
     this.projects = new ResourceStore((signal) => listProjects(api, signal));
     this.machines = new ResourceStore((signal) => listMachines(api, { limit: MACHINE_OPTIONS_LIMIT, offset: 0, ...this.machineOwner }, signal));
-    makeAutoObservable(this, { list: false, projects: false, machines: false, userFilter: false, viewerId: false }, { autoBind: true });
+    makeAutoObservable(this, { list: false, projects: false, machines: false, userFilter: false, viewerId: false, auditGate: false }, { autoBind: true });
   }
 
   /** Whose machines the machine filter offers: the viewer's own, or the chosen user's (every user only with no user chosen). */
@@ -112,8 +127,32 @@ export class SessionsListStore {
 
   /** A new query of the list (also its retry); filters that cannot be sent are not. */
   reloadList(): Promise<void> {
-    if (!this.sendable) return Promise.resolve();
+    if (!this.sendable || this.held) return Promise.resolve();
     return this.list.load();
+  }
+
+  /** The audited target of the current filters (a user id or EVERY_USER). */
+  get target(): string {
+    return auditTarget(this.filters.user);
+  }
+
+  /** The list waits for the admin to confirm reading this target. */
+  get held(): boolean {
+    return this.auditGate && this.filters.user !== this.viewerId && this.confirmed !== this.target;
+  }
+
+  /** The admin confirmed the audited read of the current target: it is read now and on changes of other filters. */
+  release(): Promise<void> {
+    if (!this.held) return Promise.resolve();
+    this.confirmed = this.target;
+    return this.reloadList();
+  }
+
+  /** A confirmation kept in history for this target (back, forward, a reload of the entry). */
+  accept(target: string): Promise<void> {
+    if (!this.held || target !== this.target) return Promise.resolve();
+    this.confirmed = target;
+    return this.reloadList();
   }
 
   projectName(id: string): string {

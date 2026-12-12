@@ -123,6 +123,10 @@ export const sessionsEn = {
   "sessions.share.narrows": "Project members will no longer see this session; only you and administrators can open it.",
   "sessions.share.unavailable": "Only the owner (with the right to share) or an administrator can change who sees this session.",
   "sessions.share.noProject": "The session has no project, so it can only be private.",
+  "sessions.auditGate": "Listing other users’ sessions is an audited read: every private session in the list is recorded as read by you while access auditing is on, and its owner can see it. Nothing is listed until you choose to show the sessions.",
+  "sessions.auditGateShow": "Show sessions",
+  "sessions.detail.backAll": "Back to all sessions",
+  "sessions.detail.backUser": "Back to the user",
 } as const;
 
 type SessionsMessages = Record<keyof typeof sessionsEn, string>;
@@ -251,6 +255,10 @@ export const sessionsRu = {
   "sessions.share.narrows": "Участники проекта больше не увидят эту сессию; открыть её сможете только вы и администраторы.",
   "sessions.share.unavailable": "Менять видимость может только владелец (с правом делиться) или администратор.",
   "sessions.share.noProject": "У сессии нет проекта, поэтому она может быть только личной.",
+  "sessions.auditGate": "Список сессий других пользователей — проверяемое чтение: каждая личная сессия в списке записывается как прочитанная вами, пока включён аудит доступа, и её владелец это видит. Пока вы не решите показать сессии, ничего не загружается.",
+  "sessions.auditGateShow": "Показать сессии",
+  "sessions.detail.backAll": "Ко всем сессиям",
+  "sessions.detail.backUser": "К пользователю",
 } as const satisfies SessionsMessages;
 
 export const sessionsZh = {
@@ -377,4 +385,8 @@ export const sessionsZh = {
   "sessions.share.narrows": "项目成员将无法再看到此会话；只有你和管理员可以打开。",
   "sessions.share.unavailable": "只有所有者（具有共享权限）或管理员可以更改此会话的可见范围。",
   "sessions.share.noProject": "此会话没有项目，因此只能是私有的。",
+  "sessions.auditGate": "列出其他用户的会话属于受审计的读取：在访问审计开启时，列表中的每个私有会话都会被记录为由您读取，其所有者可以看到。在您选择显示会话之前，不会列出任何内容。",
+  "sessions.auditGateShow": "显示会话",
+  "sessions.detail.backAll": "返回所有会话",
+  "sessions.detail.backUser": "返回用户",
 } as const satisfies SessionsMessages;

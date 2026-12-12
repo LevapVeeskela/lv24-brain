@@ -2,7 +2,8 @@ import { useId, useState, type KeyboardEvent } from "react";
 import { observer } from "mobx-react-lite";
 import { useI18n } from "@/shared/i18n";
 import { Button, describedBy, Field, InlineError, Input, Select } from "@/shared/ui";
-import { downloadBlob, exportFileName } from "../lib/download";
+import { saveBlob } from "@/shared/lib";
+import { exportFileName } from "../lib/download";
 import { MAX_DEPTH } from "../model/graphModel";
 import type { GraphStore } from "../model/GraphStore";
 import { KindLabel, projectName } from "./NodeDetails";
@@ -46,7 +47,7 @@ export const GraphControls = observer(function GraphControls({ store, write, com
     setExportError(null);
     try {
       const blob = await (store.view?.toPng() ?? Promise.reject(new Error("no canvas")));
-      downloadBlob(blob, exportFileName(store.scope, "png"));
+      saveBlob(blob, exportFileName(store.scope, "png"));
     } catch {
       setExportError(t("graph.export.pngFailed"));
     }
@@ -54,7 +55,7 @@ export const GraphControls = observer(function GraphControls({ store, write, com
   const exportJson = () => {
     const raw = store.graph.value?.raw;
     if (raw === undefined) return;
-    downloadBlob(new Blob([raw], { type: "application/json" }), exportFileName(store.scope, "json"));
+    saveBlob(new Blob([raw], { type: "application/json" }), exportFileName(store.scope, "json"));
   };
 
   return (

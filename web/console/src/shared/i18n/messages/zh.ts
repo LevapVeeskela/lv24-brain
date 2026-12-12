@@ -11,6 +11,20 @@ import { machinesZh } from "./parts/machines";
 import { tokensZh } from "./parts/tokens";
 import { accountZh } from "./parts/account";
 import { accessZh } from "./parts/access";
+import { userZh } from "./parts/user";
+import { projectZh } from "./parts/project";
+import { adminUsersZh } from "./parts/adminUsers";
+import { adminMachinesZh } from "./parts/adminMachines";
+import { adminProjectsZh } from "./parts/adminProjects";
+import { adminSessionsZh } from "./parts/adminSessions";
+import { adminAuditZh } from "./parts/adminAudit";
+import { adminAccessAuditZh } from "./parts/adminAccessAudit";
+import { adminLogsZh } from "./parts/adminLogs";
+import { adminCaptureZh } from "./parts/adminCapture";
+import { adminHealthZh } from "./parts/adminHealth";
+import { adminSettingsZh } from "./parts/adminSettings";
+import { adminDatasetsZh } from "./parts/adminDatasets";
+import { adminExchangeZh } from "./parts/adminExchange";
 import type { Messages } from "./en";
 
 export const zh: Messages = {
@@ -161,4 +175,18 @@ export const zh: Messages = {
   ...tokensZh,
   ...accountZh,
   ...accessZh,
+  ...userZh,
+  ...projectZh,
+  ...adminUsersZh,
+  ...adminMachinesZh,
+  ...adminProjectsZh,
+  ...adminSessionsZh,
+  ...adminAuditZh,
+  ...adminAccessAuditZh,
+  ...adminLogsZh,
+  ...adminCaptureZh,
+  ...adminHealthZh,
+  ...adminSettingsZh,
+  ...adminDatasetsZh,
+  ...adminExchangeZh,
 };

@@ -11,6 +11,20 @@ import { machinesRu } from "./parts/machines";
 import { tokensRu } from "./parts/tokens";
 import { accountRu } from "./parts/account";
 import { accessRu } from "./parts/access";
+import { userRu } from "./parts/user";
+import { projectRu } from "./parts/project";
+import { adminUsersRu } from "./parts/adminUsers";
+import { adminMachinesRu } from "./parts/adminMachines";
+import { adminProjectsRu } from "./parts/adminProjects";
+import { adminSessionsRu } from "./parts/adminSessions";
+import { adminAuditRu } from "./parts/adminAudit";
+import { adminAccessAuditRu } from "./parts/adminAccessAudit";
+import { adminLogsRu } from "./parts/adminLogs";
+import { adminCaptureRu } from "./parts/adminCapture";
+import { adminHealthRu } from "./parts/adminHealth";
+import { adminSettingsRu } from "./parts/adminSettings";
+import { adminDatasetsRu } from "./parts/adminDatasets";
+import { adminExchangeRu } from "./parts/adminExchange";
 import type { Messages } from "./en";
 
 export const ru: Messages = {
@@ -161,4 +175,18 @@ export const ru: Messages = {
   ...tokensRu,
   ...accountRu,
   ...accessRu,
+  ...userRu,
+  ...projectRu,
+  ...adminUsersRu,
+  ...adminMachinesRu,
+  ...adminProjectsRu,
+  ...adminSessionsRu,
+  ...adminAuditRu,
+  ...adminAccessAuditRu,
+  ...adminLogsRu,
+  ...adminCaptureRu,
+  ...adminHealthRu,
+  ...adminSettingsRu,
+  ...adminDatasetsRu,
+  ...adminExchangeRu,
 };

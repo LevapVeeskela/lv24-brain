@@ -21,3 +21,6 @@ export { toLoadError } from "./loadError";
 export { ownValue } from "./lookup";
 export { InvalidAnswerError, boolOf, fieldsOf, itemsOf, numberOf, textOf, textsOf, timeOf } from "./boundary";
 export type { Fields, Unchecked } from "./boundary";
+export { DOWNLOAD_PATH_PREFIX, MAX_FILE_NAME_LENGTH, REVOKE_AFTER_MS, downloadPath, safeFileName, saveBlob } from "./download";
+export type { DownloadHost } from "./download";
+export { foldForSearch, matchesSearch } from "./searchFold";

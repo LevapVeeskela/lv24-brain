@@ -1,0 +1,5 @@
+.admin-projects-filters, .admin-project-add { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.admin-projects-filters .field, .admin-project-add .field { min-width: 12rem; flex: 1 1 12rem; }
+.admin-projects-results, .admin-project-section { display: grid; gap: var(--space-3); }
+.admin-project-member-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.admin-project-access { display: grid; gap: var(--space-2); }

@@ -1,0 +1,15 @@
+.admin-logs-toolbar { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(12rem, 1fr) auto; gap: var(--space-3); align-items: end; }
+.admin-logs-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.admin-logs-status { grid-column: 1 / -1; margin: 0; }
+.admin-logs-results { display: grid; gap: var(--space-3); justify-items: start; }
+.admin-logs-box { justify-self: stretch; max-height: 60vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); font-family: var(--font-mono); font-size: var(--text-sm); }
+.admin-logs-list { list-style: none; margin: 0; padding: 0; }
+.admin-logs-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; }
+.admin-logs-line[data-level="WARN"] .admin-logs-level { color: var(--warning); }
+.admin-logs-line[data-level="ERROR"] .admin-logs-level { color: var(--danger); font-weight: 600; }
+.admin-logs-time { color: var(--text-muted); }
+.admin-logs-new { position: sticky; bottom: var(--space-3); }
+@media (max-width: 767px) {
+  .admin-logs-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .admin-logs-box { max-height: 70vh; }
+}

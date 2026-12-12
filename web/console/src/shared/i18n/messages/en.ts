@@ -11,6 +11,20 @@ import { machinesEn } from "./parts/machines";
 import { tokensEn } from "./parts/tokens";
 import { accountEn } from "./parts/account";
 import { accessEn } from "./parts/access";
+import { userEn } from "./parts/user";
+import { projectEn } from "./parts/project";
+import { adminUsersEn } from "./parts/adminUsers";
+import { adminMachinesEn } from "./parts/adminMachines";
+import { adminProjectsEn } from "./parts/adminProjects";
+import { adminSessionsEn } from "./parts/adminSessions";
+import { adminAuditEn } from "./parts/adminAudit";
+import { adminAccessAuditEn } from "./parts/adminAccessAudit";
+import { adminLogsEn } from "./parts/adminLogs";
+import { adminCaptureEn } from "./parts/adminCapture";
+import { adminHealthEn } from "./parts/adminHealth";
+import { adminSettingsEn } from "./parts/adminSettings";
+import { adminDatasetsEn } from "./parts/adminDatasets";
+import { adminExchangeEn } from "./parts/adminExchange";
 export const en = {
   "app.title": "LV24 Brain",
   "app.consoleName": "Server console",
@@ -159,6 +173,20 @@ export const en = {
   ...tokensEn,
   ...accountEn,
   ...accessEn,
+  ...userEn,
+  ...projectEn,
+  ...adminUsersEn,
+  ...adminMachinesEn,
+  ...adminProjectsEn,
+  ...adminSessionsEn,
+  ...adminAuditEn,
+  ...adminAccessAuditEn,
+  ...adminLogsEn,
+  ...adminCaptureEn,
+  ...adminHealthEn,
+  ...adminSettingsEn,
+  ...adminDatasetsEn,
+  ...adminExchangeEn,
 } as const;
 
 export type MessageKey = keyof typeof en;
