@@ -392,18 +392,36 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, _ := principalFrom(r.Context())
+	if filter.UserID == createdByMe {
+		filter.UserID = principal.User.ID
+	}
+	createdBy, ok := createdByFilter(w, r)
+	if !ok {
+		return
+	}
+	if createdBy != "" {
+		if filter.UserID != "" && filter.UserID != createdBy {
+			a.writeError(w, r, domain.NewValidationError("createdBy", "names another user than user"))
+			return
+		}
+		filter.UserID = createdBy
+	}
 	if !ports.RecordReaderFromContext(r.Context()).OthersPrivate {
 		filter.UserID = principal.User.ID
 	}
 	if grant := grantFrom(r.Context()); grant.projectLimited() {
 		filter.AllowedProjects = slices.Clone(grant.projects)
 	}
-	sessions, err := a.store.ListWorkSessions(r.Context(), filter)
+	view, err := a.accessView(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	view, err := a.accessView(r.Context())
+	// The store drops what the caller cannot read before LIMIT, so limit and
+	// offset count the sessions the caller gets; the check below stays as a
+	// second line of defence.
+	filter.HiddenProjects, filter.Viewer = view.unreadable(), principal.User.ID
+	sessions, err := a.store.ListWorkSessions(r.Context(), filter)
 	if err != nil {
 		a.writeError(w, r, err)
 		return

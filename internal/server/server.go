@@ -139,6 +139,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		Logs:              logs,
 
 		ConsoleInsecureCookies: cfg.ConsoleInsecureCookies,
+		SupportedSchemaVersion: postgres.SchemaVersion,
 	}, store)
 	if err != nil {
 		closeStore()

@@ -158,11 +158,11 @@ func TestProjectACLSearchAndRevisionsFilterUnreadableProjects(t *testing.T) {
 	secretNote := createdID(t, f.do(t, http.MethodPost, "/v1/projects/secret/notes",
 		map[string]any{"title": "zebra secret", "body": "zebra"}, f.tokens["bob"], http.StatusCreated))
 
-	carolHits := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=zebra", nil, f.tokens["carol"], http.StatusOK), "ProjectID")
+	carolHits := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=zebra", nil, f.tokens["carol"], http.StatusOK), "projectId")
 	if !slices.Equal(carolHits, []string{"open"}) {
 		t.Fatalf("carol search projects = %v, want [open]", carolHits)
 	}
-	if hits := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=zebra", nil, f.tokens["bob"], http.StatusOK), "ProjectID"); len(hits) != 2 {
+	if hits := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=zebra", nil, f.tokens["bob"], http.StatusOK), "projectId"); len(hits) != 2 {
 		t.Fatalf("bob search projects = %v, want both", hits)
 	}
 	f.do(t, http.MethodGet, "/v1/search?q=zebra&projectId=secret", nil, f.tokens["carol"], http.StatusNotFound)
@@ -313,7 +313,7 @@ func TestAPITokenProjectAllowList(t *testing.T) {
 	if ids := itemIDs(t, f.do(t, http.MethodGet, "/v1/projects", nil, openOnly, http.StatusOK), "id"); !slices.Equal(ids, []string{"open"}) {
 		t.Fatalf("allow-listed projects = %v", ids)
 	}
-	if hits := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=zebra", nil, openOnly, http.StatusOK), "ProjectID"); !slices.Equal(hits, []string{"open"}) {
+	if hits := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=zebra", nil, openOnly, http.StatusOK), "projectId"); !slices.Equal(hits, []string{"open"}) {
 		t.Fatalf("allow-listed search = %v", hits)
 	}
 	// Narrowing only: no other project, no unlimited token.

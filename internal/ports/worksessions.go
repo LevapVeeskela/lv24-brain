@@ -68,13 +68,20 @@ type WorkSessionFilter struct {
 	MachineID       string
 	ProjectID       string
 	AllowedProjects []string
-	Harness         string
-	Key             string
-	Status          domain.SessionStatus
-	Since           time.Time
-	UpdatedSince    time.Time // updated at or after; zero keeps all
-	Limit           int
-	Offset          int
+	// HiddenProjects drops the sessions of these projects unless Viewer
+	// owns them: the projects a caller may not read (a restricted project
+	// without membership). The store applies it before LIMIT, so a page
+	// holds only sessions the caller gets. Empty keeps all.
+	HiddenProjects []string
+	// Viewer is the caller HiddenProjects exempts.
+	Viewer       string
+	Harness      string
+	Key          string
+	Status       domain.SessionStatus
+	Since        time.Time
+	UpdatedSince time.Time // updated at or after; zero keeps all
+	Limit        int
+	Offset       int
 }
 
 // WorkSessionEvent is one uploaded event: the event of the S1 log plus the

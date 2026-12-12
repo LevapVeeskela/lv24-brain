@@ -286,19 +286,15 @@ export async function summary(api, login, userIds) {
     for (const node of own.nodes ?? []) if (node.kind in counts) counts[node.kind] = (counts[node.kind] ?? 0) + 1;
     let proposals = 0;
     let takeaways = 0;
-    // The graph holds accepted takeaways only. A member's list shows no other
-    // user's private takeaway, so it is safe to read; an admin's list would
-    // be audited, so admins (who own no takeaways in the seed) keep the
-    // graph count.
-    const admin = user.role === "admin" || user.role === "superadmin";
+    // The graph holds accepted takeaways only, so takeaways are listed with
+    // createdBy=me: only the caller's own rows, never an audited admin read.
+    // The client-side owner check stays as a second line.
     for (const project of itemsOf((await api.request("GET", "/v1/projects", { token })).data)) {
       proposals += (await api.list(`/v1/proposals?project=${project.id}`, token).catch(() => [])).length;
-      if (!admin) {
-        const listed = await api.list(`/v1/takeaways?project=${project.id}`, token).catch(() => []);
-        takeaways += listed.filter((t) => (t.userId ?? t.createdBy) === id).length;
-      }
+      const listed = await api.list(`/v1/takeaways?project=${project.id}&createdBy=me`, token).catch(() => []);
+      takeaways += listed.filter((t) => (t.userId ?? t.createdBy) === id).length;
     }
-    if (!admin) counts.takeaway = takeaways;
+    counts.takeaway = takeaways;
     counts.proposal = proposals;
     counts.machine = itemsOf((await api.request("GET", `/v1/machines?userId=${id}`, { token })).data).filter((m) => m.userId === id).length;
     counts.token = itemsOf((await api.request("GET", "/v1/tokens", { token })).data).filter((t) => !t.machineId && t.userId === id).length;

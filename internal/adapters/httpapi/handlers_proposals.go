@@ -56,7 +56,20 @@ func proposalOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
 		writeAuthError(w)
 		return "", false
 	}
-	user := queryString(r, "user")
+	user := userQuery(r, "user", principal.User.ID)
+	// createdBy is the owner filter of every list (me or a user id); a
+	// proposal list always reads one owner's zone, so it is user= by
+	// another name. Both given and different is refused.
+	if createdBy := strings.TrimSpace(queryString(r, "createdBy")); createdBy != "" {
+		if createdBy == createdByMe {
+			createdBy = principal.User.ID
+		}
+		if user != "" && user != createdBy {
+			writeErrorCode(w, http.StatusBadRequest, "invalid_argument", "createdBy names another user than user")
+			return "", false
+		}
+		user = createdBy
+	}
 	if user == "" || user == principal.User.ID {
 		return principal.User.ID, true
 	}

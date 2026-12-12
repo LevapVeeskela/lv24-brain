@@ -109,6 +109,9 @@ func (s *Store) ListRelations(ctx context.Context, filter ports.ServerRelationFi
 		args = append(args, stringsOf(filter.Relations))
 		query += fmt.Sprintf(" AND r.type = ANY($%d)", len(args))
 	}
+	if filter.OrgOnly {
+		query += " AND f.visibility = 'org' AND t.visibility = 'org'"
+	}
 	query += " ORDER BY r.from_id, r.to_id, r.type"
 	if filter.Limit > 0 {
 		args = append(args, filter.Limit)
@@ -321,6 +324,9 @@ func (s *Store) ListTakeaways(ctx context.Context, filter ports.ServerTakeawayFi
 	}
 	if filter.Status != "" {
 		query += " AND status = " + add(string(filter.Status))
+	}
+	if filter.CreatedBy != "" {
+		query += " AND created_by = " + add(filter.CreatedBy)
 	}
 	order := " ORDER BY updated_at DESC, id"
 	if filter.Query != "" {

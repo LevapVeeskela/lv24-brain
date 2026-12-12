@@ -63,6 +63,9 @@ type Config struct {
 	// Metrics enables request metrics. Nil disables them.
 	Metrics *Metrics
 	Build   BuildInfo
+	// SupportedSchemaVersion is the newest database schema this binary
+	// understands, shown by GET /v1/admin/status; zero omits it.
+	SupportedSchemaVersion int
 	// Logs is the in-memory log ring behind GET /v1/logs (S4 §10); nil
 	// answers 503 logs_unavailable.
 	Logs LogSource
@@ -404,6 +407,8 @@ func (a *API) routes() {
 	// Graph, server logs and hook health (S4 §10, handlers_{graph,logs,hooks}.go).
 	a.authed("GET /v1/graph", a.getGraph, domain.RoleViewer, false)
 	a.authedCap("GET /v1/logs", a.listLogs, domain.CapReadAudit)
+	a.authedCap("GET /v1/admin/status", a.serverStatus, domain.CapReadAudit)
+	a.authed("GET /v1/stats/mine", a.myStats, domain.RoleViewer, false)
 	a.authedCapStream("GET /v1/logs/stream", a.streamLogs, domain.CapReadAudit)
 	a.authedCap("GET /v1/hooks/health", a.hookHealth, domain.CapReadOwnMachines)
 

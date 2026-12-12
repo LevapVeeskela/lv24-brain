@@ -53,6 +53,8 @@ var visibilityExemptRoutes = map[string]string{
 	"GET /v1/logs":                          "server log lines, audit.read (admin) only; redacted, no record content (S4 §10)",
 	"GET /v1/logs/stream":                   "server log lines, audit.read (admin) only; redacted, no record content (S4 §10)",
 	"GET /v1/hooks/health":                  "machine capture health: ids, harness names and times, no records; walked by TestWP7RouteWalk*",
+	"GET /v1/admin/status":                  "build, readiness and schema version, audit.read (admin) only; no records",
+	"GET /v1/stats/mine":                    "counts of the caller's own rows only; no record content",
 }
 
 // visibilityReadRoutes maps every record read route to its probe.
@@ -347,8 +349,8 @@ func searchProbe(f *walkFixture, actor string, record walkRecord) (bool, int) {
 	if status != http.StatusOK {
 		f.t.Fatalf("search as %s: status %d; body = %s", actor, status, payload)
 	}
-	// ports.Hit has no JSON tags, so a search hit carries its id as "ID".
-	return slices.Contains(itemField(f.t, payload, "ID"), record.id), status
+	// A search hit carries its id as "id" (searchHitResponse).
+	return slices.Contains(itemField(f.t, payload, "id"), record.id), status
 }
 
 func revisionsProbe(f *walkFixture, actor string, record walkRecord) (bool, int) {

@@ -119,7 +119,7 @@ func (a *API) listRelations(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	if _, ok := a.requireProject(w, r, filter.ProjectID, levelRead); !ok {
+	if !a.relationListAllowed(w, r, &filter) {
 		return
 	}
 	items, err := a.store.ListRelations(r.Context(), filter)
@@ -131,6 +131,42 @@ func (a *API) listRelations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// relationListAllowed gates a relation listing. Project read lists every
+// visible relation, as before. Without it, a caller who may read an org
+// record (requireRecordRead) may list that record's relations: the filter
+// must name it as source or target, and only relations whose other end is
+// an org record too are listed (omitted, not stubbed, in the store before
+// LIMIT), so no id or reason of a record the caller cannot read leaks. Any
+// other request answers like an unreadable project.
+func (a *API) relationListAllowed(w http.ResponseWriter, r *http.Request, filter *ports.ServerRelationFilter) bool {
+	view, err := a.accessView(r.Context())
+	if err != nil {
+		a.writeError(w, r, err)
+		return false
+	}
+	if view.project(filter.ProjectID).level >= levelRead || (filter.SourceID == "" && filter.TargetID == "") ||
+		(filter.SourceID != "" && filter.TargetID != "") {
+		_, ok := a.requireProject(w, r, filter.ProjectID, levelRead)
+		return ok
+	}
+	anchor := filter.SourceID + filter.TargetID
+	refs, err := a.store.LookupRecords(r.Context(), filter.ProjectID, []string{anchor})
+	if err != nil {
+		a.writeError(w, r, err)
+		return false
+	}
+	ref, found := refs[anchor]
+	if !found || ref.Visibility.Effective() != domain.VisibilityOrg {
+		_, ok := a.requireProject(w, r, filter.ProjectID, levelRead)
+		return ok
+	}
+	if !a.requireRecordRead(w, r, filter.ProjectID, ref.Visibility) {
+		return false
+	}
+	filter.OrgOnly = true
+	return true
 }
 
 // getRelation serves GET /v1/relations/{id}.

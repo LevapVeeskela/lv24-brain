@@ -199,6 +199,55 @@ The security model of the cookie (the two required headers, the CSP, what is
 never stored in the browser) is in
 [security.md](security.md#web-console-sign-in-unreleased-034).
 
+### API changes for the console (unreleased 0.34)
+
+All are additive except the search keys; `openapi.json` documents each.
+
+- **Search hits use the documented keys.** `GET /v1/search` items now carry
+  `id`, `projectId`, `kind`, `title`, `snippet`, `score` and the optional
+  keys of the `SearchHit` schema in camelCase; before 0.34 they used Go field
+  names (`ID`, `ProjectID`, ...). The CLI of every release decodes both,
+  because Go matches JSON keys without regard to case. A script reading the
+  raw answer must switch to the new keys. Zero times are left out instead of
+  `0001-01-01T00:00:00Z`.
+- **Pages count what the caller gets.** Quarantined records (left out unless
+  `include_unreviewed=true`) and sessions in projects the caller may not read
+  are dropped in the query, before `limit` and `offset`, on the record lists
+  and `GET /v1/sessions`. A short page now means the end of the list.
+- **`createdBy=me|<user id>`** on `GET /v1/projects/{id}/{notes,decisions,
+  attempts,handoffs}`, `GET /v1/sessions`, `GET /v1/takeaways` and
+  `GET /v1/proposals`, and on `GET /v1/search` (applied before ranking and
+  `limit`). Another user's id without the right to read other users' private
+  data is `403 forbidden`. On sessions and proposals a `createdBy` that names
+  another user than `user` is `400`; `user=me` names the caller as well, so
+  `user=me&createdBy=me` agree.
+- **`GET /v1/hooks/health?userId=me`** reads only the caller's own machines,
+  without an access reason or audit row. Without `userId` an admin still gets
+  every user's machines, audited.
+- **Unreadable project on the record lists.** The per-kind lists answer
+  `404 not_found` when the project does not exist or the caller may not read
+  it; the two cases look the same.
+- **Record list bounds.** The per-kind record lists document `limit` (default
+  50, at most 500; larger values are capped), `offset` and
+  `include_unreviewed` (a boolean, else `400`).
+- **Relations of an `org` record.** `GET /v1/relations?project=&source=` (or
+  `target=`) works for a caller who can read that `org` record without
+  project access; only relations to other `org` records are listed.
+- **`X-Access-Reason-Encoded`.** The access reason percent-encoded as UTF-8
+  (`encodeURIComponent`); it wins over `X-Access-Reason`; bad encoding, a
+  value that decodes to empty or blank text, or a line or paragraph separator
+  (U+2028, U+2029) is `400 invalid_argument` on any route. Both headers are
+  declared on every operation whose handler reads them; a drift test keeps
+  that list equal to the code.
+- **`GET /v1/stats/mine`.** Counts of the caller's own notes, decisions,
+  attempts and handoffs (quarantined ones included), takeaways in every status
+  (`proposed`, `accepted`, `rejected`, `retired`; `takeawaysProposed` counts
+  the `proposed` ones) and work sessions of the last 7 days, including
+  sessions without a project; no audit row.
+- **`GET /v1/admin/status`** (`audit.read`): build, readiness and the
+  database schema version (`schemaVersion`, `supportedSchemaVersion`). The
+  public `/health`, `/ready` and `/version` are unchanged.
+
 ## Work sessions
 
 Clients in server mode upload their harness work sessions to

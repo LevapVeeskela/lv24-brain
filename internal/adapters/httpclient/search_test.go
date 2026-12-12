@@ -123,3 +123,37 @@ func TestSearchOmitsEmptyKindFilters(t *testing.T) {
 		t.Fatalf("Search: %v", err)
 	}
 }
+
+// TestSearchDecodesBothServerShapes: servers before 0.34 wrote hits with the
+// Go field names, newer servers write the documented camelCase keys; the
+// client decodes both into the same ports.Hit.
+func TestSearchDecodesBothServerShapes(t *testing.T) {
+	shapes := map[string]string{
+		"pascal": `{"items":[{"ID":"note-1","ProjectID":"demo","Kind":"note","Title":"Release","Snippet":"ship it","Score":1.25,` +
+			`"SupersededBy":"note-2","Status":"accepted","TopicKey":"t","Occurrences":2,"HelpfulUp":3,"MatchReasons":["bm25"],` +
+			`"UpdatedAt":"2026-12-01T10:00:00Z","Explain":{"BM25":0.5,"Hybrid":{"LexicalRank":1}}}]}`,
+		"camel": `{"items":[{"id":"note-1","projectId":"demo","kind":"note","title":"Release","snippet":"ship it","score":1.25,` +
+			`"supersededBy":"note-2","status":"accepted","topicKey":"t","occurrences":2,"helpfulUp":3,"matchReasons":["bm25"],` +
+			`"updatedAt":"2026-12-01T10:00:00Z","explain":{"bm25":0.5,"hybrid":{"lexicalRank":1}}}]}`,
+	}
+	var decoded []ports.Hit
+	for name, body := range shapes {
+		client := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(t, w, http.StatusOK, body)
+		}))
+		hits, err := client.Search(context.Background(), ports.Query{Text: "release"})
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("%s: hits = %+v, err = %v", name, hits, err)
+		}
+		hit := hits[0]
+		if hit.ID != "note-1" || hit.ProjectID != "demo" || hit.SupersededBy != "note-2" || hit.TopicKey != "t" ||
+			hit.Occurrences != 2 || hit.HelpfulUp != 3 || len(hit.MatchReasons) != 1 || hit.UpdatedAt.IsZero() ||
+			hit.Explain == nil || hit.Explain.BM25 != 0.5 || hit.Explain.Hybrid == nil || hit.Explain.Hybrid.LexicalRank != 1 {
+			t.Fatalf("%s: decoded hit = %+v", name, hit)
+		}
+		decoded = append(decoded, hit)
+	}
+	if !equalHits(decoded[0], decoded[1]) {
+		t.Fatalf("shapes decode differently: %+v vs %+v", decoded[0], decoded[1])
+	}
+}

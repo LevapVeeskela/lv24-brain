@@ -111,6 +111,7 @@ func workSessionMatches(session ports.WorkSession, filter ports.WorkSessionFilte
 		filter.MachineID != "" && session.MachineID != filter.MachineID,
 		filter.ProjectID != "" && session.ProjectID != filter.ProjectID,
 		len(filter.AllowedProjects) > 0 && !slices.Contains(filter.AllowedProjects, session.ProjectID),
+		slices.Contains(filter.HiddenProjects, session.ProjectID) && session.UserID != filter.Viewer,
 		filter.Harness != "" && session.Harness != filter.Harness,
 		filter.Key != "" && !strings.HasSuffix(session.ID, "-"+filter.Harness+"-"+filter.Key),
 		filter.Status != "" && session.Status != filter.Status,

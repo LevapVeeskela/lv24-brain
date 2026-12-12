@@ -134,9 +134,13 @@ func (m *MemoryStore) ListRelations(ctx context.Context, filter ports.ServerRela
 		if relation.ProjectID != filter.ProjectID || !relationMatches(filter, relation) {
 			continue
 		}
-		if m.relationVisibleLocked(ctx, &relation) {
-			out = append(out, relation)
+		if !m.relationVisibleLocked(ctx, &relation) {
+			continue
 		}
+		if filter.OrgOnly && (relation.FromVisibility.Effective() != domain.VisibilityOrg || relation.ToVisibility.Effective() != domain.VisibilityOrg) {
+			continue
+		}
+		out = append(out, relation)
 	}
 	sortRelations(out)
 	return pageOf(out, filter.Limit, filter.Offset), nil

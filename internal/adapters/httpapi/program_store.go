@@ -118,6 +118,9 @@ func takeawayFilterAllows(filter ports.ServerTakeawayFilter, takeaway ports.Serv
 	if filter.Scope != "" && takeaway.Scope != filter.Scope {
 		return false
 	}
+	if filter.CreatedBy != "" && takeaway.CreatedBy != filter.CreatedBy {
+		return false
+	}
 	if filter.Polarity != "" && takeaway.Polarity != filter.Polarity {
 		return false
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
+	"github.com/levapveeskela/lv24-brain/internal/ports"
 )
 
 // includeUnreviewedRequested reports whether a list request explicitly asks for
@@ -21,6 +22,65 @@ func includeUnreviewedRequested(r *http.Request) (bool, error) {
 		return false, domain.NewValidationError("include_unreviewed", "must be true or false")
 	}
 	return include, nil
+}
+
+// recordListOptions parses the query of a per-kind record list: limit,
+// offset, include_unreviewed and createdBy. Quarantined rows are dropped in
+// the store before LIMIT unless include_unreviewed=true, so a page counts
+// only rows the caller gets. It writes the error and returns false when
+// refused.
+func (a *API) recordListOptions(w http.ResponseWriter, r *http.Request) (ListOptions, bool, bool) {
+	include, err := includeUnreviewedRequested(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return ListOptions{}, false, false
+	}
+	createdBy, ok := createdByFilter(w, r)
+	if !ok {
+		return ListOptions{}, false, false
+	}
+	limit, offset := limitOffset(r)
+	return ListOptions{
+		ProjectID:          r.PathValue("id"),
+		CreatedBy:          createdBy,
+		ExcludeQuarantined: !include,
+		Limit:              limit,
+		Offset:             offset,
+	}, include, true
+}
+
+// createdByMe is the createdBy value that names the caller.
+const createdByMe = "me"
+
+// userQuery reads a user-id query parameter (user, userId) where "me" names
+// the caller, as createdBy does.
+func userQuery(r *http.Request, name, callerID string) string {
+	value := queryString(r, name)
+	if value == createdByMe {
+		return callerID
+	}
+	return value
+}
+
+// createdByFilter resolves the optional createdBy query parameter of a list:
+// "me" or a user id. Only a caller who may read other users' private data
+// may name another user; anyone else gets 403 rather than a silently empty
+// or project-only list. It returns "" when the parameter is absent.
+func createdByFilter(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw := strings.TrimSpace(queryString(r, "createdBy"))
+	if raw == "" {
+		return "", true
+	}
+	principal, _ := principalFrom(r.Context())
+	if raw == createdByMe || raw == principal.User.ID {
+		return principal.User.ID, true
+	}
+	if !ports.RecordReaderFromContext(r.Context()).OthersPrivate {
+		writeErrorCode(w, http.StatusForbidden, "forbidden",
+			"createdBy may only be me without the right to read other users' private data")
+		return "", false
+	}
+	return raw, true
 }
 
 // filterQuarantined drops records that must stay out of trusted results unless
@@ -75,17 +135,11 @@ func (a *API) listNotes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelRead); !ok {
 		return
 	}
-	include, err := includeUnreviewedRequested(r)
-	if err != nil {
-		a.writeError(w, r, err)
+	opts, include, ok := a.recordListOptions(w, r)
+	if !ok {
 		return
 	}
-	limit, offset := limitOffset(r)
-	items, err := a.store.ListNotes(r.Context(), ListOptions{
-		ProjectID: r.PathValue("id"),
-		Limit:     limit,
-		Offset:    offset,
-	})
+	items, err := a.store.ListNotes(r.Context(), opts)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -247,17 +301,11 @@ func (a *API) listDecisions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelRead); !ok {
 		return
 	}
-	include, err := includeUnreviewedRequested(r)
-	if err != nil {
-		a.writeError(w, r, err)
+	opts, include, ok := a.recordListOptions(w, r)
+	if !ok {
 		return
 	}
-	limit, offset := limitOffset(r)
-	items, err := a.store.ListDecisions(r.Context(), ListOptions{
-		ProjectID: r.PathValue("id"),
-		Limit:     limit,
-		Offset:    offset,
-	})
+	items, err := a.store.ListDecisions(r.Context(), opts)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -425,17 +473,11 @@ func (a *API) listAttempts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelRead); !ok {
 		return
 	}
-	include, err := includeUnreviewedRequested(r)
-	if err != nil {
-		a.writeError(w, r, err)
+	opts, include, ok := a.recordListOptions(w, r)
+	if !ok {
 		return
 	}
-	limit, offset := limitOffset(r)
-	items, err := a.store.ListAttempts(r.Context(), ListOptions{
-		ProjectID: r.PathValue("id"),
-		Limit:     limit,
-		Offset:    offset,
-	})
+	items, err := a.store.ListAttempts(r.Context(), opts)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -595,17 +637,11 @@ func (a *API) listHandoffs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireProject(w, r, r.PathValue("id"), levelRead); !ok {
 		return
 	}
-	include, err := includeUnreviewedRequested(r)
-	if err != nil {
-		a.writeError(w, r, err)
+	opts, include, ok := a.recordListOptions(w, r)
+	if !ok {
 		return
 	}
-	limit, offset := limitOffset(r)
-	items, err := a.store.ListHandoffs(r.Context(), ListOptions{
-		ProjectID: r.PathValue("id"),
-		Limit:     limit,
-		Offset:    offset,
-	})
+	items, err := a.store.ListHandoffs(r.Context(), opts)
 	if err != nil {
 		a.writeError(w, r, err)
 		return

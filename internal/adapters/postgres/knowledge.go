@@ -15,9 +15,18 @@ type ListOptions struct {
 	ProjectID string
 	// CreatedBy keeps only the records this user created; "" keeps all.
 	CreatedBy string
-	Limit     int
-	Offset    int
+	// ExcludeQuarantined drops quarantined rows (domain.Provenance.Quarantined)
+	// in the query, before LIMIT and OFFSET.
+	ExcludeQuarantined bool
+	Limit              int
+	Offset             int
 }
+
+// notQuarantinedClause is domain.Provenance.Quarantined negated, over the
+// origin and reviewed columns: an empty or human origin is trusted, a known
+// non-human origin needs review, an unknown origin is never trusted.
+var notQuarantinedClause = fmt.Sprintf("(origin IN ('', '%s') OR (origin IN ('%s', '%s', '%s') AND reviewed))",
+	domain.OriginHuman, domain.OriginAgent, domain.OriginConnector, domain.OriginImport)
 
 // collectRows scans every row with scan and closes the result set.
 func collectRows[T any](rows pgx.Rows, scan func(rowScanner) (T, error)) ([]T, error) {
@@ -51,6 +60,9 @@ func knowledgeListQuery(table, columns, orderColumn string, opts ListOptions, re
 	if opts.CreatedBy != "" {
 		args = append(args, opts.CreatedBy)
 		conditions = append(conditions, fmt.Sprintf("created_by = $%d", len(args)))
+	}
+	if opts.ExcludeQuarantined {
+		conditions = append(conditions, notQuarantinedClause)
 	}
 	if clause := visibilityClause(reader, "", &args); clause != "" {
 		conditions = append(conditions, clause)

@@ -65,6 +65,7 @@ func (s *Store) SearchScoped(ctx context.Context, query ports.Query, scope httpa
 		optionalArray(scope.OrgOnly),
 		reader.FiltersPrivate(),
 		reader.OwnerID(),
+		scope.CreatedBy,
 	}, tsArgs...)
 	rows, err := s.pg.Pool().Query(ctx, searchStatement(tsquery), args...)
 	if err != nil {
@@ -144,7 +145,7 @@ func optionalArray(values []string) any {
 const searchTSQueryMarker = "{{tsquery}}"
 
 // searchFirstTSParam is the first placeholder the tsquery expression uses.
-const searchFirstTSParam = 14
+const searchFirstTSParam = 15
 
 // searchSQL parameters: $1 project id (empty for all), $2 since (NULL = no
 // time filter), $3 ILIKE pattern for the fallback, $4 kinds (NULL = all), $5
@@ -153,7 +154,8 @@ const searchFirstTSParam = 14
 // $10 the project ACL admits no project, $11 projects org records may come
 // from (NULL = all; a token's allow-list), $12 the reader is denied some
 // private records, $13 the reader's own id for its private records (empty =
-// none), $14 onwards the tsquery fragments of buildTSQuery.
+// none), $14 the creator to keep (empty = any; items have none), $15 onwards
+// the tsquery fragments of buildTSQuery.
 //
 // Visibility (S4 §5) is applied in matched, before ranking and LIMIT: org
 // records pass the project scope ($7, $8, $10) when they are inside $11;
@@ -221,6 +223,7 @@ WITH query AS (
       )
       AND (NOT $12::boolean OR items.visibility <> 'private'
            OR ($13::text <> '' AND items.created_by = $13::text))
+      AND ($14::text = '' OR items.created_by = $14::text)
       AND ($2::timestamptz IS NULL OR items.updated_at >= $2::timestamptz)
       AND NOT (
             items.origin <> ''

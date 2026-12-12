@@ -30,6 +30,10 @@ The table above and the gaps below describe the released 0.32.0 unless a line na
 
 - **Web console (unreleased 0.34, branch `feat/0.34-console`).** `brain-server` embeds a browser console at `/` (`BRAIN_CONSOLE=off` disables it) with cookie-mode sign-in on `POST /v1/auth/login|refresh|logout`, `GET /v1/auth/methods` and capabilities in `GET /v1/auth/me`; the pages are in progress ([deploy.md](deploy.md#web-console), [security.md](security.md#web-console-sign-in-unreleased-034)).
   - Behaviour change: an unknown route now answers the JSON `404` envelope instead of Go's plain-text `404`; clients must branch on the status code, not the body.
+  - Behaviour change: `GET /v1/search` items use the documented camelCase keys (`id`, `projectId`, ...) instead of Go field names; every released CLI decodes both, raw-HTTP scripts must switch ([deploy.md](deploy.md#api-changes-for-the-console-unreleased-034)).
+  - Closed for the console: pages of record and session lists no longer shrink after quarantined or unreadable rows; `createdBy=me` on the list routes and search (`user=me`, `userId=me` on hooks health); `X-Access-Reason-Encoded` for non-Latin reasons; relations of an `org` record for readers without project access; `GET /v1/stats/mine` and `GET /v1/admin/status` (schema version).
+  - Known gap: notes, decisions, attempts and handoffs have no `created_by` index, so `GET /v1/stats/mine` and `createdBy` lists and search scan those tables. The index needs a forward-only migration and is planned with the next schema change.
+  - Known gap: the takeaway, proposal, token, member, audit and review answers still have no response schema in `openapi.json` (listed with reasons in `openapi_shapes_test.go`).
   - Known limit: refresh is strict; two tabs refreshing with one cookie at once look like a replay and revoke the family (both tabs signed out). Browser clients must serialise refresh across tabs (the console does); there is no server grace window.
 
 ## Release 0.32.0

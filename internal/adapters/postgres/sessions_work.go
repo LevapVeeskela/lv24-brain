@@ -231,6 +231,11 @@ func (s *Store) ListWorkSessions(ctx context.Context, filter ports.WorkSessionFi
 	if len(filter.AllowedProjects) > 0 {
 		add("project_id = ANY($%d)", filter.AllowedProjects)
 	}
+	if len(filter.HiddenProjects) > 0 {
+		args = append(args, filter.HiddenProjects, filter.Viewer)
+		// coalesce: a project-less session (NULL) is never hidden; NOT (NULL = ANY) would be NULL.
+		conditions = append(conditions, fmt.Sprintf("(NOT (coalesce(project_id, '') = ANY($%d)) OR user_id = $%d)", len(args)-1, len(args)))
+	}
 	if filter.Harness != "" {
 		add("harness = $%d", filter.Harness)
 	}

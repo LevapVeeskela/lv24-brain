@@ -163,13 +163,13 @@ func TestVisibilityOrgRecordReadableByRecordIDOnly(t *testing.T) {
 	// Act + Assert
 	f.do(t, http.MethodGet, "/v1/notes/"+id, nil, f.tokens["carol"], http.StatusOK)
 	f.do(t, http.MethodGet, "/v1/projects/secret/notes", nil, f.tokens["carol"], http.StatusNotFound)
-	if ids := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=orgwide", nil, f.tokens["carol"], http.StatusOK), "ID"); !slices.Equal(ids, []string{id}) {
+	if ids := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=orgwide", nil, f.tokens["carol"], http.StatusOK), "id"); !slices.Equal(ids, []string{id}) {
 		t.Fatalf("org search = %v", ids)
 	}
 	// A token limited to another project does not see it.
 	openOnly, _ := mintToken(t, f, f.tokens["carol"], map[string]any{"projectIds": []string{"open"}}, http.StatusCreated)
 	f.do(t, http.MethodGet, "/v1/notes/"+id, nil, openOnly, http.StatusNotFound)
-	if ids := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=orgwide", nil, openOnly, http.StatusOK), "ID"); len(ids) != 0 {
+	if ids := itemIDs(t, f.do(t, http.MethodGet, "/v1/search?q=orgwide", nil, openOnly, http.StatusOK), "id"); len(ids) != 0 {
 		t.Fatalf("allow-listed token found org record: %v", ids)
 	}
 }

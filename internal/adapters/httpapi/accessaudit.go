@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,11 @@ const (
 	// AccessReasonHeader carries the reason an admin gives for reading
 	// another user's private data.
 	AccessReasonHeader = "X-Access-Reason"
+	// AccessReasonEncodedHeader carries the same reason percent-encoded as
+	// UTF-8 (JavaScript encodeURIComponent), so a browser can send any
+	// language: header values are Latin-1 there. It wins over
+	// AccessReasonHeader when both are present.
+	AccessReasonEncodedHeader = "X-Access-Reason-Encoded"
 	// maxAccessReasonRunes caps the stored reason.
 	maxAccessReasonRunes = 200
 	// accessAuditWriteTimeout bounds one audit insert, detached from the
@@ -237,17 +243,87 @@ func accessAuditRoute(r *http.Request) string {
 	return r.Method + " " + r.URL.Path
 }
 
-// accessReason is the trimmed X-Access-Reason without control characters,
-// capped to maxAccessReasonRunes. It is stored in the row only, never logged.
+// errInvalidAccessReason: X-Access-Reason-Encoded is not percent-encoded
+// UTF-8 text without control characters.
+var errInvalidAccessReason = errors.New(AccessReasonEncodedHeader + " must be non-empty percent-encoded UTF-8 text without control characters")
+
+// Zero-width non-joiner and joiner are format characters that real text
+// needs (Persian and Indic words, emoji sequences), so a reason keeps them.
+const (
+	zeroWidthNonJoiner = '\u200c'
+	zeroWidthJoiner    = '\u200d'
+)
+
+// unsafeReasonRune reports a character no stored reason keeps: control
+// characters, format characters other than ZWNJ and ZWJ (bidi overrides and
+// isolates, U+FEFF, U+2060-U+2064, tags) and the line and paragraph
+// separators (U+2028, U+2029), which would break a log or a table cell.
+func unsafeReasonRune(char rune) bool {
+	if char == zeroWidthNonJoiner || char == zeroWidthJoiner {
+		return false
+	}
+	return unicode.IsControl(char) || unicode.In(char, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// decodeAccessReason decodes X-Access-Reason-Encoded. present is false when
+// the header is absent. Invalid percent-encoding, invalid UTF-8 or a control
+// or format character (except ZWNJ and ZWJ), U+2028 or U+2029, or a value that decodes to empty or
+// whitespace fails; a "+" stays a plus (encodeURIComponent writes a
+// space as %20).
+func decodeAccessReason(r *http.Request) (reason string, present bool, err error) {
+	values, present := r.Header[AccessReasonEncodedHeader]
+	if !present {
+		return "", false, nil
+	}
+	if len(values) != 1 {
+		return "", true, errInvalidAccessReason
+	}
+	decoded, err := url.PathUnescape(values[0])
+	if err != nil || !utf8.ValidString(decoded) {
+		return "", true, errInvalidAccessReason
+	}
+	if strings.TrimSpace(decoded) == "" {
+		// An empty encoded reason would win over X-Access-Reason and drop it.
+		return "", true, errInvalidAccessReason
+	}
+	for _, char := range decoded {
+		if unsafeReasonRune(char) {
+			return "", true, errInvalidAccessReason
+		}
+	}
+	return decoded, true, nil
+}
+
+// rejectInvalidAccessReason answers 400 invalid_argument on any route when
+// X-Access-Reason-Encoded is present but invalid, before the handler runs:
+// a reason is never silently dropped. The value is not echoed or logged.
+func rejectInvalidAccessReason(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, err := decodeAccessReason(r); err != nil {
+			writeErrorCode(w, http.StatusBadRequest, "invalid_argument", err.Error())
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// accessReason is the trimmed reason without control characters, capped to
+// maxAccessReasonRunes: X-Access-Reason-Encoded decoded when present (the
+// router has rejected an invalid one), else X-Access-Reason. It is stored
+// in the row only, never logged.
 func accessReason(r *http.Request) string {
-	raw := strings.TrimSpace(r.Header.Get(AccessReasonHeader))
+	raw := r.Header.Get(AccessReasonHeader)
+	if decoded, present, err := decodeAccessReason(r); present && err == nil {
+		raw = decoded
+	}
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
 	var b strings.Builder
 	runes := 0
 	for _, char := range raw {
-		if char == utf8.RuneError || unicode.IsControl(char) || unicode.Is(unicode.Cf, char) {
+		if char == utf8.RuneError || unsafeReasonRune(char) {
 			continue
 		}
 		if runes == maxAccessReasonRunes {

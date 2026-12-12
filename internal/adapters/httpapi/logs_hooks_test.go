@@ -267,6 +267,13 @@ func TestHookHealthAdminIsAuditedAndFailsClosed(t *testing.T) {
 	failing.Store(true)
 	requireCode(t, f.do(t, http.MethodGet, "/v1/hooks/health", nil, admin, http.StatusServiceUnavailable), "audit_unavailable")
 	f.do(t, http.MethodGet, "/v1/hooks/health", nil, f.sessions["member"].AccessToken, http.StatusOK)
+	// userId=me reads only the admin's own machines: no audit row is needed,
+	// so the failing sink does not block it.
+	for _, item := range decodeHookHealth(t, f.do(t, http.MethodGet, "/v1/hooks/health?userId=me", nil, admin, http.StatusOK)) {
+		if item.UserID != f.users["admin"].ID {
+			t.Fatalf("userId=me returned %+v", item)
+		}
+	}
 }
 
 func TestHookHealthProjectLimitedTokenCountsAllowedSessionsOnly(t *testing.T) {

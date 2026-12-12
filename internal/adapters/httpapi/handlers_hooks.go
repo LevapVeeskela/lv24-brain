@@ -71,7 +71,9 @@ func (a *API) hookHealth(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
 	userID := principal.User.ID
 	if callerCan(r.Context(), domain.CapManageUsers) {
-		userID = queryString(r, "userId")
+		// userId=me reads only the caller's machines: no other user's
+		// rows, so no access reason and no access-audit row.
+		userID = userQuery(r, "userId", principal.User.ID)
 	}
 	machines, err := a.hookMachines(r, userID)
 	if err != nil {

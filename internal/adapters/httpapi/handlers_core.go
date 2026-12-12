@@ -428,10 +428,15 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		}
 		query.ExcludeKinds = append(query.ExcludeKinds, searchKindItem)
 	}
+	createdBy, ok := createdByFilter(w, r)
+	if !ok {
+		return
+	}
 	scope, ok := a.searchScope(w, r, query.ProjectID)
 	if !ok {
 		return
 	}
+	scope.CreatedBy = createdBy
 	var reads []privateRead
 	scope.PrivateRead = func(kind, id, owner string) {
 		reads = append(reads, privateRead{Kind: kind, ID: id, OwnerID: owner})
@@ -447,7 +452,7 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 	if !a.allowPrivateReads(w, r, privateReadList, reads) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": hits})
+	writeJSON(w, http.StatusOK, map[string]any{"items": searchHitsResponse(hits)})
 }
 
 // rawSearchRefusal explains why a project reader cannot search raw connector

@@ -125,6 +125,7 @@ func (m *Metrics) Handler() http.Handler {
 func (a *API) instrument(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler, route := a.dispatch(mux, r)
+		handler = rejectInvalidAccessReason(handler)
 		if state := requestStateFrom(r.Context()); state != nil {
 			state.route = route
 		}

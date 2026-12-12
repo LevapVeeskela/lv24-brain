@@ -1072,6 +1072,32 @@ form; it stays project-level.
   (`400 access_reason_required`); the reason is trimmed, stripped of control
   characters, capped at 200 characters and stored only in the row, never
   logged.
+- **Reasons in any language (unreleased 0.34).** Browsers send header values
+  as Latin-1, so a reason in Cyrillic, Chinese or with emoji cannot travel in
+  `X-Access-Reason`. `X-Access-Reason-Encoded` carries it percent-encoded as
+  UTF-8 (JavaScript `encodeURIComponent`); when both headers are present the
+  encoded one wins. The decoded text follows the same rules (trimmed, capped
+  at 200 characters, stored only in the row). Invalid percent-encoding,
+  invalid UTF-8, a control character, a format character other than the
+  zero-width non-joiner and joiner (U+200C, U+200D, which Persian, Indic
+  scripts and emoji sequences need; bidi overrides and isolates, U+FEFF and
+  U+2060 to U+2064 are refused) or a line or paragraph separator (U+2028,
+  U+2029) in the decoded text, or a value that decodes to
+  empty or blank text answers `400 invalid_argument` on any route, even when
+  `X-Access-Reason` is also present, so a reason is never dropped silently.
+  In `X-Access-Reason` those characters are removed, as before. A `+` stays a plus sign.
+  Neither header is logged or echoed: the request log records method, route,
+  status, duration and user id only. `X-Access-Reason` keeps working
+  unchanged for the CLI and older clients.
+- **Own-rows filter (unreleased 0.34).** The per-kind record lists, sessions,
+  takeaways, proposals and `GET /v1/search` take `createdBy=me` (or the
+  caller's own id); `user=me` on sessions and proposals and `userId=me` on
+  `GET /v1/hooks/health` name the caller the same way.
+  Those reads touch only the caller's rows and write no audit row. Naming
+  another user needs the right to read other users' private data; without
+  it the answer is `403 forbidden`, never a silently empty list.
+  `GET /v1/stats/mine` counts only the caller's own rows and writes no audit
+  row either.
 - **Reading the audit.** `GET /v1/access-audit/mine` lists the rows where
   the caller is the subject; `GET /v1/access-audit` (admin) filters by actor,
   subject, entity kind, since and until. Reading the audit is not audited.
@@ -1090,6 +1116,12 @@ form; it stays project-level.
   out without a trace: not in counts, not in errors, and a write naming a
   hidden record answers the same `404` as an unknown one. Replacing the
   relations of a record touches only those to targets the caller can see.
+  Since 0.34 (unreleased) a caller without read access to the project may
+  list the relations of an `org` record it can read: the listing must name
+  that record as `source` or `target`, and only relations whose other end is
+  an `org` record too are returned. The others are omitted in the query, not
+  replaced by stubs, so no id, kind or reason of an unreadable record leaks;
+  any other listing of an unreadable project stays `404`.
   Writing and judging need write access to the project. A verdict is the
   server's on both `/judge` and a list write: the time is the server's and
   the judge is the caller (a client may declare `agent`, never `human` for

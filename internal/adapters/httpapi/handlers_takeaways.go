@@ -193,6 +193,11 @@ func (a *API) takeawayFilter(w http.ResponseWriter, r *http.Request) (ports.Serv
 		a.writeError(w, r, err)
 		return filter, false
 	}
+	createdBy, ok := createdByFilter(w, r)
+	if !ok {
+		return filter, false
+	}
+	filter.CreatedBy = createdBy
 	if filter.ProjectID != "" {
 		if _, ok := a.requireProject(w, r, filter.ProjectID, levelRead); !ok {
 			return filter, false

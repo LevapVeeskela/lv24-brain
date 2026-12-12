@@ -68,8 +68,12 @@ type ServerRelationFilter struct {
 	TargetID   string
 	Statuses   []domain.RelationStatus
 	Relations  []domain.RelationKind
-	Limit      int
-	Offset     int
+	// OrgOnly keeps the relations whose both ends are org-visible records:
+	// the relations of an org record a caller without project read may list.
+	// The store applies it before LIMIT.
+	OrgOnly bool
+	Limit   int
+	Offset  int
 }
 
 // ServerRecordRef is one knowledge record as a relation end sees it: its kind,
@@ -123,8 +127,10 @@ type ServerTakeawayFilter struct {
 	Query         string
 	Unreadable    []string
 	Allowed       []string
-	Limit         int
-	Offset        int
+	// CreatedBy keeps only the takeaways this user created; "" keeps all.
+	CreatedBy string
+	Limit     int
+	Offset    int
 }
 
 // ServerTakeawayVote is one vote of a user on a takeaway.

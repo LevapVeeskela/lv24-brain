@@ -131,10 +131,11 @@ func toRevisionRecord(record postgres.RevisionRecord) httpapi.RevisionRecord {
 
 func listOptions(opts httpapi.ListOptions) postgres.ListOptions {
 	return postgres.ListOptions{
-		ProjectID: opts.ProjectID,
-		CreatedBy: opts.CreatedBy,
-		Limit:     opts.Limit,
-		Offset:    opts.Offset,
+		ProjectID:          opts.ProjectID,
+		CreatedBy:          opts.CreatedBy,
+		ExcludeQuarantined: opts.ExcludeQuarantined,
+		Limit:              opts.Limit,
+		Offset:             opts.Offset,
 	}
 }
 
@@ -617,4 +618,17 @@ func (s *Store) DeleteProjectMember(ctx context.Context, projectID, userID strin
 func (s *Store) SetProjectRestricted(ctx context.Context, projectID string, restricted bool) (bool, error) {
 	changed, err := s.pg.SetProjectRestricted(ctx, projectID, restricted)
 	return changed, mapError(err)
+}
+
+// CountMine counts the rows one user created (GET /v1/stats/mine).
+func (s *Store) CountMine(ctx context.Context, filter httpapi.MyStatsFilter) (httpapi.MyStats, error) {
+	stats, err := s.pg.CountMine(ctx, postgres.MyStatsFilter(filter))
+	return httpapi.MyStats(stats), mapError(err)
+}
+
+// SchemaVersion is the newest migration applied to the database, for the
+// admin server status.
+func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	version, err := s.pg.AppliedSchemaVersion(ctx)
+	return version, mapError(err)
 }

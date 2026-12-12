@@ -18,8 +18,12 @@ type ListOptions struct {
 	ProjectID string
 	// CreatedBy keeps only the records this user created; "" keeps all.
 	CreatedBy string
-	Limit     int
-	Offset    int
+	// ExcludeQuarantined drops records whose provenance is quarantined
+	// (domain.Provenance.Quarantined) before LIMIT and OFFSET, so a page
+	// holds only rows the caller gets.
+	ExcludeQuarantined bool
+	Limit              int
+	Offset             int
 }
 
 // RevisionFilter narrows the server revision trail.
@@ -170,6 +174,10 @@ type ProjectScope struct {
 	NoProjects bool
 	// OrgOnly (when non-empty) keeps org records from these projects only.
 	OrgOnly []string
+	// CreatedBy (when set) keeps only records this user created, before
+	// ranking and the limit (the createdBy search filter). Raw connector
+	// items have no creator and never match it.
+	CreatedBy string
 	// PrivateRead, when set, is called once for every returned hit that is
 	// another user's private record (an admin read), with the record owner,
 	// so the HTTP layer can pass it to the private-read audit hook. It never
@@ -308,6 +316,8 @@ type Store interface {
 	DatasetJobStore
 
 	Ping(ctx context.Context) error
+	// CountMine counts the rows the filter's user created (GET /v1/stats/mine).
+	CountMine(ctx context.Context, filter MyStatsFilter) (MyStats, error)
 
 	CreateUser(ctx context.Context, user domain.User, passwordHash string) (UserRecord, domain.SyncRevision, error)
 	GetUser(ctx context.Context, id string) (UserRecord, error)

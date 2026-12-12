@@ -17,7 +17,12 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -65,7 +70,12 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -119,7 +129,12 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path: {
                     kind: "note" | "decision" | "attempt" | "handoff";
                     id: string;
@@ -1160,7 +1175,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["User"][];
+                        };
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -1328,7 +1347,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["User"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -1418,7 +1439,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["User"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -1875,6 +1898,9 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
+                    /** @description me (the caller) or a user id; another user's id is honoured for an admin only. user=me with createdBy=me agree. */
                     user?: string;
                     machine?: string;
                     project?: string;
@@ -1888,8 +1914,10 @@ export interface paths {
                     offset?: number;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -1916,6 +1944,13 @@ export interface paths {
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1953,8 +1988,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -2107,8 +2144,10 @@ export interface paths {
                     limit?: number;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -2267,8 +2306,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -2338,7 +2379,12 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path: {
                     id: string;
                 };
@@ -2525,7 +2571,7 @@ export interface paths {
         };
         /**
          * List typed relations between records of a project (S4 §8)
-         * @description A relation is listed only when the caller can see both of its records; one with an end the caller cannot see is left out without a trace (no count, no id). An admin whose listing includes another user's private record is recorded by the private-read hook. Ordered by id; limit defaults to 200, at most 500.
+         * @description A relation is listed only when the caller can see both of its records; one with an end the caller cannot see is left out without a trace (no count, no id). A caller without read access to the project may still list the relations of an org record it can read: source or target (exactly one) must name that record, and only relations whose other end is an org record too are listed (others are omitted, not stubbed, before limit); any other listing of an unreadable project is 404. An admin whose listing includes another user's private record is recorded by the private-read hook. Ordered by id; limit defaults to 200, at most 500.
          */
         get: {
             parameters: {
@@ -2545,8 +2591,10 @@ export interface paths {
                     offset?: number;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -2560,7 +2608,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            items?: Record<string, never>[];
+                            items?: components["schemas"]["Relation"][];
                         };
                     };
                 };
@@ -2602,7 +2650,12 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -2707,8 +2760,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: number;
@@ -2722,7 +2777,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Relation"];
+                    };
                 };
                 /** @description access_reason_required on an admin detail read of private data */
                 400: {
@@ -2779,8 +2836,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: number;
@@ -2805,7 +2864,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Relation"];
+                    };
                 };
                 /** @description Invalid verdict or by, a cycle, or access_reason_required */
                 400: {
@@ -2864,6 +2925,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
                     project?: string;
                     /** @description With project, include the global takeaways */
                     includeGlobal?: boolean;
@@ -2876,8 +2939,10 @@ export interface paths {
                     offset?: number;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -2900,6 +2965,13 @@ export interface paths {
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3018,8 +3090,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -3073,8 +3147,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -3166,8 +3242,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -3260,8 +3338,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -3350,8 +3430,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -3435,13 +3517,15 @@ export interface paths {
         };
         /**
          * List the caller's proposals of a project (S4 §8)
-         * @description Proposals belong to the user who created them. An admin may pass user to read another user's proposals; that read is recorded by the private-read hook.
+         * @description Proposals belong to the user who created them. An admin may pass user (or createdBy, the owner filter every list shares) to read another user's proposals; that read is recorded by the private-read hook.
          */
         get: {
             parameters: {
                 query: {
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
                     project: string;
-                    /** @description Admin only */
+                    /** @description me (the caller) or a user id; another user's id is admin only. user and createdBy must name the same user (400 otherwise); me counts as the caller in both. */
                     user?: string;
                     /** @description Repeatable or comma-separated */
                     status?: string;
@@ -3452,8 +3536,10 @@ export interface paths {
                     offset?: number;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -3467,7 +3553,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Invalid filter, or access_reason_required */
+                /** @description Invalid filter, access_reason_required, or createdBy and user naming different users */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3481,7 +3567,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description user given by a non-admin */
+                /** @description user or createdBy names another user and the caller may not read other users' private data */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3524,12 +3610,14 @@ export interface paths {
             parameters: {
                 query: {
                     project: string;
-                    /** @description Admin only */
+                    /** @description me (the caller) or a user id; another user's id is admin only */
                     user?: string;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -4232,7 +4320,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Project"][];
+                        };
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4263,7 +4355,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Project"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4313,7 +4407,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Project"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4396,7 +4492,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Project"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4449,7 +4547,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["State"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4484,7 +4584,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["State"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4525,13 +4627,27 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List notes */
+        /**
+         * List notes
+         * @description Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Page size. Absent, zero, negative or not a number uses 50; above 500 uses 500. Counts only the rows the caller gets. */
+                    limit?: components["parameters"]["ListLimit"];
+                    /** @description Rows to skip, counted like limit over the rows the caller gets. Negative or not a number is 0. */
+                    offset?: components["parameters"]["ListOffset"];
+                    /** @description true also lists quarantined records (unreviewed agent, connector or import writes, unknown origins); by default they are left out before limit and offset. A value that is not a boolean (true, false, 1, 0) is 400. */
+                    include_unreviewed?: components["parameters"]["IncludeUnreviewed"];
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
+                };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -4545,10 +4661,35 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Note"][];
+                        };
+                    };
+                };
+                /** @description invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
                     content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description not_found: the project does not exist or the caller may not read it (the same answer for both) */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4587,14 +4728,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
                 };
                 /** @description Created */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
                 };
                 /** @description Invalid request or Idempotency-Key */
                 400: {
@@ -4642,8 +4787,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -4657,7 +4804,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
                 };
                 /** @description Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data */
                 400: {
@@ -4742,7 +4891,12 @@ export interface paths {
         patch: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path: {
                     id: string;
                 };
@@ -4755,7 +4909,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
                 };
                 /** @description Invalid request, including a visibility field */
                 400: {
@@ -4805,13 +4961,27 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List decisions */
+        /**
+         * List decisions
+         * @description Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Page size. Absent, zero, negative or not a number uses 50; above 500 uses 500. Counts only the rows the caller gets. */
+                    limit?: components["parameters"]["ListLimit"];
+                    /** @description Rows to skip, counted like limit over the rows the caller gets. Negative or not a number is 0. */
+                    offset?: components["parameters"]["ListOffset"];
+                    /** @description true also lists quarantined records (unreviewed agent, connector or import writes, unknown origins); by default they are left out before limit and offset. A value that is not a boolean (true, false, 1, 0) is 400. */
+                    include_unreviewed?: components["parameters"]["IncludeUnreviewed"];
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
+                };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -4825,10 +4995,35 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Decision"][];
+                        };
+                    };
+                };
+                /** @description invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
                     content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description not_found: the project does not exist or the caller may not read it (the same answer for both) */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4867,14 +5062,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Decision"];
+                    };
                 };
                 /** @description Created */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Decision"];
+                    };
                 };
                 /** @description Invalid request or Idempotency-Key */
                 400: {
@@ -4922,8 +5121,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -4937,7 +5138,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Decision"];
+                    };
                 };
                 /** @description Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data */
                 400: {
@@ -5008,7 +5211,12 @@ export interface paths {
         patch: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path: {
                     id: string;
                 };
@@ -5021,7 +5229,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Decision"];
+                    };
                 };
                 /** @description Invalid request, including a visibility field */
                 400: {
@@ -5071,13 +5281,27 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List attempts */
+        /**
+         * List attempts
+         * @description Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Page size. Absent, zero, negative or not a number uses 50; above 500 uses 500. Counts only the rows the caller gets. */
+                    limit?: components["parameters"]["ListLimit"];
+                    /** @description Rows to skip, counted like limit over the rows the caller gets. Negative or not a number is 0. */
+                    offset?: components["parameters"]["ListOffset"];
+                    /** @description true also lists quarantined records (unreviewed agent, connector or import writes, unknown origins); by default they are left out before limit and offset. A value that is not a boolean (true, false, 1, 0) is 400. */
+                    include_unreviewed?: components["parameters"]["IncludeUnreviewed"];
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
+                };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -5091,10 +5315,35 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Attempt"][];
+                        };
+                    };
+                };
+                /** @description invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
                     content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description not_found: the project does not exist or the caller may not read it (the same answer for both) */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5133,14 +5382,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Attempt"];
+                    };
                 };
                 /** @description Created */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Attempt"];
+                    };
                 };
                 /** @description Invalid request or Idempotency-Key */
                 400: {
@@ -5188,8 +5441,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -5203,7 +5458,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Attempt"];
+                    };
                 };
                 /** @description Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data */
                 400: {
@@ -5274,7 +5531,12 @@ export interface paths {
         patch: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path: {
                     id: string;
                 };
@@ -5287,7 +5549,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Attempt"];
+                    };
                 };
                 /** @description Invalid request, including a visibility field */
                 400: {
@@ -5337,13 +5601,27 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List handoffs */
+        /**
+         * List handoffs
+         * @description Newest first. Quarantined records and records the caller may not read are left out in the query, before limit and offset, so a full page means there may be more.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Page size. Absent, zero, negative or not a number uses 50; above 500 uses 500. Counts only the rows the caller gets. */
+                    limit?: components["parameters"]["ListLimit"];
+                    /** @description Rows to skip, counted like limit over the rows the caller gets. Negative or not a number is 0. */
+                    offset?: components["parameters"]["ListOffset"];
+                    /** @description true also lists quarantined records (unreviewed agent, connector or import writes, unknown origins); by default they are left out before limit and offset. A value that is not a boolean (true, false, 1, 0) is 400. */
+                    include_unreviewed?: components["parameters"]["IncludeUnreviewed"];
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
+                };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -5357,10 +5635,35 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Handoff"][];
+                        };
+                    };
+                };
+                /** @description invalid_argument: include_unreviewed is not a boolean, or X-Access-Reason-Encoded is invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
                     content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description not_found: the project does not exist or the caller may not read it (the same answer for both) */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5399,14 +5702,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Handoff"];
+                    };
                 };
                 /** @description Created */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Handoff"];
+                    };
                 };
                 /** @description Invalid request or Idempotency-Key */
                 400: {
@@ -5454,8 +5761,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path: {
                     id: string;
@@ -5469,7 +5778,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Handoff"];
+                    };
                 };
                 /** @description Invalid request, or access_reason_required: access.require_reason is on and X-Access-Reason is missing on an admin detail read of private data */
                 400: {
@@ -5786,10 +6097,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Full-text search over knowledge, ranked by relevance */
+        /**
+         * Full-text search over knowledge, ranked by relevance
+         * @description createdBy keeps only records that user created, applied before ranking and limit; raw connector items have no creator and never match it. createdBy=me returns no other user's record, so it writes no access-audit row.
+         */
         get: {
             parameters: {
                 query: {
+                    /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+                    createdBy?: components["parameters"]["CreatedBy"];
                     q: string;
                     projectId?: string;
                     limit?: number;
@@ -5799,8 +6115,10 @@ export interface paths {
                     exclude_kind?: "note" | "decision" | "attempt" | "handoff" | "state" | "dump" | "item";
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -5812,7 +6130,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["SearchHit"][];
+                        };
+                    };
                 };
                 /** @description Invalid query, such as an unknown kind */
                 400: {
@@ -5823,6 +6145,13 @@ export interface paths {
                 };
                 /** @description Not authenticated */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: createdBy names another user and the caller may not read other users' private data, or a non-admin asks for raw connector items */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5934,7 +6263,12 @@ export interface paths {
                     /** @description Node cap; edges are capped at 4 per node */
                     limit?: number;
                 };
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -6075,6 +6409,164 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Server status for the console's health page (audit.read: admin, admin-scoped token)
+         * @description The build, whether the database answers (as /ready) and the database schema version. /health, /ready and /version stay minimal and public; the schema version is only here. A database that does not answer is ready false with 200, so the page can show it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description As /version */
+                            build: {
+                                version?: string;
+                                commit?: string;
+                                date?: string;
+                                go?: string;
+                            };
+                            ready: boolean;
+                            /** @description Newest migration applied to the database; absent when the store has none or the database does not answer */
+                            schemaVersion?: number;
+                            /** @description Newest schema this binary understands; absent outside the Postgres server */
+                            supportedSchemaVersion?: number;
+                        };
+                    };
+                };
+                /** @description invalid_argument: X-Access-Reason-Encoded is invalid (checked on every route) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: audit.read required (an admin role and, for a token, the admin scope) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description internal: authenticating the caller failed. A database that does not answer afterwards is not an error: it is 200 with ready false */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/stats/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts of what the caller created
+         * @description Per record kind, takeaways (and those still proposed) and work sessions started in the last 7 days, all created by the caller, quarantined records included. Projects the caller may no longer read and, for a project-limited token, projects outside its list are left out (a takeaway without a project counts only for an unlimited token). Reads no other user's rows, so it writes no access-audit row.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Counts */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            records: {
+                                notes: number;
+                                decisions: number;
+                                attempts: number;
+                                handoffs: number;
+                            };
+                            /** @description Takeaways the caller created in every status: proposed, accepted, rejected and retired */
+                            takeaways: number;
+                            /** @description Of those, the ones still proposed */
+                            takeawaysProposed: number;
+                            /** @description Work sessions started at or after sessionsSince */
+                            sessions: number;
+                            /**
+                             * Format: date-time
+                             * @description Now minus 7 days
+                             */
+                            sessionsSince: string;
+                        };
+                    };
+                };
+                /** @description invalid_argument: X-Access-Reason-Encoded is invalid (checked on every route) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description internal: the store could not count */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/logs/stream": {
         parameters: {
             query?: never;
@@ -6168,12 +6660,17 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Admin only: one user's machines */
+                    /** @description Admin only: one user's machines. me is the caller's own machines (no access reason, no access-audit row). Absent: every user's machines for an admin, audited; a member always gets their own. */
                     userId?: string;
                     /** @description Go duration, 1m to 720h */
                     staleAfter?: string;
                 };
-                header?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -6536,6 +7033,8 @@ export interface paths {
                 };
                 header?: {
                     "X-Access-Reason"?: string;
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -6750,7 +7249,10 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: {
-                    "X-Access-Reason"?: string;
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -7311,8 +7813,10 @@ export interface paths {
                     offset?: number;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                 };
                 path?: never;
                 cookie?: never;
@@ -7419,8 +7923,10 @@ export interface paths {
                     ticket?: string;
                 };
                 header?: {
-                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
                     "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
                     "Last-Event-ID"?: string;
                 };
                 path?: never;
@@ -8055,6 +8561,15 @@ export interface components {
             kind?: "app" | "service" | "repository" | "infra" | "other";
             repoUrl?: string;
             defaultBranch?: string;
+            /** @description Checkout path to the id of the machine that registered it */
+            pathProvenance?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Training-dataset consent; absent means no decision and reads as deny
+             * @enum {string}
+             */
+            dataset?: "allow" | "deny";
             /** @description Present (true) when only project members and admins can access the project. */
             restricted?: boolean;
             /** Format: int64 */
@@ -8073,6 +8588,14 @@ export interface components {
             openQuestions?: string[];
             /** Format: date-time */
             freshUntil?: string;
+            /** @description human, agent, connector or import; empty is human */
+            origin?: string;
+            reviewed?: boolean;
+            trust?: string;
+            session?: string;
+            harness?: string;
+            lastSession?: string;
+            lastHarness?: string;
             /** Format: date-time */
             updatedAt?: string;
             /** Format: int64 */
@@ -8092,6 +8615,67 @@ export interface components {
             permalink?: string;
             /** Format: date-time */
             createdAt?: string;
+            pinned?: boolean;
+            /** @description Where an imported or connector record came from */
+            source?: {
+                projectId?: string;
+                connectionId?: string;
+                itemKey?: string;
+                externalId?: string;
+                url?: string;
+                session?: string;
+                /** Format: date-time */
+                observedAt?: string;
+                proposalId?: string;
+                confidence?: number;
+                externalIds?: {
+                    system?: string;
+                    id?: string;
+                    /** Format: date-time */
+                    firstSeen?: string;
+                }[];
+            };
+            /** @description human, agent, connector or import; empty is human. A non-human origin without reviewed, or an unknown origin, is quarantined. */
+            origin?: string;
+            reviewed?: boolean;
+            trust?: string;
+            session?: string;
+            harness?: string;
+            lastSession?: string;
+            lastHarness?: string;
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validTo?: string;
+            supersededBy?: string;
+            supersedes?: string;
+            confidence?: number;
+            mergedFrom?: string[];
+            mergedInto?: string;
+            subtype?: string;
+            scope?: string;
+            topicKey?: string;
+            occurrences?: number;
+            history?: {
+                at?: string;
+                body?: string;
+            }[];
+            relations?: {
+                target?: string;
+                relation?: string;
+                reason?: string;
+                confidence?: number;
+                status?: string;
+                /** Format: date-time */
+                judgedAt?: string;
+                verdictBy?: string;
+            }[];
+            /** Format: date-time */
+            reviewAfter?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            /** Format: date-time */
+            contentUpdatedAt?: string;
             /** Format: date-time */
             updatedAt?: string;
             /** Format: int64 */
@@ -8110,6 +8694,68 @@ export interface components {
             consequences?: string[];
             evidence?: string[];
             permalink?: string;
+            pinned?: boolean;
+            /** @description Where an imported or connector record came from */
+            source?: {
+                projectId?: string;
+                connectionId?: string;
+                itemKey?: string;
+                externalId?: string;
+                url?: string;
+                session?: string;
+                /** Format: date-time */
+                observedAt?: string;
+                proposalId?: string;
+                confidence?: number;
+                externalIds?: {
+                    system?: string;
+                    id?: string;
+                    /** Format: date-time */
+                    firstSeen?: string;
+                }[];
+            };
+            /** @description human, agent, connector or import; empty is human. A non-human origin without reviewed, or an unknown origin, is quarantined. */
+            origin?: string;
+            reviewed?: boolean;
+            trust?: string;
+            session?: string;
+            harness?: string;
+            lastSession?: string;
+            lastHarness?: string;
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validTo?: string;
+            supersededBy?: string;
+            supersedes?: string;
+            confidence?: number;
+            mergedFrom?: string[];
+            mergedInto?: string;
+            subtype?: string;
+            scope?: string;
+            topicKey?: string;
+            occurrences?: number;
+            history?: {
+                at?: string;
+                body?: string;
+            }[];
+            relations?: {
+                target?: string;
+                relation?: string;
+                reason?: string;
+                confidence?: number;
+                status?: string;
+                /** Format: date-time */
+                judgedAt?: string;
+                verdictBy?: string;
+            }[];
+            /** Format: date-time */
+            reviewAfter?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            /** Format: date-time */
+            contentUpdatedAt?: string;
+            paths?: string[];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8127,6 +8773,67 @@ export interface components {
             result?: string;
             reason?: string;
             permalink?: string;
+            pinned?: boolean;
+            /** @description Where an imported or connector record came from */
+            source?: {
+                projectId?: string;
+                connectionId?: string;
+                itemKey?: string;
+                externalId?: string;
+                url?: string;
+                session?: string;
+                /** Format: date-time */
+                observedAt?: string;
+                proposalId?: string;
+                confidence?: number;
+                externalIds?: {
+                    system?: string;
+                    id?: string;
+                    /** Format: date-time */
+                    firstSeen?: string;
+                }[];
+            };
+            /** @description human, agent, connector or import; empty is human. A non-human origin without reviewed, or an unknown origin, is quarantined. */
+            origin?: string;
+            reviewed?: boolean;
+            trust?: string;
+            session?: string;
+            harness?: string;
+            lastSession?: string;
+            lastHarness?: string;
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validTo?: string;
+            supersededBy?: string;
+            supersedes?: string;
+            confidence?: number;
+            mergedFrom?: string[];
+            mergedInto?: string;
+            subtype?: string;
+            scope?: string;
+            topicKey?: string;
+            occurrences?: number;
+            history?: {
+                at?: string;
+                body?: string;
+            }[];
+            relations?: {
+                target?: string;
+                relation?: string;
+                reason?: string;
+                confidence?: number;
+                status?: string;
+                /** Format: date-time */
+                judgedAt?: string;
+                verdictBy?: string;
+            }[];
+            /** Format: date-time */
+            reviewAfter?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            /** Format: date-time */
+            contentUpdatedAt?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8143,6 +8850,69 @@ export interface components {
             gitContext?: string;
             nextAction?: string;
             permalink?: string;
+            pinned?: boolean;
+            /** @description Where an imported or connector record came from */
+            source?: {
+                projectId?: string;
+                connectionId?: string;
+                itemKey?: string;
+                externalId?: string;
+                url?: string;
+                session?: string;
+                /** Format: date-time */
+                observedAt?: string;
+                proposalId?: string;
+                confidence?: number;
+                externalIds?: {
+                    system?: string;
+                    id?: string;
+                    /** Format: date-time */
+                    firstSeen?: string;
+                }[];
+            };
+            /** @description human, agent, connector or import; empty is human. A non-human origin without reviewed, or an unknown origin, is quarantined. */
+            origin?: string;
+            reviewed?: boolean;
+            trust?: string;
+            session?: string;
+            harness?: string;
+            lastSession?: string;
+            lastHarness?: string;
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validTo?: string;
+            supersededBy?: string;
+            supersedes?: string;
+            confidence?: number;
+            mergedFrom?: string[];
+            mergedInto?: string;
+            subtype?: string;
+            scope?: string;
+            topicKey?: string;
+            occurrences?: number;
+            history?: {
+                at?: string;
+                body?: string;
+            }[];
+            relations?: {
+                target?: string;
+                relation?: string;
+                reason?: string;
+                confidence?: number;
+                status?: string;
+                /** Format: date-time */
+                judgedAt?: string;
+                verdictBy?: string;
+            }[];
+            /** Format: date-time */
+            reviewAfter?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            /** Format: date-time */
+            contentUpdatedAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: int64 */
@@ -8150,13 +8920,76 @@ export interface components {
             createdBy?: string;
             visibility?: components["schemas"]["Visibility"];
         };
+        /** @description A typed relation between two records of one project (S4 §8). */
+        Relation: {
+            /** Format: int64 */
+            id: number;
+            projectId: string;
+            /** @enum {string} */
+            fromKind: "note" | "decision" | "attempt" | "handoff";
+            fromId: string;
+            /** @enum {string} */
+            toKind: "note" | "decision" | "attempt" | "handoff";
+            toId: string;
+            relation: string;
+            status: string;
+            reason?: string;
+            confidence?: number;
+            /** Format: date-time */
+            judgedAt?: string;
+            verdictBy?: string;
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description One search hit. Servers before 0.34 wrote the same fields with Go names (ID, ProjectID, ...); clients that decode keys case-insensitively read both. Optional keys are omitted when empty. */
         SearchHit: {
-            id?: string;
-            projectId?: string;
-            kind?: string;
-            title?: string;
-            snippet?: string;
-            score?: number;
+            id: string;
+            projectId: string;
+            kind: string;
+            title: string;
+            snippet: string;
+            score: number;
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validTo?: string;
+            supersededBy?: string;
+            /** @description Decision or idea status; empty for other kinds */
+            status?: string;
+            priority?: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /** @description All-day due date of an idea, YYYY-MM-DD */
+            dueDate?: string;
+            subtype?: string;
+            scope?: string;
+            topicKey?: string;
+            occurrences?: number;
+            polarity?: string;
+            helpfulUp?: number;
+            helpfulDown?: number;
+            /** Format: date-time */
+            updatedAt?: string;
+            body?: string;
+            contentHash?: string;
+            tier?: string;
+            matchReasons?: string[];
+            explain?: {
+                bm25?: number;
+                recency?: number;
+                importance?: number;
+                pin?: number;
+                link?: number;
+                hybrid?: {
+                    fusion?: number;
+                    lexicalRank?: number;
+                    vectorRank?: number;
+                    cosine?: number;
+                };
+            };
         };
         Revision: {
             /** Format: int64 */
@@ -8223,8 +9056,18 @@ export interface components {
     };
     responses: never;
     parameters: {
-        /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed, control and format characters removed, at most 200 characters, stored only in the access_audit row. */
+        /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
         AccessReason: string;
+        /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+        AccessReasonEncoded: string;
+        /** @description Keep only rows created by this user: me (the caller) or a user id. A caller without the right to read other users' private data may name only me or its own id; another id is 403 forbidden, not an empty list. With me no access-audit row is written. */
+        CreatedBy: string;
+        /** @description Page size. Absent, zero, negative or not a number uses 50; above 500 uses 500. Counts only the rows the caller gets. */
+        ListLimit: number;
+        /** @description Rows to skip, counted like limit over the rows the caller gets. Negative or not a number is 0. */
+        ListOffset: number;
+        /** @description true also lists quarantined records (unreviewed agent, connector or import writes, unknown origins); by default they are left out before limit and offset. A value that is not a boolean (true, false, 1, 0) is 400. */
+        IncludeUnreviewed: boolean;
         /** @description Optional key of 1-128 characters from A-Z, a-z, 0-9, '.', '_', ':' and '-'. The server derives the record id from the caller, the project, the record kind and the key; a repeated key writes nothing and answers 200 with the stored record and Idempotent-Replay: true. A malformed key is 400 invalid_idempotency_key. */
         IdempotencyKey: string;
     };

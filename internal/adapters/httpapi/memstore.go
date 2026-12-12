@@ -860,6 +860,9 @@ func (m *MemoryStore) ListNotes(ctx context.Context, opts ListOptions) ([]NoteRe
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
 			continue
 		}
+		if opts.ExcludeQuarantined && record.Provenance.Quarantined() {
+			continue
+		}
 		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
 			continue
 		}
@@ -980,6 +983,9 @@ func (m *MemoryStore) ListDecisions(ctx context.Context, opts ListOptions) ([]De
 	records := make([]DecisionRecord, 0, len(m.decisions))
 	for _, record := range m.decisions {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if opts.ExcludeQuarantined && record.Provenance.Quarantined() {
 			continue
 		}
 		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
@@ -1109,6 +1115,9 @@ func (m *MemoryStore) ListAttempts(ctx context.Context, opts ListOptions) ([]Att
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
 			continue
 		}
+		if opts.ExcludeQuarantined && record.Provenance.Quarantined() {
+			continue
+		}
 		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
 			continue
 		}
@@ -1227,6 +1236,9 @@ func (m *MemoryStore) ListHandoffs(ctx context.Context, opts ListOptions) ([]Han
 	records := make([]HandoffRecord, 0, len(m.handoffs))
 	for _, record := range m.handoffs {
 		if opts.ProjectID != "" && record.ProjectID != opts.ProjectID {
+			continue
+		}
+		if opts.ExcludeQuarantined && record.Provenance.Quarantined() {
 			continue
 		}
 		if opts.CreatedBy != "" && record.CreatedBy != opts.CreatedBy {
@@ -1420,6 +1432,9 @@ func (m *MemoryStore) SearchScoped(ctx context.Context, query ports.Query, scope
 			return
 		}
 		if !scope.allowsRecord(projectID, access.visibility) || !visibleTo(ctx, access.visibility, access.owner) {
+			return
+		}
+		if scope.CreatedBy != "" && access.owner != scope.CreatedBy {
 			return
 		}
 		if !query.AllowsKind(kind) {

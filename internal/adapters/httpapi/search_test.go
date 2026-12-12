@@ -37,7 +37,7 @@ func searchKindsOf(t *testing.T, payload []byte) []string {
 	t.Helper()
 	var body struct {
 		Items []struct {
-			Kind string `json:"Kind"`
+			Kind string `json:"kind"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(payload, &body); err != nil {
