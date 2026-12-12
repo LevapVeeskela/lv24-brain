@@ -223,3 +223,32 @@ describe("OffsetListStore", () => {
     expect(store.append([{ id: "c" }])).toBe(0);
   });
 });
+
+describe("OffsetListStore total", () => {
+  it("is taken only from the page the list keeps, and follows remove and prepend", async () => {
+    const answers = [deferred<{ items: Row[]; total: number }>(), deferred<{ items: Row[]; total: number }>()];
+    let call = 0;
+    const store = list(() => answers[call++]!.promise);
+    const stale = store.load();
+    const kept = store.load();
+    answers[1]!.resolve({ items: [row(1), row(2)], total: 5 });
+    await kept;
+    answers[0]!.resolve({ items: [row(9)], total: 99 });
+    await stale;
+    expect(store.total).toBe(5);
+    expect(store.items.map((item) => item.n)).toEqual([1, 2]);
+    store.remove("r1");
+    expect(store.total).toBe(4);
+    store.prepend(row(7));
+    expect(store.total).toBe(5);
+    store.prepend(row(7));
+    expect(store.total).toBe(5);
+  });
+
+  it("stays null without a server total", async () => {
+    const store = list(rows(3));
+    await store.load();
+    store.remove("r0");
+    expect(store.total).toBeNull();
+  });
+});

@@ -10,7 +10,7 @@ import {
 } from "@/shared/ui";
 import { useSession } from "@/entities/session";
 import { MachineStatusBadge, machineLabel, type Machine } from "@/entities/machine";
-import { UserSelect, canManageAccount } from "@/entities/user";
+import { UserDisabledBadge, UserSelect, canManageAccount } from "@/entities/user";
 import { AdminMachinesStore, machineUserFromQuery } from "../model/AdminMachinesStore";
 import { INVALID_MACHINES_ADDRESS } from "../model/address";
 import "./admin-machines.css";
@@ -87,7 +87,12 @@ const MachinesTable = observer(function MachinesTable({ store, viewerId, capabil
   const columns: TableColumn<Machine>[] = [
     { id: "name", header: t("adminMachines.column.name"), cell: name, hideInCard: true },
     { id: "owner", header: t("adminMachines.column.owner"), cell: (row) => row.userId
-      ? <Link to={`/admin/users/${encodeURIComponent(row.userId)}`} data-testid="admin-machines-row-owner"><bdi>{store.ownerName(row.userId)}</bdi></Link>
+      ? (
+        <span className="admin-machines-owner">
+          <Link to={`/admin/users/${encodeURIComponent(row.userId)}`} data-testid="admin-machines-row-owner"><bdi>{store.ownerName(row.userId)}</bdi></Link>
+          <UserDisabledBadge disabledAt={store.owner(row.userId)?.disabledAt ?? ""} data-testid="admin-machines-row-owner-disabled" />
+        </span>
+      )
       : "—" },
     { id: "status", header: t("adminMachines.column.status"), cell: (row) => <MachineStatusBadge status={row.status} data-testid="admin-machines-row-status" /> },
     { id: "lastSeen", header: t("adminMachines.column.lastSeen"), cell: (row) => row.lastSeen

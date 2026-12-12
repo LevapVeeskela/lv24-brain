@@ -17,9 +17,18 @@ const PROJECTS = [
 const USERS = [
   { id: "u-admin", login: "admin", displayName: "Admin", role: "admin" },
   { id: "u-carol", login: "carol", displayName: "Carol", role: "member" },
-  { id: "u-dave", login: "dave", displayName: "Dave", role: "viewer" },
+  { id: "u-dave", login: "dave", displayName: "Dave", role: "viewer", disabledAt: "2026-12-01T10:00:00Z" },
   { id: "u-erin", login: "erin", displayName: "Erin", role: "member" },
 ];
+
+/** GET /v1/projects as the server answers it: q (id or name), limit/offset, total before paging. */
+function serveProjects(query: URLSearchParams, projects: readonly (typeof PROJECTS)[number][] = PROJECTS) {
+  const q = (query.get("q") ?? "").toLowerCase();
+  const matching = projects.filter((project) => !q || project.id.includes(q) || project.name.toLowerCase().includes(q));
+  const offset = Number(query.get("offset") ?? 0);
+  const limit = query.has("limit") ? Number(query.get("limit")) : matching.length;
+  return json(200, { items: matching.slice(offset, offset + limit), total: matching.length });
+}
 
 interface Members { restricted: boolean; items: { userId: string; login: string; role: string }[] }
 
@@ -27,8 +36,8 @@ function open(path: string, members: Members, extra: FakeHandler = () => undefin
   const { api, requests } = fakeApi((request: SeenRequest) => {
     const answer = extra(request);
     if (answer) return answer;
-    if (request.path === "/v1/projects" && request.method === "GET") return json(200, { items: PROJECTS });
-    if (request.path === "/v1/users") return json(200, { items: USERS });
+    if (request.path === "/v1/projects" && request.method === "GET") return serveProjects(request.query);
+    if (request.path === "/v1/users") return json(200, { items: USERS, total: USERS.length });
     const project = PROJECTS.find((item) => request.path.startsWith(`/v1/projects/${item.id}`));
     if (!project) return undefined;
     if (request.method === "GET" && request.path === `/v1/projects/${project.id}`) return json(200, project);
@@ -70,6 +79,18 @@ describe("admin projects list", () => {
     await userEvent.selectOptions(screen.getByTestId("admin-projects-access-select"), "open");
     expect(screen.getAllByTestId("admin-projects-row-link").map((link) => link.textContent)).toEqual(["Zephyr"]);
     expect(new URLSearchParams(router.state.location.search).get("access")).toBe("open");
+    expect(screen.getByTestId("admin-projects-count").dataset.total).toBe("1");
+  });
+
+  it("searches on the server after typing stops and shows N of M", async () => {
+    const { requests } = open("/admin/projects", { restricted: false, items: [] });
+    await screen.findByTestId("admin-projects-table");
+    expect(screen.getByTestId("admin-projects-count").textContent).toBe("Showing 2 of 2");
+    await userEvent.type(screen.getByTestId("admin-projects-search-input"), "zep");
+    await waitFor(() => expect(screen.getAllByTestId("admin-projects-row-link").map((link) => link.textContent)).toEqual(["Zephyr"]));
+    const searches = requests.filter((request) => request.path === "/v1/projects" && request.query.has("q"));
+    // Debounced: one search for the whole word, not one per keystroke.
+    expect(searches.map((request) => request.query.get("q"))).toEqual(["zep"]);
   });
 
   it("turns rows into cards on a phone", async () => {
@@ -100,6 +121,31 @@ describe("admin project detail", () => {
     expect(screen.getByTestId("admin-project-access-state").dataset.access).toBe("restricted");
     // A member is not offered again.
     expect([...(screen.getByTestId("admin-project-add-user-select") as HTMLSelectElement).options].map((option) => option.value)).not.toContain("u-carol");
+  });
+
+  it("marks a disabled member, and keeps a disabled account addable with a hint that access starts when it is enabled", async () => {
+    const members: Members = { restricted: true, items: [{ userId: "u-dave", login: "dave", role: "viewer" }] };
+    open("/admin/projects/apollo", members);
+    await screen.findByTestId("admin-project-members-table");
+    expect(screen.getAllByTestId("admin-project-member-disabled")).toHaveLength(1);
+    expect(screen.getByTestId("admin-project-member-disabled").textContent).toBe("Disabled");
+    const picker = screen.getByTestId("admin-project-add-user-select") as HTMLSelectElement;
+    expect(screen.queryByTestId("admin-project-add-disabled-hint")).toBeNull();
+    // The member left the picker; the other accounts are enabled and carry no mark.
+    expect([...picker.options].some((option) => option.textContent?.includes("Disabled"))).toBe(false);
+  });
+
+  it("offers a disabled non-member, marked, with the hint once picked", async () => {
+    open("/admin/projects/apollo", { restricted: true, items: [] });
+    await screen.findByTestId("admin-project-add-form");
+    const picker = await screen.findByTestId("admin-project-add-user-select") as HTMLSelectElement;
+    await waitFor(() => expect([...picker.options].map((option) => option.value)).toContain("u-dave"));
+    const dave = [...picker.options].find((option) => option.value === "u-dave");
+    expect(dave?.textContent).toContain("Disabled");
+    expect(dave?.disabled).toBe(false);
+    await userEvent.selectOptions(picker, "u-dave");
+    expect(screen.getByTestId("admin-project-add-disabled-hint").textContent).toContain("access starts then");
+    expect((screen.getByTestId("admin-project-add-btn") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("changes a project role and removes a member after confirmations naming them", async () => {

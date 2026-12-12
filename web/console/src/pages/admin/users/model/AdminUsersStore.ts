@@ -1,39 +1,37 @@
 import { makeAutoObservable } from "mobx";
 import type { ApiClient } from "@/shared/api";
 import { PAGE_SIZE } from "@/shared/config";
-import { ResourceStore } from "@/shared/lib";
-import { listUsers, type User } from "@/entities/user";
-import { EMPTY_USER_FILTERS, filterUsers, sameUserFilters, type UserFilters } from "./filters";
-import { UserActions } from "./UserActions";
+import { OffsetListStore } from "@/shared/lib";
+import { searchUsers, type User } from "@/entities/user";
+import { EMPTY_USER_FILTERS, matchesUserFilters, sameUserFilters, type UserFilters } from "./filters";
+import { UserActions, type UserChange } from "./UserActions";
+
+/** The search follows this long after the last keystroke. */
+export const USER_SEARCH_DEBOUNCE_MS = 300;
 
 /**
- * `/admin/users`: every account. GET /v1/users answers all of them at once
- * (no search, filter or paging on the server), so the filters and the
- * 50-row pages are applied here.
+ * `/admin/users`: the accounts, filtered and paged by the server
+ * (`q`, `role`, `state`, `limit`/`offset`); `total` counts the matches.
  */
 export class AdminUsersStore {
-  readonly users: ResourceStore<User[]>;
+  readonly list: OffsetListStore<User>;
   readonly actions: UserActions;
   filters: UserFilters;
-  shown = PAGE_SIZE;
+  #debounce: ReturnType<typeof setTimeout> | undefined;
 
   constructor(api: ApiClient, filters: UserFilters = EMPTY_USER_FILTERS) {
     this.filters = filters;
-    this.users = new ResourceStore((signal) => listUsers(api, signal));
-    this.actions = new UserActions(api, (user, action) => this.#merge(user, action));
-    makeAutoObservable(this, { users: false, actions: false }, { autoBind: true });
+    this.list = new OffsetListStore(({ limit, offset, signal }) => {
+      const { q, role, state } = this.filters;
+      return searchUsers(api, { q: q.trim(), role: role || undefined, state: state || undefined, limit, offset }, signal);
+    }, { pageSize: PAGE_SIZE, keyOf: (user) => user.id });
+    this.actions = new UserActions(api, (user, change) => this.#merge(user, change));
+    makeAutoObservable(this, { list: false, actions: false }, { autoBind: true });
   }
 
-  get matching(): User[] {
-    return filterUsers(this.users.value ?? [], this.filters);
-  }
-
-  get visible(): User[] {
-    return this.matching.slice(0, this.shown);
-  }
-
-  get hasMore(): boolean {
-    return this.matching.length > this.shown;
+  /** The server's matches before paging, from the page the list kept; null before the first answer. */
+  get total(): number | null {
+    return this.list.total;
   }
 
   get filtered(): boolean {
@@ -41,27 +39,44 @@ export class AdminUsersStore {
   }
 
   load(): Promise<void> {
-    return this.users.load();
+    clearTimeout(this.#debounce);
+    return this.list.load();
   }
 
-  setFilters(filters: UserFilters) {
-    if (sameUserFilters(filters, this.filters)) return;
+  /** The role or the state: read at once. */
+  setFilters(filters: UserFilters): Promise<void> {
+    if (sameUserFilters(filters, this.filters)) return Promise.resolve();
     this.filters = filters;
-    this.shown = PAGE_SIZE;
+    return this.load();
   }
 
-  showMore() {
-    this.shown += PAGE_SIZE;
+  /** The search text shows at once; the list follows after the last keystroke. */
+  setSearch(q: string) {
+    if (q === this.filters.q) return;
+    this.filters = { ...this.filters, q };
+    clearTimeout(this.#debounce);
+    this.#debounce = setTimeout(() => void this.list.load(), USER_SEARCH_DEBOUNCE_MS);
   }
 
   dispose() {
-    this.users.dispose();
+    clearTimeout(this.#debounce);
+    this.list.dispose();
   }
 
-  #merge(user: User, change: string) {
-    const current = this.users.value;
-    if (!current || change === "revoke") return;
-    const rest = current.filter((item) => item.id !== user.id);
-    this.users.set([...rest, user]);
+  /**
+   * An action's answer: a row that still matches the filters is replaced in
+   * place; one that no longer does leaves the list (`total` and the next
+   * page's offset follow, so "Show more" skips no one). A new account that
+   * matches is shown at the top.
+   */
+  #merge(user: User, change: UserChange) {
+    if (change === "revoke") return;
+    const matches = matchesUserFilters(user, this.filters);
+    if (change === "create") {
+      if (matches) this.list.prepend(user);
+      return;
+    }
+    if (matches) this.list.replace(user.id, user);
+    else this.list.remove(user.id);
   }
 }

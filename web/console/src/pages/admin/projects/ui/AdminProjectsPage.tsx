@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { observer } from "mobx-react-lite";
 import { Link, useSearchParams } from "react-router";
 import { useApi } from "@/shared/api";
-import { routeById } from "@/shared/config";
+import { DIRECTORY_QUERY_MAX_LENGTH, routeById } from "@/shared/config";
 import { useI18n } from "@/shared/i18n";
 import { formatDateTime, usePageStore } from "@/shared/lib";
 import { EmptyState, ErrorState, Field, Input, LoadMore, Loading, PageHeader, Select, Table, type TableColumn } from "@/shared/ui";
@@ -21,29 +21,32 @@ export const AdminProjectsPage = observer(function AdminProjectsPage() {
   const [params, setParams] = useSearchParams();
   const query = params.toString();
   const store = usePageStore(() => new AdminProjectsStore(api, projectFiltersFromQuery(params)), []);
-  useEffect(() => store.setFilters(projectFiltersFromQuery(new URLSearchParams(query))), [store, query]);
+  // Back, forward or a link changed the query: the store takes it (a no-op for its own writes).
+  useEffect(() => void store.setFilters(projectFiltersFromQuery(new URLSearchParams(query))), [store, query]);
   const write = (filters: ProjectFilters) => {
-    store.setFilters(filters);
+    if (filters.q !== store.filters.q) store.setSearch(filters.q);
+    else void store.setFilters(filters);
     setParams(queryFromProjectFilters(filters), { replace: true });
   };
-  const { projects } = store;
+  const { list } = store;
   return (
     <div className="page admin-projects-page" data-testid={ROOT}>
       <PageHeader title={t("adminProjects.title")} description={t("adminProjects.description")} />
       <ProjectFilterBar filters={store.filters} onChange={write} />
-      <section className="admin-projects-results" aria-busy={projects.view === "loading"}>
-        <p className="sr-only" role="status" data-testid="admin-projects-count">
-          {projects.view === "ready" ? t("adminProjects.count", { count: store.matching.length }) : ""}
+      <section className="admin-projects-results" aria-busy={list.view === "loading"}>
+        <p className="muted small" role="status" data-testid="admin-projects-count" data-total={store.total ?? undefined}>
+          {list.view === "filled" && store.total !== null ? t("adminProjects.shownOf", { shown: list.items.length, total: store.total }) : ""}
         </p>
-        {projects.view === "loading" && <Loading label={t("common.loading")} data-testid="admin-projects-loading" />}
-        {projects.view === "error" && <ErrorState error={projects.error} onRetry={store.load} data-testid="admin-projects-error" />}
-        {projects.view === "ready" && store.matching.length === 0 && (store.filtered
+        {list.view === "loading" && <Loading label={t("common.loading")} data-testid="admin-projects-loading" />}
+        {list.view === "error" && <ErrorState error={list.error} onRetry={store.load} data-testid="admin-projects-error" />}
+        {list.view === "empty" && (store.filtered
           ? <EmptyState title={t("adminProjects.emptyFiltered")} data-testid="admin-projects-empty-filtered" />
           : <EmptyState title={t("adminProjects.empty")} hint={t("adminProjects.emptyHint")} data-testid="admin-projects-empty" />)}
-        {projects.view === "ready" && store.matching.length > 0 && (
+        {list.view === "filled" && (
           <>
-            <ProjectsTable rows={store.visible} />
-            <LoadMore shown={store.visible.length} hasMore={store.hasMore} onLoadMore={store.showMore} testId="admin-projects-load-more" />
+            <ProjectsTable rows={list.items} />
+            <LoadMore shown={list.items.length} hasMore={list.hasMore} loading={list.loadingMore} error={list.moreError}
+              onLoadMore={() => void list.loadMore()} testId="admin-projects-load-more" />
           </>
         )}
       </section>
@@ -57,7 +60,8 @@ function ProjectFilterBar({ filters, onChange }: { filters: ProjectFilters; onCh
     <form className="admin-projects-filters" role="search" aria-label={t("adminProjects.filters")} data-testid="admin-projects-filters"
       onSubmit={(event) => event.preventDefault()}>
       <Field id="admin-projects-search" label={t("adminProjects.filter.search")}>
-        <Input id="admin-projects-search" type="search" value={filters.q} autoComplete="off" spellCheck={false} data-testid="admin-projects-search-input"
+        <Input id="admin-projects-search" type="search" value={filters.q} maxLength={DIRECTORY_QUERY_MAX_LENGTH} autoComplete="off" spellCheck={false} data-testid="admin-projects-search-input"
+          placeholder={t("adminProjects.filter.searchPlaceholder")}
           onChange={(event) => onChange({ ...filters, q: event.target.value })} />
       </Field>
       <Field id="admin-projects-access" label={t("adminProjects.filter.access")}>

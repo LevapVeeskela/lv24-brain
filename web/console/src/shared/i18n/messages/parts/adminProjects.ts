@@ -8,7 +8,6 @@ export const adminProjectsEn = {
   "adminProjects.filter.anyAccess": "Any access",
   "adminProjects.access.restricted": "Members only",
   "adminProjects.access.open": "Open",
-  "adminProjects.count": "{count, plural, one {# project} other {# projects}}",
   "adminProjects.caption": "Projects",
   "adminProjects.empty": "There are no projects yet.",
   "adminProjects.emptyHint": "A project appears when a machine or a user registers it.",
@@ -63,6 +62,9 @@ export const adminProjectsEn = {
   "adminProjects.reload": "Reload",
   "adminProjects.add.firstTitle": "Add {name} as the first member?",
   "adminProjects.add.firstConsequence": "The project is restricted and has no members: only administrators can use it now. This user becomes the first member with access.",
+  "adminProjects.add.disabledHint": "This account is disabled. It can be added, but the membership grants nothing until the account is enabled; access starts then.",
+  "adminProjects.shownOf": "Showing {shown} of {total}",
+  "adminProjects.filter.searchPlaceholder": "Id or name",
 } as const;
 
 type AdminProjectsMessages = Record<keyof typeof adminProjectsEn, string>;
@@ -76,7 +78,6 @@ export const adminProjectsRu = {
   "adminProjects.filter.anyAccess": "Любой доступ",
   "adminProjects.access.restricted": "Только участники",
   "adminProjects.access.open": "Открыт",
-  "adminProjects.count": "{count, plural, one {# проект} few {# проекта} many {# проектов} other {# проекта}}",
   "adminProjects.caption": "Проекты",
   "adminProjects.empty": "Проектов пока нет.",
   "adminProjects.emptyHint": "Проект появляется, когда его регистрирует машина или пользователь.",
@@ -131,6 +132,9 @@ export const adminProjectsRu = {
   "adminProjects.reload": "Обновить",
   "adminProjects.add.firstTitle": "Добавить {name} первым участником?",
   "adminProjects.add.firstConsequence": "Проект ограничен, и участников нет: сейчас им пользуются только администраторы. Этот пользователь станет первым участником с доступом.",
+  "adminProjects.add.disabledHint": "Эта учётная запись отключена. Её можно добавить, но членство ничего не даёт, пока учётную запись не включат; доступ появится после включения.",
+  "adminProjects.shownOf": "Показано {shown} из {total}",
+  "adminProjects.filter.searchPlaceholder": "Идентификатор или название",
 } as const satisfies AdminProjectsMessages;
 
 export const adminProjectsZh = {
@@ -142,7 +146,6 @@ export const adminProjectsZh = {
   "adminProjects.filter.anyAccess": "任意访问",
   "adminProjects.access.restricted": "仅限成员",
   "adminProjects.access.open": "开放",
-  "adminProjects.count": "{count, plural, other {# 个项目}}",
   "adminProjects.caption": "项目",
   "adminProjects.empty": "尚无项目。",
   "adminProjects.emptyHint": "当机器或用户注册项目后，它会出现在这里。",
@@ -197,4 +200,7 @@ export const adminProjectsZh = {
   "adminProjects.reload": "重新加载",
   "adminProjects.add.firstTitle": "将 {name} 添加为第一个成员？",
   "adminProjects.add.firstConsequence": "该项目受限且没有成员：目前只有管理员可以使用。此用户将成为第一个有访问权限的成员。",
+  "adminProjects.add.disabledHint": "该账户已停用。可以添加，但在账户启用之前成员资格不授予任何权限；启用后才开始拥有访问权限。",
+  "adminProjects.shownOf": "显示 {shown} / 共 {total}",
+  "adminProjects.filter.searchPlaceholder": "ID 或名称",
 } as const satisfies AdminProjectsMessages;

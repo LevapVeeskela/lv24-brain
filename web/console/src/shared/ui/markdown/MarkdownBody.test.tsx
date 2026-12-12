@@ -90,36 +90,39 @@ describe("MarkdownBody", () => {
 });
 
 describe("inline scanner performance", () => {
-  const time = (input: string): number => {
-    const start = performance.now();
-    parseInline(input);
-    return performance.now() - start;
-  };
+  /**
+   * Steps, not milliseconds: each delimiter table costs one step per character,
+   * each table lookup and each main-loop iteration one step. A linear scanner
+   * needs a constant number per character (8 today); anything that makes it
+   * quadratic needs a number per character that grows with the input.
+   */
+  const STEPS_PER_CHAR = 12;
   const adversarial: Array<[string, (n: number) => string]> = [
     ["[ repeated", (n) => "[".repeat(n)],
-    ["![ repeated", (n) => "![".repeat(n)],
-    ["[a]( repeated", (n) => "[a](".repeat(n / 2)],
+    ["![ repeated", (n) => "![".repeat(n / 2)],
+    ["[a]( repeated", (n) => "[a](".repeat(n / 4)],
     ["backticks", (n) => "`".repeat(n)],
-    ["unclosed label", (n) => `[${"a".repeat(n)}`],
+    ["unclosed label", (n) => `[${"a".repeat(n - 1)}`],
+    ["many links", (n) => "[a](b) ".repeat(Math.floor(n / 7))],
+    ["many code spans", (n) => "`x` ".repeat(n / 4)],
   ];
 
-  it.each(adversarial)("%s at 200k stays well under 250 ms", (_name, make) => {
-    parseInline(make(1000));
-    expect(time(make(200_000))).toBeLessThan(250);
+  it.each(adversarial)("%s: at most a constant number of steps per character, at n and 4n", (_name, make) => {
+    for (const n of [50_000, 200_000]) {
+      const input = make(n);
+      const meter = { steps: 0 };
+      const tokens = parseInline(input, meter);
+      expect(meter.steps).toBeLessThanOrEqual(STEPS_PER_CHAR * input.length);
+      expect(tokens.length).toBeLessThanOrEqual(input.length);
+    }
   });
 
-  // The scanner is called directly, so the 1 MiB body cut does not apply. 1M and 4M
-  // characters make the linear time measurable (tens of ms) without a timer floor.
-  it.each(adversarial)("%s grows linearly (4x input, under 8x time)", (_name, make) => {
-    const best = (n: number) => {
-      const input = make(n);
-      parseInline(input);
-      return Math.min(...Array.from({ length: 3 }, () => time(input)));
-    };
-    const small = best(1_000_000);
-    const large = best(4_000_000);
-    expect(small).toBeGreaterThan(0);
-    // Linear is ~4x the time, quadratic ~16x: 8x separates the two.
-    expect(large).toBeLessThanOrEqual(small * 8);
+  // The step counts prove linearity; this only catches a hang. 1M characters take tens of
+  // milliseconds, so 5 s is about a hundredfold margin even on a loaded machine.
+  it("does not hang on 1M adversarial characters (generous wall-clock guard)", () => {
+    const input = "[a](".repeat(250_000);
+    const start = performance.now();
+    parseInline(input);
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 });

@@ -1,10 +1,10 @@
-import { expectBody, expectNoContent, type ApiClient, type paths } from "@/shared/api";
-import { InvalidAnswerError, boolOf, fieldsOf, itemsOf, numberOf, textOf, timeOf } from "@/shared/lib";
+import { expectBody, expectNoContent, type ApiClient, type components, type paths } from "@/shared/api";
+import { InvalidAnswerError, boolOf, fieldsOf, itemsOf, numberOf, textOf, timeOf, totalOf } from "@/shared/lib";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Assert<T extends true> = T;
 
-/** A user's role inside a restricted project; it never raises the global role (S4). */
+/** A user's role inside a restricted project; a global viewer stays read-only whatever it is (S4). */
 export const PROJECT_ROLES = ["viewer", "member", "maintainer"] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 type ServerMemberRole = paths["/v1/projects/{id}/members/{user}"]["put"]["requestBody"]["content"]["application/json"]["role"];
@@ -31,6 +31,13 @@ export interface ProjectMember {
   createdAt: string;
   updatedAt: string;
 }
+
+type ServerMember = components["schemas"]["ProjectMember"];
+type ServerAccess = components["schemas"]["ProjectAccess"];
+/** Fails typecheck when a member field the console reads leaves the server's ProjectMember schema. */
+export type ProjectMemberMatchesServer = Assert<Same<keyof ProjectMember, Exclude<keyof ServerMember, "projectId">>>;
+/** `members` is the schema's `items`. */
+export type ProjectAccessMatchesServer = Assert<Same<Exclude<keyof ProjectAccess, "members"> | "items", keyof ServerAccess>>;
 
 /** GET /v1/projects/{id}/members: the restriction flag and the members. */
 export interface ProjectAccess {
@@ -64,10 +71,25 @@ export function toProjectAccess(value: unknown): ProjectAccess {
   };
 }
 
-/** The projects the caller can read; an admin reads every project. The server pages nothing here. */
+/** Every project the caller can read, unpaged (no `limit`); an admin reads every project. */
 export async function listProjectSummaries(api: ApiClient, signal?: AbortSignal): Promise<ProjectSummary[]> {
   const body = await expectBody(api.GET("/v1/projects", { signal }));
   return itemsOf(body, () => new InvalidAnswerError("project list")).map(toProjectSummary);
+}
+
+/**
+ * Projects matching `q` (id or name, case-insensitive substring) and `total`
+ * before paging; without `limit` the server answers every match.
+ */
+export async function searchProjects(
+  api: ApiClient, query: { q?: string; limit?: number; offset?: number }, signal?: AbortSignal,
+): Promise<{ items: ProjectSummary[]; total: number }> {
+  const body = await expectBody(api.GET("/v1/projects", {
+    params: { query: { ...(query.limit !== undefined ? { limit: query.limit } : {}), ...(query.offset ? { offset: query.offset } : {}), ...(query.q ? { q: query.q } : {}) } },
+    signal,
+  }));
+  const invalid = () => new InvalidAnswerError("project list");
+  return { items: itemsOf(body, invalid).map(toProjectSummary), total: totalOf(body, invalid) };
 }
 
 export async function getProjectSummary(api: ApiClient, id: string, signal?: AbortSignal): Promise<ProjectSummary> {

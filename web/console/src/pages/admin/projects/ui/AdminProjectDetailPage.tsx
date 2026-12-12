@@ -10,7 +10,7 @@ import {
 } from "@/shared/ui";
 import { isSafeSegment } from "@/entities/record";
 import { PROJECT_ROLES, isProjectRole, useProjectRoleLabel, type ProjectMember, type ProjectRole, type ProjectSummary } from "@/entities/project";
-import { UserSelect, knownRole, needsSuperadmin } from "@/entities/user";
+import { UserDisabledBadge, UserSelect, isDisabled, knownRole, needsSuperadmin } from "@/entities/user";
 import { AdminProjectDetailStore, type ProjectActionResult } from "../model/AdminProjectDetailStore";
 import { INVALID_PROJECT_ADDRESS } from "../model/address";
 import { ProjectAccessBadge } from "./ProjectAccessBadge";
@@ -128,7 +128,10 @@ const MembersTable = observer(function MembersTable({ store, dialogOpen, onRole,
     return <EmptyState title={t("adminProjects.members.empty")} hint={t(store.restricted ? "adminProjects.members.emptyRestricted" : "adminProjects.members.emptyOpen")} data-testid="admin-project-members-empty" />;
   }
   const name = (row: ProjectMember) => (
-    <Link to={`/admin/users/${encodeURIComponent(row.userId)}`} data-testid="admin-project-member-link"><bdi>{store.userName(row.userId, row.login)}</bdi></Link>
+    <span className="admin-project-member-name">
+      <Link to={`/admin/users/${encodeURIComponent(row.userId)}`} data-testid="admin-project-member-link"><bdi>{store.userName(row.userId, row.login)}</bdi></Link>
+      <UserDisabledBadge disabledAt={store.userOf(row.userId)?.disabledAt ?? ""} data-testid="admin-project-member-disabled" />
+    </span>
   );
   const columns: TableColumn<ProjectMember>[] = [
     { id: "name", header: t("adminProjects.members.column.user"), cell: name, hideInCard: true },
@@ -163,6 +166,7 @@ const AddMember = observer(function AddMember({ store, onAdd }: { store: AdminPr
   // Once added, the user is a member and leaves the picker.
   const userId = store.memberIds.has(picked) ? "" : picked;
   const failure = store.errorOf("add");
+  const pickedUser = userId ? store.userOf(userId) : undefined;
   return (
     <form className="admin-project-add" aria-label={t("adminProjects.add.title")} data-testid="admin-project-add-form"
       onSubmit={(event) => {
@@ -178,6 +182,7 @@ const AddMember = observer(function AddMember({ store, onAdd }: { store: AdminPr
             ? { note: t("adminProjects.add.adminNote"), disabled: true }
             : user.role === "viewer" ? { note: t("adminProjects.add.viewerNote") } : undefined} />
       </Field>
+      {pickedUser && isDisabled(pickedUser) && <Notice variant="info" data-testid="admin-project-add-disabled-hint">{t("adminProjects.add.disabledHint")}</Notice>}
       <Field id="admin-project-add-role" label={t("adminProjects.add.role")}>
         <Select id="admin-project-add-role" value={role} data-testid="admin-project-add-role-select"
           onChange={(event) => { if (isProjectRole(event.target.value)) setRole(event.target.value); }}>

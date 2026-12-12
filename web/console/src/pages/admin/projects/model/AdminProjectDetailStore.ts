@@ -49,8 +49,13 @@ export class AdminProjectDetailStore {
     return new Set((this.access.value?.members ?? []).map((member) => member.userId));
   }
 
+  /** The account behind a member or a picked id, when the user list is loaded. */
+  userOf(userId: string): User | undefined {
+    return this.users.value?.find((item) => item.id === userId);
+  }
+
   userName(userId: string, login = ""): string {
-    const user = this.users.value?.find((item) => item.id === userId);
+    const user = this.userOf(userId);
     return user ? userLabel(user) : login || userId;
   }
 

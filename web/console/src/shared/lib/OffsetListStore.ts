@@ -66,6 +66,11 @@ export class OffsetListStore<Item> {
   moreError: unknown = null;
   /** A reload failed: the old rows stay; show it inline (for example a Notice). */
   refreshError: unknown = null;
+  /**
+   * `total` of the last page the list kept (never of a cancelled answer), or
+   * null when the server sends none; `remove` and `prepend` keep it in step.
+   */
+  total: number | null = null;
   readonly #loader: PageLoader<Item>;
   readonly #options: Required<OffsetListOptions<Item>>;
   #controller: AbortController | null = null;
@@ -76,7 +81,7 @@ export class OffsetListStore<Item> {
     makeObservable(this, {
       items: observableRef, offset: observable, hasMore: observable, status: observable,
       loadingMore: observable, refreshing: observable, error: observableRef, moreError: observableRef,
-      refreshError: observableRef, view: computed,
+      refreshError: observableRef, total: observable, view: computed,
       load: actionBound, loadMore: actionBound, reload: actionBound, dispose: actionBound,
       replace: actionBound, remove: actionBound, prepend: actionBound, append: actionBound,
     });
@@ -98,6 +103,7 @@ export class OffsetListStore<Item> {
     this.refreshError = null;
     this.refreshing = false;
     this.loadingMore = false;
+    this.total = null;
     return this.#request(this.#options.pageSize, 0, (page) => {
       this.#show(this.#unique(page.items, []), page.items.length, this.#hasMore(page, page.items.length, this.#options.pageSize));
       this.status = "ready";
@@ -149,6 +155,7 @@ export class OffsetListStore<Item> {
     if (kept.length === this.items.length) return;
     this.items = kept;
     this.offset = Math.max(0, this.offset - 1);
+    if (this.total !== null) this.total = Math.max(0, this.total - 1);
   }
 
   /**
@@ -158,8 +165,10 @@ export class OffsetListStore<Item> {
    */
   prepend(row: Item): void {
     const key = this.#options.keyOf(row);
+    const known = this.items.some((item) => this.#options.keyOf(item) === key);
     this.items = [row, ...this.items.filter((item) => this.#options.keyOf(item) !== key)];
     this.offset += 1;
+    if (this.total !== null && !known) this.total += 1;
     if (this.status !== "ready") this.status = "ready";
   }
 
@@ -215,7 +224,10 @@ export class OffsetListStore<Item> {
     try {
       const page = await this.#loader({ limit, offset, signal: controller.signal });
       if (controller.signal.aborted) return;
-      runInAction(() => done(page));
+      runInAction(() => {
+        done(page);
+        if (page.total !== undefined) this.total = page.total;
+      });
     } catch (failure) {
       if (controller.signal.aborted || isAbort(failure)) return;
       runInAction(() => failed(toLoadError(failure)));

@@ -1,10 +1,10 @@
+import { DIRECTORY_QUERY_MAX_LENGTH } from "@/shared/config";
 import type { ProjectSummary } from "@/entities/project";
-import { matchesSearch } from "@/shared/lib";
 
 export const PROJECT_ACCESS_FILTERS = ["restricted", "open"] as const;
 export type ProjectAccessFilter = (typeof PROJECT_ACCESS_FILTERS)[number];
 
-/** The projects list's filters, kept in the URL (`q`, `access`). The server filters nothing here. */
+/** The projects list's filters, kept in the URL (`q`, `access`). The server searches `q`; `access` is applied here. */
 export interface ProjectFilters {
   q: string;
   access: ProjectAccessFilter | "";
@@ -16,18 +16,15 @@ const isAccessFilter = (value: string): value is ProjectAccessFilter => (PROJECT
 
 export function projectFiltersFromQuery(params: URLSearchParams): ProjectFilters {
   const access = params.get("access") ?? "";
-  return { q: (params.get("q") ?? "").slice(0, 200), access: isAccessFilter(access) ? access : "" };
+  return { q: (params.get("q") ?? "").slice(0, DIRECTORY_QUERY_MAX_LENGTH), access: isAccessFilter(access) ? access : "" };
 }
 
 export function queryFromProjectFilters(filters: ProjectFilters): Record<string, string> {
-  return { ...(filters.q.trim() ? { q: filters.q } : {}), ...(filters.access ? { access: filters.access } : {}) };
+  return { ...(filters.q ? { q: filters.q } : {}), ...(filters.access ? { access: filters.access } : {}) };
 }
 
 export const sameProjectFilters = (a: ProjectFilters, b: ProjectFilters) => a.q === b.q && a.access === b.access;
 
-export function filterProjects(projects: readonly ProjectSummary[], filters: ProjectFilters): ProjectSummary[] {
-  return projects
-    .filter((project) => !filters.access || (filters.access === "restricted") === project.restricted)
-    .filter((project) => matchesSearch(filters.q, [project.id, project.name]))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
+/** Whether the project passes the access filter (the server has none). */
+export const matchesAccess = (project: Pick<ProjectSummary, "restricted">, access: ProjectAccessFilter | "") =>
+  !access || (access === "restricted") === project.restricted;

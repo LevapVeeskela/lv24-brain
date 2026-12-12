@@ -12,7 +12,7 @@ useDom(1280);
 const USERS = [
   { id: "u-admin", login: "admin", displayName: "Admin", role: "admin" },
   { id: "u-carol", login: "carol", displayName: "Carol", role: "member" },
-  { id: "u-root", login: "root", displayName: "Root", role: "superadmin" },
+  { id: "u-root", login: "root", displayName: "Root", role: "superadmin", disabledAt: "2026-12-01T10:00:00Z" },
 ];
 const MACHINES = [
   { id: "m-1", userId: "u-carol", name: "laptop", status: "active", revision: 3 },
@@ -46,6 +46,16 @@ describe("admin machines page", () => {
     // Carol's active machine and the admin's own machine.
     expect(screen.getAllByTestId("admin-machines-revoke-btn")).toHaveLength(2);
     expect(screen.getByTestId("admin-machines-row-superadmin-only")).toBeTruthy();
+  });
+
+  it("marks a disabled owner in the owner column and in the owner filter", async () => {
+    open("/admin/machines");
+    await screen.findByTestId("admin-machines-table");
+    await waitFor(() => expect(screen.getAllByTestId("admin-machines-row-owner-disabled")).toHaveLength(1));
+    const picker = screen.getByTestId("admin-machines-user-select") as HTMLSelectElement;
+    await waitFor(() => expect(picker.options.length).toBe(4));
+    expect([...picker.options].find((option) => option.value === "u-root")?.textContent).toBe("Root (root) — Disabled");
+    expect([...picker.options].find((option) => option.value === "u-carol")?.textContent).toBe("Carol (carol)");
   });
 
   it("filters by owner through the address", async () => {

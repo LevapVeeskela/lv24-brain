@@ -44,3 +44,10 @@ export function itemsOf(value: unknown, invalid: () => Error): unknown[] {
  * fails typecheck where it is read.
  */
 export type Unchecked<T> = { readonly [K in keyof T]-?: unknown };
+
+/** `total` of a paged list answer: a non-negative integer, else the error `invalid()` makes. */
+export function totalOf(value: unknown, invalid: () => Error): number {
+  const total = fieldsOf(value, invalid).total;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0) throw invalid();
+  return total;
+}

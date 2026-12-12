@@ -2,9 +2,11 @@ import { makeAutoObservable, runInAction } from "mobx";
 import { ApiError, type ApiClient } from "@/shared/api";
 import type { Role } from "@/shared/config";
 import { toLoadError } from "@/shared/lib";
-import { changeUserRole, createUser, getUser, revokeUserSessions, type NewUser, type User } from "@/entities/user";
+import { changeUserRole, createUser, getUser, revokeUserSessions, setUserDisabled, type NewUser, type User } from "@/entities/user";
 
-export type UserAction = "create" | "role" | "revoke";
+export type UserAction = "create" | "role" | "revoke" | "disable" | "enable";
+/** Writes pinned to the revision read: a 409 conflict re-reads the user for a second confirmation. */
+const PINNED: readonly UserAction[] = ["role", "disable", "enable"];
 /** What `onChanged` hears: an action's answer, or a user read again after a stale write. */
 export type UserChange = UserAction | "refresh";
 
@@ -49,6 +51,11 @@ export class UserActions {
     return this.#run("role", user.id, () => changeUserRole(this.#api, user, role));
   }
 
+  /** Disables or enables the account (the dialog said what that does). */
+  setDisabled(user: User, disabled: boolean): Promise<User | null> {
+    return this.#run(disabled ? "disable" : "enable", user.id, () => setUserDisabled(this.#api, user, disabled));
+  }
+
   revokeSessions(user: User): Promise<User | null> {
     return this.#run("revoke", user.id, () => revokeUserSessions(this.#api, user.id).then(() => user));
   }
@@ -78,7 +85,7 @@ export class UserActions {
       return user;
     } catch (error) {
       const failure = toLoadError(error);
-      const refreshed = action === "role" && isStale(failure) ? await this.#refresh(userId) : false;
+      const refreshed = PINNED.includes(action) && isStale(failure) ? await this.#refresh(userId) : false;
       runInAction(() => {
         this.failure = { action, userId, error: failure, refreshed };
       });

@@ -1,5 +1,6 @@
+import { useI18n } from "@/shared/i18n";
 import { Select } from "@/shared/ui";
-import { userLabel, type User } from "../api/userApi";
+import { isDisabled, userLabel, type User } from "../api/userApi";
 
 export interface UserSelectProps {
   id: string;
@@ -16,8 +17,13 @@ export interface UserSelectProps {
   "data-testid"?: string;
 }
 
-/** A user picker over a list read by the page; a chosen id missing from the list stays selectable. */
+/**
+ * A user picker over a list read by the page; a chosen id missing from the
+ * list stays selectable. A disabled account is always marked (it stays
+ * selectable unless `describe` says otherwise).
+ */
 export function UserSelect({ id, users, value, onChange, emptyLabel, disabled, exclude, describe, "data-testid": testId }: UserSelectProps) {
+  const { t } = useI18n();
   const offered = users.filter((user) => !exclude?.has(user.id) || user.id === value);
   const missing = value !== "" && !offered.some((user) => user.id === value);
   return (
@@ -27,9 +33,10 @@ export function UserSelect({ id, users, value, onChange, emptyLabel, disabled, e
       {offered.map((user) => {
         const name = user.login && user.displayName && user.login !== user.displayName ? `${userLabel(user)} (${user.login})` : userLabel(user);
         const extra = describe?.(user);
+        const notes = [isDisabled(user) ? t("user.disabled") : "", extra?.note ?? ""].filter(Boolean);
         return (
-          <option key={user.id} value={user.id} disabled={extra?.disabled === true && user.id !== value}>
-            {extra?.note ? `${name} — ${extra.note}` : name}
+          <option key={user.id} value={user.id} disabled={extra?.disabled === true && user.id !== value} data-state={isDisabled(user) ? "disabled" : undefined}>
+            {notes.length > 0 ? `${name} — ${notes.join(", ")}` : name}
           </option>
         );
       })}

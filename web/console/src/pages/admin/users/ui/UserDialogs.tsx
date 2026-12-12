@@ -3,7 +3,7 @@ import { observer } from "mobx-react-lite";
 import type { Role } from "@/shared/config";
 import { useI18n } from "@/shared/i18n";
 import { ConfirmDialog, CopyButton, ErrorState, Field, Input, Isolated, Notice, Select, slot } from "@/shared/ui";
-import { AUTH_SOURCES, grantableRoles, useRoleLabel, userLabel, type AuthSource, type User } from "@/entities/user";
+import { AUTH_SOURCES, grantableRoles, isDisabled, useRoleLabel, userLabel, type AuthSource, type User } from "@/entities/user";
 import { generatePassword, loginProblem, MAX_PASSWORD_BYTES, MIN_PASSWORD_BYTES, passwordProblem } from "../model/password";
 import { userRefusalKey } from "../model/refusal";
 import type { UserAction, UserActions } from "../model/UserActions";
@@ -144,6 +144,30 @@ export const RevokeSessionsDialog = observer(function RevokeSessionsDialog({ act
       <p>{t("adminUsers.revoke.keeps")}</p>
       {self && <Notice variant="warning" data-testid="admin-users-revoke-self">{t("adminUsers.revoke.self")}</Notice>}
       <ActionFailure error={actions.errorOf("revoke", user.id)} action="revoke" testId="admin-users-revoke-error" />
+    </ConfirmDialog>
+  );
+});
+
+/**
+ * Disables an enabled account or enables a disabled one (docs/security.md
+ * § "Disabled accounts"). Never offered for your own account. A stale write
+ * (409 conflict) re-reads the account: the dialog then shows its current
+ * state and asks again.
+ */
+export const StateDialog = observer(function StateDialog({ actions, user, onClose }: { actions: UserActions; user: User; onClose: () => void }) {
+  const { t } = useI18n();
+  const disable = !isDisabled(user);
+  const action = disable ? "disable" : "enable";
+  return (
+    <ConfirmDialog open danger={disable}
+      title={<Isolated text={t(disable ? "adminUsers.disable.title" : "adminUsers.enable.title", { name: slot(0) })} values={[userLabel(user)]} />}
+      confirmLabel={t(disable ? "adminUsers.disable.confirm" : "adminUsers.enable.confirm")} cancelLabel={t("common.cancel")} busy={actions.busy === action}
+      onCancel={onClose} onConfirm={() => void actions.setDisabled(user, disable).then((done) => { if (done) onClose(); })}
+      data-testid={`admin-users-${action}-dialog`} confirmTestId={`admin-users-${action}-confirm-btn`} cancelTestId={`admin-users-${action}-cancel-btn`}>
+      <p data-testid="admin-users-state-consequence">{t(disable ? "adminUsers.disable.consequence" : "adminUsers.enable.consequence")}</p>
+      {disable && <p data-testid="admin-users-state-keeps">{t("adminUsers.disable.keeps")}</p>}
+      <ActionFailure error={actions.failure?.userId === user.id && (actions.failure.action === "disable" || actions.failure.action === "enable") ? actions.failure.error : null}
+        refreshed={actions.refreshedOf("disable", user.id) || actions.refreshedOf("enable", user.id)} action={action} testId="admin-users-state-error" />
     </ConfirmDialog>
   );
 });

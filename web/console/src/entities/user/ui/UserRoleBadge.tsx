@@ -1,5 +1,5 @@
 import { useI18n, type MessageKey } from "@/shared/i18n";
-import { ownValue } from "@/shared/lib";
+import { formatDateTime, ownValue } from "@/shared/lib";
 import { Badge, type BadgeTone } from "@/shared/ui";
 
 const ROLE_META: Readonly<Record<string, { key: MessageKey; tone: BadgeTone }>> = {
@@ -33,4 +33,15 @@ export function useAuthSourceLabel(): (source: string) => string {
     const key = ownValue(SOURCE_KEY, source);
     return key ? t(key) : source || t("user.authSource.unknown");
   };
+}
+
+/** Marks a disabled account (nothing while it is enabled); the date is in the title. */
+export function UserDisabledBadge({ disabledAt, "data-testid": testId }: { disabledAt: string; "data-testid"?: string }) {
+  const { t, locale } = useI18n();
+  if (!disabledAt) return null;
+  return (
+    <Badge tone="danger" data-testid={testId} data-state="disabled" title={t("user.disabledSince", { at: formatDateTime(disabledAt, locale) })}>
+      {t("user.disabled")}
+    </Badge>
+  );
 }

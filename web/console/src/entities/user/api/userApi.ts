@@ -1,6 +1,6 @@
-import { expectBody, expectNoContent, type ApiClient, type components } from "@/shared/api";
+import { expectBody, expectNoContent, type ApiClient, type components, type paths } from "@/shared/api";
 import { isRole, type Role } from "@/shared/config";
-import { InvalidAnswerError, fieldsOf, itemsOf, numberOf, textOf, timeOf } from "@/shared/lib";
+import { InvalidAnswerError, fieldsOf, itemsOf, numberOf, textOf, timeOf, totalOf } from "@/shared/lib";
 
 type ServerUser = components["schemas"]["User"];
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -13,7 +13,17 @@ export const AUTH_SOURCES = ["local", "oidc"] as const;
 export type AuthSource = (typeof AUTH_SOURCES)[number];
 export type AuthSourcesMatchServer = Assert<Same<AuthSource, NonNullable<ServerUser["authSource"]>>>;
 
-/** A user account (GET /v1/users). The server stores no disabled state. */
+/** The account states GET /v1/users filters by (`state=`). */
+export const USER_STATES = ["enabled", "disabled"] as const;
+export type UserState = (typeof USER_STATES)[number];
+type ServerUserState = NonNullable<NonNullable<paths["/v1/users"]["get"]["parameters"]["query"]>["state"]>;
+export type UserStatesMatchServer = Assert<Same<UserState, ServerUserState>>;
+export const isUserState = (value: string): value is UserState => (USER_STATES as readonly string[]).includes(value);
+
+/** Fails typecheck when a field the console reads leaves the server's User schema. */
+export type UserFieldsMatchServer = Assert<Same<keyof User, keyof ServerUser>>;
+
+/** A user account (GET /v1/users). */
 export interface User {
   id: string;
   login: string;
@@ -24,7 +34,12 @@ export interface User {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  /** When the account was disabled; "" while it is enabled (the server omits the field then). */
+  disabledAt: string;
 }
+
+/** A disabled account: every credential refuses, its data stays. */
+export const isDisabled = (user: Pick<User, "disabledAt">): boolean => user.disabledAt !== "";
 
 export function toUser(value: unknown): User {
   const raw = fieldsOf(value, () => new InvalidAnswerError("user"));
@@ -33,13 +48,35 @@ export function toUser(value: unknown): User {
   return {
     id, login: textOf(raw.login), displayName: textOf(raw.displayName), role: textOf(raw.role),
     authSource: textOf(raw.authSource), revision: numberOf(raw.revision), createdAt: timeOf(raw.createdAt), updatedAt: timeOf(raw.updatedAt),
+    disabledAt: timeOf(raw.disabledAt),
   };
 }
 
-/** Every account; the server pages and filters nothing here. */
+/**
+ * Every account, unpaged (no `limit`: the server answers the whole list), for
+ * pickers that offer all users. The users page pages with `searchUsers`.
+ */
 export async function listUsers(api: ApiClient, signal?: AbortSignal): Promise<User[]> {
   const body = await expectBody(api.GET("/v1/users", { signal }));
   return itemsOf(body, () => new InvalidAnswerError("user list")).map(toUser);
+}
+
+export interface UserQuery {
+  /** Login or display name, case-insensitive substring (server side). */
+  q?: string;
+  role?: Role;
+  state?: UserState;
+  limit: number;
+  offset: number;
+}
+
+/** One page of accounts and `total`, the number matching the filters before paging. */
+export async function searchUsers(api: ApiClient, query: UserQuery, signal?: AbortSignal): Promise<{ items: User[]; total: number }> {
+  const body = await expectBody(api.GET("/v1/users", {
+    params: { query: { limit: query.limit, offset: query.offset, ...(query.q ? { q: query.q } : {}), ...(query.role ? { role: query.role } : {}), ...(query.state ? { state: query.state } : {}) } },
+    signal,
+  }));
+  return { items: itemsOf(body, () => new InvalidAnswerError("user list")).map(toUser), total: totalOf(body, () => new InvalidAnswerError("user list")) };
 }
 
 export async function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promise<User> {
@@ -67,15 +104,65 @@ export async function createUser(api: ApiClient, user: NewUser): Promise<User> {
   return toUser(body);
 }
 
-/**
- * Changes the role, pinned to the revision read (a concurrent change is 409
- * conflict). openapi.json declares no request body for this PATCH, so the
- * typed client cannot express it; the body is the handler's updateUserRequest.
- */
+/** Changes the role, pinned to the revision read (a concurrent change is 409 conflict). */
 export async function changeUserRole(api: ApiClient, user: Pick<User, "id" | "revision">, role: Role): Promise<User> {
-  const patch: { role: Role; revision?: number } = { role, ...(user.revision ? { revision: user.revision } : {}) };
-  const body = await expectBody(api.PATCH("/v1/users/{id}", { params: { path: { id: user.id } }, body: patch as never }));
+  const body = await expectBody(api.PATCH("/v1/users/{id}", {
+    params: { path: { id: user.id } }, body: { role, ...(user.revision ? { revision: user.revision } : {}) },
+  }));
   return toUser(body);
+}
+
+/**
+ * Disables or enables the account, pinned to the revision read. Disabling
+ * ends every sign-in of the user and makes every credential refuse; enabling
+ * restores sign-in and the tokens not revoked, not the ended sessions. The
+ * current state asked again is a no-op 200.
+ */
+export async function setUserDisabled(api: ApiClient, user: Pick<User, "id" | "revision">, disabled: boolean): Promise<User> {
+  const init = { params: { path: { id: user.id } }, body: user.revision ? { revision: user.revision } : {} };
+  const body = await expectBody(disabled ? api.POST("/v1/users/{id}/disable", init) : api.POST("/v1/users/{id}/enable", init));
+  return toUser(body);
+}
+
+/** GET /v1/users/{id}/stats: the user's counts (the /v1/stats/mine shape) plus active machines. */
+export interface UserStats {
+  notes: number;
+  decisions: number;
+  attempts: number;
+  handoffs: number;
+  takeaways: number;
+  takeawaysProposed: number;
+  sessions: number;
+  /** The start of the window `sessions` counts. */
+  sessionsSince: string;
+  machines: number;
+}
+type ServerUserStats = components["schemas"]["UserStats"];
+export type UserStatsMatchServer = Assert<Same<Exclude<keyof UserStats, keyof ServerUserStats["records"]>, Exclude<keyof ServerUserStats, "records">>>;
+
+const countOf = (value: unknown, what: string): number => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new InvalidAnswerError(what);
+  return value;
+};
+
+export function toUserStats(value: unknown): UserStats {
+  const raw = fieldsOf(value, () => new InvalidAnswerError("user stats"));
+  const records = fieldsOf(raw.records, () => new InvalidAnswerError("user stats"));
+  return {
+    notes: countOf(records.notes, "user stats"), decisions: countOf(records.decisions, "user stats"),
+    attempts: countOf(records.attempts, "user stats"), handoffs: countOf(records.handoffs, "user stats"),
+    takeaways: countOf(raw.takeaways, "user stats"), takeawaysProposed: countOf(raw.takeawaysProposed, "user stats"),
+    sessions: countOf(raw.sessions, "user stats"), sessionsSince: timeOf(raw.sessionsSince), machines: countOf(raw.machines, "user stats"),
+  };
+}
+
+/**
+ * Another user's counts are an audited private read: the server may ask for
+ * a reason (400 access_reason_required), writes one access-audit row, and
+ * answers 503 audit_unavailable when it cannot. Own counts write no row.
+ */
+export async function getUserStats(api: ApiClient, id: string, headers: Record<string, string>, signal?: AbortSignal): Promise<UserStats> {
+  return toUserStats(await expectBody(api.GET("/v1/users/{id}/stats", { params: { path: { id } }, headers, signal })));
 }
 
 /** Ends every login session of the user; their API tokens keep working. */

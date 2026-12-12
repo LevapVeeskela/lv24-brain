@@ -72,18 +72,39 @@ function nextIndex(text: string, test: (char: string) => boolean): Int32Array {
 }
 
 /**
+ * Counts the scanner's work for tests (the linear-time guard counts steps,
+ * not milliseconds). Production calls pass nothing: the counts live in local
+ * integers and are added to the meter once at the end, so the hot loops get
+ * no extra branch or allocation.
+ */
+export interface ScanMeter {
+  steps: number;
+}
+
+/**
  * Linear inline scanner: one pass with precomputed "next delimiter" tables,
  * so every position is examined a constant number of times.
  */
-export function parseInline(text: string): InlineToken[] {
+export function parseInline(text: string, meter?: ScanMeter): InlineToken[] {
   const length = text.length;
-  const nextTick = nextIndex(text, (char) => char === "`");
-  const nextClose = nextIndex(text, (char) => char === "]");
-  const nextOpen = nextIndex(text, (char) => char === "[");
-  const nextParen = nextIndex(text, (char) => char === ")");
-  const nextBreak = nextIndex(text, (char) => char === "\n");
-  const nextSpace = nextIndex(text, (char) => char === " " || char === "\t" || char === "\n" || char === "\r");
-  const at = (table: Int32Array, index: number): number => (index > length ? length : (table[index] ?? length));
+  // Steps: each table costs one step per character; each lookup and each main-loop iteration one step.
+  let lookups = 0;
+  let iterations = 0;
+  let tables = 0;
+  const table = (test: (char: string) => boolean): Int32Array => {
+    tables += length + 1;
+    return nextIndex(text, test);
+  };
+  const nextTick = table((char) => char === "`");
+  const nextClose = table((char) => char === "]");
+  const nextOpen = table((char) => char === "[");
+  const nextParen = table((char) => char === ")");
+  const nextBreak = table((char) => char === "\n");
+  const nextSpace = table((char) => char === " " || char === "\t" || char === "\n" || char === "\r");
+  const at = (next: Int32Array, index: number): number => {
+    lookups += 1;
+    return index > length ? length : (next[index] ?? length);
+  };
 
   const tokens: InlineToken[] = [];
   let plainStart = 0;
@@ -106,6 +127,7 @@ export function parseInline(text: string): InlineToken[] {
 
   let index = 0;
   while (index < length) {
+    iterations += 1;
     const char = text[index];
     if (char === "`") {
       const close = at(nextTick, index + 1);
@@ -138,6 +160,7 @@ export function parseInline(text: string): InlineToken[] {
     index += 1;
   }
   flush(length);
+  if (meter) meter.steps += tables + lookups + iterations;
   return tokens;
 }
 
