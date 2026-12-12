@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NetworkError } from "@/shared/api";
 import { InMemorySessionGateway } from "./InMemorySessionGateway";
 import { SessionStore } from "./SessionStore";
-import type { Principal, SessionGateway } from "./types";
+import type { Principal, SessionEvent, SessionGateway } from "./types";
 
 const methods = async () => ({ password: true });
 const alice: Principal = { id: "u1", login: "alice", displayName: "Alice", role: "member", capabilities: ["records.read_shared"] };
@@ -76,5 +76,46 @@ describe("SessionStore", () => {
 
   it("refuses sign-in in the placeholder gateway", async () => {
     await expect(new InMemorySessionGateway().signIn({ login: "bob", password: "x" })).rejects.toThrow();
+  });
+
+  it("ignores switching and principal events unless the session is live", async () => {
+    let send: (event: SessionEvent) => void = () => undefined;
+    const gateway: SessionGateway = {
+      current: vi.fn(async () => alice), methods, signIn: vi.fn(async () => alice), signOut: vi.fn(async () => undefined),
+      subscribe: (listener) => {
+        send = listener;
+        return () => undefined;
+      },
+    };
+    const store = new SessionStore(gateway);
+    await store.bootstrap();
+    await store.signOut();
+    send({ type: "switching" });
+    send({ type: "principal", principal: { ...alice, id: "u2", displayName: "Bob" } });
+    expect(store.status).toBe("anonymous");
+    expect(store.principal).toBeNull();
+    expect(store.switching).toBe(false);
+    expect(store.relocate).toBe(false);
+  });
+
+  it("a switch hides the signed-in area, then relocates once to the home page", async () => {
+    let send: (event: SessionEvent) => void = () => undefined;
+    const gateway: SessionGateway = {
+      current: vi.fn(async () => alice), methods, signIn: vi.fn(async () => alice), signOut: vi.fn(async () => undefined),
+      subscribe: (listener) => {
+        send = listener;
+        return () => undefined;
+      },
+    };
+    const store = new SessionStore(gateway);
+    await store.bootstrap();
+    send({ type: "switching" });
+    expect(store.switching).toBe(true);
+    send({ type: "principal", principal: { ...alice, id: "u2", displayName: "Bob" } });
+    expect(store.switching).toBe(false);
+    expect(store.relocate).toBe(true);
+    expect(store.notice).toEqual({ kind: "switched", name: "Bob" });
+    store.relocated();
+    expect(store.relocate).toBe(false);
   });
 });

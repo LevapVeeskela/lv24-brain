@@ -1,6 +1,7 @@
 import type { RouteObject } from "react-router";
 import { ROUTES, type RouteDef } from "@/shared/config";
 import { AppLayout, type RouteHandle } from "../layout/AppLayout";
+import { PublicLayout } from "../layout/PublicLayout";
 import { PAGE_LOADERS } from "./pageLoaders";
 import { RouteError, RouteLoading } from "./RouteError";
 
@@ -36,10 +37,12 @@ function pageRoute(def: RouteDef): RouteObject {
 /** The whole route tree, built from shared/config/routes.ts. */
 export function buildRoutes(): RouteObject[] {
   return [
-    ...ROUTES.filter((def) => def.section === "public").map((def) => ({
-      ...pageRoute(def),
+    {
+      Component: PublicLayout,
+      errorElement: <RouteError />,
       HydrateFallback: RouteLoading,
-    })),
+      children: ROUTES.filter((def) => def.section === "public").map(pageRoute),
+    },
     {
       Component: AppLayout,
       errorElement: <RouteError />,

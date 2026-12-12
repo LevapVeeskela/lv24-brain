@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, NetworkError, describeError, toApiError } from "./errors";
+import { ApiError, MAX_RETRY_AFTER_SECONDS, NetworkError, SessionChangingError, SessionRetryError, describeError, parseRetryAfter, toApiError } from "./errors";
 
 describe("toApiError", () => {
   it("reads the {error:{code,message}} envelope", () => {
@@ -15,10 +15,41 @@ describe("toApiError", () => {
     }
   });
 
-  it("parses a numeric Retry-After only", () => {
+  it("carries Retry-After", () => {
     expect(toApiError(429, {}, "12").retryAfterSeconds).toBe(12);
-    expect(toApiError(429, {}, "Wed, 21 Oct 2026 07:28:00 GMT").retryAfterSeconds).toBeUndefined();
     expect(toApiError(429, {}, null).retryAfterSeconds).toBeUndefined();
+  });
+});
+
+describe("session retry errors", () => {
+  it("map to the retryable session_retry kind", () => {
+    expect(describeError(new SessionRetryError())).toEqual({ kind: "session_retry", retryable: true });
+    expect(describeError(new SessionChangingError())).toEqual({ kind: "session_retry", retryable: true });
+  });
+});
+
+describe("parseRetryAfter", () => {
+  const now = Date.parse("2026-10-21T07:27:00Z");
+  it("reads delta-seconds and the HTTP-date form", () => {
+    expect(parseRetryAfter("12", now)).toBe(12);
+    expect(parseRetryAfter(" 0 ", now)).toBe(0);
+    expect(parseRetryAfter("Wed, 21 Oct 2026 07:28:00 GMT", now)).toBe(60);
+    expect(parseRetryAfter("Wed, 21 Oct 2026 07:00:00 GMT", now)).toBe(0);
+  });
+
+  it("caps the wait at 15 minutes", () => {
+    expect(MAX_RETRY_AFTER_SECONDS).toBe(900);
+    expect(parseRetryAfter("86400", now)).toBe(900);
+    expect(parseRetryAfter("Thu, 22 Oct 2026 07:27:00 GMT", now)).toBe(900);
+    expect(parseRetryAfter("1000000000", now)).toBe(900);
+    expect(parseRetryAfter("9".repeat(20), now)).toBe(900);
+    expect(parseRetryAfter("9".repeat(400), now)).toBe(900);
+  });
+
+  it("ignores negative and garbage values", () => {
+    for (const value of ["-5", "1.5", "soon", "12abc", "0x10", "", "   ", null, undefined, "2026-13-45"]) {
+      expect(parseRetryAfter(value, now)).toBeUndefined();
+    }
   });
 });
 

@@ -37,6 +37,9 @@ describe("Content-Security-Policy compatibility", () => {
   it("the asset checker catches violations and ignores comments and allowed library links", () => {
     expect(assetProblems("a.js", "x=new Function('y')")).toEqual(["a.js: new Function"]);
     expect(assetProblems("a.js", "eval('1')")).toEqual(["a.js: eval("]);
+    // A URL that ends a sentence in a message is compared without the full stop; others still count.
+    expect(assetProblems("vendor-x.js", "'see https://github.com/ungap/url-search-params.'")).toEqual([]);
+    expect(assetProblems("vendor-x.js", "'see https://evil.example.test/x.'")).toEqual(["vendor-x.js: remote URL https://evil.example.test/x"]);
     expect(assetProblems("a.js", "u='blob:abc-123'")).toEqual(["a.js: blob: URL"]);
     expect(assetProblems("a.js", "u=URL.createObjectURL(b)")).toEqual(["a.js: blob: URL"]);
     expect(assetProblems("a.js", "schemes=[`about:`,`blob:`,`data:`]")).toEqual([]);

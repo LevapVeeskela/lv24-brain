@@ -23,9 +23,26 @@ export interface Credentials {
 export type SignInMethods = components["schemas"]["SignInMethods"];
 
 /**
- * The session boundary WP2 implements over the API (`client=web` sign-in,
- * refresh cookie, `X-Brain-Console: 1`). The access token stays inside the
- * implementation, in memory; it never reaches the store or web storage.
+ * What the gateway reports outside a call:
+ * - `ended`: the session is over; `expired` when the refresh was refused,
+ *   `elsewhere` when this browser was signed out in another tab;
+ * - `signed-in-elsewhere`: another tab signed in (a tab on the sign-in page follows);
+ * - `switching`: the cookie belongs to another user now; the app unmounts
+ *   the signed-in area until `principal` names the new user;
+ * - `principal`: who is signed in now, read from `/me` after a refresh
+ *   showed another user or a changed role (capabilities included).
+ */
+export type SessionEvent =
+  | { type: "ended"; reason: "expired" | "elsewhere" }
+  | { type: "signed-in-elsewhere" }
+  | { type: "switching" }
+  | { type: "principal"; principal: Principal };
+
+/**
+ * The session boundary (ApiSessionGateway over the API: `client=web`
+ * sign-in, refresh cookie, `X-Brain-Console: 1`). The access token stays
+ * inside the implementation, in memory; it never reaches the store or web
+ * storage.
  */
 export interface SessionGateway {
   /**
@@ -37,5 +54,8 @@ export interface SessionGateway {
   /** The sign-in methods the server offers. */
   methods(): Promise<SignInMethods>;
   signIn(credentials: Credentials): Promise<Principal>;
+  /** Clears the local session even when the server call fails (then rejects). */
   signOut(): Promise<void>;
+  /** Session events outside a call; returns the unsubscribe. Optional for test doubles. */
+  subscribe?(listener: (event: SessionEvent) => void): () => void;
 }

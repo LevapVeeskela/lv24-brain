@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { createMemoryRouter } from "react-router";
 import { InMemorySessionGateway, SessionStore, type Principal, type SessionGateway } from "@/entities/session";
+import { createApiClient, type ApiClient } from "@/shared/api";
 import type { Capability, Role } from "@/shared/config";
 import type { PreferenceStorage } from "@/shared/storage";
 import { AppRoot } from "../App";
@@ -32,17 +33,22 @@ export function memoryStorage(): PreferenceStorage & { map: Map<string, string> 
   return { map, getItem: (key) => map.get(key) ?? null, setItem: (key, value) => void map.set(key, value) };
 }
 
+/** Pages under test get their data from doubles; a real request is a test bug. */
+const noNetwork = (request: Request): Promise<Response> => Promise.reject(new Error(`unexpected request ${request.url}`));
+
 export interface RenderAppOptions {
   path?: string;
   role?: Role | null;
   gateway?: SessionGateway;
+  /** The client pages get (default: one that refuses every request). */
+  api?: ApiClient;
 }
 
-export function renderApp({ path = "/", role = "member", gateway }: RenderAppOptions = {}) {
+export function renderApp({ path = "/", role = "member", gateway, api }: RenderAppOptions = {}) {
   const session = new SessionStore(gateway ?? new InMemorySessionGateway(role ? principalFor(role) : null));
   void session.bootstrap();
   const preferences = new PreferencesStore(memoryStorage(), document.documentElement, "en");
   const router = createMemoryRouter(buildRoutes(), { initialEntries: [path] });
-  const view = render(<AppRoot services={{ session, preferences, devStub: false }} router={router} />);
+  const view = render(<AppRoot services={{ session, preferences, api: api ?? createApiClient({ baseUrl: "http://console.example.test", fetch: noNetwork }), devStub: false }} router={router} />);
   return { ...view, router, session, preferences };
 }

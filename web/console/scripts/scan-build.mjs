@@ -24,10 +24,11 @@ export const ALLOWED_URL_PREFIXES = [
 
 /**
  * Exact URL strings that are never fetched: react-router's base for parsing
- * relative paths, and the console's own no-window origin (.invalid never
- * resolves).
+ * relative paths, the console's own no-window origin (.invalid never
+ * resolves), and a polyfill link inside react-router's useSearchParams error
+ * text.
  */
-export const ALLOWED_URLS = new Set(["http://localhost", "http://console.invalid"]);
+export const ALLOWED_URLS = new Set(["http://localhost", "http://console.invalid", "https://github.com/ungap/url-search-params"]);
 
 /**
  * CSP problems in an HTML document.
@@ -108,7 +109,8 @@ export function assetProblems(name, text) {
   if (name.endsWith(".js") && !isVendorChunk(name)) rules.push(...OWN_CODE_RULES);
   for (const [pattern, label] of rules) if (pattern.test(code)) problems.push(`${name}: ${label}`);
   for (const match of code.matchAll(/https?:\/\/[^\s"'`)\\<>]+/g)) {
-    const url = match[0];
+    // Sentence punctuation after a URL in a message is not part of it.
+    const url = match[0].replace(/[.,;:!?]+$/, "");
     if (!ALLOWED_URLS.has(url) && !ALLOWED_URL_PREFIXES.some((prefix) => url.startsWith(prefix))) problems.push(`${name}: remote URL ${url}`);
   }
   if (name.endsWith(".css") && /@import\b/.test(code)) problems.push(`${name}: CSS @import`);

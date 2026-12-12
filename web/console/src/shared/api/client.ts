@@ -1,4 +1,5 @@
 import createClient, { type Client } from "openapi-fetch";
+import { authMiddleware, sendGuard, type AuthBridge } from "./authMiddleware";
 import { NetworkError } from "./errors";
 import type { paths } from "./generated/schema";
 
@@ -11,6 +12,8 @@ export interface ApiClientOptions {
   baseUrl?: string;
   /** Injectable for tests; defaults to the global `fetch`. */
   fetch?: ClientFetch;
+  /** The session layer: bearer token, console header, refresh and one retry on 401. */
+  auth?: AuthBridge;
 }
 
 function isAbort(error: unknown): boolean {
@@ -32,15 +35,27 @@ export function networkAwareFetch(base: ClientFetch = (input) => globalThis.fetc
   };
 }
 
+/** The origin whose `/v1/` calls get the token: the base URL's, else the page's. */
+function ownOrigin(baseUrl: string | undefined): string {
+  if (baseUrl) return new URL(baseUrl).origin;
+  return typeof location !== "undefined" && location.origin ? location.origin : "http://console.invalid";
+}
+
 /**
- * Typed client over the server's openapi.json. Placeholder for WP2: it sets
- * no Authorization header yet. The access token will live in memory inside
- * the session layer and be attached per request; never in web storage.
+ * Typed client over the server's openapi.json. With `auth` it attaches the
+ * in-memory access token (held by the session layer, never in web storage)
+ * and renews it once on a 401. The default fetch mode and
+ * `credentials: "same-origin"` send the browser's real Origin and carry the
+ * refresh cookie; `mode: "same-origin"` would send `Origin: null` under
+ * `Referrer-Policy: no-referrer` and the server would refuse it.
  */
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
-  return createClient<paths>({
+  const send = networkAwareFetch(options.fetch);
+  const client = createClient<paths>({
     baseUrl: options.baseUrl ?? "",
-    fetch: networkAwareFetch(options.fetch),
+    fetch: options.auth ? sendGuard(options.auth, send) : send,
     credentials: "same-origin",
   });
+  if (options.auth) client.use(authMiddleware(options.auth, ownOrigin(options.baseUrl)));
+  return client;
 }

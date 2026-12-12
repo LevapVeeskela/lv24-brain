@@ -1,6 +1,6 @@
-import type { InputHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { ComponentPropsWithRef, TextareaHTMLAttributes } from "react";
 
-export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className = "", ...props }: ComponentPropsWithRef<"input">) {
   return <input {...props} className={`input ${className}`.trim()} />;
 }
 

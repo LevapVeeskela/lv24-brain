@@ -22,6 +22,30 @@ export class ApiError extends Error {
  * client boundary creates it, by wrapping a failed `fetch`; a bare TypeError
  * elsewhere is a bug, not a network problem.
  */
+/**
+ * A call the session layer could not complete for the current session: its
+ * `401` could not be renewed for it (the body cannot be sent twice, or the
+ * session changed meanwhile). Nothing is wrong with the request; sending it
+ * again works. Pages show "Your session was renewed. Try again."
+ */
+export class SessionRetryError extends Error {
+  constructor(message = "the session was renewed; send the request again") {
+    super(message);
+    this.name = "SessionRetryError";
+  }
+}
+
+/**
+ * The request was not sent: it was made for a session that is being
+ * replaced (another user signed in in another tab) or already replaced.
+ */
+export class SessionChangingError extends SessionRetryError {
+  constructor() {
+    super("the session is changing; the request was not sent");
+    this.name = "SessionChangingError";
+  }
+}
+
 export class NetworkError extends Error {
   constructor(message = "network error", options?: ErrorOptions) {
     super(message, options);
@@ -33,10 +57,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function parseRetryAfter(value: string | null | undefined): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value.trim());
-  return Number.isInteger(seconds) && seconds >= 0 ? seconds : undefined;
+/** Longest wait the console honours from `Retry-After` (15 minutes). */
+export const MAX_RETRY_AFTER_SECONDS = 900;
+
+/**
+ * `Retry-After` as whole seconds: delta-seconds or an HTTP-date, capped at
+ * 15 minutes; `undefined` for a missing, negative or unreadable value.
+ */
+export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  let seconds: number;
+  if (/^\d+$/.test(text)) {
+    // Any run of digits is a wait; a huge one is the cap, not "no wait".
+    seconds = Number(text);
+  } else {
+    const at = /[a-z]/i.test(text) ? Date.parse(text) : Number.NaN;
+    if (!Number.isFinite(at)) return undefined;
+    seconds = Math.max(0, Math.ceil((at - now) / 1000));
+  }
+  return Math.min(seconds, MAX_RETRY_AFTER_SECONDS);
 }
 
 /** Validates the envelope at the boundary: anything else becomes a generic code. */
@@ -47,13 +87,22 @@ export function toApiError(status: number, body: unknown, retryAfter?: string | 
   return new ApiError(status, code, message, parseRetryAfter(retryAfter));
 }
 
+/**
+ * The server refused a cookie request: the browser's Origin is not the
+ * server's own origin (BRAIN_PUBLIC_URL differs from the address in the
+ * address bar) or the console header is missing. A deployment mistake.
+ */
+export const CONSOLE_CHECK_FAILED = "console_check_failed";
+
 export type ErrorKind =
   | "unauthenticated"
   | "forbidden"
+  | "console_check"
   | "not_found"
   | "rate_limited"
   | "server"
   | "network"
+  | "session_retry"
   | "client"
   | "unknown";
 
@@ -73,11 +122,15 @@ export function describeError(error: unknown): ErrorDescription {
   if (error instanceof NetworkError) {
     return { kind: "network", retryable: true };
   }
+  if (error instanceof SessionRetryError) {
+    return { kind: "session_retry", retryable: true };
+  }
   if (!(error instanceof ApiError)) {
     return { kind: "unknown", retryable: true };
   }
   const base = { status: error.status, code: error.code, message: error.message };
   if (error.status === 401) return { ...base, kind: "unauthenticated", retryable: false };
+  if (error.status === 403 && error.code === CONSOLE_CHECK_FAILED) return { ...base, kind: "console_check", retryable: false };
   if (error.status === 403) return { ...base, kind: "forbidden", retryable: false };
   if (error.status === 404) return { ...base, kind: "not_found", retryable: false };
   if (error.status === 429) {

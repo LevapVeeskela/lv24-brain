@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { observer } from "mobx-react-lite";
 import { Navigate, Outlet, useLocation, useMatches, useNavigation } from "react-router";
 import { ApiError } from "@/shared/api";
@@ -35,6 +35,25 @@ export function ForbiddenState() {
   );
 }
 
+/**
+ * After a switch to another user (signed in in another tab): once the app is
+ * on the home page, say who is signed in now, once.
+ */
+function useSwitchNotice(onHome: boolean): void {
+  const { session } = useApp();
+  const { t } = useI18n();
+  const feedback = useFeedback();
+  const relocate = session.relocate;
+  const notice = session.notice;
+  useEffect(() => {
+    if (!relocate || !onHome) return;
+    session.relocated();
+    if (notice?.kind !== "switched") return;
+    session.dismissNotice();
+    feedback.notify(t("auth.switched", { name: notice.name }));
+  }, [session, relocate, onHome, notice, feedback, t]);
+}
+
 /** Signed-in area: shell, menu by capability and the per-route gate. */
 export const AppLayout = observer(function AppLayout() {
   const { session, preferences, devStub } = useApp();
@@ -51,6 +70,8 @@ export const AppLayout = observer(function AppLayout() {
       feedback.notify(t("app.signOutFailed"), "error");
     }
   }, [session, feedback, t]);
+  const home = routeById("home").path;
+  useSwitchNotice(location.pathname === home);
 
   if (session.status === "unknown") return <Loading label={t("common.loading")} data-testid="app-session-loading" />;
   if (session.status === "error") {
@@ -62,12 +83,19 @@ export const AppLayout = observer(function AppLayout() {
   }
   const principal = session.principal;
   if (session.status === "anonymous" || !principal) {
+    const login = routeById("login").path;
     const here = `${location.pathname}${location.search}${location.hash}`;
-    return <Navigate to={loginPathFor(routeById("login").path, here)} replace />;
+    return <Navigate to={session.keepReturnTo ? loginPathFor(login, here) : login} replace />;
   }
+  // Another user is taking over: nothing of the signed-in area stays mounted.
+  if (session.switching) return <Loading label={t("common.loading")} data-testid="app-session-switching" />;
+  // Switched: reach the home page before any page mounts for the new user.
+  if (session.relocate && location.pathname !== home) return <Navigate to={home} replace />;
   const allowed = routeId === null || canOpen(routeById(routeId), principal);
   return (
-    <AppShell principal={principal} menu={menuFor(principal)} breakpoint={breakpoint}
+    // Keyed by the user: a switch to another user rebuilds everything below,
+    // so no page state loaded for the previous user survives.
+    <AppShell key={principal.id} principal={principal} menu={menuFor(principal)} breakpoint={breakpoint}
       theme={preferences.theme} onThemeChange={preferences.setTheme}
       onSignOut={() => void signOut()} devRole={devStub ? principal.role : null}
       pending={navigation.state === "loading"}>

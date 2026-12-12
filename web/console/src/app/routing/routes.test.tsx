@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import type { RouteObject } from "react-router";
+import { InMemorySessionGateway, SessionProvider, SessionStore } from "@/entities/session";
 import { ROUTES } from "@/shared/config";
 import { renderStatic } from "@/shared/lib/testing";
 import { PAGE_LOADERS } from "./pageLoaders";
@@ -22,13 +23,15 @@ describe("router", () => {
   });
 
   it("keeps sign-in outside the signed-in layout", () => {
-    const [login, layout] = buildRoutes();
-    expect(login?.path).toBe("/login");
+    const [publicLayout, layout] = buildRoutes();
+    expect(publicLayout?.children?.map((child) => child.path)).toEqual(["/login"]);
     expect(layout?.children?.some((child) => child.path === "/login")).toBe(false);
   });
 
   it.each(ROUTES.map((def) => [def.id, def.testId] as const))("%s loads a page that renders %s", async (id, testId) => {
     const Component = await PAGE_LOADERS[id]();
-    expect(renderStatic(createElement(Component))).toContain(`data-testid="${testId}"`);
+    const session = new SessionStore(new InMemorySessionGateway(null));
+    session.setPrincipal(null);
+    expect(renderStatic(createElement(SessionProvider, { session }, createElement(Component)))).toContain(`data-testid="${testId}"`);
   });
 });

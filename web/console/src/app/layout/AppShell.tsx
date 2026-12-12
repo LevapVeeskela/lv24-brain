@@ -7,8 +7,14 @@ import { MENU_SECTION_LABELS, groupMenu, type Breakpoint, type MenuItem } from "
 import { useI18n } from "@/shared/i18n";
 import type { ThemePreference } from "@/shared/lib";
 import { Badge, Button } from "@/shared/ui";
+import type { BadgeTone } from "@/shared/ui";
 import { BrandMark, CloseIcon, MenuIcon } from "./icons";
 import { navView } from "./navState";
+
+/** The role badge next to the user name. */
+const ROLE_TONE: Record<Principal["role"], BadgeTone> = {
+  viewer: "neutral", member: "neutral", admin: "info", superadmin: "warning",
+};
 
 export interface AppShellProps {
   principal: Principal;
@@ -96,6 +102,8 @@ export function AppShell({
         <div className="shell-user" aria-label={t("app.userMenu")} role="group">
           {devRole && <Badge tone="warning" data-testid="app-dev-principal">{t("app.devPrincipal", { role: devRole })}</Badge>}
           <span className="shell-user-name" data-testid="app-user-name" title={t("app.signedInAs", { name })}>{name}</span>
+          <Badge tone={ROLE_TONE[principal.role]} data-testid="app-user-role" data-role={principal.role}
+            title={t("app.roleBadge", { role: t(`role.${principal.role}`) })}>{t(`role.${principal.role}`)}</Badge>
           <LocaleSwitch />
           <ThemeSwitch value={theme} onChange={onThemeChange} />
           <Button variant="secondary" onClick={onSignOut} data-testid="app-sign-out-btn">{t("app.signOut")}</Button>

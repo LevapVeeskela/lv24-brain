@@ -1,3 +1,14 @@
 export { SessionStore } from "./model/SessionStore";
+export type { SessionNotice } from "./model/SessionStore";
 export { InMemorySessionGateway } from "./model/InMemorySessionGateway";
-export type { Credentials, Principal, SessionGateway, SessionStatus, SignInMethods } from "./model/types";
+export { AUTH_TIMEOUT_MS, ApiSessionGateway, LOCK_WAIT_MS, PROACTIVE_RETRY_MS, localExpiry } from "./api/ApiSessionGateway";
+export type { ApiSessionDeps } from "./api/ApiSessionGateway";
+export { browserSessionDeps } from "./api/browserDeps";
+export { InvalidPrincipalError, samePrincipal, toPrincipal } from "./api/principal";
+export { isOidcStartPath, oidcStartPath } from "./lib/oidc";
+export { FALLBACK_BACKOFF_MS, LockTimeoutError, REFRESH_LOCK, RefreshCoordinator, SESSION_CHANNEL, isSessionBroadcast } from "./lib/refreshCoordinator";
+export type { ChannelLike, LockManagerLike, SessionBroadcast } from "./lib/refreshCoordinator";
+export { RefreshScheduler, refreshDelay } from "./lib/refreshScheduler";
+export type { TimerLike, VisibilityLike } from "./lib/refreshScheduler";
+export type { Credentials, Principal, SessionEvent, SessionGateway, SessionStatus, SignInMethods } from "./model/types";
+export { SessionProvider, useSession } from "./ui/SessionContext";

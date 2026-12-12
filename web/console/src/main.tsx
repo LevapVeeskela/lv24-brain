@@ -7,11 +7,7 @@ import "./app/styles/global.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing from index.html");
-const services = {
-  session: createSession(window.location.search),
-  preferences: new PreferencesStore(),
-  devStub: import.meta.env.DEV,
-};
+const services = { ...createSession(window.location.search), preferences: new PreferencesStore() };
 createRoot(root).render(
   <StrictMode>
     <App services={services} />
