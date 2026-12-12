@@ -1,0 +1,150 @@
+// `npm run test:build`: scans the BUILT console (index.html and assets/) for
+// anything the server's Content-Security-Policy would block or that should
+// never ship. Run after `npm run build`; `npm run check` does.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveOutDir } from "./out-dir.mjs";
+
+/**
+ * Hosts that appear in bundled library strings (error-decoder and
+ * documentation links, XML namespaces); never fetched by the console.
+ */
+export const ALLOWED_URL_PREFIXES = [
+  "http://www.w3.org/",
+  "https://www.w3.org/",
+  "https://react.dev/",
+  "https://reactjs.org/",
+  "https://reactrouter.com/",
+  "https://remix.run/",
+  "https://github.com/mobxjs/",
+  "https://mobx.js.org/",
+  "https://fb.me/",
+];
+
+/**
+ * Exact URL strings that are never fetched: react-router's base for parsing
+ * relative paths, and the console's own no-window origin (.invalid never
+ * resolves).
+ */
+export const ALLOWED_URLS = new Set(["http://localhost", "http://console.invalid"]);
+
+/**
+ * CSP problems in an HTML document.
+ * @param {string} html
+ * @returns {string[]}
+ */
+export function cspProblems(html) {
+  const problems = [];
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const attrs = match[1] ?? "";
+    if (!/\bsrc\s*=/.test(attrs)) problems.push("inline <script>");
+    if ((match[2] ?? "").trim() !== "") problems.push("script with a body");
+    const src = /\bsrc\s*=\s*"([^"]*)"/.exec(attrs)?.[1] ?? "";
+    if (/^(?:https?:)?\/\//.test(src) || src.startsWith("data:")) problems.push(`script from another origin: ${src}`);
+  }
+  if (/<style\b/i.test(html)) problems.push("inline <style>");
+  if (/\sstyle\s*=/i.test(html)) problems.push("style attribute");
+  if (/\son[a-z]+\s*=/i.test(html)) problems.push("inline event handler");
+  for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+    const href = /\bhref\s*=\s*"([^"]*)"/.exec(match[1] ?? "")?.[1] ?? "";
+    if (/^(?:https?:)?\/\//.test(href)) problems.push(`link to another origin: ${href}`);
+  }
+  if (/<base\b/i.test(html)) problems.push("<base> element");
+  return problems;
+}
+
+/**
+ * Removes block and line comments (licence banners) from JS/CSS before scanning.
+ * @param {string} text
+ * @returns {string}
+ */
+function stripComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+}
+
+/** The third-party chunk (vite.config.ts codeSplitting group "vendor"). */
+/** @param {string} name */
+export const isVendorChunk = (name) => /(^|\/)vendor-[^/]*\.js$/.test(name);
+
+/**
+ * Rules for our own chunks only. React DOM itself creates `<style>` elements
+ * (its stylesheet-resource support), so these would always match the vendor
+ * chunk; our code never needs them.
+ * @type {Array<[RegExp, string]>}
+ */
+const OWN_CODE_RULES = [
+  [/\bcreateElement\s*\(\s*["'`]style["'`]/, "createElement(\"style\")"],
+  [/\.cssText\s*=(?!=)/, ".cssText assignment"],
+  [/\bsetAttribute\s*\(\s*["'`]style["'`]/, "setAttribute(\"style\")"],
+];
+
+/**
+ * Problems in one built JS or CSS asset. Every chunk is checked for eval,
+ * new Function, blob: URLs, insertRule, workers, source maps and remote,
+ * protocol-relative or WebSocket URLs; our own chunks (not vendor-*.js) also
+ * for inline-style injection.
+ * @param {string} name
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function assetProblems(name, text) {
+  const problems = [];
+  if (/sourceMappingURL\s*=/.test(text)) problems.push(`${name}: source-map reference`);
+  const code = stripComments(text);
+  /** @type {Array<[RegExp, string]>} */
+  const rules = [
+    [/\bnew\s+Function\s*\(/, "new Function"],
+    [/(?<![\w$.])eval\s*\(/, "eval("],
+    // A blob: URL literal or one made at run time; the bare "blob:" scheme in
+    // react-router's list of absolute-URL schemes is not a URL.
+    [/URL\.createObjectURL\s*\(|["'`]blob:[^"'`\s]/, "blob: URL"],
+    [/\.insertRule\s*\(/, "insertRule-based style injection"],
+    [/\bnew\s+(?:Shared)?Worker\s*\(/, "new Worker("],
+    [/\bimportScripts\s*\(/, "importScripts("],
+    [/["'`]\/\/[a-z0-9][a-z0-9.-]*[a-z0-9](?::\d+)?(?:[/"'`?#]|$)/i, "protocol-relative URL"],
+    [/\bwss?:\/\//i, "WebSocket URL"],
+  ];
+  if (name.endsWith(".js") && !isVendorChunk(name)) rules.push(...OWN_CODE_RULES);
+  for (const [pattern, label] of rules) if (pattern.test(code)) problems.push(`${name}: ${label}`);
+  for (const match of code.matchAll(/https?:\/\/[^\s"'`)\\<>]+/g)) {
+    const url = match[0];
+    if (!ALLOWED_URLS.has(url) && !ALLOWED_URL_PREFIXES.some((prefix) => url.startsWith(prefix))) problems.push(`${name}: remote URL ${url}`);
+  }
+  if (name.endsWith(".css") && /@import\b/.test(code)) problems.push(`${name}: CSS @import`);
+  return problems;
+}
+
+/**
+ * Every problem in a built output directory.
+ * @param {string} dir
+ * @returns {string[]}
+ */
+export function scanBuild(dir) {
+  const index = join(dir, "index.html");
+  if (!existsSync(index)) return [`${index} does not exist: run npm run build first`];
+  const problems = cspProblems(readFileSync(index, "utf8")).map((problem) => `index.html: ${problem}`);
+  /** @type {(path: string) => string[]} */
+  const walk = (path) =>
+    statSync(path).isDirectory() ? readdirSync(path).flatMap((entry) => walk(join(path, entry))) : [path];
+  const assets = join(dir, "assets");
+  const files = existsSync(assets) ? walk(assets) : [];
+  if (!files.some((file) => file.endsWith(".js"))) problems.push("assets/ holds no JavaScript");
+  for (const file of files) {
+    const name = relative(dir, file).replace(/\\/g, "/");
+    if (file.endsWith(".map")) problems.push(`${name}: source map shipped`);
+    else if (/\.(?:js|mjs|css)$/.test(file)) problems.push(...assetProblems(name, readFileSync(file, "utf8")));
+  }
+  return problems;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const dir = resolveOutDir();
+  const problems = scanBuild(dir);
+  if (problems.length > 0) {
+    console.error(`test:build: ${problems.length} problem(s) in ${dir}`);
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+  console.log(`test:build: ${dir} is clean`);
+}

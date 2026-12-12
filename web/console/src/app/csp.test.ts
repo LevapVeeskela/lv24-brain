@@ -1,0 +1,86 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { assetProblems, cspProblems } from "../../scripts/scan-build.mjs";
+
+/**
+ * The server sends: default-src 'self'; script-src 'self'; style-src 'self';
+ * img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'.
+ * The built output is scanned separately by `npm run test:build` (part of `npm run check`).
+ */
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return name === "generated" || name === "testing" ? [] : sourceFiles(path);
+    return /\.(tsx?|css)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+describe("Content-Security-Policy compatibility", () => {
+  it("the source index.html has no inline script or style", () => {
+    expect(cspProblems(readFileSync(join(ROOT, "index.html"), "utf8"))).toEqual([]);
+  });
+
+  it("the HTML checker catches violations", () => {
+    expect(cspProblems("<script>alert(1)</script>")).toContain("inline <script>");
+    expect(cspProblems('<div style="color:red"></div>')).toContain("style attribute");
+    expect(cspProblems("<style>a{}</style>")).toContain("inline <style>");
+    expect(cspProblems('<script type="module" src="https://cdn.example.test/x.js"></script>')).toContain(
+      "script from another origin: https://cdn.example.test/x.js",
+    );
+    expect(cspProblems('<script type="module" crossorigin src="/assets/index-abc.js"></script>')).toEqual([]);
+  });
+
+  it("the asset checker catches violations and ignores comments and allowed library links", () => {
+    expect(assetProblems("a.js", "x=new Function('y')")).toEqual(["a.js: new Function"]);
+    expect(assetProblems("a.js", "eval('1')")).toEqual(["a.js: eval("]);
+    expect(assetProblems("a.js", "u='blob:abc-123'")).toEqual(["a.js: blob: URL"]);
+    expect(assetProblems("a.js", "u=URL.createObjectURL(b)")).toEqual(["a.js: blob: URL"]);
+    expect(assetProblems("a.js", "schemes=[`about:`,`blob:`,`data:`]")).toEqual([]);
+    expect(assetProblems("a.js", "base=`http://localhost`")).toEqual([]);
+    expect(assetProblems("a.js", "base=`http://localhost:8080/x`")).toEqual(["a.js: remote URL http://localhost:8080/x"]);
+    expect(assetProblems("a.js", "s.sheet.insertRule('a{}')")).toEqual(["a.js: insertRule-based style injection"]);
+    expect(assetProblems("a.js", "fetch('https://evil.example.test/x')")).toEqual(["a.js: remote URL https://evil.example.test/x"]);
+    expect(assetProblems("a.js", "x\n//# sourceMappingURL=a.js.map")).toEqual(["a.js: source-map reference"]);
+    expect(assetProblems("a.js", "/*! licence https://example.test/LICENSE */ x.evaluate(1); y='https://react.dev/errors/1'")).toEqual([]);
+    expect(assetProblems("a.css", "@import 'x.css';")).toEqual(["a.css: CSS @import"]);
+    expect(assetProblems("a.js", "u='//evil.example.test/x'")).toEqual(["a.js: protocol-relative URL"]);
+    expect(assetProblems("a.js", "s.startsWith('//')||s.startsWith(`//`)")).toEqual([]);
+    expect(assetProblems("a.js", "new WebSocket('wss://example.test/s')")).toEqual(["a.js: WebSocket URL"]);
+    expect(assetProblems("a.js", "new Worker(u)")).toEqual(["a.js: new Worker("]);
+    expect(assetProblems("a.js", "importScripts(u)")).toEqual(["a.js: importScripts("]);
+  });
+
+  it("holds our chunks, not the vendor chunk, to the inline-style rules", () => {
+    const styleCode = "d.createElement('style');e.style.cssText='color:red';e.setAttribute(\"style\",x)";
+    expect(assetProblems("assets/index-abc.js", styleCode)).toEqual([
+      'assets/index-abc.js: createElement("style")',
+      "assets/index-abc.js: .cssText assignment",
+      'assets/index-abc.js: setAttribute("style")',
+    ]);
+    expect(assetProblems("assets/vendor-abc.js", styleCode)).toEqual([]);
+    expect(assetProblems("assets/index-abc.js", "if(e.style.cssText==='')x()")).toEqual([]);
+    expect(assetProblems("assets/vendor-abc.js", "eval('1')")).toEqual(["assets/vendor-abc.js: eval("]);
+  });
+
+  it("source code uses no inline styles, raw HTML, eval or remote assets", () => {
+    const offenders: string[] = [];
+    for (const file of sourceFiles(join(ROOT, "src"))) {
+      const text = readFileSync(file, "utf8");
+      for (const [pattern, label] of [
+        [/style=\{\{/, "inline style attribute"],
+        [/dangerouslySetInnerHTML/, "raw HTML"],
+        [/\beval\s*\(|new Function\s*\(/, "eval"],
+        [/\.insertRule\s*\(/, "style injection"],
+        [/@import\s+url\(\s*["']?https?:|url\(\s*["']?https?:/, "remote CSS asset"],
+        [/(?:localStorage|sessionStorage)\.setItem\(\s*["'`](?!lv24-brain-console\.)/, "web storage outside preferences"],
+      ] as const) {
+        if (pattern.test(text)) offenders.push(`${file}: ${label}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
