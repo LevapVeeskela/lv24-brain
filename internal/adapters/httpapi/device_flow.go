@@ -537,6 +537,9 @@ func (a *API) approverStillValid(r *http.Request, approver deviceApprover) (doma
 	if err != nil {
 		return domain.User{}, "", err
 	}
+	if current.Disabled() {
+		return domain.User{}, "account_disabled", nil
+	}
 	if current.Revision != approver.revision {
 		return domain.User{}, "account_changed", nil
 	}

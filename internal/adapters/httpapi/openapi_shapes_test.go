@@ -160,6 +160,17 @@ func TestOpenAPIResponseShapesMatchHandlers(t *testing.T) {
 		{"GET /v1/projects/{id}", nil, filled[ProjectRecord]()},
 		{"GET /v1/users", []string{"items", "[]"}, filled[UserRecord]()},
 		{"GET /v1/users/{id}", nil, filled[UserRecord]()},
+		{"GET /v1/users", nil, filled[pagedList[UserRecord]]()},
+		{"GET /v1/projects", nil, filled[pagedList[ProjectRecord]]()},
+		{"PATCH /v1/users/{id}", nil, filled[UserRecord]()},
+		{"POST /v1/users/{id}/disable", nil, filled[UserRecord]()},
+		{"POST /v1/users/{id}/enable", nil, filled[UserRecord]()},
+		{"GET /v1/users/{id}/stats", nil, filled[userStatsResponse]()},
+		{"GET /v1/users/{id}/stats", []string{"records"}, filled[myRecordCounts]()},
+		{"GET /v1/projects/{id}/members", nil, filled[ProjectAccessRecord]()},
+		{"GET /v1/projects/{id}/members", []string{"items", "[]"}, filled[domain.ProjectMember]()},
+		{"PUT /v1/projects/{id}/access", nil, filled[ProjectAccessRecord]()},
+		{"PUT /v1/projects/{id}/members/{user}", nil, filled[domain.ProjectMember]()},
 		{"GET /v1/projects/{id}/state", nil, filled[StateRecord]()},
 		{"GET /v1/stats/mine", nil, filled[myStatsResponse]()},
 		{"GET /v1/stats/mine", []string{"records"}, filled[myRecordCounts]()},
@@ -236,12 +247,9 @@ var untypedResponses = map[string]string{
 	"GET /v1/revisions":                                      "revision rows carry the record of the revision's kind",
 
 	// Admin answers not yet described; small and stable, next candidates.
-	"GET /v1/audit":                        "security audit rows; schema to write",
-	"GET /v1/tokens":                       "API token rows (no secret); schema to write",
-	"POST /v1/tokens":                      "the token and its one-time secret; schema to write",
-	"GET /v1/projects/{id}/members":        "member rows; schema to write",
-	"PUT /v1/projects/{id}/members/{user}": "the member row; schema to write",
-	"PUT /v1/projects/{id}/access":         "the project access row; schema to write",
+	"GET /v1/audit":   "security audit rows; schema to write",
+	"GET /v1/tokens":  "API token rows (no secret); schema to write",
+	"POST /v1/tokens": "the token and its one-time secret; schema to write",
 }
 
 func TestOpenAPISuccessResponsesHaveSchemas(t *testing.T) {

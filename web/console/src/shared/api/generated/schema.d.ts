@@ -26,7 +26,22 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reviewed?: boolean;
+                        /** @enum {string} */
+                        trust?: "verified" | "stated" | "inferred";
+                        /** @enum {string} */
+                        origin?: "human" | "agent" | "connector" | "import";
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description Reviewed record */
                 200: {
@@ -79,7 +94,22 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reviewed?: boolean;
+                        /** @enum {string} */
+                        trust?: "verified" | "stated" | "inferred";
+                        /** @enum {string} */
+                        origin?: "human" | "agent" | "connector" | "import";
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description Reviewed record */
                 200: {
@@ -1160,10 +1190,23 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List users (admin) */
+        /**
+         * List users (admin)
+         * @description Ordered by login. q, role and state filter; limit and offset page the filtered list; total is the number of users the filters match before paging. Without limit the answer is every matching user (older clients see everything).
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Case-insensitive substring of the login or the display name */
+                    q?: string;
+                    role?: "superadmin" | "admin" | "member" | "viewer";
+                    /** @description enabled (disabledAt absent) or disabled */
+                    state?: "enabled" | "disabled";
+                    /** @description Page size, 1 to 500 (larger values are capped at 500). Absent: every matching user, as before 0.34 */
+                    limit?: number;
+                    /** @description Matching users to skip; 0 or more */
+                    offset?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1178,8 +1221,17 @@ export interface paths {
                     content: {
                         "application/json": {
                             items: components["schemas"]["User"][];
+                            /** @description Users matching q, role and state, before limit and offset (0.34) */
+                            total: number;
                         };
                     };
+                };
+                /** @description validation_failed: unknown role or state, or limit or offset not a positive (limit) or non-negative (offset) integer */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
@@ -1321,6 +1373,263 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable a user (admin; for an admin or superadmin account a superadmin)
+         * @description Sets disabledAt and, in the same transaction, ends every login session and refresh token of the user and writes the audit row user.disable. From then on every credential of the account refuses as an invalid one would: password sign-in answers 401 invalid_credentials like a wrong password, OIDC sign-in 401 oidc_rejected, a refresh 401, an access, API or machine token 401, an event-stream ticket 401, a dataset download link 404 like an unknown one, and a device-flow code approved by the user can no longer be redeemed. An open event stream of the user ends at the next change of the account. Records, sessions, machines and API tokens stay. Disabling a disabled account changes nothing (200, same revision).
+         */
+        post: {
+            parameters: {
+                query?: {
+                    revision?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: int64
+                         * @description The account revision the caller read; 0 or absent pins the revision the authorisation was decided on. ?revision= is the same.
+                         */
+                        revision?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The account */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["User"];
+                    };
+                };
+                /** @description validation_failed: the body is not a JSON object with revision only */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: needs users.manage (admin) and, for an admin or superadmin account, a superadmin; cannot_disable_self: the caller's own account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Revision conflict (code conflict), or the account is the last enabled admin (code last_admin) or the last enabled superadmin (code last_superadmin) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable a disabled user (admin; for an admin or superadmin account a superadmin)
+         * @description Clears disabledAt and writes the audit row user.enable. Sign-in works again; the sessions that were ended stay ended (any login session started meanwhile is ended too), and the user's API and machine tokens that were not revoked work again. Enabling an enabled account changes nothing (200, same revision).
+         */
+        post: {
+            parameters: {
+                query?: {
+                    revision?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: int64
+                         * @description The account revision the caller read; 0 or absent pins the revision the authorisation was decided on. ?revision= is the same.
+                         */
+                        revision?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The account */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["User"];
+                    };
+                };
+                /** @description validation_failed: the body is not a JSON object with revision only */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description forbidden: needs users.manage (admin) and, for an admin or superadmin account, a superadmin; cannot_disable_self: the caller's own account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Revision conflict (code conflict) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts of what one user created (admin)
+         * @description The counts of GET /v1/stats/mine for the user in the path, plus their active machines, for the console's user detail page. The counts include the user's private records, so for another user this is a private read (S4 section 9): it needs records.read_others_private as well, honours access.require_reason (400 access_reason_required without X-Access-Reason) and writes one access-audit row (entityKind user_stats, entityId the user, action read) before it answers (503 audit_unavailable when the row cannot be written). The caller's own counts write no row. Projects the caller may not read and, for a project-limited token, projects outside its list are left out.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Counts */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UserStats"];
+                    };
+                };
+                /** @description access_reason_required: access.require_reason is on and the read of another user carries no reason; invalid_argument: X-Access-Reason-Encoded is invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Forbidden: needs users.manage (admin) and a token with the admin scope; for another user also records.read_others_private */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description audit_unavailable: the access-audit row cannot be written */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{id}": {
         parameters: {
             query?: never;
@@ -1432,7 +1741,22 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        displayName?: string;
+                        /** @enum {string} */
+                        role?: "superadmin" | "admin" | "member" | "viewer";
+                        /** @enum {string} */
+                        authSource?: "local" | "oidc";
+                        /**
+                         * Format: int64
+                         * @description The account revision the caller read; 0 or absent pins the revision the authorisation was decided on (409 conflict when it changed)
+                         */
+                        revision?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description Updated */
                 200: {
@@ -1442,6 +1766,13 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["User"];
                     };
+                };
+                /** @description validation_failed: unknown role or auth source, or an unknown field */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
@@ -1555,6 +1886,13 @@ export interface paths {
                 };
                 /** @description Forbidden. A token minted with an API token may only narrow it: scopes, project allow-list and expiry must be a subset of the calling token's. A machine-bound token cannot mint tokens (code machine_token_forbidden). */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description user_disabled: the token's owner is disabled; enable the account first (0.34) */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -4411,10 +4749,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List projects */
+        /**
+         * List projects
+         * @description The projects the caller may read. q filters; limit and offset page the filtered list; total is the number of readable projects q matches before paging. Without limit the answer is every matching project (older clients see everything).
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Case-insensitive substring of the project id or name */
+                    q?: string;
+                    /** @description Page size, 1 to 500 (larger values are capped at 500). Absent: every matching project, as before 0.34 */
+                    limit?: number;
+                    /** @description Matching projects to skip; 0 or more */
+                    offset?: number;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -4429,8 +4777,17 @@ export interface paths {
                     content: {
                         "application/json": {
                             items: components["schemas"]["Project"][];
+                            /** @description Readable projects matching q, before limit and offset (0.34) */
+                            total: number;
                         };
                     };
+                };
+                /** @description validation_failed: limit or offset not a positive (limit) or non-negative (offset) integer */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Not authenticated */
                 401: {
@@ -4591,7 +4948,24 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        paths?: string[];
+                        aliases?: string[];
+                        /** @enum {string} */
+                        kind?: "app" | "service" | "repository" | "infra" | "other";
+                        repoUrl?: string;
+                        defaultBranch?: string;
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description Updated */
                 200: {
@@ -4683,7 +5057,24 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        goal?: string;
+                        active?: string[];
+                        blocked?: string[];
+                        nextAction?: string;
+                        openQuestions?: string[];
+                        /** Format: date-time */
+                        freshUntil?: string | null;
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description State */
                 200: {
@@ -5012,7 +5403,24 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        body?: string;
+                        tags?: string[];
+                        permalink?: string;
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                        provenance?: components["schemas"]["ProvenanceInput"];
+                        /** @description Refused (400) when set: use POST /v1/records/{kind}/{id}/share */
+                        visibility?: components["schemas"]["Visibility"] | null;
+                    };
+                };
+            };
             responses: {
                 /** @description Updated */
                 200: {
@@ -5336,7 +5744,28 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        /** @enum {string} */
+                        status?: "proposed" | "accepted" | "rejected" | "superseded";
+                        context?: string;
+                        alternatives?: string[];
+                        consequences?: string[];
+                        evidence?: string[];
+                        permalink?: string;
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                        provenance?: components["schemas"]["ProvenanceInput"];
+                        /** @description Refused (400) when set: use POST /v1/records/{kind}/{id}/share */
+                        visibility?: components["schemas"]["Visibility"] | null;
+                    };
+                };
+            };
             responses: {
                 /** @description Updated */
                 200: {
@@ -5660,7 +6089,25 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        hypothesis?: string;
+                        result?: string;
+                        reason?: string;
+                        permalink?: string;
+                        /**
+                         * Format: int64
+                         * @description The revision the caller read; 0 skips the check
+                         */
+                        revision?: number;
+                        provenance?: components["schemas"]["ProvenanceInput"];
+                        /** @description Refused (400) when set: use POST /v1/records/{kind}/{id}/share */
+                        visibility?: components["schemas"]["Visibility"] | null;
+                    };
+                };
+            };
             responses: {
                 /** @description Updated */
                 200: {
@@ -5813,7 +6260,19 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        summary?: string;
+                        gitContext?: string;
+                        nextAction?: string;
+                        permalink?: string;
+                        provenance?: components["schemas"]["ProvenanceInput"];
+                        /** @description Absent or null takes the server default */
+                        visibility?: components["schemas"]["Visibility"] | null;
+                    };
+                };
+            };
             responses: {
                 /** @description Idempotent replay: the handoff an earlier request with the same key created */
                 200: {
@@ -5984,12 +6443,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description {projectId, restricted, items: [{projectId, userId, login, role, createdAt, updatedAt}]} */
+                /** @description The project's access and members */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ProjectAccess"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -6056,14 +6517,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ProjectMember"];
+                    };
                 };
                 /** @description Member added */
                 201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ProjectMember"];
+                    };
                 };
                 /** @description Unknown role */
                 400: {
@@ -6176,7 +6641,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ProjectAccess"];
+                    };
                 };
                 /** @description Not authenticated */
                 401: {
@@ -8767,6 +9234,52 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /**
+             * Format: date-time
+             * @description When an admin disabled the account; omitted while it is enabled (0.34). A disabled account keeps its records, sessions and machines, but every credential of it refuses: password and OIDC sign-in, refresh, access, API and machine tokens, event-stream tickets and dataset download links
+             */
+            disabledAt?: string;
+        };
+        /** @description One member of a restricted project. */
+        ProjectMember: {
+            projectId: string;
+            userId: string;
+            /** @description The member's login; omitted when the account no longer resolves */
+            login?: string;
+            /** @enum {string} */
+            role: "viewer" | "member" | "maintainer";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description The access of one project: whether it is restricted to its members and admins, and its members. A disabled user stays listed (and may be added): membership is data, the account simply cannot sign in until it is enabled. */
+        ProjectAccess: {
+            projectId: string;
+            restricted: boolean;
+            items: components["schemas"]["ProjectMember"][];
+        };
+        /** @description Counts of what one user created, as GET /v1/stats/mine answers them for the caller, plus the user's active machines. */
+        UserStats: {
+            records: {
+                notes: number;
+                decisions: number;
+                attempts: number;
+                handoffs: number;
+            };
+            /** @description Takeaways the user created in every status */
+            takeaways: number;
+            /** @description Of those, the ones still proposed */
+            takeawaysProposed: number;
+            /** @description Work sessions started at or after sessionsSince */
+            sessions: number;
+            /**
+             * Format: date-time
+             * @description Now minus 7 days
+             */
+            sessionsSince: string;
+            /** @description The user's active (not revoked) enrolled machines; 0 for a project-limited token, which counts only what lies in its projects */
+            machines: number;
         };
         Session: {
             accessToken: string;

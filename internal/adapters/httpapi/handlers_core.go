@@ -81,13 +81,32 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, record)
 }
 
+// listUsers serves GET /v1/users: every account, filtered by q (login or
+// display name, case-insensitive substring), role and state, paged by
+// limit and offset (no limit: the whole list), with the filtered total.
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
+	filter, err := parseUserListFilter(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	page, err := parseDirectoryPage(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	users, err := a.store.ListUsers(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": users})
+	matched := make([]UserRecord, 0, len(users))
+	for _, user := range users {
+		if filter.match(user) {
+			matched = append(matched, user)
+		}
+	}
+	writeJSON(w, http.StatusOK, pagedList[UserRecord]{Items: directoryPageOf(matched, page), Total: len(matched)})
 }
 
 func (a *API) getUser(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +243,16 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, record)
 }
 
+// listProjects serves GET /v1/projects: the projects the caller may read,
+// filtered by q (id or name, case-insensitive substring), paged by limit and
+// offset (no limit: the whole list), with the filtered total.
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(queryString(r, "q"))
+	page, err := parseDirectoryPage(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	projects, err := a.store.ListProjects(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
@@ -241,10 +269,13 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 		if access.level < levelRead {
 			continue
 		}
+		if q != "" && !containsFold(project.ID, q) && !containsFold(project.Name, q) {
+			continue
+		}
 		project.Restricted = access.restricted
 		visible = append(visible, project)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": visible})
+	writeJSON(w, http.StatusOK, pagedList[ProjectRecord]{Items: directoryPageOf(visible, page), Total: len(visible)})
 }
 
 func (a *API) getProject(w http.ResponseWriter, r *http.Request) {

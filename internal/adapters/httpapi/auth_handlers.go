@@ -43,17 +43,20 @@ type meResponse struct {
 	Capabilities []domain.Capability `json:"capabilities"`
 }
 
+// loginRequest is the POST /v1/auth/login body.
+type loginRequest struct {
+	Login    string `json:"login"`
+	Password string `json:"password"`
+	// Client "web" selects cookie mode (S5 §4.1).
+	Client string `json:"client"`
+}
+
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if !a.limit.allow(clientIP(r, a.cfg.TrustedProxies)) {
 		writeLoginRateLimited(w)
 		return
 	}
-	var body struct {
-		Login    string `json:"login"`
-		Password string `json:"password"`
-		// Client "web" selects cookie mode (S5 §4.1).
-		Client string `json:"client"`
-	}
+	var body loginRequest
 	if err := a.decodeJSON(w, r, &body); err != nil {
 		a.writeError(w, r, err)
 		return
@@ -498,6 +501,12 @@ func (a *API) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := a.resolveOIDCUser(r, claims)
+	if errors.Is(err, auth.ErrAccountDisabled) {
+		// The same answer as a provider refusal: the caller is not told the
+		// account exists or is disabled (the audit row says so).
+		writeErrorCode(w, http.StatusUnauthorized, "oidc_rejected", "identity provider rejected the login")
+		return
+	}
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -551,10 +560,25 @@ func (a *API) resolveOIDCUser(r *http.Request, claims auth.OIDCClaims) (domain.U
 		a.audit(r, claims.Login, SecurityEvent{Action: AuditOIDCRefused, EntityKind: auditEntityUser, Detail: detail})
 		return domain.User{}, err
 	}
+	// refuseMatched refuses a sign-in whose login matches an unlinked local
+	// account. The answer is the one an enabled account would get, so the
+	// identity holder cannot tell a disabled account from an enabled one;
+	// the audit row records the real reason.
+	refuseMatched := func(record UserRecord, reason string, err error) (domain.User, error) {
+		if !record.Disabled() {
+			return refuse(reason, err)
+		}
+		detail := map[string]any{"issuer": claims.Issuer, "subject": claims.Subject, "reason": "account_disabled", "answeredAs": reason}
+		a.audit(r, claims.Login, SecurityEvent{Action: AuditOIDCRefused, EntityKind: auditEntityUser, Detail: detail})
+		return domain.User{}, err
+	}
 	if claims.Issuer == "" || claims.Subject == "" {
 		return domain.User{}, domain.NewValidationError("oidc.subject", "issuer and subject are required")
 	}
 	record, err := a.store.GetUserByOIDC(ctx, claims.Issuer, claims.Subject)
+	if err == nil && record.Disabled() {
+		return refuse("account_disabled", auth.ErrAccountDisabled)
+	}
 	if err == nil {
 		a.audit(r, record.User.Login, SecurityEvent{Action: AuditOIDCLogin, EntityKind: auditEntityUser, EntityID: record.ID, Detail: oidcDetail})
 		return record.User, nil
@@ -566,7 +590,7 @@ func (a *API) resolveOIDCUser(r *http.Request, claims auth.OIDCClaims) (domain.U
 	switch {
 	case err == nil:
 		if record.OIDCIssuer != "" || record.OIDCSubject != "" {
-			return refuse("linked_to_other_identity", domain.NewValidationError("oidc.subject", "account is linked to another identity provider"))
+			return refuseMatched(record, "linked_to_other_identity", domain.NewValidationError("oidc.subject", "account is linked to another identity provider"))
 		}
 		// Auto-linking an existing local account is an account takeover risk:
 		// only a provider-verified email that equals the login may link, and
@@ -574,12 +598,18 @@ func (a *API) resolveOIDCUser(r *http.Request, claims auth.OIDCClaims) (domain.U
 		if !claims.EmailVerified || claims.Email == "" || !strings.EqualFold(claims.Email, record.Login) {
 			a.logger.Warn("oidc login matches an existing account without a verified email; refusing to link",
 				"request_id", requestIDFrom(ctx), "user_id", record.ID)
-			return refuse("unverified_email", auth.ErrForbidden)
+			return refuseMatched(record, "unverified_email", auth.ErrForbidden)
 		}
 		if record.Role.IsAdmin() {
 			a.logger.Warn("oidc login matches an admin account; refusing to link implicitly",
 				"request_id", requestIDFrom(ctx), "user_id", record.ID)
-			return refuse("admin_account", auth.ErrForbidden)
+			return refuseMatched(record, "admin_account", auth.ErrForbidden)
+		}
+		// The caller proved the email of this account; only now does a
+		// disabled account answer as one (401 oidc_rejected), as it does
+		// for the identity linked to it.
+		if record.Disabled() {
+			return refuse("account_disabled", auth.ErrAccountDisabled)
 		}
 		if _, err := a.store.SetUserOIDC(ctx, record.ID, claims.Issuer, claims.Subject); err != nil {
 			return domain.User{}, err
@@ -703,6 +733,10 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if forOther && !canManageAccount(r.Context(), target.Role) {
 		refuseAccountChange(w, target.Role)
+		return
+	}
+	if target.Disabled() {
+		writeErrorCode(w, http.StatusConflict, userDisabledCode, "the account is disabled; enable it before minting a token for it")
 		return
 	}
 	role := body.Role

@@ -531,3 +531,31 @@ func TestLastAdminWithoutSuperadminIsUnreachableOverHTTP(t *testing.T) {
 		t.Fatalf("store delete = %v, want ErrLastAdmin", err)
 	}
 }
+
+// TestMemoryBootstrapIgnoresADisabledSuperadmin mirrors the Postgres test:
+// a disabled superadmin does not block the promotion of an enabled admin.
+func TestMemoryBootstrapIgnoresADisabledSuperadmin(t *testing.T) {
+	// Arrange
+	store := NewMemoryStore()
+	ctx := context.Background()
+	super, _, err := store.CreateUser(ctx, domain.User{Login: "disabled-super@example.test", Role: domain.RoleSuperadmin, AuthSource: "local"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, _, err := store.CreateUser(ctx, domain.User{Login: "enabled-admin@example.test", Role: domain.RoleAdmin, AuthSource: "local"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	edited := store.users[super.ID]
+	at := time.Now().UTC()
+	edited.DisabledAt = &at
+	store.users[super.ID] = edited
+	store.mu.Unlock()
+	// Act
+	result, err := store.BootstrapSuperadmin(ctx, domain.User{}, "")
+	// Assert
+	if err != nil || result.SuperadminExisted || result.Promoted == nil || result.Promoted.ID != admin.ID {
+		t.Fatalf("bootstrap = %+v, %v; want %s promoted", result, err, admin.ID)
+	}
+}

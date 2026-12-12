@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
 // MyStatsFilter scopes the counts of GET /v1/stats/mine: the rows UserID
@@ -122,4 +124,95 @@ func (a *API) serverStatus(w http.ResponseWriter, r *http.Request) {
 		status.SchemaVersion = version
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+// privateReadKindUserStats is the access-audit kind of an admin's read of
+// another user's counts.
+const privateReadKindUserStats = "user_stats"
+
+// userStatsResponse is the GET /v1/users/{id}/stats answer: the counts of
+// GET /v1/stats/mine for that user plus their enrolled machines.
+type userStatsResponse struct {
+	myStatsResponse
+	// Machines counts the user's active (not revoked) enrolled machines.
+	Machines int `json:"machines"`
+}
+
+// userStats serves GET /v1/users/{id}/stats for the console's user detail
+// page (users.manage). The counts include the user's private records, so
+// for another user it is a private read (S4 §9): it needs the capability to
+// read other users' private data, honours access.require_reason and writes
+// one access-audit row (kind user_stats, the user's id) before it answers.
+// The caller's own stats write no row.
+func (a *API) userStats(w http.ResponseWriter, r *http.Request) {
+	principal, _ := principalFrom(r.Context())
+	// The order is capability (403), then the user (404), then the
+	// private-read gate (reason, audit row), and only then the counts.
+	other := r.PathValue("id") != principal.User.ID
+	if other && !requireCapability(w, r, domain.CapReadOthersPrivate, "the counts of another user need an admin") {
+		return
+	}
+	target, err := a.store.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	if other && !a.allowPrivateReads(w, r, privateReadDetail, []privateRead{{Kind: privateReadKindUserStats, ID: target.ID, OwnerID: target.ID}}) {
+		return
+	}
+	view, err := a.accessView(r.Context())
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	filter := MyStatsFilter{
+		UserID: target.ID, Unreadable: view.unreadable(),
+		SessionsSince: a.cfg.Now().UTC().Add(-myStatsWindow),
+	}
+	grant := grantFrom(r.Context())
+	if grant.projectLimited() {
+		filter.Limited, filter.Allowed = true, slices.Clone(grant.projects)
+	}
+	stats, err := a.store.CountMine(r.Context(), filter)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	// As in GET /v1/stats/mine, a project-limited token counts only what
+	// lies in its projects; a machine lies in none, so it counts 0.
+	machines := 0
+	if !grant.projectLimited() {
+		if machines, err = a.activeMachineCount(r, target.ID); err != nil {
+			a.writeError(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, userStatsResponse{
+		myStatsResponse: myStatsResponse{
+			Records:   myRecordCounts{Notes: stats.Notes, Decisions: stats.Decisions, Attempts: stats.Attempts, Handoffs: stats.Handoffs},
+			Takeaways: stats.Takeaways, TakeawaysProposed: stats.TakeawaysProposed,
+			Sessions: stats.Sessions, SessionsSince: filter.SessionsSince,
+		},
+		Machines: machines,
+	})
+}
+
+// activeMachineCount counts the active machines of userID, page by page.
+func (a *API) activeMachineCount(r *http.Request, userID string) (int, error) {
+	const pageSize = 500
+	count := 0
+	for offset := 0; ; offset += pageSize {
+		machines, err := a.store.ListMachines(r.Context(), MachineFilter{UserID: userID, Limit: pageSize, Offset: offset})
+		if err != nil {
+			return 0, err
+		}
+		for _, machine := range machines {
+			if machine.Status == domain.MachineActive {
+				count++
+			}
+		}
+		if len(machines) < pageSize {
+			return count, nil
+		}
+	}
 }

@@ -138,29 +138,106 @@ func (a *API) eventStreamPrincipal(r *http.Request) (auth.Principal, *tokenGrant
 // issued for: a token revoked (alone or with its machine) or expired since,
 // or a login session logged out or revoked since, makes the ticket useless.
 func (a *API) ticketCredentialLive(r *http.Request, principal auth.Principal, grant *tokenGrant) error {
+	_, err := a.credentialRole(r, principal, grant)
+	return err
+}
+
+// credentialRole re-reads the credential a principal was authenticated
+// with and returns the role it holds now: the account's stored role,
+// narrowed by an API token's role. A deleted or disabled account, a token
+// revoked (alone or with its machine) or expired, and a login session
+// logged out or revoked are auth.ErrInvalidToken; a storage failure is
+// returned as is.
+func (a *API) credentialRole(r *http.Request, principal auth.Principal, grant *tokenGrant) (domain.Role, error) {
+	// The account itself: a disabled or deleted account's tickets, links
+	// and streams refuse whatever credential minted them.
+	owner, err := a.store.GetUser(r.Context(), principal.User.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", auth.ErrInvalidToken
+	}
+	if err != nil {
+		return "", err
+	}
+	if owner.Disabled() {
+		return "", auth.ErrInvalidToken
+	}
+	role := owner.Role
 	if grant != nil && grant.tokenID != "" {
 		record, err := a.store.GetAPIToken(r.Context(), grant.tokenID)
 		if errors.Is(err, domain.ErrNotFound) {
-			return auth.ErrInvalidToken
+			return "", auth.ErrInvalidToken
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if record.RevokedAt != nil || (record.ExpiresAt != nil && !a.cfg.Now().Before(*record.ExpiresAt)) {
-			return auth.ErrInvalidToken
+			return "", auth.ErrInvalidToken
 		}
-		return nil
+		// A token can narrow but never raise its owner's current role.
+		if record.Role.Rank() < role.Rank() {
+			role = record.Role
+		}
+		return role, nil
 	}
 	checker, ok := a.store.(auth.RevocationChecker)
 	if !ok || principal.FamilyID == "" {
-		return nil
+		return role, nil
 	}
 	revoked, err := checker.IsRevoked(r.Context(), principal.FamilyID, principal.SessionID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if revoked {
-		return auth.ErrInvalidToken
+		return "", auth.ErrInvalidToken
 	}
-	return nil
+	return role, nil
+}
+
+// streamStillAuthorized re-decides, on each heartbeat of an open stream,
+// what withAuth would decide for a new request with the same credential:
+// the account exists and is enabled, the token or login session is not
+// revoked or expired, and the role it holds now still passes the route's
+// role (capability) check. Token scopes cannot change, so they are not
+// re-read. It fails closed: a storage failure ends the stream too, and the
+// client reconnects through withAuth.
+func (a *API) streamStillAuthorized(r *http.Request) bool {
+	principal, ok := principalFrom(r.Context())
+	if !ok {
+		return false
+	}
+	allowed, ok := r.Context().Value(routeRoleContextKey{}).(func(domain.Role) bool)
+	if !ok {
+		return false
+	}
+	role, err := a.credentialRole(r, principal, grantFrom(r.Context()))
+	if err != nil {
+		if !isCredentialError(err) {
+			a.logger.Warn("stream ends: the credential cannot be re-checked",
+				"request_id", requestIDFrom(r.Context()), "path", r.URL.Path, "error", err)
+		}
+		return false
+	}
+	return allowed(role)
+}
+
+// newHeartbeat returns the heartbeat ticks of one open stream and the
+// function that stops them (Config.StreamHeartbeat in tests).
+func (a *API) newHeartbeat() (<-chan time.Time, func()) {
+	if a.cfg.StreamHeartbeat != nil {
+		return a.cfg.StreamHeartbeat()
+	}
+	ticker := time.NewTicker(a.cfg.SSEHeartbeat)
+	return ticker.C, ticker.Stop
+}
+
+// streamAccountActive reports whether an open event stream may go on after
+// a change of account userID: false when it is the reader's own account and
+// that account is gone or disabled, or cannot be read (fail closed).
+func (a *API) streamAccountActive(r *http.Request, userID string) bool {
+	principal, ok := principalFrom(r.Context())
+	if !ok || principal.User.ID != userID {
+		return true
+	}
+	record, err := a.store.GetUser(r.Context(), userID)
+	return err == nil && !record.Disabled()
 }

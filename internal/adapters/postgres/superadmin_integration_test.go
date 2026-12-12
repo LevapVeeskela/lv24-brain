@@ -225,3 +225,30 @@ func TestBootstrapSuperadminConcurrentStarts(t *testing.T) {
 		})
 	}
 }
+
+// TestBootstrapIgnoresADisabledSuperadmin: a hand-edited database whose
+// only superadmin is disabled does not block the promotion of an enabled
+// admin.
+func TestBootstrapIgnoresADisabledSuperadmin(t *testing.T) {
+	// Arrange
+	store := newTestStore(t)
+	ctx := testContext(t)
+	super, _, err := store.CreateUser(ctx, domain.User{Login: "disabled-super@example.com", Role: domain.RoleSuperadmin, AuthSource: "local"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := createAdmin(t, ctx, store, "enabled-admin@example.com")
+	if _, err := store.Pool().Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, super.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Act
+	result, err := store.BootstrapSuperadmin(ctx, domain.User{}, "")
+	// Assert
+	if err != nil || result.SuperadminExisted || result.Promoted == nil || result.Promoted.ID != admin.ID {
+		t.Fatalf("bootstrap = %+v, %v; want %s promoted", result, err, admin.ID)
+	}
+	again, err := store.BootstrapSuperadmin(ctx, domain.User{}, "")
+	if err != nil || !again.SuperadminExisted || again.Promoted != nil {
+		t.Fatalf("second bootstrap = %+v, %v", again, err)
+	}
+}

@@ -205,8 +205,8 @@ func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	flusher.Flush()
 	reported := int64(0)
-	heartbeat := time.NewTicker(a.cfg.SSEHeartbeat)
-	defer heartbeat.Stop()
+	heartbeat, stopHeartbeat := a.newHeartbeat()
+	defer stopHeartbeat()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -231,7 +231,12 @@ func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 			}
 			lastSent = entry.Seq
 			flusher.Flush()
-		case <-heartbeat.C:
+		case <-heartbeat:
+			// A disabled or demoted admin, a revoked token or a logged-out
+			// session ends the stream within one heartbeat.
+			if !a.streamStillAuthorized(r) {
+				return
+			}
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
 				return
 			}

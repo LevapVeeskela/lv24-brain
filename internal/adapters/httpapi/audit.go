@@ -27,6 +27,10 @@ const (
 	AuditPasswordChanged  = "auth.password.changed"
 	AuditPasswordFailed   = "auth.password.failed"
 	AuditSessionsRevoked  = "auth.sessions.revoked"
+	// AuditUserDisabled and AuditUserEnabled are written by the store in the
+	// transaction of the change (PostgreSQL as entity audit rows).
+	AuditUserDisabled = "user.disable"
+	AuditUserEnabled  = "user.enable"
 	// AuditConnectorLocalOnlyDenied records a server-mode connector run that
 	// would have put a local-only connection's items into the shared raw zone
 	// without the explicit admin opt-in. The run does not start.

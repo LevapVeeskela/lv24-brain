@@ -366,11 +366,12 @@ func (m *MemoryStore) DeleteUser(ctx context.Context, id string, expected int64)
 }
 
 // checkRoleRemovalLocked applies domain.CheckRoleRemoval to changing current
-// to next ("" for a delete). The caller must hold m.mu.
+// to next ("" for a delete or a disable). Disabled accounts do not count as
+// remaining admins. The caller must hold m.mu.
 func (m *MemoryStore) checkRoleRemovalLocked(current UserRecord, next domain.Role) error {
 	admins, superadmins := 0, 0
 	for otherID, record := range m.users {
-		if otherID == current.ID {
+		if otherID == current.ID || record.Disabled() {
 			continue
 		}
 		if record.Role.IsAdmin() {
@@ -435,9 +436,11 @@ func (m *MemoryStore) BootstrapSuperadmin(ctx context.Context, account domain.Us
 	return result, nil
 }
 
+// hasSuperadminLocked reports an enabled superadmin; a disabled one cannot
+// block the bootstrap promotion. The caller must hold m.mu.
 func (m *MemoryStore) hasSuperadminLocked() bool {
 	for _, record := range m.users {
-		if record.Role == domain.RoleSuperadmin {
+		if record.Role == domain.RoleSuperadmin && !record.Disabled() {
 			return true
 		}
 	}
@@ -445,15 +448,15 @@ func (m *MemoryStore) hasSuperadminLocked() bool {
 }
 
 // promotionTargetLocked picks the account to promote: preferred when it is an
-// admin, otherwise the oldest admin. The caller must hold m.mu.
+// enabled admin, otherwise the oldest enabled admin. The caller must hold m.mu.
 func (m *MemoryStore) promotionTargetLocked(preferred string) (UserRecord, bool) {
-	if record, ok := m.users[preferred]; ok && record.Role == domain.RoleAdmin {
+	if record, ok := m.users[preferred]; ok && record.Role == domain.RoleAdmin && !record.Disabled() {
 		return record, true
 	}
 	var oldest UserRecord
 	found := false
 	for _, record := range m.users {
-		if record.Role != domain.RoleAdmin {
+		if record.Role != domain.RoleAdmin || record.Disabled() {
 			continue
 		}
 		if !found || record.CreatedAt.Before(oldest.CreatedAt) ||

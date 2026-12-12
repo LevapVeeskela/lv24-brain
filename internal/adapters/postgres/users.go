@@ -12,7 +12,7 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
-const userColumns = `id, login, display_name, role, auth_source, password_hash, oidc_issuer, oidc_subject, revision, created_at, updated_at`
+const userColumns = `id, login, display_name, role, auth_source, password_hash, oidc_issuer, oidc_subject, revision, created_at, updated_at, disabled_at`
 
 // UserRecord is the persisted server principal. It carries the password hash
 // and OIDC link that are intentionally absent from domain.User. Auth fields
@@ -25,6 +25,9 @@ type UserRecord struct {
 	Revision     int64     `json:"revision"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
+	// DisabledAt is when the account was disabled; nil while it is enabled
+	// (migration 0022).
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
 }
 
 // Domain returns the public projection of the user.
@@ -395,11 +398,12 @@ func lockAdminGuard(ctx context.Context, tx pgx.Tx) error {
 }
 
 // ensureAdminRemains applies domain.CheckRoleRemoval to changing user id to
-// role next ("" for a delete): it returns domain.ErrLastSuperadmin or
-// domain.ErrLastAdmin when the change would leave no superadmin or no
-// admin-or-higher account. It must run under lockAdminGuard. A missing user
-// passes through so the caller's own not-found and revision handling still
-// applies.
+// role next ("" for a delete or a disable): it returns
+// domain.ErrLastSuperadmin or domain.ErrLastAdmin when the change would leave
+// no enabled superadmin or no enabled admin-or-higher account. A disabled
+// account does not count as remaining: it cannot sign in. It must run under
+// lockAdminGuard. A missing user passes through so the caller's own
+// not-found and revision handling still applies.
 func ensureAdminRemains(ctx context.Context, tx pgx.Tx, id string, next domain.Role) error {
 	var role string
 	err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, id).Scan(&role)
@@ -418,7 +422,7 @@ func ensureAdminRemains(ctx context.Context, tx pgx.Tx, id string, next domain.R
 		ctx,
 		`SELECT count(*) FILTER (WHERE role IN ('admin', 'superadmin')),
 		        count(*) FILTER (WHERE role = 'superadmin')
-		 FROM users WHERE id <> $1`,
+		 FROM users WHERE id <> $1 AND disabled_at IS NULL`,
 		id,
 	).Scan(&admins, &superadmins); err != nil {
 		return mapPgError("count other admins", err)
@@ -491,21 +495,24 @@ func (s *Store) BootstrapSuperadmin(ctx context.Context, account domain.User, pa
 	return result, nil
 }
 
+// superadminExistsTx reports an enabled superadmin. A disabled one does not
+// count, so a hand-edited database whose only superadmin is disabled cannot
+// block the bootstrap promotion.
 func superadminExistsTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE role = 'superadmin')`).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE role = 'superadmin' AND disabled_at IS NULL)`).Scan(&exists); err != nil {
 		return false, mapPgError("check superadmin", err)
 	}
 	return exists, nil
 }
 
-// promoteToSuperadminTx promotes preferred when it is an admin, otherwise the
-// oldest admin; nil when there is no admin. It must run under lockAdminGuard.
+// promoteToSuperadminTx promotes preferred when it is an enabled admin,
+// otherwise the oldest enabled admin (S4 §4); nil when there is none. It must run under lockAdminGuard.
 func (s *Store) promoteToSuperadminTx(ctx context.Context, tx pgx.Tx, preferred string) (*UserRecord, error) {
 	var id string
 	err := tx.QueryRow(
 		ctx,
-		`SELECT id FROM users WHERE role = 'admin'
+		`SELECT id FROM users WHERE role = 'admin' AND disabled_at IS NULL
 		 ORDER BY (id = $1) DESC, created_at, id LIMIT 1`,
 		preferred,
 	).Scan(&id)
@@ -598,12 +605,113 @@ func scanUser(row rowScanner) (UserRecord, error) {
 	if err := row.Scan(
 		&record.ID, &record.Login, &record.DisplayName, &role, &record.AuthSource,
 		&record.PasswordHash, &record.OIDCIssuer, &record.OIDCSubject,
-		&record.Revision, &record.CreatedAt, &record.UpdatedAt,
+		&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.DisabledAt,
 	); err != nil {
 		return UserRecord{}, err
 	}
 	record.Role = domain.Role(role)
 	record.CreatedAt = record.CreatedAt.UTC()
 	record.UpdatedAt = record.UpdatedAt.UTC()
+	if record.DisabledAt != nil {
+		at := record.DisabledAt.UTC()
+		record.DisabledAt = &at
+	}
 	return record, nil
+}
+
+// UserDisableResult is the outcome of SetUserDisabled.
+type UserDisableResult struct {
+	User UserRecord
+	// Revision is the revision of the change; zero when nothing changed.
+	Revision domain.SyncRevision
+	// Changed is false when the account already was in the asked state.
+	Changed bool
+	// SessionsRevoked counts the login families the change ended.
+	SessionsRevoked int
+}
+
+// SetUserDisabled disables (disabled true) or enables a user in one
+// transaction under the admin guard: allow decides on the user's role with
+// the row locked (domain.ErrForbidden when refused), expected pins the
+// revision (zero skips), and disabling the last enabled admin or superadmin
+// is domain.ErrLastAdmin / domain.ErrLastSuperadmin. A change ends every
+// login family of the user (both directions: a sign-in that raced a disable
+// cannot survive the enable) and writes a revision and a user.disable or
+// user.enable audit row. Asking for the current state changes nothing.
+func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool, expected int64, allow func(role domain.Role, exists bool) bool) (UserDisableResult, error) {
+	if err := domain.ValidateRequired("user.id", id); err != nil {
+		return UserDisableResult{}, err
+	}
+	at := s.nowUTC()
+	actor := ActorFromContext(ctx)
+	var result UserDisableResult
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		result = UserDisableResult{}
+		if err := lockAdminGuard(ctx, tx); err != nil {
+			return err
+		}
+		role, exists, err := lockUserRole(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return domain.ErrNotFound
+		}
+		if !allow(role, true) {
+			return domain.ErrForbidden
+		}
+		current, err := getUser(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if expected != 0 && current.Revision != expected {
+			return revisionConflict(ctx, tx, "users", id, expected)
+		}
+		if (current.DisabledAt != nil) == disabled {
+			result.User = current
+			return nil
+		}
+		if disabled {
+			if err := ensureAdminRemains(ctx, tx, id, ""); err != nil {
+				return err
+			}
+		}
+		action := "user.enable"
+		var disabledAt *time.Time
+		if disabled {
+			action, disabledAt = "user.disable", &at
+		}
+		revisionID, err := insertRevisionTx(ctx, tx, actor, "user", id, map[string]any{"disabled": disabled}, at)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE users SET disabled_at = $1, revision = $2, updated_at = $3 WHERE id = $4`,
+			disabledAt, revisionID, at, id); err != nil {
+			return mapPgError("set user disabled", err)
+		}
+		revoked, err := revokeUserSessionsTx(ctx, tx, id, "", at)
+		if err != nil {
+			return err
+		}
+		if err := insertAuditTx(ctx, tx, auditEntry{
+			Revision: revisionID, Actor: actor, Action: action,
+			EntityKind: "user", EntityID: id,
+			Detail: map[string]any{"sessions": revoked}, At: at,
+		}); err != nil {
+			return err
+		}
+		updated, err := getUser(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		result = UserDisableResult{
+			User: updated, Revision: RevisionFromValue(revisionID, at), Changed: true, SessionsRevoked: revoked,
+		}
+		return nil
+	})
+	if err != nil {
+		return UserDisableResult{}, err
+	}
+	return result, nil
 }

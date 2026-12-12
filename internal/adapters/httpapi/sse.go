@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func (a *API) events(w http.ResponseWriter, r *http.Request) {
@@ -93,8 +92,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	}
 	flusher.Flush()
 
-	heartbeat := time.NewTicker(a.cfg.SSEHeartbeat)
-	defer heartbeat.Stop()
+	heartbeat, stopHeartbeat := a.newHeartbeat()
+	defer stopHeartbeat()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -104,6 +103,13 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 		case ev := <-events:
 			if ev.Revision <= lastSent {
 				continue
+			}
+			// A change of the reader's own account (a disable) ends the
+			// stream at once when the account no longer signs in. This is
+			// the fast path: the broker drops events for a full buffer, so
+			// every heartbeat re-checks the credential as well.
+			if ev.EntityKind == auditEntityUser && !a.streamAccountActive(r, ev.EntityID) {
+				return
 			}
 			// Access is re-evaluated per event so a membership removed while
 			// the stream is open takes effect at once.
@@ -130,7 +136,10 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			}
 			lastSent = ev.Revision
 			flusher.Flush()
-		case <-heartbeat.C:
+		case <-heartbeat:
+			if !a.streamStillAuthorized(r) {
+				return
+			}
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
 				return
 			}

@@ -1067,6 +1067,28 @@ form; it stays project-level.
   entity for the record a share or review returns (`write`). Reads of one's
   own data and of `project` or `org` data write nothing. A row holds ids,
   the route pattern, the count and the optional reason, never content.
+  Rows are per request: duplicates are merged only inside one request or one
+  event stream, never across requests. The sub-resources of a work session
+  (`GET /v1/sessions/{id}/events`, `/records`, and `GET /v1/takeaways` with
+  `session=` naming a work session) each read the session itself, so each
+  writes its own `read` row for it, with that request's reason; opening
+  another user's private session in the console (session, events, records,
+  takeaways) therefore writes four `session` rows, plus `list` rows for the
+  other user's private records the records request returns. That is the S4
+  rule (one row per entity for a detail read) applied to each request.
+- **Counts of another user (unreleased 0.34).** `GET /v1/users/{id}/stats`
+  (the console's user detail page) counts the user's records, takeaways,
+  sessions of the last 7 days and active machines, private records
+  included. The counts are metadata of private data, so S4 §9 covers them:
+  for another user the route needs `records.read_others_private` besides
+  `users.manage`, honours `access.require_reason` like a detail read and
+  writes one `read` row (`entityKind: user_stats`, `entityId` the user)
+  before it answers (`503 audit_unavailable` when it cannot). It checks
+  the capability (`403`), then the user (`404`), then the reason and the
+  audit row, and only then counts, so a refused read computes nothing. A
+  member or viewer gets `403` and no counts; the caller's own counts write
+  no row. A project-limited token counts only what lies in its projects,
+  as on `GET /v1/stats/mine`, so its `machines` is `0`.
 - **Fails closed.** The row is written before the data leaves the server. If
   the insert fails, or the settings cannot be read, or the hook panics (it
   is recovered), the admin read is refused with `503 audit_unavailable`. The
@@ -1439,6 +1461,61 @@ through the same routes as the CLI, in cookie mode:
   identity index. `brain promote` checks those before it calls the route; a
   console has none of them to check. The exact-duplicate check covers only
   the records the caller can see.
+
+### Disabled accounts (unreleased, 0.34)
+
+S4 §4 says only that the last superadmin cannot be disabled and that the
+upgrade promotes the oldest enabled admin; the rest is this release's rule.
+
+- `POST /v1/users/{id}/disable` and `/enable` follow the rule of a role
+  change of that account: an admin disables members and viewers, only a
+  superadmin disables an admin or a superadmin. Nobody disables or enables
+  their own account (`403 cannot_disable_self`). The last enabled
+  admin-or-higher and the last enabled superadmin cannot be disabled
+  (`409 last_admin`, `409 last_superadmin`), and a disabled account no longer
+  counts as remaining for a demotion or delete either. The store checks the
+  role and these guards with the account locked, in the transaction of the
+  change. At start-up only an enabled superadmin counts as existing, so a
+  database edited by hand to leave the only superadmin disabled still gets
+  the oldest enabled admin promoted.
+- Disabling sets `users.disabled_at` and, in the same transaction, ends
+  every login family of the user (refresh tokens revoked, access tokens of
+  those sessions refused at once) and writes `user.disable`. From then on
+  every credential of the account refuses as an invalid one would, so a
+  caller without an account learns nothing: password sign-in answers
+  `401 invalid_credentials` after the same password work as an unknown
+  login; OIDC sign-in answers `401 oidc_rejected` like a provider refusal
+  (audited as `auth.oidc.refused`, reason `account_disabled`). An identity
+  whose login only matches an unlinked local account gets the answer an
+  enabled account would get (`400` linked to another identity, `403`
+  unverified email or admin account), so it cannot tell the state; the
+  audit row still records `account_disabled`, and only an identity that
+  proved the account's email gets `401 oidc_rejected`. Refresh,
+  access, API and machine tokens and event-stream tickets answer `401`, and
+  a dataset download link answers `404` like an unknown link. A device code the user approved earlier is refused at
+  redeem (`access_denied`, audited `account_disabled`). An open event
+  stream or log stream re-checks its credential on every heartbeat
+  (`BRAIN_SSE_HEARTBEAT`, 15 s by default) as a new request would be checked: the account exists and is
+  enabled, the API token or login session is not revoked or expired, and
+  the role it holds now still passes the route's check. It ends at the
+  first heartbeat that fails, or when the check cannot be made (a storage
+  error), so a disable, a demotion below the route's role, a revoked token
+  or a logged-out session ends the stream within one heartbeat; an event
+  stream of the user ends at once when the change of the account reaches
+  it, which is not guaranteed because a full subscriber buffer drops
+  events. A queued dataset job of the user fails `forbidden` when it
+  starts; a job already running finishes, but its download is refused
+  (`404`, like an unknown link) and no new link can be minted. An admin
+  cannot mint a token for a disabled account (`409 user_disabled`).
+- The account keeps its records, sessions, machines, API tokens,
+  memberships and audit trail. Enabling (`user.enable`) restores sign-in and
+  the API and machine tokens that were not revoked; the ended login
+  sessions stay ended, and enabling ends any session too, so a sign-in that
+  raced the disable cannot survive it.
+- A disabled user is still listed in project members and may be added to a
+  project: membership is data and grants nothing until the account is
+  enabled. `GET /v1/users?state=disabled` lists disabled accounts;
+  `disabledAt` is omitted on an enabled one.
 
 ## Update integrity
 

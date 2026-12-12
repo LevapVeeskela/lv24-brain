@@ -93,8 +93,8 @@ func TestMigration21RepairsTheConsentCheck(t *testing.T) {
 			// Act
 			result, err := store.Migrate(ctx)
 			// Assert
-			if err != nil || !slices.Equal(result.Applied, []int{21}) || result.Version != 21 {
-				t.Fatalf("migrate = %+v, %v; want 21 applied", result, err)
+			if err != nil || !slices.Equal(result.Applied, []int{21, 22}) || result.Version != SchemaVersion {
+				t.Fatalf("migrate = %+v, %v; want 21 and 22 applied", result, err)
 			}
 			var count int
 			if err := store.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_constraint
@@ -109,5 +109,28 @@ func TestMigration21RepairsTheConsentCheck(t *testing.T) {
 				t.Fatal("an unknown consent was accepted")
 			}
 		})
+	}
+}
+
+// TestMigration22UpgradeSchema21AddsDisabledAt: a schema at version 21 with a
+// user ends at 22 with the user kept and enabled (disabled_at NULL).
+func TestMigration22UpgradeSchema21AddsDisabledAt(t *testing.T) {
+	// Arrange
+	store := newEmptyTestStore(t)
+	ctx := testContext(t)
+	migrateThrough(t, store, 21)
+	// CreateUser names its columns, so it runs on schema 21 too.
+	if _, _, err := store.CreateUser(ctx, domain.User{ID: "user_m22", Login: "m22@example.test", Role: domain.RoleMember}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Act
+	result, err := store.Migrate(ctx)
+	// Assert
+	if err != nil || !slices.Equal(result.Applied, []int{22}) || result.Version != 22 {
+		t.Fatalf("migrate = %+v, %v; want 22 applied", result, err)
+	}
+	user, err := store.GetUser(ctx, "user_m22")
+	if err != nil || user.DisabledAt != nil {
+		t.Fatalf("user after 22 = %+v, %v; want it kept and enabled", user, err)
 	}
 }

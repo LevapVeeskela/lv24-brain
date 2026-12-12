@@ -28,7 +28,7 @@ func TestMigration20UpgradeSchema19KeepsUsers(t *testing.T) {
 	// Act
 	result, err := store.Migrate(ctx)
 	// Assert
-	if err != nil || !slices.Equal(result.Applied, []int{20, 21}) || result.Version != SchemaVersion || SchemaVersion != 21 {
+	if err != nil || !slices.Equal(result.Applied, []int{20, 21, 22}) || result.Version != SchemaVersion || SchemaVersion != 22 {
 		t.Fatalf("migration result = %+v, %v; want 20 applied", result, err)
 	}
 	user, err := store.GetUser(ctx, created.ID)

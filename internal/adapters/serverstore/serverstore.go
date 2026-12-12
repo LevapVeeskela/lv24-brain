@@ -88,7 +88,19 @@ func toUserRecord(record postgres.UserRecord) httpapi.UserRecord {
 		Revision:     record.Revision,
 		CreatedAt:    record.CreatedAt,
 		UpdatedAt:    record.UpdatedAt,
+		DisabledAt:   record.DisabledAt,
 	}
+}
+
+// SetUserDisabled disables or enables a user (Store.SetUserDisabled).
+func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool, expected int64, allow httpapi.AccountGuard) (httpapi.UserDisableResult, error) {
+	result, err := s.pg.SetUserDisabled(ctx, id, disabled, expected, allow)
+	if err != nil {
+		return httpapi.UserDisableResult{}, mapError(err)
+	}
+	return httpapi.UserDisableResult{
+		User: toUserRecord(result.User), Revision: result.Revision, Changed: result.Changed, SessionsRevoked: result.SessionsRevoked,
+	}, nil
 }
 
 func toProjectRecord(record postgres.ProjectRecord) httpapi.ProjectRecord {

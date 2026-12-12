@@ -68,6 +68,23 @@ type UserRecord struct {
 	Revision     int64     `json:"revision"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
+	// DisabledAt is when the account was disabled; nil (omitted) while it is
+	// enabled. A disabled account's credentials all refuse.
+	DisabledAt *time.Time `json:"disabledAt,omitempty"`
+}
+
+// Disabled reports whether the account is disabled.
+func (u UserRecord) Disabled() bool { return u.DisabledAt != nil }
+
+// UserDisableResult is the outcome of Store.SetUserDisabled.
+type UserDisableResult struct {
+	User UserRecord
+	// Revision is the revision of the change; zero when nothing changed.
+	Revision domain.SyncRevision
+	// Changed is false when the account already was in the asked state.
+	Changed bool
+	// SessionsRevoked counts the login families the change ended.
+	SessionsRevoked int
 }
 
 // BootstrapResult reports the start-up account step (BootstrapSuperadmin of
@@ -327,6 +344,14 @@ type Store interface {
 	UpdateUser(ctx context.Context, user domain.User, expected int64) (UserRecord, domain.SyncRevision, error)
 	SetUserOIDC(ctx context.Context, id, issuer, subject string) (domain.SyncRevision, error)
 	DeleteUser(ctx context.Context, id string, expected int64) (domain.SyncRevision, error)
+	// SetUserDisabled disables or enables a user after allow accepted the
+	// user's role, with the row locked: expected pins the revision (zero
+	// skips); disabling the last enabled admin or superadmin is
+	// domain.ErrLastAdmin / ErrLastSuperadmin. A change ends every login
+	// family of the user and writes a revision and a user.disable or
+	// user.enable audit row, in one transaction; the current state is a
+	// no-op (Changed false).
+	SetUserDisabled(ctx context.Context, id string, disabled bool, expected int64, allow AccountGuard) (UserDisableResult, error)
 	// UpdateUserPasswordHash replaces a local account's stored hash. The hash
 	// is opaque to the store; expected 0 skips the revision check.
 	UpdateUserPasswordHash(ctx context.Context, id, passwordHash string, expected int64) (domain.SyncRevision, error)
@@ -446,6 +471,9 @@ func (b authBridge) LookupUser(ctx context.Context, login string) (domain.User, 
 	if err != nil {
 		return domain.User{}, "", err
 	}
+	if record.Disabled() {
+		return domain.User{}, "", auth.ErrAccountDisabled
+	}
 	return record.User, record.PasswordHash, nil
 }
 
@@ -453,6 +481,9 @@ func (b authBridge) FindUser(ctx context.Context, id string) (domain.User, error
 	record, err := b.store.GetUser(ctx, id)
 	if err != nil {
 		return domain.User{}, err
+	}
+	if record.Disabled() {
+		return domain.User{}, auth.ErrAccountDisabled
 	}
 	return record.User, nil
 }
@@ -490,6 +521,11 @@ func (b authBridge) authenticateAPIToken(ctx context.Context, rawToken string) (
 		// Database failures must surface as infrastructure errors, not as a
 		// rejected credential.
 		return domain.User{}, APITokenRecord{}, fmt.Errorf("authenticate api token: %w", err)
+	}
+	// A disabled account's tokens (API and machine tokens alike) refuse as an
+	// unknown token would; they stay stored and work again after an enable.
+	if user.Disabled() {
+		return domain.User{}, APITokenRecord{}, auth.ErrInvalidToken
 	}
 	principal := user.User
 	// A token can narrow but never raise its owner's current privilege.

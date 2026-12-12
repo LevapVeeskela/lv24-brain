@@ -542,8 +542,14 @@ type sseStream struct {
 
 func openSSE(t *testing.T, baseURL, token, lastEventID string) *sseStream {
 	t.Helper()
+	return openSSEAt(t, baseURL+"/v1/events", token, lastEventID)
+}
+
+// openSSEAt opens any event stream URL (GET /v1/events, /v1/logs/stream).
+func openSSEAt(t *testing.T, url, token, lastEventID string) *sseStream {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		cancel()
 		t.Fatalf("new SSE request: %v", err)

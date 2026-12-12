@@ -56,6 +56,9 @@ func TestOpenAPIRequiredListsTheFieldsAlwaysSent(t *testing.T) {
 		"PromotionRecord":   reflect.TypeFor[promotionRecord](),
 		"RecordRef":         reflect.TypeFor[promotedRecordRef](),
 		"Takeaway":          reflect.TypeFor[domain.Takeaway](),
+		"ProjectMember":     reflect.TypeFor[domain.ProjectMember](),
+		"ProjectAccess":     reflect.TypeFor[ProjectAccessRecord](),
+		"UserStats":         reflect.TypeFor[userStatsResponse](),
 	}
 	for name, typ := range cases {
 		schema, ok := schemas[name].(map[string]any)

@@ -244,6 +244,34 @@ All are additive except the search keys; `openapi.json` documents each.
   (`proposed`, `accepted`, `rejected`, `retired`; `takeawaysProposed` counts
   the `proposed` ones) and work sessions of the last 7 days, including
   sessions without a project; no audit row.
+- **Disable and enable accounts.** `POST /v1/users/{id}/disable` and
+  `/enable` (optional body or query `revision`; the answer is the `User`).
+  `User` gains `disabledAt`, omitted while the account is enabled. A
+  disabled account's every credential answers `401`; see
+  [security.md](security.md#disabled-accounts-unreleased-034). Codes:
+  `403 cannot_disable_self`, `409 last_admin`, `409 last_superadmin`,
+  `409 conflict`; `POST /v1/tokens` for a disabled account is
+  `409 user_disabled`.
+- **User and project directories.** `GET /v1/users` takes `q` (login or
+  display name), `role`, `state` (`enabled`, `disabled`), `limit` (1 to
+  500, larger values capped) and `offset`; `GET /v1/projects` takes `q` (id
+  or name), `limit` and `offset`. Both answers add `total`, the number of
+  rows the filters match before paging; it is the first list with a total,
+  carried in the `{items, total}` envelope. Without `limit` both answer the
+  whole filtered list, as before, so older clients see everything. A bad
+  value is `400`.
+- **`GET /v1/users/{id}/stats`** (`users.manage`; for another user also
+  `records.read_others_private`): the counts of `GET /v1/stats/mine` for
+  that user plus `machines` (active machines). Another user's counts are an
+  audited read with the access-reason rules
+  ([security.md](security.md#settings-client-policy-and-the-audit-of-reads-033)).
+- **Documented request and response bodies.** `PATCH /v1/users/{id}`,
+  `PATCH /v1/projects/{id}`, `PUT /v1/projects/{id}/state`, the `PATCH` of
+  notes, decisions and attempts, `POST /v1/projects/{id}/handoffs` and both
+  review routes document their request body; `GET /v1/projects/{id}/members`,
+  `PUT /v1/projects/{id}/members/{user}` and `PUT /v1/projects/{id}/access`
+  their answer (`ProjectAccess`, `ProjectMember`). A drift test fails when a
+  handler that decodes a JSON body has no documented request schema.
 - **`GET /v1/admin/status`** (`audit.read`): build, readiness and the
   database schema version (`schemaVersion`, `supportedSchemaVersion`). The
   public `/health`, `/ready` and `/version` are unchanged.
@@ -427,6 +455,13 @@ name in the whole database, so a schema migrated while another schema of
 the same database already had it got no check. 0021 adds it to the `users`
 table of the current schema when that table lacks it, and does nothing
 otherwise. Forward-only, like every migration.
+
+Schema 22 (`0022_user_disabled`, unreleased 0.34) adds the nullable
+`users.disabled_at`; every existing account stays enabled. A column without
+a default changes only the catalog, under a short lock bounded by
+`lock_timeout = 5s`. Forward-only: take a backup and set
+`BRAIN_DATABASE_BACKUP_CONFIRMED=1`; a 0.33 `brain-server` refuses a
+schema-22 database.
 
 Dataset jobs (0.33). `brain-server` runs one dataset job at a time, in its
 own process, writing into `$BRAIN_DATA_DIR/datasets/<job id>/`; with

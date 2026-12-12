@@ -54,6 +54,22 @@ type touchCountingStore struct {
 	touches atomic.Int64
 	// failSettings makes ListSettings fail (a settings outage).
 	failSettings atomic.Bool
+	// failUsers makes GetUser fail (a user-table outage).
+	failUsers atomic.Bool
+	// countMine counts CountMine calls.
+	countMine atomic.Int64
+}
+
+func (s *touchCountingStore) CountMine(ctx context.Context, filter MyStatsFilter) (MyStats, error) {
+	s.countMine.Add(1)
+	return s.MemoryStore.CountMine(ctx, filter)
+}
+
+func (s *touchCountingStore) GetUser(ctx context.Context, id string) (UserRecord, error) {
+	if s.failUsers.Load() {
+		return UserRecord{}, errors.New("users unavailable")
+	}
+	return s.MemoryStore.GetUser(ctx, id)
 }
 
 func (s *touchCountingStore) ListSettings(ctx context.Context) ([]StoredSetting, error) {

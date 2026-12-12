@@ -188,6 +188,9 @@ func (s *datasetService) prepare(ctx context.Context, job domain.DatasetJob) (*d
 	if err != nil {
 		return nil, err
 	}
+	if user.Disabled() {
+		return nil, &datasetjobs.JobError{Code: domain.DatasetJobErrForbidden, Message: "the requesting account is disabled"}
+	}
 	if !user.Role.Can(datasetScopeCapability(job.Scope)) {
 		return nil, &datasetjobs.JobError{Code: domain.DatasetJobErrForbidden, Message: "the requesting account may no longer run this job"}
 	}

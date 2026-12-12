@@ -14,8 +14,10 @@ import (
 // UserDirectory resolves accounts for the auth service.
 type UserDirectory interface {
 	// LookupUser returns the public user and the stored password hash.
+	// A disabled account is ErrAccountDisabled.
 	LookupUser(ctx context.Context, login string) (domain.User, string, error)
-	// FindUser returns a user by ID.
+	// FindUser returns a user by ID. A disabled account is
+	// ErrAccountDisabled.
 	FindUser(ctx context.Context, id string) (domain.User, error)
 }
 
@@ -160,7 +162,7 @@ func (s *Service) Login(ctx context.Context, credentials ports.Credentials) (por
 	}
 	user, hash, err := s.users.LookupUser(ctx, login)
 	if err != nil {
-		if !errors.Is(err, domain.ErrNotFound) {
+		if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, ErrAccountDisabled) {
 			return ports.Session{}, err
 		}
 		s.verifyDummy(credentials.Password)
@@ -227,7 +229,8 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (ports.Sessi
 // infrastructure errors so the HTTP layer answers 500.
 func isInvalidRefreshError(err error) bool {
 	return errors.Is(err, ErrInvalidRefresh) ||
-		errors.Is(err, ErrRefreshReused)
+		errors.Is(err, ErrRefreshReused) ||
+		errors.Is(err, ErrAccountDisabled)
 }
 
 // LogoutRefresh signs out by a refresh token instead of an access token (the
@@ -328,7 +331,7 @@ func (s *Service) AuthenticateJWT(ctx context.Context, accessToken string) (Prin
 	// role change applies at once instead of after the token's TTL.
 	if s.users != nil {
 		current, err := s.users.FindUser(ctx, claims.Subject)
-		if errors.Is(err, domain.ErrNotFound) {
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, ErrAccountDisabled) {
 			return Principal{}, ErrInvalidToken
 		}
 		if err != nil {

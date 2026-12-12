@@ -47,6 +47,11 @@ type Config struct {
 	// Empty derives it from the request (forwarded headers only from
 	// TrustedProxies).
 	PublicURL string
+	// StreamHeartbeat, when set, replaces the SSEHeartbeat ticker of every
+	// open stream: it returns the tick channel and a stop function. Each
+	// tick writes a heartbeat and re-checks the stream's credential. Nil
+	// uses a ticker of SSEHeartbeat; tests set it to tick on demand.
+	StreamHeartbeat func() (<-chan time.Time, func())
 	// MachineIdleExpiry refuses a machine-bound token whose machine was not
 	// seen for longer than this (401 machine_expired). 0 disables the check;
 	// the server sets domain.DefaultMachineIdleExpiry unless configured.
@@ -357,6 +362,9 @@ func (a *API) routes() {
 	a.authedCap("PATCH /v1/users/{id}", a.updateUser, domain.CapManageUsers)
 	a.authedCap("DELETE /v1/users/{id}", a.deleteUser, domain.CapManageUsers)
 	a.authedCap("POST /v1/users/{id}/sessions/revoke", a.revokeUserSessions, domain.CapManageUsers)
+	a.authedCap("POST /v1/users/{id}/disable", a.disableUser, domain.CapManageUsers)
+	a.authedCap("POST /v1/users/{id}/enable", a.enableUser, domain.CapManageUsers)
+	a.authedCap("GET /v1/users/{id}/stats", a.userStats, domain.CapManageUsers)
 
 	a.authed("GET /v1/tokens", a.listTokens, domain.RoleViewer, false)
 	a.authed("POST /v1/tokens", a.createToken, domain.RoleViewer, false)
@@ -507,6 +515,10 @@ func (a *API) version(w http.ResponseWriter, _ *http.Request) {
 
 type principalContextKey struct{}
 
+// routeRoleContextKey holds the role check of the route withAuth admitted
+// the request to.
+type routeRoleContextKey struct{}
+
 func principalFrom(ctx context.Context) (auth.Principal, bool) {
 	principal, ok := ctx.Value(principalContextKey{}).(auth.Principal)
 	return principal, ok
@@ -554,6 +566,9 @@ func (a *API) withAuth(allowed func(domain.Role) bool, scope domain.TokenScope, 
 			return
 		}
 		ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
+		// A long-lived response re-applies the route's role check on each
+		// heartbeat (streamStillAuthorized).
+		ctx = context.WithValue(ctx, routeRoleContextKey{}, allowed)
 		if grant != nil {
 			ctx = context.WithValue(ctx, grantContextKey{}, grant)
 		}
