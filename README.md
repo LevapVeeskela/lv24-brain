@@ -171,7 +171,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the front door and
 | [CLI](docs/cli.md) | Command groups, exit codes, the generated CLI reference |
 | [Status](docs/status.md) | Capability, known gaps, roadmap, all release notes |
 | [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Update](docs/update.md) | Running and upgrading |
-| [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) | Operations |
+| [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) · [Web console](docs/console.md) | Operations and the browser console (unreleased 0.34) |
 | [Search](docs/search.md) · [Context budget](docs/context-budget.md) · [Review](docs/review.md) | Retrieval and curation |
 | [Relations](docs/relations.md) · [Limits](docs/limits.md) · [Schema compatibility](docs/schema-compat.md) | Data model details |
 | [Release 0.32.0](docs/release-0.32.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |

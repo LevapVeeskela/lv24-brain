@@ -48,6 +48,7 @@ Chinese). This page indexes the repository docs by audience.
 |---|---|
 | [deploy.md](deploy.md) | Single-node server: Docker Compose, Postgres, environment, health |
 | [security.md](security.md) | Threat model, secret handling, redaction, roles and privacy |
+| [console.md](console.md) | Web console (unreleased 0.34): sign-in and deployment needs, pages by role, admin pages, what the browser keeps, troubleshooting |
 | [runbook.md](runbook.md) | Day-two team operations, backup and recovery |
 | [migrate-rag.md](migrate-rag.md) | Moving one memory or RAG store into the brain: stages M0–M7, rehearsal on a copy, checks, parity set, cutover, rollback, checklist |
 | [localapi-v1.md](localapi-v1.md) | Frozen loopback contract used by the desktop app |

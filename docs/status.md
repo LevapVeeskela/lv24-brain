@@ -29,7 +29,7 @@ the agent loop; it is not released. The draft notes are [release-0.33.0.md](rele
 Migration 0021 repairs a schema that 0020 left without `users_dataset_consent_check` (0020 skipped it when another schema of the same database already had a constraint of that name); 0020 itself is unchanged.
 The table above and the gaps below describe the released 0.32.0 unless a line names 0.33.
 
-- **Web console (unreleased 0.34, branch `feat/0.34-console`).** `brain-server` embeds a browser console at `/` (`BRAIN_CONSOLE=off` disables it) with cookie-mode sign-in on `POST /v1/auth/login|refresh|logout`, `GET /v1/auth/methods` and capabilities in `GET /v1/auth/me`; the pages are in progress ([deploy.md](deploy.md#web-console), [security.md](security.md#web-console-sign-in-unreleased-034)). Proposals are promoted in one server transaction by `POST /v1/proposals/{id}/promotion`, which `brain promote` in server mode uses with a fallback to the step-by-step flow against older servers ([security.md](security.md#server-side-proposal-promotion-unreleased-034)).
+- **Web console (unreleased 0.34, branch `feat/0.34-console`).** `brain-server` embeds a browser console at `/` (`BRAIN_CONSOLE=off` disables it) with cookie-mode sign-in on `POST /v1/auth/login|refresh|logout`, `GET /v1/auth/methods` and capabilities in `GET /v1/auth/me`; the pages and their limits are described in [console.md](console.md) ([deploy.md](deploy.md#web-console), [security.md](security.md#web-console-sign-in-unreleased-034)). Proposals are promoted in one server transaction by `POST /v1/proposals/{id}/promotion`, which `brain promote` in server mode uses with a fallback to the step-by-step flow against older servers ([security.md](security.md#server-side-proposal-promotion-unreleased-034)).
   - Behaviour change: an unknown route now answers the JSON `404` envelope instead of Go's plain-text `404`; clients must branch on the status code, not the body.
   - Behaviour change: `user.authSource` in `GET /v1/auth/me` is the account's source (`local`, `oidc`) instead of `jwt`/`api_token`; the sign-in method stays in the top-level `authSource` ([deploy.md](deploy.md#api-changes-for-the-console-unreleased-034)).
   - Accounts can be disabled (`POST /v1/users/{id}/disable|enable`, migration `0022`, Postgres schema 22); `GET /v1/users` and `GET /v1/projects` filter and page with a `total`; `GET /v1/users/{id}/stats` is an audited admin read ([security.md](security.md#disabled-accounts-unreleased-034)).
@@ -146,10 +146,16 @@ skipped).
 - **Memos are local/git only.** Server mode has no memo store: the CLI reports `unsupported`, the
   local API answers `400 unsupported` and MCP refuses the call. There is no purge: removing a
   trashed memo for good is a manual file operation.
-- **Server dataset jobs have no console page yet (unreleased 0.33).** In `server` mode
+- **Server dataset jobs (unreleased 0.33) get their admin page only with the web console (unreleased 0.34).** In `server` mode
   `brain dataset build` runs a job on the server and downloads the verified result;
   `brain project set --dataset` stays local and git mode only, because a server uses per-user
-  consent ([datasets.md](datasets.md)). The admin page for jobs ships with the web console.
+  consent ([datasets.md](datasets.md)). The admin page for jobs is part of the web console ([console.md](console.md)).
+- **Web console limits (unreleased 0.34).** Single sign-on is tested at the API level only, not in
+  the browser suite; the graph frame rate at the 5,000-node cut is not verified; capture health
+  cannot show the last hook error or the outbox size (clients do not send them); the Settings page
+  needs `settings.manage`, so administrators, who hold `settings.read`, have no read-only page; the
+  console has no delete-user action, cannot mint a token for another user and shows no full session
+  transcript ([console.md](console.md#limits-and-known-gaps)).
 
 ## Roadmap
 

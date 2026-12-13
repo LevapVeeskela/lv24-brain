@@ -199,6 +199,9 @@ The security model of the cookie (the two required headers, the CSP, what is
 never stored in the browser) is in
 [security.md](security.md#web-console-sign-in-unreleased-034).
 
+How to use the console, page by page and by role, and what to check when sign-in
+fails behind a proxy: [console.md](console.md).
+
 ### API changes for the console (unreleased 0.34)
 
 All are additive except the search keys; `openapi.json` documents each.
