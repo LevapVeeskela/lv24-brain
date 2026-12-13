@@ -236,7 +236,7 @@ records the provider refused before). Progress goes to stderr; Ctrl-C stops betw
 
 ## Ideas
 
-`brain idea` is the agent-first TODO layer and, since 0.33, the project backlog that agents read,
+`brain idea` is the agent-first TODO layer and, since 0.34, the project backlog that agents read,
 take from and add to; `brain plan` is the owner's view of it. The full contract, including every
 refusal, is [ideas-contract.md](ideas-contract.md) (§19 for the backlog). Ideas are local and git
 mode only: in server mode every idea command and `brain plan` answer "not supported".
@@ -255,7 +255,7 @@ brain idea brief [--scope current|all] [--max 3] [--json]   # the workspace-root
 brain idea mute [--days 7] [--off]                          # silence the session greeting here
 brain idea ical [--project p|auto|all] > ideas.ics
 
-# the backlog (0.33)
+# the backlog (0.34)
 brain plan [project] [--json]                               # in work, next, from agents, unconfirmed, stuck
 brain idea review [--project p|all] [--stale-days 14] [--json]
 brain idea match "<task>" [--project p] [--limit 5]          # rank open, doing and someday ideas (max 10)
@@ -280,7 +280,7 @@ Dates:
   snoozed and stays `someday` (only `done` and `dropped` are refused). A timed idea moved to a
   date keeps its local hour and minute and drops the seconds.
 
-Who calls (0.33). `edit`, `done`, `reopen`, `drop`, `snooze`, `rm`, `start`, `release`, `defer`,
+Who calls (0.34). `edit`, `done`, `reopen`, `drop`, `snooze`, `rm`, `start`, `release`, `defer`,
 `confirm` and `accept` take `--session <id>` and `--harness <name>`. A call with a session is an
 agent session; a call without one is the owner. An absent `--session` takes `$BRAIN_SESSION_ID`
 and an absent `--harness` takes `$BRAIN_HARNESS` (the Claude Code session hook exports both); an
@@ -529,9 +529,10 @@ required `session_id`/`harness` arguments of the four MCP record writes
   unreachable it keeps the local credential, exits 1 and names `brain token revoke <id>` to revoke it
   later from another signed-in machine. A machine idle for longer than the server's limit (90 days by
   default) is told to run `brain login --server` again. See runbook, section Machines.
-- `brain login --device` prints a user code and the link `<server>/device`. That console page ships
-  with S5; until then, approve the code from a machine with a login session (`brain login`, not
-  `--server`) through the API, reading the code from stdin so it stays out of shell history:
+- `brain login --device` prints a user code and the link `<server>/device`. That page is not in the
+  0.34 web console (the link lands on "Page not found"); approve the code from a machine with a
+  login session (`brain login`, not `--server`; any role) through
+  `POST /v1/auth/device/approve`, reading the code from stdin so it stays out of shell history:
 
   ```sh
   read -r CODE   # type the code, then Enter

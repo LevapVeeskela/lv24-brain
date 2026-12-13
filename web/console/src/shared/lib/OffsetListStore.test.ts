@@ -1,6 +1,6 @@
 import { isObservable } from "mobx";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, describeError } from "../api";
+import { ApiError, SessionChangingError, describeError } from "../api";
 import { OffsetListStore, type PageRequest } from "./OffsetListStore";
 
 interface Row {
@@ -212,6 +212,13 @@ describe("OffsetListStore", () => {
     const store = list(() => Promise.reject(new DOMException("aborted", "AbortError")));
     await store.load();
     expect(store.error).toBeNull();
+  });
+
+  it("a call refused because its session ended is not shown as an error either", async () => {
+    const store = list(() => Promise.reject(new SessionChangingError()));
+    await store.load();
+    expect(store.error).toBeNull();
+    expect(store.view).toBe("loading");
   });
 
   it("appends rows read outside the paging at the end, without copies", async () => {

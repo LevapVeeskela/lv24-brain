@@ -597,7 +597,7 @@ Implemented surface:
   `Last-Event-ID` replay. Authenticate with the `Authorization` header, or with
   a single-use one-minute ticket from `POST /v1/events/ticket` passed as
   `?ticket=` for EventSource clients.
-- 0.33 (S4): machines (`/v1/machines`) and machine-bound tokens; work sessions
+- 0.34 (S4): machines (`/v1/machines`) and machine-bound tokens; work sessions
   with events and transcripts (`/v1/sessions`) and hook health
   (`GET /v1/hooks/health`); runtime settings (`/v1/settings`); relations,
   takeaways and per-user proposals (`/v1/relations`, `/v1/takeaways`,
@@ -618,11 +618,11 @@ Authentication and roles:
   accepted as `Authorization: Bearer`.
 - OIDC uses authorization code with PKCE, `state`, and `nonce`.
 - Roles are enforced server-side on every route: `viewer` reads, `member`
-  writes, `admin` manages users, roles, and deletion, and `superadmin` (0.33)
+  writes, `admin` manages users, roles, and deletion, and `superadmin` (0.34)
   manages admins, settings and org-wide export and import. Routes are gated by
   a role floor or by a named capability (`internal/domain/capability.go`) that
   also needs a token scope; the table is in [security.md](security.md).
-- Every record has a visibility (`private`, `project`, `org`; 0.33). The store
+- Every record has a visibility (`private`, `project`, `org`; 0.34). The store
   filters by it before ranking and `LIMIT`; an admin's read of another user's
   private data writes a row in the audit of reads first and fails closed when
   that audit cannot be written.
@@ -671,18 +671,18 @@ Persistence:
   `last_harness` to the same four tables, so server reads, exchange imports and
   the create endpoints keep attribution. `project_state` has no provenance
   columns yet, so server state writes store no provenance.
-- Migrations `0012` to `0021` (0.33) add the `superadmin` role, record
+- Migrations `0012` to `0021` (0.34) add the `superadmin` role, record
   visibility, machines, work sessions, settings and the audit of reads,
   relations, takeaways, proposals, and dataset jobs with the user dataset
   consent (0021 repairs the consent check 0020 could skip) ([deploy.md](deploy.md) describes each).
-- Migration `0022` (unreleased 0.34) adds `users.disabled_at`: a disabled
+- Migration `0022` (0.34) adds `users.disabled_at`: a disabled
   account keeps its data while every credential of it refuses
-  ([security.md](security.md#disabled-accounts-unreleased-034)).
-- Migration `0023` (unreleased 0.34) adds `server_setting_versions` (the
+  ([security.md](security.md#disabled-accounts-034)).
+- Migration `0023` (0.34) adds `server_setting_versions` (the
   change count of each setting, for `PUT /v1/settings/{key}` with
   `expectedVersion`) and `retention_runs` (one row: the last retention run
   of any replica, shown by `GET /v1/admin/status`)
-  ([security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-unreleased-034)).
+  ([security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-034)).
 - The authenticated login is attached to the request context through
   `ports.WithActor`, which both the HTTP layer and the Postgres adapter use, so
   every revision and audit row records who made the change.
@@ -924,7 +924,7 @@ left untouched and the command exits non-zero.
 | Multi-replica deployment unsupported | the SSE broker and login rate limiter are per-process even with durable tokens |
 | Server raw items require PostgreSQL | connector runs persist raw items, checkpoints and run records with `BRAIN_DATABASE_URL`; the in-memory development store returns `unsupported` instead of discarding output |
 | Raw-zone deletes are not inferred | sources report tombstones only; `Deletes` is false without authoritative tombstones |
-| Curation is rule-based and the digest is local | `brain digest --source` runs in local/git mode only, reads stored items and writes machine-local git-ignored proposals; in server mode (0.33) proposals live on the server (`/v1/proposals`) and `brain promote <id>` promotes, dismisses or snoozes one, while bulk `--source` and `--reopen` are refused (the server stores no record source); the local API exposes proposals read/promote/dismiss to the desktop (never automatically), and there is no scheduled digest or proposal merge/trash |
+| Curation is rule-based and the digest is local | `brain digest --source` runs in local/git mode only, reads stored items and writes machine-local git-ignored proposals; in server mode (0.34) proposals live on the server (`/v1/proposals`) and `brain promote <id>` promotes, dismisses or snoozes one, while bulk `--source` and `--reopen` are refused (the server stores no record source); the local API exposes proposals read/promote/dismiss to the desktop (never automatically), and there is no scheduled digest or proposal merge/trash |
 | Raw context excerpts are local/git only | `brain context --raw` and every raw search path read `context-allow.json`; excerpts exist only in local/git mode, and server search never returns raw items to viewers or members |
 | `record review` scheduling is local/git only | `brain record review` and `--all` work against a server through `POST .../records/{kind}/{id}/review`; `--review-after`/`--clear-review-after` need `ports.RecordScheduler`, which the HTTP client does not implement, and server `project_state` stores no provenance |
 | Relations are store-and-index only | typed relations and the judged graph are persisted and projected, but no read path uses them for neighbour navigation yet; `brain timeline` and the context `linked` layer still follow `[[id]]` only |

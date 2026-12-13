@@ -17,6 +17,17 @@ const TTL_MS = 10_000;
 const SERVER_LEEWAY_MS = 30_000;
 /** Margin for the time between the last token and the pause, and clock steps. */
 const MARGIN_MS = 4_000;
+/**
+ * How far ahead of the page's clock the pause is set. Reading the page's time
+ * and pausing are separate round trips, and the page's clock keeps running in
+ * between; `clock.pauseAt` refuses a time it has already passed ("Cannot
+ * fast-forward to the past"). One second outlasts those round trips by far and
+ * stays well short of the page's own proactive refresh (about 6.5 s after
+ * sign-in for a 10-second token, refreshScheduler.ts), so no timer of the app
+ * falls into the skipped second. The wait below is not changed by it: the
+ * server's expiry runs on real time from the token's issue, before the pause.
+ */
+const PAUSE_AHEAD_MS = 1_000;
 
 test.setTimeout(TTL_MS + SERVER_LEEWAY_MS + MARGIN_MS + 60_000);
 
@@ -25,12 +36,13 @@ async function signInAndPause(page: Page): Promise<{ refreshes: string[] }> {
   await page.clock.install();
   const inFlight = apiInFlight(page);
   await signIn(page, "carol");
-  await apiIdle(inFlight);
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
   const refreshes: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith("/v1/auth/refresh")) refreshes.push(request.method());
   });
+  await apiIdle(inFlight);
+  const pageNow = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(pageNow + PAUSE_AHEAD_MS);
   return { refreshes };
 }
 

@@ -107,6 +107,15 @@ export class ApiSessionGateway implements SessionGateway {
   #failures = 0;
   /** Counts deliberate ends (sign-out, dispose): a sign-in in flight yields to them. */
   #cancels = 0;
+  /**
+   * A session that had a user, a token or a switch in progress was ended
+   * (sign-out here or in another tab, a refused refresh, a failed `/me` or
+   * switch), and no new session has started since. Not the same as "not
+   * live": a tab that was never signed in is not live but has not ended, so
+   * nothing it sends is held back. Set in `#end`, cleared when a new
+   * session's token is taken (`#accept`, a completed switch).
+   */
+  #ended = false;
 
   constructor(deps: ApiSessionDeps) {
     this.#deps = deps;
@@ -117,6 +126,8 @@ export class ApiSessionGateway implements SessionGateway {
         accessToken: () => (this.#switching ? null : this.#tokens.read()),
         generation: () => this.#generation,
         switching: () => this.#switching,
+        // Pages still mounted for an ended session send nothing more (the session layer's own calls are not affected).
+        ended: () => this.#ended,
         // No session (signed out, never signed in): a 401 is the answer, nothing renews behind the user's back.
         refresh: () => {
           if (!this.#live) return Promise.resolve("ended");
@@ -300,6 +311,7 @@ export class ApiSessionGateway implements SessionGateway {
     }
     if (generation !== this.#generation || !this.#live) return;
     this.#switching = false;
+    this.#ended = false;
     this.#principal = principal;
     this.#tokens.set(token, expiry);
     this.#failures = 0;
@@ -336,6 +348,7 @@ export class ApiSessionGateway implements SessionGateway {
     const expiry = localExpiry(expiresAt, response.headers.get("Date"), this.#deps.now());
     if (typeof accessToken !== "string" || accessToken === "" || expiry === null) throw invalidSession();
     this.#tokens.set(accessToken, expiry);
+    this.#ended = false;
     this.#failures = 0;
     this.#scheduler.schedule(expiry);
   }
@@ -386,6 +399,7 @@ export class ApiSessionGateway implements SessionGateway {
 
   /** No session in this tab any more: a new generation, no token, no timer. */
   #end(): void {
+    if (this.#principal !== null || this.#tokens.read() !== null || this.#switching) this.#ended = true;
     this.#live = false;
     this.#switching = false;
     this.#generation += 1;

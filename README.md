@@ -39,7 +39,7 @@ no database to run.
 - **Keeps itself honest.** `brain review` flags stale next steps, answered questions, decisions
   contradicted by later attempts or changed code, broken links, near-duplicates and proposals.
 - **Grows into a team server.** Optional `brain-server` with Postgres, roles, per-project ACL,
-  scoped API tokens, OIDC and an audit log.
+  scoped API tokens, OIDC, an audit log and a web console.
 
 **Not:** a cloud SaaS, a vector database, a multi-tenant platform, a CRDT editor, or a replacement
 for git. The public repository is the engine; your brain data lives elsewhere.
@@ -48,8 +48,8 @@ for git. The public repository is the engine; your brain data lives elsewhere.
 
 | Item | Value |
 |---|---|
-| Version | `0.32.0` (release commit; `v0.32.0` tag pending) |
-| Ship state | Engine 0.32.0 release commit; tag, registry publish and docs deploy pending (2026-12-07); 0.29.0 is the latest published |
+| Version | `0.34.0` (release commit; `v0.34.0` tag pending) |
+| Ship state | Engine 0.34.0 release commit; tag, registry publish and docs deploy pending (2026-12-13); 0.32.0 is the latest published (2026-12-07) |
 | Visibility | Public engine, private data |
 | Repo | [LevapVeeskela/lv24-brain](https://github.com/LevapVeeskela/lv24-brain) |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |
@@ -62,10 +62,10 @@ Detailed capability, known gaps and release history: [docs/status.md](docs/statu
 
 | Stack | Entry points | Ports | Data | Deploy |
 |---|---|---|---|---|
-| Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 11 | npm, PyPI, signed installers, Docker Compose, GHCR |
+| Go 1.27, stdlib HTTP, pgx, modernc SQLite FTS5, MCP Go SDK | `cmd/brain`, `cmd/brain-server` | `8080` (server), ephemeral loopback (desktop) | Markdown + SQLite FTS5, or Postgres schema 23 | npm, PyPI, signed installers, Docker Compose, GHCR |
 
-New in 0.32.0: session records and wider agent hooks, reflection into reviewed takeaways, import from eight memory stores
-([docs/import-memory.md](docs/import-memory.md)), an optional embedding sidecar and hybrid search, graph export.
+New in 0.34.0: a corporate server (superadmin, visibility, machines, work sessions, settings), training datasets, the backlog
+in the agent loop and a web console served by `brain-server` ([docs/console.md](docs/console.md)).
 
 ## Three modes
 
@@ -137,8 +137,8 @@ failed. Raw connector text stays out unless `--raw` is passed and an explicit gr
   `projects/<id>/`; the SQLite FTS5 index is derived and rebuildable.
 - **Git is the sync protocol.** Deterministic merge drivers for state, notes, registry, raw items
   and ideas preserve both sides in committed conflict artifacts; sync never force-pushes.
-- **The server is optional.** One Go binary, Postgres schema 11, JWT/API tokens/OIDC, roles,
-  per-project ACL, audit log and SSE revisions.
+- **The server is optional.** One Go binary, Postgres schema 23, JWT/API tokens/OIDC, roles,
+  per-project ACL, record visibility, audit log, SSE revisions and an embedded web console.
 - **The desktop app talks to a frozen local contract.** `localapi-v1` is loopback-only, bearer-token
   authenticated, exact-Host checked and additive.
 
@@ -171,10 +171,10 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the front door and
 | [CLI](docs/cli.md) | Command groups, exit codes, the generated CLI reference |
 | [Status](docs/status.md) | Capability, known gaps, roadmap, all release notes |
 | [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Update](docs/update.md) | Running and upgrading |
-| [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) · [Web console](docs/console.md) | Operations and the browser console (unreleased 0.34) |
+| [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) · [Web console](docs/console.md) | Operations and the browser console |
 | [Search](docs/search.md) · [Context budget](docs/context-budget.md) · [Review](docs/review.md) | Retrieval and curation |
 | [Relations](docs/relations.md) · [Limits](docs/limits.md) · [Schema compatibility](docs/schema-compat.md) | Data model details |
-| [Release 0.32.0](docs/release-0.32.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
+| [Release 0.34.0](docs/release-0.34.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
 
 ## For AI agents
 

@@ -1,17 +1,17 @@
-# Backlog rules for the shared agent instructions (engine 0.33+)
+# Backlog rules for the shared agent instructions (engine 0.34+)
 
 This is the proposed replacement for the "Ideas (agent-first TODO layer…)" section of the owner's
 shared agent instructions (`global/AGENTS.md` in the brain data repository, copied to every machine
 by `brain agents sync`). That file lives outside this repository: only the owner changes it, or
-someone acting on the owner's word, and only once engine 0.33 is installed on every machine. On an
-engine older than 0.33 the old section stays in force. The rules are those of
-[ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-033).
+someone acting on the owner's word, and only once engine 0.34 is installed on every machine. On an
+engine older than 0.34 the old section stays in force. The rules are those of
+[ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-034).
 
 The text to paste starts below the line.
 
 ---
 
-### Ideas: the project backlog (engine 0.33+)
+### Ideas: the project backlog (engine 0.34+)
 
 The session context shows the project backlog as `## Backlog — <project>: …` (or `## Ideas` at the
 workspace root). Use it instead of running `brain idea brief` again; on an engine without

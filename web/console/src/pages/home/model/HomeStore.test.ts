@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { apiError, fakeApi, json } from "@/entities/record/testing/fakeApi";
+import { SessionChangingError } from "@/shared/api";
 import { HomeStore, durationHours, toMyStats } from "./HomeStore";
 
 const STATS = { records: { notes: 4, decisions: 1, attempts: 1, handoffs: 1 }, takeaways: 3, takeawaysProposed: 1, sessions: 3, sessionsSince: "2026-12-05T12:00:00Z" };
@@ -58,6 +59,25 @@ describe("HomeStore", () => {
     const store = new HomeStore(api, "u1");
     await store.load();
     expect(store.handoffs.value?.find((item) => item.projectId === "borealis")?.failed).toBe(true);
+  });
+
+  it("keeps handoffs loading when a follow-up is stopped by a session change", async () => {
+    const { api } = server();
+    const stopped: string[] = [];
+    api.use({
+      onRequest({ request }) {
+        const path = new URL(request.url).pathname;
+        if (path === "/v1/projects/borealis/handoffs") {
+          stopped.push(path);
+          throw new SessionChangingError();
+        }
+      },
+    });
+    const store = new HomeStore(api, "u1");
+    await store.handoffs.load();
+    expect(stopped).toEqual(["/v1/projects/borealis/handoffs"]);
+    expect(store.handoffs.view).toBe("loading");
+    expect(store.handoffs.value).toBeNull();
   });
 
   it("reads stats tolerantly", () => {

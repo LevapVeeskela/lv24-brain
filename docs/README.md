@@ -48,7 +48,7 @@ Chinese). This page indexes the repository docs by audience.
 |---|---|
 | [deploy.md](deploy.md) | Single-node server: Docker Compose, Postgres, environment, health |
 | [security.md](security.md) | Threat model, secret handling, redaction, roles and privacy |
-| [console.md](console.md) | Web console (unreleased 0.34): sign-in and deployment needs, pages by role, admin pages, what the browser keeps, troubleshooting |
+| [console.md](console.md) | Web console (0.34): sign-in and deployment needs, pages by role, admin pages, what the browser keeps, troubleshooting |
 | [runbook.md](runbook.md) | Day-two team operations, backup and recovery |
 | [migrate-rag.md](migrate-rag.md) | Moving one memory or RAG store into the brain: stages M0–M7, rehearsal on a copy, checks, parity set, cutover, rollback, checklist |
 | [localapi-v1.md](localapi-v1.md) | Frozen loopback contract used by the desktop app |
@@ -76,18 +76,18 @@ Chinese). This page indexes the repository docs by audience.
 | [spec-0.25-second-brain.md](spec-0.25-second-brain.md) | Second-brain correctness spec (Russian) |
 | [spec-0.27-honest-retrieval.md](spec-0.27-honest-retrieval.md) | Honest retrieval and belief lifecycle spec (Russian) |
 | [spec-0.28-ideas.md](spec-0.28-ideas.md) | Ideas/TODO layer spec; engine 0.28.0 and desktop 1.8.0 |
-| [ideas-contract.md](ideas-contract.md) | Ideas contract: frozen 0.28 storage, CLI, MCP and local API, plus the 0.33 backlog (§19) |
-| [agents-backlog-rules.md](agents-backlog-rules.md) | Proposed backlog section of the owner's shared agent instructions (engine 0.33+) |
-| [superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md](superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md) | S9 design: the backlog in the agent loop (0.33) |
+| [ideas-contract.md](ideas-contract.md) | Ideas contract: frozen 0.28 storage, CLI, MCP and local API, plus the 0.34 backlog (§19) |
+| [agents-backlog-rules.md](agents-backlog-rules.md) | Proposed backlog section of the owner's shared agent instructions (engine 0.34+) |
+| [superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md](superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md) | S9 design: the backlog in the agent loop (0.34) |
 | [plans/2026-11-27-ideas.md](plans/2026-11-27-ideas.md) | 0.28 implementation plan and workstreams |
 | [idea-scan-2026-11.md](idea-scan-2026-11.md) | Survey of eight agent-memory MCP servers |
 
 ## Release notes
 
-Every release from 0.15 to 0.32.0 has a note under `docs/release-*.md`. The indexed table is in
+Every release from 0.15 to 0.34.0 has a note under `docs/release-*.md`. The indexed table is in
 [status.md](status.md#release-history); the latest is
-[release-0.32.0.md](release-0.32.0.md). It also covers the work planned as 0.29.1, 0.30 and 0.31;
-those numbers were not published.
+[release-0.34.0.md](release-0.34.0.md). It also covers the work planned as 0.33, as
+[release-0.32.0.md](release-0.32.0.md) covers 0.29.1, 0.30 and 0.31; those numbers were not published.
 
 ## Conventions
 

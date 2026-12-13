@@ -2,9 +2,9 @@
 
 Status: **frozen for engine 0.28.0 / desktop 1.8.0**; the additive engine 0.29.0 /
 desktop 1.9.0 changes (snooze, review, propose, natural-language due, optional
-attribution) are marked 0.29; the engine 0.33 backlog (claims, deferred work,
+attribution) are marked 0.29; the engine 0.34 backlog (claims, deferred work,
 agent completions, `match`, `brain plan`, the `lv24-ideas` merge driver and the
-project backlog block) is §19, with the changed rules marked 0.33 where they
+project backlog block) is §19, with the changed rules marked 0.34 where they
 apply. The design is
 [S9](superpowers/specs/2026-12-11-s9-backlog-in-agent-loop-design.md).
 Owner: WS0 (contract freeze)
@@ -36,7 +36,7 @@ document and every surface in one change.
 - [16. Compatibility and non-goals](#16-compatibility-and-non-goals)
 - [17. Contract test checklist](#17-contract-test-checklist)
 - [18. Weekly review (K6)](#18-weekly-review-k6)
-- [19. Backlog in the agent loop (0.33)](#19-backlog-in-the-agent-loop-033)
+- [19. Backlog in the agent loop (0.34)](#19-backlog-in-the-agent-loop-034)
 
 ## 1. Record model
 
@@ -157,9 +157,9 @@ completion_note: Тема проверена на контраст.
 | `completed_at` | RFC3339 UTC | only with `status: done` | omitted or `null` when unset |
 | `completion_note` | string | optional | reason for `dropped`, note for `done` |
 | `created_at` | RFC3339 UTC | always | creation instant |
-| `claim` | map | only on a started idea (0.33) | who works on a `doing` idea; §19.1 |
-| `completion` | map | only on a done idea (0.33) | how a `done` idea was completed; §19.1 |
-| `deferred` | map | only on an idea an agent deferred (0.33) | §19.1 |
+| `claim` | map | only on a started idea (0.34) | who works on a `doing` idea; §19.1 |
+| `completion` | map | only on a done idea (0.34) | how a `done` idea was completed; §19.1 |
+| `deferred` | map | only on an idea an agent deferred (0.34) | §19.1 |
 
 Not written for ideas: `content_updated_at` (ideas are not knowledge records)
 and `permalink` (the id is the stable reference). Readers must ignore both if
@@ -355,7 +355,7 @@ boundary, not `ValidationError`s.
 - Any non-terminal status may move to `done`, `dropped` or `someday`.
 - `done` and `dropped` reopen only to `open`.
 - `someday` unparks to `open`; without that edge a parked idea could never be
-  started. A status edit does not jump straight to `doing`; the 0.33 action
+  started. A status edit does not jump straight to `doing`; the 0.34 action
   `start` does (§19.3): it records the previous status in the claim, and
   `release` puts the idea back to `someday`.
 - A same-status write is allowed and idempotent.
@@ -363,7 +363,7 @@ boundary, not `ValidationError`s.
   statuses are always refused.
 - `done` is never inferred from a commit or a code change. Only an explicit
   action (CLI, desktop, MCP `done`, or an explicit `edit --status done`) sets
-  it. Since 0.33 an agent sets `done` only through the `done` action, on an idea
+  it. Since 0.34 an agent sets `done` only through the `done` action, on an idea
   it claimed, and the completion stays unconfirmed until the owner confirms it
   (§19.3); a status edit to `doing` or `done` by an agent is refused.
 - A create with `status: done` is also an explicit action: the writer sets
@@ -649,7 +649,7 @@ brain idea review [--project ID|all] [--stale-days N] [--json]
 brain idea mute [--days N] [--off]
 brain idea ical [--project ID|auto|all] > ideas.ics
 
-# 0.33 backlog (§19)
+# 0.34 backlog (§19)
 brain idea match <task text> [--project ID] [--limit 1..10] [--json]
 brain idea start <id> [--take-over] [--json]
 brain idea release <id> [--json]
@@ -663,7 +663,7 @@ brain plan [PROJECT] [--json]
 
 `edit`, `done`, `reopen`, `drop`, `snooze`, `rm`, `start`, `release`,
 `defer`, `confirm` and `accept` take `--session ID` and `--harness NAME`
-(0.33). They say who calls: with a session the call is an
+(0.34). They say who calls: with a session the call is an
 agent session, without one it is the owner (§19.2). An absent `--session`
 takes `$BRAIN_SESSION_ID` and an absent `--harness` takes `$BRAIN_HARNESS`; an
 explicit flag wins and `--session ""` is the owner. `match` and `plan` are
@@ -779,12 +779,12 @@ Data shapes (snake_case, same field names as §11):
   `ideas` is exactly the set of item lines rendered in `text`; the 700-character
   budget may drop items, and dropped items are absent from both.
 - `review`: `{"stale_days": N, "overdue": [<row>], "stale": [<row>], "undated": [<row>], "old_someday": [<row>], "problems": [{"path","kind","reason"}]}`;
-  every section is always an array, and rows omit `body` (§18.1). Since 0.33
+  every section is always an array, and rows omit `body` (§18.1). Since 0.34
   the CLI and MCP add `from_agents`, `drop_candidates`, `unconfirmed` and
   `stuck_claims` (§19.6); `GET /v1/ideas/review` keeps the shape above.
 - `rm`: `{"id": "...", "trashed": true}`.
 - `mute`: `{"muted_until": "RFC3339"|null}`.
-- 0.33: `start` `{"idea": <row>}` (MCP adds `project_source` and
+- 0.34: `start` `{"idea": <row>}` (MCP adds `project_source` and
   `previous_claim`); `release` `{"idea": <row>}`; `defer`
   `{"idea": <row>, "project_source": "...", "duplicate": bool}`; `match`
   `{"project_id": "...", "matches": [{"id","title","status","score","claim_holder"?,"deferred","unreviewed"}], "note"?}`;
@@ -822,7 +822,7 @@ An idea row is:
 `show`/`add`/`edit`/`done`/`reopen`/`drop`/`restore`. Null means "not set";
 empty string means an empty value.
 
-Since 0.33 a row also carries `claim`
+Since 0.34 a row also carries `claim`
 `{session?, harness?, machine?, at, holder, stale}`, `completion`
 `{session?, harness?, commit?, by, confirmed}` and `deferred`
 `{session?, harness?, why, seen, last_seen_at}`, each only when the idea has it,
@@ -844,7 +844,7 @@ snake_case.
 
 `add | list | get | update | done | reopen | snooze | drop | rm | restore | brief | review | propose | match | start | release | defer | confirm | accept | plan`
 
-`match`, `start`, `release`, `defer`, `confirm`, `accept` and `plan` are 0.33
+`match`, `start`, `release`, `defer`, `confirm`, `accept` and `plan` are 0.34
 additions; their arguments, refusals and rules are §19. `list`, `get`, `brief`,
 `review`, `match` and `plan` are the read actions a read-only server keeps;
 every other action is a write and is refused there.
@@ -882,8 +882,8 @@ argument rules.
 | `statuses` | array of enum | list | empty = all |
 | `due_before` | string | list | RFC3339 exclusive upper bound |
 | `due_after` | string | list | RFC3339 inclusive lower bound |
-| `query` | string | list, match | list: case-insensitive substring; match (0.33): the task text, required |
-| `limit` | integer | list, match | list: default 50, max 200; match (0.33): 1..10, default 5 |
+| `query` | string | list, match | list: case-insensitive substring; match (0.34): the task text, required |
+| `limit` | integer | list, match | list: default 50, max 200; match (0.34): 1..10, default 5 |
 | `max` | integer | brief | default 3, range 1..10 |
 | `scope` | enum | brief | `current` or `all` (default `all`) |
 | `stale_days` | integer | review | default 14, range 1..365; refused on other actions |
@@ -891,13 +891,13 @@ argument rules.
 | `until` | string | snooze | new due, same grammar as `--due` (K3) |
 | `expected_updated_at` | string | snooze | RFC3339 revision read earlier; a stale value is a retryable conflict |
 | `parse_due` | boolean | add | move a trailing date phrase from `title` into the due when no `due_at`/`due_date` is sent (K3 grammar below); refused on other actions |
-| `session_id` | string | write actions | session-start id, at most 256 bytes; refused on read actions. Optional and not stored on the 0.29 writes; required by `start`, `release` and `defer` and stored in `claim`, `completion` and `deferred` (0.33) |
-| `harness` | string | write actions | harness, at most 64 bytes; on add with `source` it fills `source.harness` (a different value is refused); stored with `session_id` by the 0.33 actions; refused on read actions |
+| `session_id` | string | write actions | session-start id, at most 256 bytes; refused on read actions. Optional and not stored on the 0.29 writes; required by `start`, `release` and `defer` and stored in `claim`, `completion` and `deferred` (0.34) |
+| `harness` | string | write actions | harness, at most 64 bytes; on add with `source` it fills `source.harness` (a different value is refused); stored with `session_id` by the 0.34 actions; refused on read actions |
 | `project` | string | match, plan, defer | match/plan: the project (default: the server's default project); defer: the target, resolved like add |
-| `commit` | string | done | 7..64 hex digits (0.33) |
-| `take_over` | boolean | start | take a live claim of another session over (0.33) |
-| `why` | string | defer | required, one line, at most 200 characters (0.33) |
-| `ids` | array of strings | confirm, accept | owner actions, refused over MCP (0.33) |
+| `commit` | string | done | 7..64 hex digits (0.34) |
+| `take_over` | boolean | start | take a live claim of another session over (0.34) |
+| `why` | string | defer | required, one line, at most 200 characters (0.34) |
+| `ids` | array of strings | confirm, accept | owner actions, refused over MCP (0.34) |
 
 `clear` is the only way to remove a value in `update`; an omitted field means
 "unchanged". `clear: ["due"]` removes both `due_at` and `due_date`;
@@ -922,13 +922,13 @@ is a validation error.
   server limited to named projects, where it narrows to the single allowed
   project (several allowed projects require `project`).
 - `rm`: `{"id": "...", "trashed": true}`.
-- 0.33 actions: the shapes listed at the end of §9.3.
+- 0.34 actions: the shapes listed at the end of §9.3.
 - Errors use the existing MCP refusal format; unknown project and unknown id are
   separate refusals, never a silent empty result.
 
 ### 10.4 Tool description rules
 
-Changed in 0.33. The tool description (and, shorter, the server instructions)
+Changed in 0.34. The tool description (and, shorter, the server instructions)
 teaches four rules; they replace the 0.28 rule "capture only on explicit
 intent" for `defer`, while `add` keeps it:
 
@@ -970,13 +970,13 @@ Routes use snake_case JSON and the existing error envelope
 | `GET` | `/v1/ideas/brief` | capped session brief |
 | `GET` | `/v1/ideas/review` | weekly review sections |
 | `GET` | `/v1/ideas/ical` | `.ics` file export |
-| `GET` | `/v1/ideas/plan` | backlog view of one project (0.33) |
-| `POST` | `/v1/ideas/{id}/start` | owner takes the idea (0.33) |
-| `POST` | `/v1/ideas/{id}/release` | owner releases a claim (0.33) |
-| `POST` | `/v1/ideas/{id}/confirm` | owner confirms a completion (0.33) |
-| `POST` | `/v1/ideas/{id}/accept` | owner accepts a deferred idea (0.33) |
-| `POST` | `/v1/ideas/confirm` | bulk confirm: ids or project + all (0.33) |
-| `POST` | `/v1/ideas/accept` | bulk accept: ids or project + all (0.33) |
+| `GET` | `/v1/ideas/plan` | backlog view of one project (0.34) |
+| `POST` | `/v1/ideas/{id}/start` | owner takes the idea (0.34) |
+| `POST` | `/v1/ideas/{id}/release` | owner releases a claim (0.34) |
+| `POST` | `/v1/ideas/{id}/confirm` | owner confirms a completion (0.34) |
+| `POST` | `/v1/ideas/{id}/accept` | owner accepts a deferred idea (0.34) |
+| `POST` | `/v1/ideas/confirm` | bulk confirm: ids or project + all (0.34) |
+| `POST` | `/v1/ideas/accept` | bulk accept: ids or project + all (0.34) |
 
 The literal `brief`, `review`, `ical`, `plan`, `confirm` and `accept` paths are matched
 before `{id}`. An idea id is
@@ -986,13 +986,13 @@ Rows carry the optional `claim`, `completion` and `deferred` objects (§9.3);
 `PATCH` does not set them. The local API is the owner (§19.2): a status edit
 through `PATCH` clears a claim when the idea leaves `doing`, clears the
 completion when it leaves `done`, and records `done` as
-`{by: owner, confirmed: true}`. Since 0.33 the owner's backlog actions have
+`{by: owner, confirmed: true}`. Since 0.34 the owner's backlog actions have
 routes: `plan` (the data of `brain plan --json`), `start` (an owner claim; a
 live agent claim is `409 conflict` naming the holder unless `take_over`),
 `release` (any claim), `confirm` and `accept` (single, idempotent, or bulk with
 `ids` or `project` + `all`). No body accepts `session_id` or `harness`
 (`400 invalid_json`): the local API never acts as an agent. `defer` and `match`
-stay agent and CLI actions. Shapes and errors: [localapi-v1.md](localapi-v1.md#backlog-routes-since-033).
+stay agent and CLI actions. Shapes and errors: [localapi-v1.md](localapi-v1.md#backlog-routes-since-034).
 
 ### 11.1 `GET /v1/ideas`
 
@@ -1197,7 +1197,7 @@ updated_at` for them.
   budget allows, the project's top items (new context-pack layer, ~400 chars).
 - The same renderer serves CLI, MCP `brief`, the API and the session hook.
 
-**Changed in 0.33 (S9 §7).** A session started inside a project no longer gets the block above:
+**Changed in 0.34 (S9 §7).** A session started inside a project no longer gets the block above:
 it gets the project backlog block `## Backlog — <project>: N in work · N next · N later · N from
 agents`, which lists only that project's items (in work first, then overdue or due today, then
 this order; someday items and deferred items awaiting acceptance, also with a due, are counted,
@@ -1266,7 +1266,7 @@ Behaviour:
   hint.
 - `brain idea restore` never overwrites a live file; a collision is
   `ErrConflict`/`409`.
-- Since 0.33 the `lv24-ideas` merge driver resolves concurrent edits of one
+- Since 0.34 the `lv24-ideas` merge driver resolves concurrent edits of one
   idea file key by key (§19.8). Anything it cannot merge into a file the reader
   accepts stays an ordinary git conflict, which becomes a problem row as above
   if it is committed with markers.
@@ -1301,7 +1301,7 @@ Behaviour:
   and record kinds keep their meaning.
 - Server mode is explicitly unsupported (`ErrUnsupported`) in v1; the domain
   model is ready for a later Postgres table.
-- 0.33 keeps data schema `1` and adds only optional keys; engines 0.32 and 0.33
+- 0.34 keeps data schema `1` and adds only optional keys; engines 0.32 and 0.34
   can share a data repository (§19.9).
 
 ### 16.2 Non-goals (v1)
@@ -1339,15 +1339,15 @@ A change to any surface must keep these true:
    `Limit`, and the same filter is exposed by MCP/API list inputs.
 9. An idea of a project removed from the registry is still readable by its
    global id and appears in the global list; no registry entry is invented.
-10. (0.33) A second session's `start` of a claimed idea is refused and names
+10. (0.34) A second session's `start` of a claimed idea is refused and names
     the holder; after three days it succeeds. A sixth `defer` of one session is
     refused; the same title twice gives one idea with `seen: 2`. An agent's
     `done` of an idea it did not claim is refused; on its own claim it records
     `confirmed: false`; `confirm`/`accept` by an agent are refused.
-11. (0.33) An idea file with `claim`, `completion` and `deferred` is read by the
+11. (0.34) An idea file with `claim`, `completion` and `deferred` is read by the
     0.32.0 parser, and the merge driver keeps the keys and never writes a file
     the reader refuses.
-12. (0.33) A session start inside project A lists no idea of project B; the
+12. (0.34) A session start inside project A lists no idea of project B; the
     first prompt prints related ideas once.
 
 ## 18. Weekly review (K6)
@@ -1395,10 +1395,10 @@ OLD SOMEDAY 30+ days (1)
 
 Empty sections are omitted; an empty review prints `nothing to review`.
 `--project` omitted or `all` reviews every project; `--stale-days` outside 1..365
-is a usage error (exit 2). Since 0.33 the CLI and MCP review add four backlog
+is a usage error (exit 2). Since 0.34 the CLI and MCP review add four backlog
 sections after these (§19.6).
 
-## 19. Backlog in the agent loop (0.33)
+## 19. Backlog in the agent loop (0.34)
 
 The ideas of a project are its backlog: `doing` is "in work", `open` is "next",
 `someday` is "later". There is no plan record and no new status. Agents read
@@ -1632,8 +1632,8 @@ done idea, and the deferred marker is gone while `origin: agent` and
 `reviewed: false` remain, which is why `accept <id>` also takes such an idea. A
 0.32 clone has no `lv24-ideas` driver and merges idea files as text. Details
 and the downgrade note are in
-[schema-compat.md](schema-compat.md#idea-backlog-keys-033). Install 0.33 on
-every machine before relying on claims; the rules given to agents assume 0.33
+[schema-compat.md](schema-compat.md#idea-backlog-keys-034). Install 0.34 on
+every machine before relying on claims; the rules given to agents assume 0.34
 (an agent on an older engine finds no `match`, `start` or `defer` and skips
 them).
 

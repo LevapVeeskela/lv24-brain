@@ -129,6 +129,22 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # The release binaries embed the web console like the Docker image:
+      # the same steps as release.yml, so this job proves what a tag runs.
+      - name: setup node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: build the web console into the server embed
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          set -euo pipefail
+          sh deploy/console-build.sh
+          # GoReleaser refuses a dirty tree; the build output is gitignored.
+          test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }
+
       - name: goreleaser check
         uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
@@ -142,6 +158,11 @@ jobs:
           distribution: goreleaser
           version: "~> v2"
           args: release --snapshot --clean --skip=publish -f deploy/goreleaser.yaml
+
+      - name: brain-server binaries embed the console
+        run: |
+          set -euo pipefail
+          find dist -type f -name 'brain-server_*' -print0 | xargs -0 sh deploy/console-embed-check.sh internal/adapters/webconsole/dist
 
       - name: Assemble release assets and manifest
         env:
@@ -217,11 +238,6 @@ jobs:
               handle.write("\n")
           PY
           ls -l release-assets
-
-      - name: setup node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "24"
 
       # Dry run only: builds the npm packages from the snapshot assets and
       # checks their file lists. Nothing is published from pull requests.

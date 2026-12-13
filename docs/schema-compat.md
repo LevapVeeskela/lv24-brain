@@ -243,7 +243,7 @@ Compatibility guarantees when a data repository is shared across machines:
    `deny` (or absent) and no common base, the merge resolves to `deny` and writes a conflict record
    (`<id>-dataset`). See [datasets.md](datasets.md).
 
-## Idea backlog keys (0.33)
+## Idea backlog keys (0.34)
 
 Three optional top-level YAML mappings on an idea file (`projects/<id>/ideas/<id>.md`), each
 omitted when unset, so an idea without them is written byte for byte as before. No
@@ -268,7 +268,7 @@ Compatibility with 0.32.0 (established from the v0.32.0 sources, covered by
    completion record (it reads as an old-style done idea) or its deferred marker (it reads as an
    ordinary agent-origin idea, still unreviewed through `provenance`).
 3. **Merge.** 0.32.0 has no idea merge driver and no `.gitattributes` rule for ideas: git's line
-   merge applies, so on a 0.32 machine the three new blocks merge as plain text. 0.33 adds
+   merge applies, so on a 0.32 machine the three new blocks merge as plain text. 0.34 adds
    `projects/*/ideas/*.md merge=lv24-ideas` (`brain merge-driver ideas`), a key-by-key three-way
    merge: a key changed on one side wins; keys that are only valid together merge as one unit
    taken whole from one side (`status` with `completed_at`, `completion_note`, `completion` and

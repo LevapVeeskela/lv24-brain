@@ -19,6 +19,7 @@ function setup(options: { outcome?: RefreshOutcome; refreshFails?: boolean; alwa
   let token: string | null = "old";
   let generation = 1;
   let switching = false;
+  let ended = false;
   const valid = "new";
   const seen: Seen[] = [];
   const fetch = vi.fn(async (request: Request) => {
@@ -41,6 +42,7 @@ function setup(options: { outcome?: RefreshOutcome; refreshFails?: boolean; alwa
     accessToken: () => token,
     generation: () => generation,
     switching: () => switching,
+    ended: () => ended,
     // Single flight, like the session layer's coordinator.
     refresh: vi.fn(() => (inFlight ??= (async (): Promise<RefreshOutcome> => {
       await gate;
@@ -65,6 +67,22 @@ function setup(options: { outcome?: RefreshOutcome; refreshFails?: boolean; alwa
     client, bridge, fetch, seen, release, renewals: () => renewals,
     endSession: () => {
       generation += 1;
+      token = null;
+    },
+    /** Sign-out (or a refused refresh) of a signed-in session: a new generation, no token, `ended`. */
+    endSignedIn: () => {
+      generation += 1;
+      token = null;
+      ended = true;
+    },
+    /** The next sign-in: a token again, no longer ended. */
+    signInAgain: () => {
+      generation += 1;
+      token = valid;
+      ended = false;
+    },
+    /** A tab that was never signed in: no token, not ended. */
+    neverSignedIn: () => {
       token = null;
     },
     setSwitching: (value: boolean) => {
@@ -197,6 +215,7 @@ describe("authMiddleware", () => {
     release();
     setSwitching(true);
     await expect(client.GET("/v1/machines")).rejects.toBeInstanceOf(SessionChangingError);
+    await expect(client.GET("/v1/auth/me")).rejects.toBeInstanceOf(SessionChangingError);
     expect(fetch).not.toHaveBeenCalled();
     await client.GET("/v1/auth/me", { headers: { Authorization: "Bearer next" } });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -204,6 +223,39 @@ describe("authMiddleware", () => {
     // A request made while switching stays refused afterwards too (older generation).
     await client.GET("/v1/machines");
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("after a signed-in session ended, a page call is refused and nothing is sent; the session calls still go out", async () => {
+    const { client, fetch, endSignedIn, release } = setup();
+    release();
+    endSignedIn();
+    await expect(client.GET("/v1/projects")).rejects.toBeInstanceOf(SessionChangingError);
+    await expect(client.GET("/v1/auth/me")).rejects.toBeInstanceOf(SessionChangingError);
+    expect(fetch).not.toHaveBeenCalled();
+    await client.POST("/v1/auth/logout");
+    await client.GET("/v1/auth/methods");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("before any session a page call goes out (a tab that was never signed in is not an ended one)", async () => {
+    // As the gateway answers without a session: the refresh is "ended", the 401 is the answer.
+    const { client, seen, neverSignedIn, release } = setup({ outcome: "ended" });
+    release();
+    neverSignedIn();
+    const { response } = await client.GET("/v1/machines");
+    expect(seen.map((entry) => entry.authorization)).toEqual([null]);
+    expect(response.status).toBe(401);
+  });
+
+  it("after the next sign-in the first page calls go out again, with the new token", async () => {
+    const { client, seen, endSignedIn, signInAgain, release } = setup();
+    release();
+    endSignedIn();
+    await expect(client.GET("/v1/machines")).rejects.toBeInstanceOf(SessionChangingError);
+    signInAgain();
+    const { response } = await client.GET("/v1/auth/me");
+    expect(response.status).toBe(200);
+    expect(seen.map((entry) => entry.authorization)).toEqual(["Bearer new"]);
   });
 
   it("a 401 whose refresh finishes after the session changed is not retried with the new token", async () => {
@@ -250,7 +302,7 @@ describe("authMiddleware", () => {
 
   it("does not retry a request whose body cannot be replayed, but still refreshes", async () => {
     const bridge: AuthBridge = {
-      accessToken: () => "old", generation: () => 1, switching: () => false, refresh: vi.fn(async (): Promise<RefreshOutcome> => "renewed"), sessionLost: vi.fn(),
+      accessToken: () => "old", generation: () => 1, switching: () => false, ended: () => false, refresh: vi.fn(async (): Promise<RefreshOutcome> => "renewed"), sessionLost: vi.fn(),
     };
     const middleware = authMiddleware(bridge, BASE);
     const request = new Request(`${BASE}/v1/tokens`, { method: "POST", body: new Blob([new Uint8Array(MAX_REPLAY_BYTES + 1)]) });

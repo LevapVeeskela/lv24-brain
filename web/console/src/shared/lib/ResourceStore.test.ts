@@ -1,6 +1,6 @@
 import { isObservable } from "mobx";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, describeError } from "../api";
+import { ApiError, SessionChangingError, describeError } from "../api";
 import { ResourceStore } from "./ResourceStore";
 
 interface Item {
@@ -37,6 +37,13 @@ describe("ResourceStore", () => {
     const forbidden = new ResourceStore<Item>(() => Promise.reject(new Response(null, { status: 403 })));
     await forbidden.load();
     expect(describeError(forbidden.error).kind).toBe("forbidden");
+  });
+
+  it("a call refused because its session ended shows no error: the page is being replaced", async () => {
+    const store = new ResourceStore<Item>(() => Promise.reject(new SessionChangingError()));
+    await store.load();
+    expect(store.view).toBe("loading");
+    expect(store.error).toBeNull();
   });
 
   it("reload() keeps the value on screen; a failure keeps it and sets refreshError", async () => {

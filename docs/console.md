@@ -1,11 +1,11 @@
 # Web console
 
-Unreleased (0.34). This guide covers the browser interface of `brain-server`: what it is, how
+Available since engine 0.34.0. This guide covers the browser interface of `brain-server`: what it is, how
 to sign in, what each page does, and what the console keeps in the browser. It is written for two
 readers: a **member** who uses the console for their own data, and an **administrator or
 super-administrator** who runs the server. Deployment settings are in
 [deploy.md](deploy.md#web-console); the security model is in
-[security.md](security.md#web-console-sign-in-unreleased-034).
+[security.md](security.md#web-console-sign-in-034).
 
 ## What it is and where it is served
 
@@ -19,8 +19,9 @@ super-administrator** who runs the server. Deployment settings are in
 - At start the server logs `web console enabled` with `built=true` or `built=false`:
   - `built=true`: the binary embeds a console build.
   - `built=false`: the binary was built without one (a plain `go build`). `/` then answers a
-    placeholder page that says how to build the console. The release image and
-    `docker build -f deploy/Dockerfile` build and embed it; `--build-arg CONSOLE=off` builds an
+    placeholder page that says how to build the console. The release image, the
+    `brain-server` binaries of the GitHub release and `docker build -f deploy/Dockerfile` build
+    and embed it; `--build-arg CONSOLE=off` builds an
     API-only image with the placeholder.
 - `BRAIN_CONSOLE=off` removes the console: `/` answers `404`.
 - The console has no access logic of its own. The menu and the page gate follow the
@@ -64,7 +65,7 @@ The cookie is `__Host-brain_rt`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=
 ## The menu by role
 
 The roles are viewer, member, administrator and super-administrator
-([security.md](security.md#roles-and-capabilities-033)). The menu has three sections: "My
+([security.md](security.md#roles-and-capabilities-034)). The menu has three sections: "My
 brain", "Administration" and "Super-administration".
 
 | Page | Who sees it | What it is for |
@@ -209,7 +210,7 @@ the top bar.
   Accounts with the administrator or super-administrator role are changed by a
   super-administrator only. Nobody disables or enables their own account, and the last enabled
   administrator or super-administrator cannot be disabled; the page explains each refusal.
-- **What disabling does** ([security.md](security.md#disabled-accounts-unreleased-034)): every
+- **What disabling does** ([security.md](security.md#disabled-accounts-034)): every
   sign-in session of the account ends at once, and every credential of the account (password,
   single sign-on, refresh, access, API and machine tokens, event-stream tickets) is refused. The
   user sees the answer to a wrong password on the sign-in page; a single sign-on attempt ends on
@@ -268,7 +269,7 @@ last row is `# truncated`, so narrow the filters to get the rest. The file is UT
 byte-order mark and CRLF line ends, and cells that a spreadsheet would read as formulas are
 protected. Each download is itself recorded in the audit log (`audit.csv_exported`); when that
 record cannot be written the server answers `503` and serves no file: the browser's download
-then fails or holds only that short error answer instead of the CSV. Try again later. See [security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-unreleased-034).
+then fails or holds only that short error answer instead of the CSV. Try again later. See [security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-034).
 
 ### Read audit
 

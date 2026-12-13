@@ -206,7 +206,7 @@ until a backup is confirmed (`BRAIN_DATABASE_BACKUP_CONFIRMED=1`).
 | `0009_connector_items.sql` | Server raw zone: items, checkpoints, run metadata |
 | `0010_record_provenance.sql` | Record `origin`, `reviewed`, `trust` |
 | `0011_record_attribution.sql` | Record `session`, `harness`, `last_session`, `last_harness` |
-| `0012_superadmin_role.sql` | Global role and token scope `superadmin` (0.33) |
+| `0012_superadmin_role.sql` | Global role and token scope `superadmin` (0.34) |
 | `0013_record_visibility.sql` | Record visibility `private` / `project` / `org`; existing rows read as `project` |
 | `0014_machines.sql` | Enrolled machines and machine-bound API tokens |
 | `0015_work_sessions.sql` | Work sessions and their events, owned by a user and a machine |
@@ -216,8 +216,8 @@ until a backup is confirmed (`BRAIN_DATABASE_BACKUP_CONFIRMED=1`).
 | `0019_proposals.sql` | Per-user proposals (replace the machine-local folder in server mode) |
 | `0020_dataset_jobs.sql` | Dataset jobs and the user dataset consent |
 | `0021_dataset_consent_check.sql` | Adds the dataset consent check where 0020 left it out |
-| `0022_user_disabled.sql` | `users.disabled_at`: an admin can disable an account (unreleased 0.34) |
-| `0023_settings_versions_retention_runs.sql` | Setting versions for the write guard and the last retention run for `GET /v1/admin/status` (unreleased 0.34) |
+| `0022_user_disabled.sql` | `users.disabled_at`: an admin can disable an account (0.34) |
+| `0023_settings_versions_retention_runs.sql` | Setting versions for the write guard and the last retention run for `GET /v1/admin/status` (0.34) |
 
 Retention is an in-process job (audit default 180 days, revisions 90 days, interval 6 hours) and
 can be disabled with `BRAIN_RETENTION_DISABLED=1`. Multi-replica deployment remains unsupported
@@ -315,22 +315,23 @@ requires a JWT signing key of at least 32 bytes.
 | Local auth | Argon2id passwords; HS256 access JWT (15-minute default); rotating refresh token (30-day default), reuse revokes the family |
 | API tokens | `brain_` prefix, stored as SHA-256 hashes; scopes `read`/`write`/`admin`; optional project allow-list and expiry |
 | OIDC | Authorization code with PKCE, `state` and `nonce`; browser flow only |
-| Roles | Server-side on every route: `viewer` reads, `member` writes, `admin` manages users, roles and deletion, `superadmin` (0.33) manages admins, settings and org-wide export/import; named capabilities with a role floor and a token scope, see [security.md](security.md) |
+| Roles | Server-side on every route: `viewer` reads, `member` writes, `admin` manages users, roles and deletion, `superadmin` (0.34) manages admins, settings and org-wide export/import; named capabilities with a role floor and a token scope, see [security.md](security.md) |
 | ACL | Per-project restriction rows and token allow-lists (migration `0008`) |
 | Audit | `GET /v1/audit` (admin); security events never enter revisions or SSE |
 | Events | `GET /v1/events` SSE with retry, ready, revision events, heartbeat and `Last-Event-ID` replay; header auth or a single-use one-minute ticket from `POST /v1/events/ticket` |
 | Search | Postgres full-text over generated `search_tsv`, ranked before `LIMIT`; raw item hits for admins only |
 | Knowledge writes | Note, decision, attempt and handoff creates accept an optional `provenance` object (`origin`, `reviewed`, `trust`, `session`, `harness`, `lastSession`, `lastHarness`); absent means human/reviewed/verified, updates keep the stored provenance |
-| Visibility (0.33) | Every record is `private`, `project` or `org`; reads filter before ranking and `LIMIT`; an admin's read of other users' private data writes the audit of reads (`access.require_reason` adds `X-Access-Reason`) |
-| Machines and sessions (0.33) | `brain login --server` enrols the machine and stores a token bound to it; hooks write work sessions and their events to `/v1/sessions`; `GET /v1/hooks/health` shows machines that stopped reporting |
-| Program kinds (0.33) | Relations, takeaways and per-user proposals on the server; reflection is orchestrated by the client, the server enforces `reflection.mode` |
-| Settings (0.33) | `GET /v1/settings` (admin), `PUT /v1/settings/{key}` (superadmin), typed keys with defaults and bounds (`internal/domain/setting.go`) |
-| Graph, logs, exchange (0.33) | `GET /v1/graph` filtered by visibility; `GET /v1/logs` and `/v1/logs/stream` from an in-memory redacted ring; LvEF `POST /v1/export` and `POST /v1/import` |
+| Visibility (0.34) | Every record is `private`, `project` or `org`; reads filter before ranking and `LIMIT`; an admin's read of other users' private data writes the audit of reads (`access.require_reason` adds `X-Access-Reason`) |
+| Machines and sessions (0.34) | `brain login --server` enrols the machine and stores a token bound to it; hooks write work sessions and their events to `/v1/sessions`; `GET /v1/hooks/health` shows machines that stopped reporting |
+| Program kinds (0.34) | Relations, takeaways and per-user proposals on the server; reflection is orchestrated by the client, the server enforces `reflection.mode` |
+| Settings (0.34) | `GET /v1/settings` (admin), `PUT /v1/settings/{key}` (superadmin), typed keys with defaults and bounds (`internal/domain/setting.go`) |
+| Graph, logs, exchange (0.34) | `GET /v1/graph` filtered by visibility; `GET /v1/logs` and `/v1/logs/stream` from an in-memory redacted ring; LvEF `POST /v1/export` and `POST /v1/import` |
 
 The authenticated login is attached to the request context through `ports.WithActor`, so revisions
 and audit rows record who made the change. `brain sync` and `brain index` are unavailable in server
 mode: the API is the sync path. There is no server-side Markdown import/export (LvEF archives are
-the exchange format), no CLI OIDC flow, no web console and no server auto-update; upgrades
+the exchange format), no CLI OIDC flow and no server auto-update; the web console (0.34) is
+embedded in the same binary ([console.md](console.md)); upgrades
 replace the image.
 
 ## 11. Deployment

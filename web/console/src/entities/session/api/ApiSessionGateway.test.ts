@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, NetworkError } from "@/shared/api";
+import { ApiError, NetworkError, SessionChangingError } from "@/shared/api";
 import { SessionStore } from "../model/SessionStore";
 import {
-  ALICE, ALICE_PASSWORD, FakeAuthServer, fakeChannelHub, fakeLocks, fakeVisibility, manualTimers, tabDeps,
+  ALICE, ALICE_PASSWORD, BOB_PASSWORD, FakeAuthServer, fakeChannelHub, fakeLocks, fakeVisibility, manualTimers, tabDeps,
 } from "../testing";
 import { ApiSessionGateway, localExpiry } from "./ApiSessionGateway";
 
@@ -138,11 +138,10 @@ describe("ApiSessionGateway.signOut", () => {
     offline = true;
     await expect(gateway.signOut()).rejects.toBeInstanceOf(NetworkError);
     offline = false;
-    // The token is gone: an API call goes out without a bearer, and nothing renews it.
-    const { response } = await gateway.client.GET("/v1/machines");
-    expect(response.status).toBe(401);
-    expect(server.seenAuthorization.at(-1)).toBeNull();
-    expect(server.calls.at(-1)).toBe("GET /v1/machines");
+    // The session is gone: a page call is refused before it leaves, so no token of it can go out.
+    const before = server.calls.length;
+    await expect(gateway.client.GET("/v1/machines")).rejects.toBeInstanceOf(SessionChangingError);
+    expect(server.calls).toHaveLength(before);
   });
 });
 
@@ -297,6 +296,95 @@ describe("proactive refresh", () => {
     await gateway.signIn({ login: "alice", password: ALICE_PASSWORD });
     await gateway.signOut();
     expect(timers.pending()).toEqual([]);
+  });
+});
+
+describe("page calls of an ended session", () => {
+  const pageCalls = (server: FakeAuthServer) => server.calls.filter((call) => call === "GET /v1/projects");
+
+  it("a page call made while the sign-out runs never reaches the server", async () => {
+    const server = new FakeAuthServer();
+    let releaseLogout: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      releaseLogout = resolve;
+    });
+    const fetch = async (request: Request) => {
+      if (new URL(request.url).pathname === "/v1/auth/logout") await held;
+      return server.fetch(request);
+    };
+    const gateway = tab(server, solo(), { fetch });
+    await gateway.signIn({ login: "alice", password: ALICE_PASSWORD });
+    const signingOut = gateway.signOut();
+    await expect(gateway.client.GET("/v1/projects")).rejects.toBeInstanceOf(SessionChangingError);
+    releaseLogout();
+    await signingOut;
+    await expect(gateway.client.GET("/v1/projects")).rejects.toBeInstanceOf(SessionChangingError);
+    expect(pageCalls(server)).toEqual([]);
+  });
+
+  it("a tab that was never signed in still sends: bootstrap, sign-in options, page calls", async () => {
+    const server = new FakeAuthServer();
+    const gateway = tab(server, solo());
+    await expect(gateway.current()).resolves.toBeNull();
+    await expect(gateway.methods()).resolves.toEqual({ password: true });
+    const { response } = await gateway.client.GET("/v1/projects");
+    expect(response.status).toBe(401);
+    expect(pageCalls(server)).toHaveLength(1);
+  });
+
+  it("the next sign-in in the same tab, another user included, sends its first page call with its token", async () => {
+    const server = new FakeAuthServer();
+    const gateway = tab(server, solo());
+    await gateway.signIn({ login: "alice", password: ALICE_PASSWORD });
+    await gateway.signOut();
+    await gateway.signIn({ login: "bob", password: BOB_PASSWORD });
+    const { response } = await gateway.client.GET("/v1/projects");
+    expect(response.status).toBe(200);
+    expect(pageCalls(server)).toHaveLength(1);
+    expect(server.userOf(server.seenAuthorization.at(-1) ?? null)).toBe("bob");
+  });
+
+  it("sign-out in another tab: the pages still mounted here send nothing more", async () => {
+    const server = new FakeAuthServer();
+    const locks = fakeLocks();
+    const hub = fakeChannelHub();
+    const first = tab(server, { locks, channel: hub.channel() });
+    const second = tab(server, { locks, channel: hub.channel() });
+    await first.signIn({ login: "alice", password: ALICE_PASSWORD });
+    const store = new SessionStore(second);
+    await store.bootstrap();
+    await first.signOut();
+    expect(store.status).toBe("anonymous");
+    await expect(second.client.GET("/v1/projects")).rejects.toBeInstanceOf(SessionChangingError);
+    expect(pageCalls(server)).toEqual([]);
+  });
+
+  it("a refused refresh (cookie gone, account disabled) ends the session the same way", async () => {
+    const server = new FakeAuthServer({ ttlMs: 10_000 });
+    const timers = manualTimers();
+    const gateway = tab(server, solo(), { timers });
+    const store = new SessionStore(gateway);
+    await store.signIn({ login: "alice", password: ALICE_PASSWORD });
+    server.jar = null;
+    timers.fire();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.status).toBe("anonymous");
+    await expect(gateway.client.GET("/v1/projects")).rejects.toBeInstanceOf(SessionChangingError);
+    expect(pageCalls(server)).toEqual([]);
+  });
+
+  it("a page call that meets the refused refresh ends the session; the next page call is not sent", async () => {
+    const server = new FakeAuthServer();
+    const gateway = tab(server, solo());
+    const store = new SessionStore(gateway);
+    await store.signIn({ login: "alice", password: ALICE_PASSWORD });
+    server.expireTokens();
+    server.jar = null;
+    const { response } = await gateway.client.GET("/v1/projects");
+    expect(response.status).toBe(401);
+    expect(store.status).toBe("anonymous");
+    await expect(gateway.client.GET("/v1/projects")).rejects.toBeInstanceOf(SessionChangingError);
+    expect(pageCalls(server)).toHaveLength(1);
   });
 });
 

@@ -36,7 +36,7 @@ var _ ports.ProposalPromoter = (*Client)(nil)
 // call (ports.ProposalPromoter): the server builds the record from the
 // proposal it stores and writes it with the promoted mark in one
 // transaction. The server has no capability list to ask, so the route is
-// detected by its answer: a server that predates it (0.33 and older) answers
+// detected by its answer: a server that predates it (0.32 and older) answers
 // the router's plain 404 (or 405), with no JSON error envelope, and the error wraps
 // ports.ErrProposalPromotionUnsupported. A server that has the route answers
 // every refusal, 404 and 405 included, with a JSON error code: that error is

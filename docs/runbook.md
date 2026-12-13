@@ -490,12 +490,12 @@ brain eval --fixtures eval/fixtures --write-baseline eval/baseline.json
 3. `brain handoff "<summary>" --next "<next action>"` at the end.
 4. In git mode, run `brain sync --push` after the handoff (see section 2).
 
-### Working the backlog (0.33)
+### Working the backlog (0.34)
 
 A project's ideas are its backlog: `doing` is in work, `open` is next, `someday`
 is later. Agents take items into their task and write down work for later; the
 owner decides what stays. Local and git mode only. The full rules are
-[ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-033).
+[ideas-contract.md §19](ideas-contract.md#19-backlog-in-the-agent-loop-034).
 
 For the owner, in a shell without a session (a command typed through a Claude
 Code session carries its `BRAIN_SESSION_ID` and acts as that agent; add
@@ -763,13 +763,13 @@ the next sync self-heals it.
   and names the path. Update `brain` on this machine if the other side has a
   newer schema; otherwise fix the broken file on the machine that wrote it,
   sync there, and run `brain sync` here again.
-- Ideas (`projects/*/ideas/*.md`, 0.33) merge key by key: status with its claim
+- Ideas (`projects/*/ideas/*.md`, 0.34) merge key by key: status with its claim
   and completion, and the due fields, each come whole from one side; two starts
   keep the later claim; tags are unioned; a value both sides changed keeps the
   side with the later `updated_at` and writes
   `projects/<id>/ideas/merge-conflicts/<UTC>-<field>.md`. Overlapping body
   edits or a result the reader would refuse stay an ordinary conflict. See
-  [Working the backlog](#working-the-backlog-033).
+  [Working the backlog](#working-the-backlog-034).
 
 To resolve a real conflict:
 
@@ -1296,7 +1296,7 @@ stopped by the duplicate check; dismiss the proposal by hand
 | `viewer` | read projects, state, notes, decisions, attempts, handoffs, search, revisions, own tokens, connector run records |
 | `member` | everything a viewer can, plus create and update projects and project state, create notes, decisions, attempts and handoffs, and update or delete records they own |
 | `admin` | everything a member can, plus manage viewer and member accounts (and revoke their sessions and tokens), manage projects and project members, delete projects, read the audit log, and run connectors |
-| `superadmin` | everything an admin can, plus create, change or remove admin and superadmin accounts and their sessions and tokens; later releases add server settings, dataset jobs and user-data deletion |
+| `superadmin` | everything an admin can, plus create, change or remove admin and superadmin accounts and their sessions and tokens, change server settings, run dataset jobs, and export or import the whole organisation; user-data deletion has a capability but no route yet |
 
 The role table is defined once in the engine (`internal/domain/capability.go`) and is the same
 table as the S4 design (`docs/superpowers/specs/2026-12-06-s4-corporate-server-design.md` §4).
@@ -1325,8 +1325,12 @@ user's API tokens.
 
 The last superadmin cannot be demoted or deleted (`409 last_superadmin`), and
 the last account with admin rights cannot be removed (`409 last_admin`).
-Promote a second superadmin first. Accounts have no disabled state; demotion
-and deletion are the only ways to remove the role.
+Promote a second superadmin first. Demotion and deletion are the only ways to
+remove the role. Disabling a superadmin (0.34, only by another superadmin)
+ends its sign-ins and refuses its tokens but keeps the role, the account and
+its data; enabling restores it. A disabled account does not count as
+remaining for these guards, and the last enabled superadmin cannot be
+disabled ([security.md](security.md#disabled-accounts-034)).
 
 #### The first superadmin
 
@@ -1342,7 +1346,7 @@ set, a deleted bootstrap account is re-created as `superadmin` with the
 environment password on the next restart. The server logs a warning on every
 start where the variables are set and a superadmin already exists.
 
-Upgrading to 0.33 (Postgres schema 12, migration `0012_superadmin_role`):
+Schema 12 (migration `0012_superadmin_role`, part of the 0.34 upgrade):
 
 - The migration only widens the role and scope checks; no existing user, token
   or scope changes. Existing admins stay `admin`, and existing tokens keep
@@ -1458,7 +1462,7 @@ Upgrading to schema 13 (migration `0013_record_visibility`):
 - The upgrade is gated like every schema change: take a backup and set
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1`. An older `brain-server` refuses a
   schema-13 database; rolling the binary back needs that backup.
-- Clients older than 0.33 keep working: their writes get `project`.
+- Clients older than 0.34 keep working: their writes get `project`.
 
 ### Machines
 
@@ -1496,9 +1500,9 @@ API:
   trusts `X-Forwarded-Proto` / `X-Forwarded-Host` only from
   `BRAIN_TRUSTED_PROXIES`. The CLI refuses a link whose scheme, host or port
   differs from its `server_url`.
-- `brain login --device`: the link `<server>/device` is the console page that
-  ships with S5. Until then the page does not exist; approve the code with a
-  login session through `POST /v1/auth/device/lookup` (check machine and
+- `brain login --device`: the link `<server>/device` names a page that is not
+  in the 0.34 web console (it lands on "Page not found"); approve the code with a
+  login session of any role through `POST /v1/auth/device/lookup` (check machine and
   requester address) and `POST /v1/auth/device/approve`, reading the code
   from stdin (exact commands: `docs/cli.md`, server client). At most 5
   pending codes per client address (IPv6 /64) and 1024 in all.
@@ -1520,8 +1524,8 @@ Upgrading to schema 14 (migration `0014_machines`):
 - The upgrade is gated like every schema change: take a backup and set
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1`. An older `brain-server` refuses a
   schema-14 database; rolling the binary back needs that backup.
-- Clients older than 0.33 keep working with `brain login` (no machine row is
-  created); `brain login --server` needs a 0.33 server.
+- Clients older than 0.34 keep working with `brain login` (no machine row is
+  created); `brain login --server` needs a 0.34 server.
 - Pending device authorizations live in server memory; a restart during a
   `brain login --device` makes the CLI report an expired code. Run it again.
 
@@ -1950,21 +1954,38 @@ brain update --rollback                 # restore brain(.exe).previous
 - Before ordinary commands the CLI performs a notify-only daily check. Set
   `BRAIN_NO_UPDATE=1` to disable it.
 
-### Upgrade a server to 0.33
+### Upgrade a server to 0.34
 
-A 0.32 server is at Postgres schema 11; 0.33 applies migrations `0012` to
-`0021` (superadmin role, record visibility, machines, work sessions, settings
+A 0.32 server is at Postgres schema 11; 0.34 applies migrations `0012` to
+`0023` (superadmin role, record visibility, machines, work sessions, settings
 and access audit, relations, takeaways, proposals, dataset jobs, the dataset
-consent check repair) in one start.
+consent check repair, disabled accounts, setting versions and the retention
+run record) in one start, to schema 23.
 They are forward-only, and an older image refuses the new schema.
 
 1. Run `deploy/backup.sh BACKUP_DIR` and wait for `restore check passed`.
-2. Replace the image and start it once with
+2. Replace `deploy/docker-compose.yml` with the 0.34 file, or add the new
+   variables to your own service definition (`BRAIN_DATA_DIR`,
+   `BRAIN_PUBLIC_URL`, `BRAIN_MACHINE_IDLE_EXPIRY`, `BRAIN_CONSOLE`,
+   `BRAIN_CONSOLE_INSECURE_COOKIES`, `BRAIN_OIDC_DISPLAY_NAME`). The 0.32
+   file does not pass them into the container: `BRAIN_CONSOLE=off` in `.env`
+   would be ignored, and without `BRAIN_DATA_DIR` transcript uploads and
+   dataset jobs answer `503`. The `brain_data` volume at
+   `/var/lib/lv24-brain` is the same as in 0.32.
+3. Compare the reverse proxy with `deploy/nginx.conf.example`, which is new in
+   0.34: the transcript upload, export and import body limits and timeouts,
+   the dataset, export and audit CSV download locations without an access log,
+   both event streams (`/v1/events`, `/v1/logs/stream`), the headers the web
+   console needs passed unchanged ([deploy.md](deploy.md#web-console)), and
+   `BRAIN_TRUSTED_PROXIES`.
+4. In `.env`, set `BRAIN_PUBLIC_URL` to the address users type and, for a
+   server without the console, `BRAIN_CONSOLE=off`. Both are read at start.
+5. Replace the image and start it once with
    `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; then remove the variable.
-3. Check `GET /ready`, `brain doctor --config <path>` on a client, and the
+6. Check `GET /ready`, `brain doctor --config <path>` on a client, and the
    superadmin promotion (`GET /v1/audit?action=user.superadmin_promoted`, see
    [Server-mode operations](#4-server-mode-operations)).
-4. Review the settings (`GET /v1/settings`): their defaults keep sessions and
+7. Review the settings (`GET /v1/settings`): their defaults keep sessions and
    takeaways private and records project-visible.
 
 Rollback: start the 0.32 image and restore the dump from step 1
@@ -2189,13 +2210,13 @@ break installed binaries:
 
 ## 6. Database migrations and the upgrade gate
 
-- Server schema version: **23** on the unreleased 0.34 branch, **21** in the
-  released 0.33 (`SchemaVersion` in `internal/adapters/postgres/postgres.go`).
+- Server schema version: **23** in 0.34
+  (`SchemaVersion` in `internal/adapters/postgres/postgres.go`).
   Migrations are embedded from `internal/adapters/postgres/migrations/`, from
   `0001_init.sql` to `0023_settings_versions_retention_runs.sql`; a 0.32 server
-  is at 11, so the upgrade to 0.33 applies `0012` to `0021` in one start, and
-  0.34 adds `0022` (disabled accounts) and `0023` (setting versions, the last
-  retention run).
+  is at 11, so the upgrade to 0.34 applies `0012` to `0023` in one start
+  (`0022`: disabled accounts; `0023`: setting versions and the last retention
+  run).
 - On startup the server applies embedded migrations to an empty database.
 - For an existing schema with pending migrations, the server refuses to start
   unless `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. The message names the

@@ -21,6 +21,16 @@ afterEach(() => {
 const solo = () => ({ locks: fakeLocks(), channel: null });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const count = (server: FakeAuthServer, call: string) => server.calls.filter((entry) => entry === call).length;
+/**
+ * After a signed-in session ended: a page call is refused before it leaves
+ * (SessionChangingError), so nothing of the old session, its token included,
+ * reaches the server.
+ */
+async function expectNothingSent(gateway: ApiSessionGateway, server: FakeAuthServer): Promise<void> {
+  const before = server.calls.length;
+  await expect(gateway.client.GET("/v1/users")).rejects.toBeInstanceOf(SessionChangingError);
+  expect(server.calls).toHaveLength(before);
+}
 
 /** A deadline the test fires by hand, like AbortSignal.timeout firing after 15 s. */
 function manualDeadlines() {
@@ -67,8 +77,7 @@ describe("a refresh racing sign-out", () => {
     expect(count(server, "POST /v1/auth/logout")).toBe(1);
     expect(timers.pending()).toEqual([]);
     expect(server.jar).toBeNull();
-    await gateway.client.GET("/v1/users");
-    expect(server.seenAuthorization.at(-1)).toBeNull();
+    await expectNothingSent(gateway, server);
     expect(store.status).toBe("anonymous");
     expect(server.audit).toEqual([]);
   });
@@ -93,8 +102,7 @@ describe("a refresh racing sign-out", () => {
     expect(timers.pending()).toEqual([]);
     expect(server.jar).toBeNull();
     // Nothing of the old session is left to send.
-    await gateway.client.GET("/v1/users");
-    expect(server.seenAuthorization.at(-1)).toBeNull();
+    await expectNothingSent(gateway, server);
     expect(store.status).toBe("anonymous");
     expect(server.audit).toEqual([]);
   });
@@ -280,8 +288,7 @@ describe("signIn and /me", () => {
     const gateway = tab(server, solo(), { fetch, timers });
     await expect(gateway.signIn({ login: "alice", password: ALICE_PASSWORD })).rejects.toMatchObject({ status: 503 });
     expect(timers.pending()).toEqual([]);
-    await gateway.client.GET("/v1/machines");
-    expect(server.seenAuthorization.at(-1)).toBeNull();
+    await expectNothingSent(gateway, server);
   });
 
   it("a 401 from /me never starts a second refresh or a broadcast sign-out", async () => {
@@ -379,8 +386,7 @@ describe("the switch window (another user's cookie, /me not answered yet)", () =
     expect(store.status).toBe("anonymous");
     expect(store.principal).toBeNull();
     expect(timers.pending()).toEqual([]);
-    await first.client.GET("/v1/users");
-    expect(server.seenAuthorization.at(-1)).toBeNull();
+    await expectNothingSent(first, server);
   });
 });
 
@@ -437,8 +443,7 @@ describe("every await re-checks the session", () => {
     await store.bootstrap();
     expect(store.status).toBe("error");
     expect(timers.pending()).toEqual([]);
-    await gateway.client.GET("/v1/users");
-    expect(server.seenAuthorization.at(-1)).toBeNull();
+    await expectNothingSent(gateway, server);
     failMe = false;
     await store.bootstrap();
     expect(store.status).toBe("authenticated");

@@ -451,7 +451,7 @@ literal `/v1/ideas/brief`, `/v1/ideas/review`, `/v1/ideas/ical`, `/v1/ideas/plan
 `/v1/ideas/confirm` and `/v1/ideas/accept` paths are matched before `/v1/ideas/{id}`. Because the Ideas page, the session brief and the session hook
 are global by design, these routes are not bounded by the agent's `--projects`
 memory allowlist; the bearer token and loopback rules still apply. The backlog
-owner routes (since 0.33: `plan`, `start`, `release`, `confirm`, `accept` and the
+owner routes (since 0.34: `plan`, `start`, `release`, `confirm`, `accept` and the
 bulk `confirm`/`accept` forms) follow the same rule: the handler's project
 allowlist does not bound them either.
 
@@ -469,12 +469,12 @@ reports `project_source: "explicit"`. `total` counts matches before `limit`.
 ideas stay usable. An idea id found in two project directories is a problem
 row in both (`duplicate id in projects a, b`) and is not listed as an idea.
 
-Idea rows carry three optional, read-only objects (additive, engine 0.33), present
+Idea rows carry three optional, read-only objects (additive, engine 0.34), present
 only when the idea has them: `claim` `{session, harness, machine, at, holder, stale}`
 on a doing idea that was started, `completion` `{session, harness, commit, by, confirmed}`
 on a done idea (`by` is `owner` or `agent`), and `deferred` `{session, harness, why, seen,
 last_seen_at}` on an idea an agent deferred. `PATCH` does not set them; they are written by
-`brain idea start|release|done|defer|confirm|accept`, `brain_idea` and, since 0.33, the owner's
+`brain idea start|release|done|defer|confirm|accept`, `brain_idea` and, since 0.34, the owner's
 backlog routes below. A status edit
 through `PATCH /v1/ideas/{id}` clears a claim when the idea leaves `doing`, clears the
 completion when it leaves `done`, and records `done` as `{by: owner, confirmed: true}`.
@@ -558,7 +558,7 @@ default (and `include_done`); `tags`/`tag` and `q` use the same list filters as
 `GET /v1/ideas`. Dropped ideas are terminal and are never exported, even when
 named explicitly.
 
-### Backlog routes (since 0.33)
+### Backlog routes (since 0.34)
 
 The local API caller is the owner (S9 D8): these routes act as `brain idea` without a session.
 No body accepts `session_id` or `harness`; an unknown field is `400 invalid_json`, so nobody acts
@@ -890,7 +890,7 @@ gates a route and no existing value changes meaning.
 
 - Allowed in 1.x: new endpoints, new optional response fields, new optional
   request fields, new error codes, new SSE event names and new values of a
-  response enum (0.33 added the graph node kinds `user` and `machine` and
+  response enum (0.34 added the graph node kinds `user` and `machine` and
   `idea` in `stats.unavailable_kinds` to the shared graph schema, for the
   server's `GET /v1/graph`).
 - Clients must ignore unknown JSON fields, skip unknown SSE events, treat an

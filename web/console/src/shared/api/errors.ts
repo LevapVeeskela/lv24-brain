@@ -59,7 +59,8 @@ export class SessionRetryError extends Error {
 
 /**
  * The request was not sent: it was made for a session that is being
- * replaced (another user signed in in another tab) or already replaced.
+ * replaced (another user signed in in another tab) or already replaced, or
+ * for a session that has ended (signed out, refresh refused).
  */
 export class SessionChangingError extends SessionRetryError {
   constructor() {

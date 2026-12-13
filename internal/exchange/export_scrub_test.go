@@ -125,8 +125,9 @@ func TestExportWithoutScrubIsUnchanged(t *testing.T) {
 }
 
 // wantManifestSHA is the manifest of the fixture with createdAt masked, taken
-// from the export code before the scrub option existed.
-const wantManifestSHA = "b6dbc85bc66322c262b2ad771e70c3594b8273539ccf51ca7c7d120911cc3880"
+// from the export code before the scrub option existed. The manifest names the
+// generator version, so a release bump (manifest.Generator.Version) changes it.
+const wantManifestSHA = "0ae40a78a6d220bf6db3e71547211cd43206d84ca8570b4b4ef2acde33e81196"
 
 // readBundle concatenates every file of a bundle directory.
 func readBundle(t *testing.T, dir string) string {

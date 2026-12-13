@@ -49,7 +49,7 @@ What is not migrated:
    Upgrade every machine that writes to the same data repository first: engines older than 0.32
    drop `source.external_ids` when they rewrite a record ([release-0.32.0.md](release-0.32.0.md)).
 
-   Engine 0.33 adds what this runbook now relies on: the digest and the report recognise a memory
+   Engine 0.34 adds what this runbook now relies on: the digest and the report recognise a memory
    that a record of **any** project already carries (`imported elsewhere`) or only a trashed
    record carries (`removed earlier`), `brain unify report` prints an overlap line and takes
    `--max-new`, and `brain promote --source` takes `--dismiss-duplicates`. With 0.32 these lines and
@@ -265,7 +265,7 @@ Gate at the start: `brain status --config /path/to/rehearsal/brain.yaml` shows t
 
 Then check the copy with `brain doctor --config /path/to/rehearsal/brain.yaml`. A `self-relations`
 warning names records whose relation list still points at the record itself (left by a merge of
-engine 0.32 or older; older engines hide the whole file, 0.33 ignores the relation): run
+engine 0.32 or older; older engines hide the whole file, 0.34 ignores the relation): run
 `brain doctor --fix --config /path/to/rehearsal/brain.yaml` once and check that the warning is gone.
 
 Then build the search index of the copy, before the first report or digest:
@@ -1162,7 +1162,7 @@ An earlier Go benchmark of the promotion use case alone (`TestBulkPromoteThrough
 data directory, index and journal wired like the CLI) gave 9.6 records per second for 300
 proposals and 5.7 for 2,000. Use `--limit` batches; every run can be interrupted and continued.
 
-## Flags added in engine 0.33
+## Flags added in engine 0.34
 
 | Command | Flag | Meaning |
 |---|---|---|
@@ -1229,7 +1229,7 @@ live record of the mapped project carries is counted as `duplicates`, one only a
 another project carries as `imported elsewhere`, one only a trashed record carries (trashed,
 archived, or absorbed by a merge whose survivor was removed) as `removed earlier`. None of them is
 proposed (`--propose-removed` proposes the last). This needs a built index (M2): without one the
-digest stops instead. Before engine 0.33 only the mapped project was looked up and the trash not at
+digest stops instead. Before engine 0.34 only the mapped project was looked up and the trash not at
 all, so a memory `brain migrate` had put into another project, or whose record was trashed, was
 proposed again.
 ([migration.md](migration.md) is a third, unrelated path: a legacy `.brain` directory.)
@@ -1320,7 +1320,7 @@ Store: ____________  Class: __  Decision: migrate / replace / stay  Data owner: 
 [ ] M0  Row in the private inventory, approved by the owner
 [ ] M1  Tool closed; snapshot made with .backup + journal_mode=DELETE; distinct counts read with immutable=1;
         no side files; SHA-256 and size recorded
-[ ] M2  Engine 0.33+ (brain version; unify report --help lists -max-new)
+[ ] M2  Engine 0.34+ (brain version; unify report --help lists -max-new)
 [ ] M2  Rehearsal copy made in a new folder; git remote removed; data_dir: . ;
         brain status --config <copy>/brain.yaml shows the copy; every command uses that --config
 [ ] M2  index --rebuild on the copy before the first report or digest

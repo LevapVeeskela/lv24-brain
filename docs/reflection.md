@@ -243,7 +243,7 @@ The `reflection` block of `brain.yaml`:
 | `auto_accept_seen` | `0` (never) | accept a takeaway after that many independent sessions reinforce it (2..100) |
 | `provider.*` | – | the worker's LLM endpoint (`kind`, `base_url`, `model`, `api_key: $keychain`, `max_input_tokens`, `daily_budget_calls`, `allow_remote`); required in `worker` and `both` mode |
 
-In server mode (0.33) reflection is orchestrated by the client: `brain reflect`
+In server mode (0.34) reflection is orchestrated by the client: `brain reflect`
 and `brain_reflect` read sessions through the session routes and write
 takeaways through `/v1/takeaways`, and `brain takeaway` reviews them on the
 server. The server stores the takeaways and enforces `reflection.mode` (a

@@ -224,14 +224,14 @@ write to them.
 ## Proposals and promotion
 
 Phase 4.1 adds a review zone between raw ingestion and curated records. It
-began local/git only; 0.33 adds a per-user server store (see "Relations,
+began local/git only; 0.34 adds a per-user server store (see "Relations,
 takeaways and proposals on the server").
 
 - Proposals are stored at `<data-dir>/proposals/<project>/<proposal-id>.md`.
   The first write creates or repairs `proposals/.gitignore` with `*`, and
   `CurrentRevision` excludes `proposals/`, so the zone is machine-local derived
   data: it is not committed, not synced, not exported, and not served by the
-  server API. In server mode (0.33) proposals live in the server's per-user
+  server API. In server mode (0.34) proposals live in the server's per-user
   proposals table instead (see "Relations, takeaways and proposals on the
   server").
 - `brain digest --source <connection>` reads only items already stored by
@@ -714,7 +714,7 @@ an API token may only narrow it: its scopes, project allow-list and expiry
 must be within the calling token's. Project ACLs never change global roles, so
 the last-admin guard is unaffected.
 
-### Roles and capabilities (0.33)
+### Roles and capabilities (0.34)
 
 The global roles are `viewer`, `member`, `admin` and `superadmin`. Their
 powers are one table in the domain layer (`internal/domain/capability.go`,
@@ -755,7 +755,7 @@ Every capability check covers the token scope too: a scoped API token holds a
 capability only when one of its scopes grants the capability's scope. This
 also applies inside handlers (minting, listing and revoking another user's
 tokens need `users.manage`, so a scoped admin token needs the `admin` scope;
-before 0.33 a `read`- or `write`-scoped admin token could do this).
+before 0.34 a `read`- or `write`-scoped admin token could do this).
 
 - **Account management.** Creating, changing or deleting an admin or
   superadmin account, granting either role, revoking such an account's
@@ -766,7 +766,9 @@ before 0.33 a `read`- or `write`-scoped admin token could do this).
   (`409 last_superadmin`; the error wraps the older last-admin error), and the
   last account with admin rights cannot be removed (`409 last_admin`). Both
   checks run under one transaction-scoped advisory lock, so concurrent changes
-  cannot both pass. Accounts have no disabled state.
+  cannot both pass. A disabled account (0.34) does not count as remaining
+  for these guards, and the last enabled superadmin or admin cannot be
+  disabled; see [Disabled accounts](#disabled-accounts-034).
 - **Provisioning.** The bootstrap account from the environment is created as
   `superadmin` when its login does not exist. On a server upgraded from schema
   11, when no superadmin exists, the bootstrap account is promoted if it is an
@@ -789,7 +791,7 @@ Current limits, stated plainly:
   applies embedded migrations on startup; startup logs redact the database URL.
 - An existing Postgres schema with pending migrations refuses to start until a
   backup is taken and `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. Migrations are
-  forward-only; every upgrade (in 0.33 from schema 11 to 20) is gated this way.
+  forward-only; every upgrade (in 0.34 from schema 11 to 23) is gated this way.
 - API tokens and refresh-token families are durable in Postgres (migrations
   `0002_auth_tokens.sql` and `0003_auth_revocations.sql`), so restart no longer
   forces re-authentication.
@@ -800,13 +802,13 @@ Current limits, stated plainly:
   `brain login --device` (below), which needs a browser login session to
   approve; there is no other CLI OIDC flow. A static API token can still be
   supplied through `BRAIN_TOKEN` or `brain secret set server-token`.
-- The only browser session is the web console's refresh cookie (unreleased,
-  0.34), described in [Web console sign-in](#web-console-sign-in-unreleased-034). Do not let
+- The only browser session is the web console's refresh cookie (0.34),
+  described in [Web console sign-in](#web-console-sign-in-034). Do not let
   any other route read a cookie without the same checks.
 - Server auto-update is not implemented and has no variable; container
   upgrades replace the image.
 
-### Machines (0.33)
+### Machines (0.34)
 
 `brain login --server <url>` signs the user in and enrols this machine in one
 step (S4 §6.1, migration `0014_machines.sql`). The server keeps a `machines`
@@ -874,10 +876,10 @@ token.
   adds 5 s); approval returns the token once, a reused code is
   `invalid_grant`. Codes are held only as SHA-256 digests, in process memory:
   a server restart drops pending flows.
-- **Approving a code.** The verification link names `<server>/device`, the
-  console page that ships with S5; until then that page does not exist and
-  the code is approved by an authenticated API call with a login session
-  (see `docs/cli.md`). Before approving, `POST /v1/auth/device/lookup` shows
+- **Approving a code.** The verification link names `<server>/device`, but
+  that page is not in the 0.34 web console (the link lands on "Page not
+  found"); the code is approved by `POST /v1/auth/device/approve` with a
+  login session of any role (see `docs/cli.md`). Before approving, `POST /v1/auth/device/lookup` shows
   the pending request (machine name, OS, architecture, engine version, the
   requester's address as seen through `BRAIN_TRUSTED_PROXIES`, start and
   expiry), so a code read out by someone else can be recognised as foreign.
@@ -939,7 +941,7 @@ token.
   the owner's role and then acts without a lock on the owner row; only the
   machine revoke is pinned.
 
-### Visibility (0.33)
+### Visibility (0.34)
 
 Every knowledge record on the server (note, decision, attempt, handoff) has a
 `visibility`: `private`, `project` or `org`. Project state has no private
@@ -948,7 +950,7 @@ form; it stays project-level.
 | Visibility | Who can read it |
 |---|---|
 | `private` | its owner (`createdBy`), and admins with the `admin` token scope |
-| `project` | whoever the project ACL lets read the project (the behaviour before 0.33) |
+| `project` | whoever the project ACL lets read the project (the behaviour before 0.34) |
 | `org` | every signed-in user, past the project ACL, within a token's project allow-list |
 
 - **Enforcement points.** The store applies the rule to every stored read:
@@ -1021,7 +1023,7 @@ form; it stays project-level.
   visibility and owner on their revision; updates and reviews do not. Each
   revision is judged by the newest stamp at or before it. A revision with no
   stamp at or before it is judged by the live record: that covers revisions
-  written before 0.33 and also updates and reviews written after the upgrade
+  written before 0.34 and also updates and reviews written after the upgrade
   for records created before it. So once such a record is made private,
   members lose its earlier history too (fails closed). A deleted private
   record's history stays hidden, and the revisions of a private period stay
@@ -1039,7 +1041,7 @@ form; it stays project-level.
   `POST /v1/sessions/{id}/share` under the same rules as records, except that
   a session is never `org`.
 
-### Settings, client policy and the audit of reads (0.33)
+### Settings, client policy and the audit of reads (0.34)
 
 - **Settings.** A closed table of typed keys (`docs/deploy.md`, section
   Server settings). `GET /v1/settings` needs `settings.read` (admin,
@@ -1076,7 +1078,7 @@ form; it stays project-level.
   takeaways) therefore writes four `session` rows, plus `list` rows for the
   other user's private records the records request returns. That is the S4
   rule (one row per entity for a detail read) applied to each request.
-- **Counts of another user (unreleased 0.34).** `GET /v1/users/{id}/stats`
+- **Counts of another user (0.34).** `GET /v1/users/{id}/stats`
   (the console's user detail page) counts the user's records, takeaways,
   sessions of the last 7 days and active machines, private records
   included. The counts are metadata of private data, so S4 §9 covers them:
@@ -1104,7 +1106,7 @@ form; it stays project-level.
   (`400 access_reason_required`); the reason is trimmed, stripped of control
   characters, capped at 200 characters and stored only in the row, never
   logged.
-- **Reasons in any language (unreleased 0.34).** Browsers send header values
+- **Reasons in any language (0.34).** Browsers send header values
   as Latin-1, so a reason in Cyrillic, Chinese or with emoji cannot travel in
   `X-Access-Reason`. `X-Access-Reason-Encoded` carries it percent-encoded as
   UTF-8 (JavaScript `encodeURIComponent`); when both headers are present the
@@ -1121,7 +1123,7 @@ form; it stays project-level.
   Neither header is logged or echoed: the request log records method, route,
   status, duration and user id only. `X-Access-Reason` keeps working
   unchanged for the CLI and older clients.
-- **Own-rows filter (unreleased 0.34).** The per-kind record lists, sessions,
+- **Own-rows filter (0.34).** The per-kind record lists, sessions,
   takeaways, proposals and `GET /v1/search` take `createdBy=me` (or the
   caller's own id); `user=me` on sessions and proposals and `userId=me` on
   `GET /v1/hooks/health` name the caller the same way.
@@ -1132,7 +1134,7 @@ form; it stays project-level.
   row either.
 - **Reading the audit.** `GET /v1/access-audit/mine` lists the rows where
   the caller is the subject, with the reader's login and display name
-  (unreleased 0.34; S4: a user sees who looked at their data); a deleted
+  (0.34; S4: a user sees who looked at their data); a deleted
   reader's rows keep the id only; `GET /v1/access-audit` (admin) filters by actor,
   subject, entity kind, since and until. Reading the audit is not audited.
   Rows are kept for `retention.audit_days`. Through the API that key is at
@@ -1143,14 +1145,14 @@ form; it stays project-level.
   `brain login` also clears a recorded failure, so the next session start
   fetches the policy at once.
 
-### Relations, takeaways and proposals on the server (0.33)
+### Relations, takeaways and proposals on the server (0.34)
 
 - **Relations** (`/v1/relations`) are listed and read only when the caller
   can see both records. A relation with an end the caller cannot see is left
   out without a trace: not in counts, not in errors, and a write naming a
   hidden record answers the same `404` as an unknown one. Replacing the
   relations of a record touches only those to targets the caller can see.
-  Since 0.34 (unreleased) a caller without read access to the project may
+  Since 0.34 a caller without read access to the project may
   list the relations of an `org` record it can read: the listing must name
   that record as `source` or `target`, and only relations whose other end is
   an `org` record too are returned. The others are omitted in the query, not
@@ -1178,7 +1180,7 @@ form; it stays project-level.
   and counts at most one reinforcement per user and takeaway; a further one
   under another session id is accepted for its evidence but leaves `seen`
   and `reinforced_by` unchanged. The owner and admins are not bound.
-  Reinforcements written before 0.33 carry no user, so each of those users
+  Reinforcements written before 0.34 carry no user, so each of those users
   may count once more. One gap is accepted: when the owner or an admin
   removes a session from `reinforced_by`, that user's entry is dropped with
   it and the user can count once more. Times, the reviewer and the voter
@@ -1211,7 +1213,7 @@ form; it stays project-level.
   `proposal`, and the record kind of the hidden end), fails closed with
   `503 audit_unavailable` and honours `X-Access-Reason`.
 
-### Graph, server logs and hook health (0.33)
+### Graph, server logs and hook health (0.34)
 
 - **Graph.** `GET /v1/graph` is built from the store reads of the caller
   (record visibility, the project ACL and the token's project limits apply
@@ -1245,7 +1247,7 @@ form; it stays project-level.
   is on. Sessions outside a project-limited token's projects are not counted,
   and the answer says so (`limitedToProjects`).
 
-### LvEF export and import on the server (0.33)
+### LvEF export and import on the server (0.34)
 
 - **Export** (`POST /v1/export`) reads through the store's visibility filter,
   walks only projects the caller can read (the project ACL and the token's
@@ -1294,7 +1296,7 @@ form; it stays project-level.
   before the records they came from reach this server. Review an archive with
   `--dry-run` before importing it.
 
-### Dataset jobs on the server (0.33)
+### Dataset jobs on the server (0.34)
 
 - **Who.** `datasets.enabled` (default off) gates creating a job, minting a
   download link and downloading (`403 datasets_disabled`; a download answers
@@ -1355,7 +1357,7 @@ form; it stays project-level.
   account is deleted (the rows go with the account; the hourly sweep removes
   files that have no row).
 
-### Web console sign-in (unreleased, 0.34)
+### Web console sign-in (0.34)
 
 The console served at `/` (S5 §4.1) is same-origin with the API and signs in
 through the same routes as the CLI, in cookie mode:
@@ -1437,7 +1439,7 @@ through the same routes as the CLI, in cookie mode:
   (secure cookies work there) or any other host. `BRAIN_ADDR` is not
   consulted, since a container listens on `0.0.0.0` by design.
 
-### Server-side proposal promotion (unreleased, 0.34)
+### Server-side proposal promotion (0.34)
 
 - `POST /v1/proposals/{id}/promotion` takes only the choices `brain promote`
   leaves to the user (`projectId`, `as`, `status`, `visibility`, `force`,
@@ -1462,7 +1464,7 @@ through the same routes as the CLI, in cookie mode:
   console has none of them to check. The exact-duplicate check covers only
   the records the caller can see.
 
-### Disabled accounts (unreleased, 0.34)
+### Disabled accounts (0.34)
 
 S4 §4 says only that the last superadmin cannot be disabled and that the
 upgrade promotes the oldest enabled admin; the rest is this release's rule.
@@ -1517,7 +1519,7 @@ upgrade promotes the oldest enabled admin; the rest is this release's rule.
   enabled. `GET /v1/users?state=disabled` lists disabled accounts;
   `disabledAt` is omitted on an enabled one.
 
-### Download links, audit CSV, plan binding and setting versions (unreleased, 0.34)
+### Download links, audit CSV, plan binding and setting versions (0.34)
 
 - **Export and audit CSV links.** `POST /v1/export/link` (the query and
   access-reason headers of `POST /v1/export`) and `POST /v1/audit/csv-link`

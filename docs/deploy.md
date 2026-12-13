@@ -19,7 +19,7 @@ managed by Docker Compose. There is no cloud dependency and no paid service.
 ## Requirements
 
 - Docker Engine 24+ with Compose v2.
-- A host reachable over HTTPS through a reverse proxy you control.
+- For shared access, an HTTPS origin served through a reverse proxy you control.
 - A backup location outside the Docker volumes.
 
 Postgres is published only on the internal Compose network. Do not add a
@@ -44,15 +44,21 @@ Every release publishes `ghcr.io/levapveeskela/lv24-brain-server` for
 releases only). To skip the local build, pin a release in `.env`:
 
 ```sh
-BRAIN_SERVER_IMAGE=ghcr.io/levapveeskela/lv24-brain-server:0.6.2
+BRAIN_SERVER_IMAGE=ghcr.io/levapveeskela/lv24-brain-server:0.34.0
 ```
 
 then pull and start without `--build`:
 
 ```sh
 docker compose --env-file .env -f docker-compose.yml pull brain-server
-docker compose --env-file .env -f docker-compose.yml up -d
+docker compose --env-file .env -f docker-compose.yml up -d --wait --no-build
 ```
+
+For a reproducible installation, record the release image digest and use
+`repository@sha256:<digest>` as `BRAIN_SERVER_IMAGE`. For single-operator access,
+keep the default loopback binding and use an SSH tunnel to port 8080. Open the
+console at the same origin as `BRAIN_PUBLIC_URL` if you set it. Use the HTTPS
+reverse proxy below when other users or machines need access.
 
 Generate local secrets (never reuse these examples):
 
@@ -151,7 +157,7 @@ in-memory store, which is development-only and loses data on restart. See
 
 ## Web console
 
-Unreleased (0.34). `brain-server` serves a browser console at `/` from the
+Since 0.34.0. `brain-server` serves a browser console at `/` from the
 same port and origin as the API: sign-in, the user pages and, by role, the
 admin pages. It is built from `web/console` and embedded into the binary, so
 there is no second service. Every API and probe route (`/v1/...`, `/health`,
@@ -159,7 +165,10 @@ there is no second service. Every API and probe route (`/v1/...`, `/health`,
 now answers the JSON `404` envelope (`{"error":{"code":"not_found",...}}`);
 before 0.34 it answered Go's plain-text `404`. A binary built without the
 console (plain `go build`) serves a placeholder page at `/` that says how to
-build it.
+build it. A source build gets the console only after
+`sh deploy/console-build.sh` (Node 22 or newer); the release image, the
+`brain-server` binaries of the GitHub release and `brain serve` in the release
+`brain` binaries embed it.
 
 - **Off switch.** `BRAIN_CONSOLE=off` removes the console; `/` answers `404`.
 - **Paths that never fall back to the console.** These answer their real
@@ -197,14 +206,15 @@ build it.
 
 The security model of the cookie (the two required headers, the CSP, what is
 never stored in the browser) is in
-[security.md](security.md#web-console-sign-in-unreleased-034).
+[security.md](security.md#web-console-sign-in-034).
 
 How to use the console, page by page and by role, and what to check when sign-in
 fails behind a proxy: [console.md](console.md).
 
-### API changes for the console (unreleased 0.34)
+### API changes for the console (0.34)
 
-All are additive except the search keys; `openapi.json` documents each.
+All are additive except the search keys, the JSON `404`, `user.authSource`
+and the `visibility_not_allowed` code; `openapi.json` documents each.
 
 - **Search hits use the documented keys.** `GET /v1/search` items now carry
   `id`, `projectId`, `kind`, `title`, `snippet`, `score` and the optional
@@ -251,7 +261,7 @@ All are additive except the search keys; `openapi.json` documents each.
   `/enable` (optional body or query `revision`; the answer is the `User`).
   `User` gains `disabledAt`, omitted while the account is enabled. A
   disabled account's every credential answers `401`; see
-  [security.md](security.md#disabled-accounts-unreleased-034). Codes:
+  [security.md](security.md#disabled-accounts-034). Codes:
   `403 cannot_disable_self`, `409 last_admin`, `409 last_superadmin`,
   `409 conflict`; `POST /v1/tokens` for a disabled account is
   `409 user_disabled`.
@@ -267,7 +277,7 @@ All are additive except the search keys; `openapi.json` documents each.
   `records.read_others_private`): the counts of `GET /v1/stats/mine` for
   that user plus `machines` (active machines). Another user's counts are an
   audited read with the access-reason rules
-  ([security.md](security.md#settings-client-policy-and-the-audit-of-reads-033)).
+  ([security.md](security.md#settings-client-policy-and-the-audit-of-reads-034)).
 - **Documented request and response bodies.** `PATCH /v1/users/{id}`,
   `PATCH /v1/projects/{id}`, `PUT /v1/projects/{id}/state`, the `PATCH` of
   notes, decisions and attempts, `POST /v1/projects/{id}/handoffs` and both
@@ -307,7 +317,7 @@ All are additive except the search keys; `openapi.json` documents each.
   `GET /v1/export/download?link=`, `POST /v1/audit/csv-link` with
   `GET /v1/audit/csv?link=`, `GET /v1/datasets/recipes`,
   `GET /v1/projects?access=restricted|open` and the import `planHash`
-  ([security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-unreleased-034)).
+  ([security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-034)).
 - **`user.authSource` is the account's source.** `GET /v1/auth/me` now
   reports `local` or `oidc` for the account, like the login and refresh
   answers already did; before 0.34 it reported `jwt` for a login session
@@ -362,7 +372,7 @@ All are additive except the search keys; `openapi.json` documents each.
   may give is still `403`, now with the code `visibility_not_allowed`
   instead of `forbidden`, on the record creates, the promotion route, the
   takeaway create, the three share routes and `POST /v1/import`
-  ([security.md](security.md#visibility-033) lists them). Other `403`s keep
+  ([security.md](security.md#visibility-034) lists them). Other `403`s keep
   `forbidden`; clients that map by status are unaffected.
 - **Record create bodies are documented.** `NoteCreate`, `DecisionCreate`
   and `AttemptCreate` describe the bodies of the three create routes, and the
@@ -414,7 +424,7 @@ The server keeps its recent log records in memory (5000 records or 8 MiB,
 whichever is reached first; lost on restart) next to the stderr output that
 `docker compose logs` shows. Admins read them with `GET /v1/logs`
 (`level`, `since`, `q`, `limit`, and from 0.34 the `before`/`after` cursors with `epoch`, see
-[API changes for the console](#api-changes-for-the-console-unreleased-034)) or follow them with `GET /v1/logs/stream`
+[API changes for the console](#api-changes-for-the-console-034)) or follow them with `GET /v1/logs/stream`
 (server-sent events, through the proxy rules above). Both the ring and stderr
 are redacted: token-shaped values (including the server's own `brain_`
 tokens, event tickets, device codes, cookies and `password=`-style values) in
@@ -490,19 +500,19 @@ the same database already had it got no check. 0021 adds it to the `users`
 table of the current schema when that table lacks it, and does nothing
 otherwise. Forward-only, like every migration.
 
-Schema 22 (`0022_user_disabled`, unreleased 0.34) adds the nullable
+Schema 22 (`0022_user_disabled`, 0.34) adds the nullable
 `users.disabled_at`; every existing account stays enabled. A column without
 a default changes only the catalog, under a short lock bounded by
 `lock_timeout = 5s`. Forward-only: take a backup and set
-`BRAIN_DATABASE_BACKUP_CONFIRMED=1`; a 0.33 `brain-server` refuses a
+`BRAIN_DATABASE_BACKUP_CONFIRMED=1`; an older `brain-server` refuses a
 schema-22 database.
 
-Schema 23 (`0023_settings_versions_retention_runs`, unreleased 0.34) adds two
+Schema 23 (`0023_settings_versions_retention_runs`, 0.34) adds two
 new, empty tables: `server_setting_versions` (every existing setting starts
 at version 0) and `retention_runs` (filled by the next retention run). No
 existing table is rewritten. Forward-only, as above.
 
-Dataset jobs (0.33). `brain-server` runs one dataset job at a time, in its
+Dataset jobs (0.34). `brain-server` runs one dataset job at a time, in its
 own process, writing into `$BRAIN_DATA_DIR/datasets/<job id>/`; with
 `BRAIN_DATA_DIR` empty the dataset routes answer `503 datasets_unavailable`.
 A job is limited to 30 minutes, 1,000,000 examples, 512 MiB of example text
@@ -551,9 +561,9 @@ log still quotes the request line: the links are single-use and expire after
 Turn the feature on with `PUT /v1/settings/datasets.enabled`
 (`{"value": true}`). See
 [datasets.md](datasets.md#server-dataset-jobs) and
-[security.md](security.md#dataset-jobs-on-the-server-033).
+[security.md](security.md#dataset-jobs-on-the-server-034).
 
-Reflection on a server (0.33). The client runs reflection over the server
+Reflection on a server (0.34). The client runs reflection over the server
 ports; there are no `/v1/reflect` routes and no server-side reflection worker
 yet, so `reflection.worker` is stored only. `reflection.mode` is enforced on
 the *declared* origin of a new takeaway (`human`, `agent`, `worker`): it
@@ -743,8 +753,8 @@ docker compose --env-file .env -f docker-compose.yml up -d brain-server
 Before an upgrade, take a backup. The server applies embedded migrations on
 startup; an existing schema with pending migrations refuses to start until
 `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set in the server environment. Upgrading
-a 0.32 server (schema 11) to 0.33 (schema 21: migrations `0012_superadmin_role.sql`
-through `0021_dataset_consent_check.sql`) is such a migration: back up first
+a 0.32 server (schema 11) to 0.34 (schema 23: migrations `0012_superadmin_role.sql`
+through `0023_settings_versions_retention_runs.sql`) is such a migration: back up first
 (`deploy/backup.sh`, which also checks the dump), set the confirmation variable for the upgrade start, and unset
 it afterwards if you prefer to keep the gate explicit for the next migration.
 An update must not run while migrations or active jobs are in progress. Roll
@@ -790,10 +800,12 @@ users, projects, knowledge records, revisions, API tokens, refresh-token
 families, and audit events there. Compose always sets that URL, so this stack is
 durable.
 
-The server schema is version 20 (migrations `0001_init.sql` through
-`0020_dataset_jobs.sql`; 0.33 adds `0012` to `0020`: superadmin role, record
-visibility, machines, work sessions, settings and access audit, relations,
-takeaways, proposals and dataset jobs, each described in its section above).
+The server schema is version 23 (migrations `0001_init.sql` through
+`0023_settings_versions_retention_runs.sql`; 0.34 adds `0012` to `0023`:
+superadmin role, record visibility, machines, work sessions, settings and
+access audit, relations, takeaways, proposals, dataset jobs, the dataset
+consent check repair, disabled accounts, setting versions and the retention
+run record, each described in its section above).
 Migration `0007_search_fulltext.sql` adds
 PostgreSQL full-text search columns for `GET /v1/search`. Migration
 `0008_project_access.sql` adds per-project access control (restricted projects
@@ -834,7 +846,7 @@ Current limits:
 
 - Pending migrations on an existing schema require a backup and
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; migrations are forward-only. Upgrading a
-  0.32 server to schema 21 therefore needs a backup first, and an older image
+  0.32 server to schema 23 therefore needs a backup first, and an older image
   refuses a newer schema, so a rollback restores that backup.
 - Multi-replica deployment is not supported: the SSE broker and login rate
   limiter are per-process, so events and throttling are not shared between
@@ -843,12 +855,12 @@ Current limits:
   local to the replica that built them, and the restart recovery of one
   replica marks another replica's running job `interrupted`.
 - Server auto-update is not implemented; upgrade by replacing the image.
-- The browser cookie session of the web console (unreleased, 0.34) is read
+- The browser cookie session of the web console (0.34) is read
   only by `POST /v1/auth/refresh` and `POST /v1/auth/logout` and needs HTTPS
   unless `BRAIN_CONSOLE_INSECURE_COOKIES=1` on a loopback stand; see
   [Web console](#web-console).
-- The exact-duplicate check of `POST /v1/proposals/{id}/promotion` (unreleased,
-  0.34) runs before the promotion's transaction and outside the proposal's
+- The exact-duplicate check of `POST /v1/proposals/{id}/promotion` (0.34)
+  runs before the promotion's transaction and outside the proposal's
   lock, so two different proposals with identical text promoted at the same
   instant can both pass it and create two identical records. One proposal
   promoted twice still creates one record. `brain record merge` removes such a

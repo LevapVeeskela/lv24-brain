@@ -15,7 +15,7 @@ brain data repository; secrets never do.
   without them is human, legacy, imported, a manual hook run without a session
   id, or a `brain_state` write (outside this pair); `brain_memo` and the older
   `brain_idea` writes accept it optionally.
-- The project's ideas are its backlog (engine 0.33+; people read it with
+- The project's ideas are its backlog (engine 0.34+; people read it with
   `brain plan`):
   1. Read the `## Backlog` block at session start; once the task is known,
      `match` it (`brain idea match "<task>"`).

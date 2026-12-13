@@ -2985,7 +2985,7 @@
     },
     "/v1/ideas/plan": {
       "get": {
-        "description": "Since 0.33. The backlog view of one project, the data of `brain plan --json`: in work with holders and claim ages, next, later, from agents awaiting acceptance, unconfirmed completions, the Inbox idea-proposal count, the state's next step and stuck claims. Read-only.",
+        "description": "Since 0.34. The backlog view of one project, the data of `brain plan --json`: in work with holders and claim ages, next, later, from agents awaiting acceptance, unconfirmed completions, the Inbox idea-proposal count, the state's next step and stuck claims. Read-only.",
         "parameters": [
           {
             "name": "project",
@@ -3019,7 +3019,7 @@
     },
     "/v1/ideas/confirm": {
       "post": {
-        "description": "Since 0.33. The owner confirms agents' completions: ids, or every done idea of project awaiting confirmation with all: true. The call is not all-or-nothing and reports per id: ineligible, unknown and protected-project ids are listed under skipped (reason `protected` for the last) and the others are still changed, so the call is 200 even when nothing changed. all over a protected project is 403 before anything is written.",
+        "description": "Since 0.34. The owner confirms agents' completions: ids, or every done idea of project awaiting confirmation with all: true. The call is not all-or-nothing and reports per id: ineligible, unknown and protected-project ids are listed under skipped (reason `protected` for the last) and the others are still changed, so the call is 200 even when nothing changed. all over a protected project is 403 before anything is written.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3058,7 +3058,7 @@
     },
     "/v1/ideas/accept": {
       "post": {
-        "description": "Since 0.33. The owner accepts agents' deferred ideas (they become reviewed): ids, or every idea of project awaiting acceptance with all: true. The call is not all-or-nothing and reports per id: ineligible, unknown and protected-project ids are listed under skipped (reason `protected` for the last) and the others are still changed, so the call is 200 even when nothing changed. all over a protected project is 403 before anything is written.",
+        "description": "Since 0.34. The owner accepts agents' deferred ideas (they become reviewed): ids, or every idea of project awaiting acceptance with all: true. The call is not all-or-nothing and reports per id: ineligible, unknown and protected-project ids are listed under skipped (reason `protected` for the last) and the others are still changed, so the call is 200 even when nothing changed. all over a protected project is 403 before anything is written.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3102,7 +3102,7 @@
         }
       ],
       "post": {
-        "description": "Since 0.33. The owner takes the idea: status doing, an owner claim without a session. A live claim of an agent is 409 conflict naming the holder unless take_over is true; a done or dropped idea is 400; an unknown id is 404.",
+        "description": "Since 0.34. The owner takes the idea: status doing, an owner claim without a session. A live claim of an agent is 409 conflict naming the holder unless take_over is true; a done or dropped idea is 400; an unknown id is 404.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3149,7 +3149,7 @@
         }
       ],
       "post": {
-        "description": "Since 0.33. The owner releases any claim, also a live one; the status goes back to the claim's from (open or someday). An unclaimed idea is 400; an unknown id is 404.",
+        "description": "Since 0.34. The owner releases any claim, also a live one; the status goes back to the claim's from (open or someday). An unclaimed idea is 400; an unknown id is 404.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3196,7 +3196,7 @@
         }
       ],
       "post": {
-        "description": "Since 0.33. The owner confirms an agent's completion (completion.confirmed becomes true). A done idea with nothing to confirm or already confirmed is 200 unchanged; an idea that is not done is 400; an unknown id is 404.",
+        "description": "Since 0.34. The owner confirms an agent's completion (completion.confirmed becomes true). A done idea with nothing to confirm or already confirmed is 200 unchanged; an idea that is not done is 400; an unknown id is 404.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3243,7 +3243,7 @@
         }
       ],
       "post": {
-        "description": "Since 0.33. The owner accepts an agent's deferred idea (provenance.reviewed becomes true). An idea already reviewed or written by a person is 200 unchanged; a done or dropped unreviewed idea is 400; an unknown id is 404.",
+        "description": "Since 0.34. The owner accepts an agent's deferred idea (provenance.reviewed becomes true). An idea already reviewed or written by a person is 200 unchanged; a done or dropped unreviewed idea is 400; an unknown id is 404.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5751,7 +5751,7 @@
           },
           "claim": {
             "type": "object",
-            "description": "Present only on a doing idea an agent or the owner started (engine 0.33). Read-only through PATCH: it is set by POST /v1/ideas/{id}/start and cleared by /release (since 0.33).",
+            "description": "Present only on a doing idea an agent or the owner started (engine 0.34). Read-only through PATCH: it is set by POST /v1/ideas/{id}/start and cleared by /release (since 0.34).",
             "required": [
               "at",
               "holder",
@@ -5784,7 +5784,7 @@
           },
           "completion": {
             "type": "object",
-            "description": "Present only on a done idea completed through engine 0.33 or later. Read-only through PATCH; POST /v1/ideas/{id}/confirm sets confirmed (since 0.33).",
+            "description": "Present only on a done idea completed through engine 0.34 or later. Read-only through PATCH; POST /v1/ideas/{id}/confirm sets confirmed (since 0.34).",
             "required": [
               "by",
               "confirmed"
@@ -5813,7 +5813,7 @@
           },
           "deferred": {
             "type": "object",
-            "description": "Present only on an idea an agent deferred (engine 0.33). Read-only; POST /v1/ideas/{id}/accept marks the idea reviewed (since 0.33).",
+            "description": "Present only on an idea an agent deferred (engine 0.34). Read-only; POST /v1/ideas/{id}/accept marks the idea reviewed (since 0.34).",
             "required": [
               "why",
               "seen",
@@ -6985,7 +6985,7 @@
                     "idea"
                   ]
                 },
-                "description": "Requested node kinds this brain has no store for (sessions and takeaways in server mode; idea in the GET /v1/graph output of a 0.33 server, which keeps no ideas); omitted when empty."
+                "description": "Requested node kinds this brain has no store for (sessions and takeaways in server mode; idea in the GET /v1/graph output of a 0.34 server, which keeps no ideas); omitted when empty."
               }
             }
           }
@@ -7197,7 +7197,7 @@
       },
       "IdeaPlan": {
         "type": "object",
-        "description": "One project's backlog view, the data of `brain plan --json` (since 0.33). Rows carry no body.",
+        "description": "One project's backlog view, the data of `brain plan --json` (since 0.34). Rows carry no body.",
         "required": [
           "project_id",
           "project_source",

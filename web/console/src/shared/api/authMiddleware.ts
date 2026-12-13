@@ -13,7 +13,7 @@ const CONSOLE_PATHS: ReadonlySet<string> = new Set(["/v1/auth/login", "/v1/auth/
  * The session layer's own calls: never refreshed for, never held back while
  * the session changes (they are how it changes). A 401 there is an answer.
  */
-const SESSION_PATHS: ReadonlySet<string> = new Set([...CONSOLE_PATHS, "/v1/auth/me", "/v1/auth/methods"]);
+const SESSION_PATHS: ReadonlySet<string> = new Set([...CONSOLE_PATHS, "/v1/auth/methods"]);
 
 /**
  * What the refresh achieved: a new token for the same session (`renewed`),
@@ -38,6 +38,13 @@ export interface AuthBridge {
   generation(): number;
   /** Another user's session is being taken over: no API request may go out. */
   switching(): boolean;
+  /**
+   * A session that had a user was ended (sign-out in this tab or another, a
+   * refused refresh) and no new session has started since: the pages still
+   * mounted for it may not send anything more. False before the first
+   * sign-in, so nothing changes for a tab that was never signed in.
+   */
+  ended(): boolean;
   /** One refresh, shared and serialised by the session layer; rejects when the server could not answer. */
   refresh(): Promise<RefreshOutcome>;
   /** The session cannot be renewed: become anonymous (the app shows the sign-in page). */
@@ -145,7 +152,10 @@ export function sendGuard(bridge: AuthBridge, next: ClientFetch): ClientFetch {
  *
  * A request is tied to the generation it was made in: while the session
  * changes hands, or once it has, it is refused before it is sent
- * (SessionChangingError). A 401 that cannot be renewed for this request
+ * (SessionChangingError). So is a page call made after a signed-in session
+ * ended and before the next one starts (`ended()`): a page still mounted
+ * during sign-out sends nothing without a token. The session layer's own
+ * calls are never refused this way. A 401 that cannot be renewed for this request
  * (its body cannot be sent twice, or the session changed meanwhile) rejects
  * with SessionRetryError: the page shows "try again", never a sign-in error.
  */
@@ -155,16 +165,21 @@ export function authMiddleware(bridge: AuthBridge, origin: string): Middleware {
     async onRequest({ request, schemaPath, id }) {
       if (!isOwnApi(request, origin)) return undefined;
       if (CONSOLE_PATHS.has(schemaPath)) request.headers.set(CONSOLE_HEADER, "1");
-      if (SESSION_PATHS.has(schemaPath)) {
+      const readPrincipal = schemaPath === "/v1/auth/me";
+      // The session gateway supplies the provisional bearer when taking over
+      // a new session. The account page uses the usual guarded bearer.
+      if (SESSION_PATHS.has(schemaPath) || (readPrincipal && request.headers.has("Authorization"))) {
         const token = bridge.accessToken();
         if (token && !request.headers.has("Authorization")) withToken(request, token);
         return request;
       }
-      if (bridge.switching()) throw new SessionChangingError();
+      if (bridge.switching() || bridge.ended()) throw new SessionChangingError();
       const generation = bridge.generation();
       const token = bridge.accessToken();
       if (token) withToken(request, token);
       madeIn.set(request, generation);
+      // A /me 401 is still an answer for both callers; do not renew for it.
+      if (readPrincipal) return request;
       pending.set(id, { token, generation, replay: await replayableCopy(request) });
       return request;
     },

@@ -190,7 +190,7 @@ auto-accepted. A lookup failure drops only this block (fail open, a warning on s
 
 ## Backlog at session start and the first prompt
 
-Added in 0.33 (spec S9 §7). The contract of the blocks is
+Added in 0.34 (spec S9 §7). The contract of the blocks is
 [ideas-contract.md §13.1](ideas-contract.md#131-session-block).
 
 **Session start inside a project** (source `startup`) prints the project backlog block in place
@@ -398,14 +398,14 @@ directory, a session opened first), 200 spawns each for the first two rows and 5
 
 The fast-path budget is met without margin, and nearly all of it is process start.
 
-**First prompt exception (0.33).** The first prompt of a session also runs the related-backlog
+**First prompt exception (0.34).** The first prompt of a session also runs the related-backlog
 match (above): when the SQLite index file exists (the hook never creates it) it builds the
 normal runtime, which marks an index it had to recreate dirty like any other command, and reads
 the project's ideas, under a 150 ms budget. Later prompts load the config once for the gate and
 the event, then read the session pointer and the prompt counter and append the event, as before.
 Measured 2026-12-11 on the same workstation under heavier load (process start alone was 100 ms
 there), a project with 200 ideas, 2 rounds of 30 sessions (a third round under a load spike was
-discarded), binary of the 0.33 tree against the binary of the previous commit:
+discarded), binary with the backlog hooks against the binary of the previous commit:
 
 | Run | Before p50 | Before p95 | After p50 | After p95 |
 |---|---|---|---|---|

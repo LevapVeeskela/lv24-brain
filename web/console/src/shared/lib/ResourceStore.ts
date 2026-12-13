@@ -1,5 +1,5 @@
 import { actionBound, computed, makeObservable, observable, observableRef, runInAction } from "mobx";
-import { isAbort, toLoadError } from "./loadError";
+import { isAbort, isSessionChange, toLoadError } from "./loadError";
 
 /** Loads one object; rejects with the error to show (404 and 403 included), ignores aborts. */
 export type ResourceLoader<Value> = (signal: AbortSignal) => Promise<Value>;
@@ -98,7 +98,7 @@ export class ResourceStore<Value> {
       if (controller.signal.aborted) return;
       runInAction(() => done(value));
     } catch (failure) {
-      if (controller.signal.aborted || isAbort(failure)) return;
+      if (controller.signal.aborted || isAbort(failure) || isSessionChange(failure)) return;
       runInAction(() => failed(toLoadError(failure)));
     } finally {
       if (this.#controller === controller) this.#controller = null;

@@ -54,7 +54,14 @@ test("switching to Russian and the light theme: only the ru chunk loads, lang fo
 
 test("a stored zh with a stored light theme on a dark system: theme before first paint, only the zh chunk", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
+  // The document's session probe (its boot refresh, answered 401) must be in
+  // before the reload: the guard allows one probe per document and counts a
+  // new document from its navigation request, so a probe of this document
+  // that comes in after the reload has started would count as a second one.
+  const probe = page.waitForEvent("console", (message) =>
+    message.type() === "error" && /\/v1\/auth\/refresh$/.test(message.location().url));
   await page.goto("/login");
+  await probe;
   await page.evaluate(() => {
     localStorage.setItem("lv24-brain-console.locale", "zh");
     localStorage.setItem("lv24-brain-console.theme", "light");

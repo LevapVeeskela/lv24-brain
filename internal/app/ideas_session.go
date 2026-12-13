@@ -346,7 +346,7 @@ func ideaBacklogLine(idea domain.Idea, session string, now time.Time) string {
 }
 
 // ideaBacklogHolder is "holder, age ago" of a doing idea, "unclaimed" when it
-// has no claim (started before 0.33 or by hand).
+// has no claim (started before 0.34 or by hand).
 func ideaBacklogHolder(idea domain.Idea, session string, now time.Time) string {
 	claim := idea.LiveClaim()
 	if claim == nil {

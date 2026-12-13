@@ -1,4 +1,4 @@
-import { expectBody, expectData, type ApiClient, type components } from "@/shared/api";
+import { expectBody, expectData, SessionChangingError, type ApiClient, type components } from "@/shared/api";
 import { ResourceStore } from "@/shared/lib";
 import { InvalidRecordError, listProjects, listRecords, toItems, type KnowledgeRecord, type RecordKind } from "@/entities/record";
 
@@ -117,6 +117,7 @@ export class HomeStore {
         listRecords(api, { project: project.id, kind: "handoff", limit: 1, offset: 0, createdBy: MINE, signal })));
       return projects.map((project, index): ProjectHandoff => {
         const result = results[index];
+        if (result?.status === "rejected" && result.reason instanceof SessionChangingError) throw result.reason;
         return result?.status === "fulfilled"
           ? { projectId: project.id, projectName: project.name, handoff: result.value[0] ?? null, failed: false }
           : { projectId: project.id, projectName: project.name, handoff: null, failed: true };

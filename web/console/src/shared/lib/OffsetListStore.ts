@@ -1,5 +1,5 @@
 import { actionBound, computed, makeObservable, observable, observableRef, runInAction } from "mobx";
-import { isAbort, toLoadError } from "./loadError";
+import { isAbort, isSessionChange, toLoadError } from "./loadError";
 import type { OffsetPage } from "./paging";
 
 /** One server page request: `limit` + `offset`, and the signal that cancels it. */
@@ -229,7 +229,7 @@ export class OffsetListStore<Item> {
         if (page.total !== undefined) this.total = page.total;
       });
     } catch (failure) {
-      if (controller.signal.aborted || isAbort(failure)) return;
+      if (controller.signal.aborted || isAbort(failure) || isSessionChange(failure)) return;
       runInAction(() => failed(toLoadError(failure)));
     } finally {
       if (this.#controller === controller) this.#controller = null;
