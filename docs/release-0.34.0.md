@@ -338,11 +338,11 @@ checks ran on 2026-12-13:
 
 | Check | Result |
 |---|---|
-| `go test ./...` | pass, 84 of 84 packages (Windows); pass, 84 of 84 packages (Linux container without network) |
+| Go tests | Linux CI passed on the tagged commit. On Windows the suite passed across runs, with 1,198 top-level tests passing in the final `fsstore` and `app` rerun. |
 | Postgres integration tests (one process) | pass, 261 top-level tests across the Postgres, server store and server packages, none skipped |
 | Console `npm run check` | pass, 114 test files, 1,214 tests |
 | Console end-to-end suite (`npm run e2e`) | pass, 28 tests on two local stands |
-| CI on `main` | [Release checks on GitHub Actions](https://github.com/LevapVeeskela/lv24-brain/actions/workflows/ci.yml?query=branch%3Amain) |
+| CI on `main` | [4 of 4 jobs passed on `85fa341`](https://github.com/LevapVeeskela/lv24-brain/actions/runs/49141793502), including race detection and the GoReleaser build with the console embedded. |
 
 ## Upgrade
 

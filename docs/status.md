@@ -8,18 +8,18 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Item | Value |
 |---|---|
-| Engine version | `0.34.0` (release commit; `v0.34.0` tag pending) |
-| Repository HEAD | the release commit — "release: 0.34.0" (2026-12-13) |
-| npm | `lv24-brain@0.32.0` is the latest published (registry check, 2026-12-13); 0.34.0 not published yet |
-| PyPI launcher | `lv24-brain==0.32.0` is the latest published (registry check, 2026-12-13); 0.34.0 not published yet |
-| GitHub Release | [v0.32.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.32.0) is the latest (published 2026-12-07); v0.34.0 pending |
+| Engine version | `0.34.0` |
+| Release source | [`85fa341`](https://github.com/LevapVeeskela/lv24-brain/tree/v0.34.0), [CI passed](https://github.com/LevapVeeskela/lv24-brain/actions/runs/49141793502) |
+| npm | [`lv24-brain@0.34.0`](https://www.npmjs.com/package/lv24-brain/v/0.34.0), tagged `latest` |
+| PyPI launcher | [`lv24-brain==0.34.0`](https://pypi.org/project/lv24-brain/0.34.0/) |
+| GitHub Release | [v0.34.0](https://github.com/LevapVeeskela/lv24-brain/releases/tag/v0.34.0), published 2026-12-13 |
 | Go | 1.27 (`go.mod`) |
 | Data schema | 1 (Markdown + YAML frontmatter) |
 | Local index schema | 14 (SQLite FTS5; 12 adds sessions, 13 the takeaway projection, 14 the identity map; one automatic rebuild on first open) |
 | Postgres schema | 23 (server mode; 0.32.0 is at 11) |
 | MCP profile | `lv24`, 21 tools plus `memory://` resources |
-| Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.32.0` (`linux/amd64`, `linux/arm64`; registry check, 2026-12-13); `:0.34.0` pending |
-| Docs site | <https://brain.lv24.by> (en / ru / zh) |
+| Server image | `ghcr.io/levapveeskela/lv24-brain-server:0.34.0` (`linux/amd64`, `linux/arm64`) |
+| Docs site | [0.34.0 in English, Russian and Chinese](https://brain.lv24.by/) |
 | License | Apache-2.0 |
 
 ## Release 0.34.0
