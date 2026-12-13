@@ -8,3 +8,5 @@
 @media (max-width: 767px) {
   .admin-audit-filters { grid-template-columns: minmax(0, 1fr); }
 }
+.admin-audit-action { display: inline-flex; flex-direction: column; gap: 2px; }
+.admin-audit-action-id { overflow-wrap: anywhere; }

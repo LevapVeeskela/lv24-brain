@@ -1,9 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { fakeApi, json } from "@/shared/api/testing/fakeApi";
-import { AUDIT_EXPORT_LIMIT, AUDIT_EXPORT_PAGE, AuditStore, auditCsv, toAuditEntry } from "./AuditStore";
+import { describe, expect, it, vi } from "vitest";
+import { apiError, fakeApi, json } from "@/shared/api/testing/fakeApi";
+import { AuditStore } from "./AuditStore";
+import { AUDIT_ACTIONS, auditActionLabel } from "./actions";
 import { EMPTY_AUDIT_FILTERS, auditFiltersFromQuery, queryFromAuditFilters } from "./filters";
-
-const event = (id: number) => ({ id, actor: "alice", action: "settings.changed", entityKind: "setting", entityId: "capture.level", detail: { ip: "=1+1" }, createdAt: "2026-12-12T10:00:00Z" });
 
 describe("audit filters", () => {
   it("round-trip through the address and refuse what they cannot send", () => {
@@ -15,39 +14,62 @@ describe("audit filters", () => {
 });
 
 describe("audit export", () => {
-  it("reads pages of 500 up to the limit and writes guarded cells", async () => {
+  it("mints a CSV link with the current filters and hands only its path to the download manager", async () => {
     const { api, requests } = fakeApi((request) => {
-      if (request.path !== "/v1/audit") return undefined;
-      const offset = Number(request.query.get("offset") ?? 0);
-      const limit = Number(request.query.get("limit"));
-      return json(200, { items: Array.from({ length: limit }, (_, index) => event(offset + index + 1)) });
+      if (request.path === "/v1/audit/csv-link" && request.method === "POST") {
+        return json(201, { url: "/v1/audit/csv?link=acl_secret", link: "acl_secret", expiresAt: "2026-12-13T10:15:00Z" });
+      }
+      return undefined;
     });
-    const store = new AuditStore(api, EMPTY_AUDIT_FILTERS);
-    const csv = await store.exportCsv();
-    const exports = requests.filter((request) => request.query.get("limit") === String(AUDIT_EXPORT_PAGE));
-    expect(exports).toHaveLength(AUDIT_EXPORT_LIMIT / AUDIT_EXPORT_PAGE);
-    expect(requests.at(-1)?.query.get("offset")).toBe(String(AUDIT_EXPORT_LIMIT));
-    expect(csv?.split("\r\n").filter(Boolean)).toHaveLength(AUDIT_EXPORT_LIMIT + 1);
-    expect(store.exportState).toEqual({ status: "done", rows: AUDIT_EXPORT_LIMIT, truncated: true });
+    const store = new AuditStore(api, { ...EMPTY_AUDIT_FILTERS, actor: "alice", action: "settings.changed" });
+    const start = vi.fn();
+    expect(await store.exportCsv(start)).toBe(true);
+    const mint = requests.find((request) => request.path === "/v1/audit/csv-link");
+    expect(mint?.query.get("actor")).toBe("alice");
+    expect(mint?.query.get("action")).toBe("settings.changed");
+    expect(mint?.query.get("limit")).toBeNull();
+    expect(start).toHaveBeenCalledWith("/v1/audit/csv?link=acl_secret", expect.stringMatching(/^brain-audit-\d{8}-\d{4}\.csv$/));
+    expect(store.exportState).toEqual({ status: "done", expiresAt: "2026-12-13T10:15:00Z" });
+    expect(JSON.stringify(store.exportState)).not.toContain("acl_");
     store.dispose();
   });
 
-  it("is not truncated when exactly the cap of rows exists", async () => {
-    const { api, requests } = fakeApi((request) => {
-      if (request.path !== "/v1/audit") return undefined;
-      const offset = Number(request.query.get("offset") ?? 0);
-      const limit = Number(request.query.get("limit"));
-      const left = Math.max(0, AUDIT_EXPORT_LIMIT - offset);
-      return json(200, { items: Array.from({ length: Math.min(limit, left) }, (_, index) => event(offset + index + 1)) });
-    });
+  it("reports a refusal and refuses a link that is not the audit CSV route", async () => {
+    const answers = [apiError(503, "audit_unavailable"), json(201, { url: "/v1/export/download?link=x", link: "x", expiresAt: "2026-12-13T10:15:00Z" })];
+    const { api } = fakeApi((request) => (request.path === "/v1/audit/csv-link" ? answers.shift() : undefined));
     const store = new AuditStore(api, EMPTY_AUDIT_FILTERS);
-    await store.exportCsv();
-    expect(store.exportState).toEqual({ status: "done", rows: AUDIT_EXPORT_LIMIT, truncated: false });
-    expect(requests.at(-1)?.query.get("limit")).toBe("1");
+    const start = vi.fn();
+    expect(await store.exportCsv(start)).toBe(false);
+    expect(store.exportState).toMatchObject({ status: "error", error: { code: "audit_unavailable" } });
+    expect(await store.exportCsv(start)).toBe(false);
+    expect(start).not.toHaveBeenCalled();
     store.dispose();
   });
+});
 
-  it("guards a detail value that starts like a formula", () => {
-    expect(auditCsv([toAuditEntry({ ...event(1), actor: "-bob" })])).toContain('"\'-bob"');
+describe("audit export after typing", () => {
+  it("reads the list with text typed within the debounce before minting, so the file matches the page", async () => {
+    const { api, requests } = fakeApi((request) => {
+      if (request.path === "/v1/audit") return json(200, { items: [] });
+      if (request.path === "/v1/audit/csv-link") return json(201, { url: "/v1/audit/csv?link=acl_x", link: "acl_x", expiresAt: "2026-12-13T10:15:00Z" });
+      return undefined;
+    });
+    const store = new AuditStore(api, EMPTY_AUDIT_FILTERS);
+    store.setText("actor", "bob");
+    await store.exportCsv(vi.fn());
+    const paths = requests.map((request) => `${request.path}:${request.query.get("actor") ?? ""}`);
+    expect(paths).toEqual(["/v1/audit:bob", "/v1/audit/csv-link:bob"]);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(requests).toHaveLength(2);
+    store.dispose();
+  });
+});
+
+describe("audit action labels", () => {
+  it("labels known actions and leaves unknown ones to their raw id", () => {
+    expect(auditActionLabel("settings.changed")).toBe("adminAudit.actionName.settings.changed");
+    expect(auditActionLabel("note.review")).toBeUndefined();
+    expect(auditActionLabel("constructor")).toBeUndefined();
+    expect(AUDIT_ACTIONS).toContain("audit.csv_exported");
   });
 });

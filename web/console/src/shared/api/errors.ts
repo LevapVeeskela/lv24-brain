@@ -17,6 +17,10 @@ export interface ErrorRecordRef {
 export interface ApiErrorDetails {
   /** The existing record behind a refusal (duplicate_record, proposal_imported_elsewhere), when the caller may read it. */
   record?: ErrorRecordRef;
+  /** The current state of a setting behind a version conflict (PUT /v1/settings/{key}: 409 conflict), unvalidated: the settings page parses it. */
+  setting?: Readonly<Record<string, unknown>>;
+  /** The import plan's current hash behind a refused bound import (409 plan_changed). */
+  planHash?: string;
 }
 
 /** An HTTP answer outside 2xx, with the envelope's code and message when present. */
@@ -112,8 +116,13 @@ function recordRefOf(value: unknown): ErrorRecordRef | undefined {
 
 function detailsOf(value: unknown): ApiErrorDetails {
   if (!isRecord(value)) return {};
+  const details: ApiErrorDetails = {};
   const record = recordRefOf(value.record);
-  return record ? { record } : {};
+  if (record) details.record = record;
+  if (isRecord(value.setting) && !Array.isArray(value.setting)) details.setting = value.setting;
+  const planHash = filledText(value.planHash);
+  if (planHash) details.planHash = planHash;
+  return details;
 }
 
 /** Validates the envelope at the boundary: anything else becomes a generic code. */

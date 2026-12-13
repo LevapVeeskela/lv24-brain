@@ -1,16 +1,16 @@
 import { useId, useState } from "react";
 import { observer } from "mobx-react-lite";
-import { useApi } from "@/shared/api";
+import { ApiError, useApi } from "@/shared/api";
 import { useSession } from "@/entities/session";
 import { UserSelect } from "@/entities/user";
 import { routeById } from "@/shared/config";
 import { useI18n, type MessageKey } from "@/shared/i18n";
-import { dayStartInstant, formatBytes, formatNumber, ownValue, saveBlob, usePageStore } from "@/shared/lib";
+import { dayStartInstant, downloadPath, formatBytes, formatDateTime, formatNumber, ownValue, usePageStore } from "@/shared/lib";
 import {
   Button, ConfirmDialog, ErrorState, Field, Input, KeyValue, Notice, PageHeader, ReasonDialog, Select, Table, type TableColumn,
 } from "@/shared/ui";
 import {
-  EXPORT_WARN_BYTES, ExchangeStore, IMPORT_VISIBILITIES, MAX_IMPORT_BYTES, type ImportCounts, type ImportItem, type ImportSummary, type ImportVisibility,
+  ExchangeStore, IMPORT_VISIBILITIES, MAX_IMPORT_BYTES, type ImportCounts, type ImportItem, type ImportSummary, type ImportVisibility,
 } from "../model/ExchangeStore";
 import "./admin-exchange.css";
 
@@ -20,6 +20,15 @@ const VISIBILITY_LABEL: Record<ImportVisibility, MessageKey> = {
   private: "adminExchange.visibility.private", project: "adminExchange.visibility.project", org: "adminExchange.visibility.org",
 };
 type NotableItem = ImportItem & { key: string };
+
+/** Mint refusals the page words itself; others show the server's error. */
+const EXPORT_REFUSAL: Record<string, MessageKey> = {
+  export_too_large: "adminExchange.export.tooLarge",
+  audit_unavailable: "adminExchange.export.auditUnavailable",
+};
+const exportRefusal = (error: unknown): MessageKey | undefined =>
+  error instanceof ApiError ? ownValue(EXPORT_REFUSAL, error.code) : undefined;
+const startDownload = (path: string, name: string) => downloadPath(path, name);
 
 const ACTION_LABEL: Record<string, MessageKey> = {
   create: "adminExchange.action.create", unchanged: "adminExchange.action.unchanged",
@@ -62,7 +71,7 @@ const ExportSection = observer(function ExportSection({ store }: { store: Exchan
     <section className="admin-exchange-card" aria-labelledby="admin-exchange-export-title" data-testid="admin-exchange-export">
       <h2 id="admin-exchange-export-title">{t("adminExchange.export.title")}</h2>
       <p className="small muted">{t("adminExchange.export.about")}</p>
-      <form className="admin-exchange-form" onSubmit={(event) => { event.preventDefault(); void store.runExport(saveBlob); }}>
+      <form className="admin-exchange-form" onSubmit={(event) => { event.preventDefault(); void store.runExport(startDownload); }}>
         <Field id={`${id}-scope`} label={t("adminExchange.export.scope")}>
           <Select id={`${id}-scope`} value={options.scope} data-testid="admin-exchange-scope-select" onChange={(event) => pickScope(event.target.value)}>
             <option value="me">{t("adminExchange.export.scopeMe")}</option>
@@ -92,20 +101,23 @@ const ExportSection = observer(function ExportSection({ store }: { store: Exchan
         </label>
         <div className="admin-exchange-actions">
           <Button type="submit" variant="primary" disabled={problem !== null || store.busy} data-testid="admin-exchange-export-btn">
-            {state.kind === "running" ? t("adminExchange.export.running") : t("adminExchange.export.run")}</Button>
+            {state.kind === "running" ? t("adminExchange.export.running") : state.kind === "done" ? t("adminExchange.export.again") : t("adminExchange.export.run")}</Button>
         </div>
       </form>
       {users.view === "error" && options.scope === "user" && <ErrorState error={users.error} onRetry={() => void users.load()} data-testid="admin-exchange-users-error" />}
       <p className="small muted" role="status" data-testid="admin-exchange-export-status">
         {state.kind === "running" ? t("adminExchange.export.preparing")
-          : state.kind === "done" ? t("adminExchange.export.done", { size: formatBytes(state.bytes, locale) }) : ""}
+          : state.kind === "done" ? t("adminExchange.export.done", { name: state.name, until: formatDateTime(state.expiresAt, locale) }) : ""}
       </p>
-      {state.kind === "done" && state.bytes > EXPORT_WARN_BYTES && (
-        <Notice variant="warning" data-testid="admin-exchange-export-large">{t("adminExchange.export.large", { limit: formatBytes(MAX_IMPORT_BYTES, locale) })}</Notice>
-      )}
-      {state.kind === "error" && <ErrorState error={state.error} data-testid="admin-exchange-export-error" />}
+      <p className="small muted" data-testid="admin-exchange-export-link-note">{t("adminExchange.export.linkNote", { limit: formatBytes(MAX_IMPORT_BYTES, locale) })}</p>
+      {state.kind === "error" && (() => {
+        const refusal = exportRefusal(state.error);
+        return refusal
+          ? <Notice variant="error" data-testid="admin-exchange-export-error" data-code={state.error instanceof ApiError ? state.error.code : undefined}>{t(refusal)}</Notice>
+          : <ErrorState error={state.error} data-testid="admin-exchange-export-error" />;
+      })()}
       <ReasonDialog open={store.exportReasonRequired} testId="admin-exchange-reason-dialog" busy={state.kind === "running"}
-        onCancel={store.dismissExportReason} onConfirm={(reason) => void store.runExport(saveBlob, reason)} />
+        onCancel={store.dismissExportReason} onConfirm={(reason) => void store.runExport(startDownload, reason)} />
     </section>
   );
 });
@@ -168,6 +180,7 @@ const ImportSection = observer(function ImportSection({ store }: { store: Exchan
   const options = store.importOptions;
   const file = store.file;
   const plan = state.kind === "planned" || state.kind === "writing" ? state.plan : null;
+  const source = state.kind === "planned" || state.kind === "writing" ? state.source : null;
   const willWrite = plan ? plan.totals.created : 0;
   return (
     <section className="admin-exchange-card" aria-labelledby="admin-exchange-import-title" data-testid="admin-exchange-import">
@@ -177,18 +190,18 @@ const ImportSection = observer(function ImportSection({ store }: { store: Exchan
       <form className="admin-exchange-form" onSubmit={(event) => { event.preventDefault(); void store.plan(); }}>
         <Field id={`${id}-file`} label={t("adminExchange.import.file")}
           error={store.fileTooLarge ? t("adminExchange.import.tooLarge", { limit: formatBytes(MAX_IMPORT_BYTES, locale) }) : undefined}>
-          <input id={`${id}-file`} type="file" accept=".zip,application/zip" className="input" data-testid="admin-exchange-file-input"
+          <input id={`${id}-file`} type="file" accept=".zip,application/zip" className="input" data-testid="admin-exchange-file-input" disabled={store.busy}
             aria-invalid={store.fileTooLarge ? true : undefined} aria-describedby={store.fileTooLarge ? `${id}-file-error` : undefined}
             onChange={(event) => store.chooseFile(event.target.files?.[0] ?? null)} />
         </Field>
         <Field id={`${id}-visibility`} label={t("adminExchange.import.visibility")} hint={t("adminExchange.import.visibilityHint")}>
-          <Select id={`${id}-visibility`} value={options.visibility} data-testid="admin-exchange-visibility-select" aria-describedby={`${id}-visibility-hint`}
+          <Select id={`${id}-visibility`} value={options.visibility} disabled={store.busy} data-testid="admin-exchange-visibility-select" aria-describedby={`${id}-visibility-hint`}
             onChange={(event) => { const value = IMPORT_VISIBILITIES.find((item) => item === event.target.value); if (value) store.editImport({ visibility: value }); }}>
             {IMPORT_VISIBILITIES.map((value) => <option key={value} value={value}>{t(VISIBILITY_LABEL[value])}</option>)}
           </Select>
         </Field>
         <label className="admin-exchange-check">
-          <input type="checkbox" checked={options.createProjects} data-testid="admin-exchange-create-projects-checkbox"
+          <input type="checkbox" checked={options.createProjects} disabled={store.busy} data-testid="admin-exchange-create-projects-checkbox"
             onChange={(event) => store.editImport({ createProjects: event.target.checked })} />
           {t("adminExchange.import.createProjects")}
         </label>
@@ -201,12 +214,20 @@ const ImportSection = observer(function ImportSection({ store }: { store: Exchan
         {state.kind === "planned" ? t("adminExchange.import.planReady") : state.kind === "written" ? t("adminExchange.import.writtenTitle") : ""}
       </p>
       {state.kind === "error" && <ErrorState error={state.error} data-testid="admin-exchange-import-error" />}
+      {((state.kind === "planning" && state.replanning) || (state.kind === "planned" && state.changedSincePreview)) && (
+        <Notice variant="warning" data-testid="admin-exchange-plan-changed">
+          {state.kind === "planning" ? t("adminExchange.import.replanning") : t("adminExchange.import.replanned")}
+        </Notice>
+      )}
+      {state.kind === "planned" && !store.writable && (
+        <Notice variant="error" data-testid="admin-exchange-no-plan-hash">{t("adminExchange.import.noPlanHash")}</Notice>
+      )}
       {plan && (
         <section aria-labelledby="admin-exchange-plan-title" className="admin-exchange-result">
           <h3 id="admin-exchange-plan-title">{t("adminExchange.import.planTitle")}</h3>
           <Summary summary={plan} testId="admin-exchange-plan" />
           <div className="admin-exchange-actions">
-            <Button type="button" variant="primary" disabled={willWrite === 0 || store.busy} data-testid="admin-exchange-write-btn"
+            <Button type="button" variant="primary" disabled={willWrite === 0 || store.busy || !store.writable} data-testid="admin-exchange-write-btn"
               onClick={() => setConfirming(true)}>{t("adminExchange.import.write")}</Button>
             <Button type="button" variant="ghost" disabled={store.busy} onClick={store.resetImport}>{t("common.cancel")}</Button>
           </div>
@@ -216,6 +237,9 @@ const ImportSection = observer(function ImportSection({ store }: { store: Exchan
       {state.kind === "written" && (
         <section aria-labelledby="admin-exchange-written-title" className="admin-exchange-result">
           <h3 id="admin-exchange-written-title">{t("adminExchange.import.writtenTitle")}</h3>
+          {state.result.planChanged && (
+            <Notice variant="warning" data-testid="admin-exchange-applied-differs">{t("adminExchange.import.appliedDiffers")}</Notice>
+          )}
           <Summary summary={state.result} testId="admin-exchange-result" />
         </section>
       )}
@@ -226,13 +250,17 @@ const ImportSection = observer(function ImportSection({ store }: { store: Exchan
           {state.result && <Summary summary={state.result} testId="admin-exchange-partial" />}
         </section>
       )}
-      <ConfirmDialog open={confirming && plan !== null} title={t("adminExchange.confirm.title")} confirmLabel={t("adminExchange.import.write")}
+      {/* Open while asking and while writing; a plan made again after a refused write (plan_changed) needs a new click on Import. */}
+      <ConfirmDialog open={(confirming && state.kind === "planned") || state.kind === "writing"} title={t("adminExchange.confirm.title")}
+        confirmLabel={t("adminExchange.import.write")}
         cancelLabel={t("common.cancel")} busy={state.kind === "writing"} confirmTestId="admin-exchange-confirm-btn" data-testid="admin-exchange-confirm-dialog"
-        onCancel={() => setConfirming(false)} onConfirm={() => { void store.write().then(() => setConfirming(false)); }}>
-        <p data-testid="admin-exchange-confirm-body">{t("adminExchange.confirm.body", {
-          count: willWrite, file: file?.name ?? "", visibility: t(VISIBILITY_LABEL[options.visibility]),
+        onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void store.write(); }}>
+        {/* The file and options the plan was computed for, never the field's current value. */}
+        <p data-testid="admin-exchange-confirm-body" data-file-size={source?.size}>{t("adminExchange.confirm.body", {
+          count: willWrite, file: source ? `${source.name} (${formatBytes(source.size, locale)})` : "",
+          visibility: source ? t(VISIBILITY_LABEL[source.options.visibility]) : "",
         })}</p>
-        {options.createProjects && plan && plan.projects.created > 0 && (
+        {source?.options.createProjects && plan && plan.projects.created > 0 && (
           <p>{t("adminExchange.confirm.projects", { count: plan.projects.created })}</p>
         )}
         <p data-testid="admin-exchange-confirm-snapshot">{t("adminExchange.confirm.snapshot")}</p>

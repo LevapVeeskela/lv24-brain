@@ -175,7 +175,8 @@ const ChangeDialog = observer(function ChangeDialog({ store }: { store: Settings
   const text = pending ? ownValue(KEY_TEXT, pending.key) : undefined;
   const label = text ? t(text.label) : pending?.key ?? "";
   return (
-    <ConfirmDialog open={pending !== null} title={t("adminSettings.confirm.title", { name: label })} confirmLabel={t("adminSettings.confirm.apply")}
+    <ConfirmDialog open={pending !== null} title={t("adminSettings.confirm.title", { name: label })}
+      confirmLabel={pending?.changedMeanwhile ? t("adminSettings.confirm.overwrite") : t("adminSettings.confirm.apply")}
       cancelLabel={t("common.cancel")} busy={store.saving} onConfirm={() => void store.confirm()} onCancel={store.cancel}
       confirmTestId="admin-settings-confirm-btn" cancelTestId="admin-settings-cancel-btn" data-testid="admin-settings-confirm-dialog">
       {pending && (
@@ -188,12 +189,14 @@ const ChangeDialog = observer(function ChangeDialog({ store }: { store: Settings
           })()}
           {pending.changedMeanwhile && (
             <Notice variant="warning" data-testid="admin-settings-changed-meanwhile">
-              {t("adminSettings.confirm.changedMeanwhile", { name: store.userName(pending.changedMeanwhile.updatedBy) || "—" })}
+              <p>{t("adminSettings.confirm.changedMeanwhile", { name: store.userName(pending.changedMeanwhile.updatedBy) || "—" })}</p>
+              <Button type="button" variant="secondary" disabled={store.saving} data-testid="admin-settings-conflict-reload-btn"
+                onClick={store.reloadConflict}>{t("adminSettings.confirm.reload")}</Button>
             </Notice>
           )}
           <dl className="admin-settings-diff">
-            <div><dt>{t("adminSettings.confirm.from")}</dt><dd data-testid="admin-settings-confirm-from">{valueText(pending.from, type)}</dd></div>
-            <div><dt>{t("adminSettings.confirm.to")}</dt><dd data-testid="admin-settings-confirm-to">
+            <div><dt>{pending.changedMeanwhile ? t("adminSettings.confirm.serverNow") : t("adminSettings.confirm.from")}</dt><dd data-testid="admin-settings-confirm-from">{valueText(pending.from, type)}</dd></div>
+            <div><dt>{pending.changedMeanwhile ? t("adminSettings.confirm.yours") : t("adminSettings.confirm.to")}</dt><dd data-testid="admin-settings-confirm-to">
               {pending.to === null && setting ? t("adminSettings.confirm.toDefault", { value: valueText(setting.default, type) }) : valueText(pending.to, type)}
             </dd></div>
           </dl>

@@ -16,7 +16,11 @@ const EVENTS = [
 ];
 
 function open(path = "/admin/audit") {
-  const { api, requests } = fakeApi((request) => (request.path === "/v1/audit" ? json(200, { items: EVENTS }) : undefined));
+  const { api, requests } = fakeApi((request) => {
+    if (request.path === "/v1/audit") return json(200, { items: EVENTS });
+    if (request.path === "/v1/audit/csv-link") return json(201, { url: "/v1/audit/csv?link=acl_test", link: "acl_test", expiresAt: "2026-12-13T10:15:00Z" });
+    return undefined;
+  });
   const view = renderRoutes([{ path: "/admin/audit", element: <AdminAuditPage /> }], path, api, { principal: testPrincipal("admin") });
   return { ...view, requests };
 }
@@ -53,17 +57,31 @@ describe("admin audit page", () => {
     expect(await screen.findByTestId("admin-audit-invalid-address")).toBeTruthy();
   });
 
-  it("exports the filtered events as CSV through saveBlob", async () => {
-    const created = vi.fn(() => "blob:test");
-    const revoke = vi.fn();
-    Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoke });
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  it("downloads the filtered events as CSV through a single-use link, telling the cap first", async () => {
+    const hrefs: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click(this: HTMLAnchorElement) { hrefs.push(this.getAttribute("href") ?? ""); });
+    const { requests, router } = open("/admin/audit?action=settings.changed");
+    await screen.findByTestId("admin-audit-table");
+    expect(screen.getByTestId("admin-audit-export").textContent).toContain("at most 5,000 events of the current filter");
+    await userEvent.click(screen.getByTestId("admin-audit-export-btn"));
+    await waitFor(() => expect(hrefs).toEqual(["/v1/audit/csv?link=acl_test"]));
+    expect(requests.find((request) => request.path === "/v1/audit/csv-link")?.query.get("action")).toBe("settings.changed");
+    expect(screen.getByTestId("admin-audit-export-status").textContent).toContain("handed to your browser");
+    expect(document.body.textContent).not.toContain("acl_test");
+    expect(router.state.location.search).toBe("?action=settings.changed");
+    click.mockRestore();
+  });
+
+  it("labels known actions, keeps the raw id visible, and marks rows and detail fields", async () => {
     open();
     await screen.findByTestId("admin-audit-table");
-    await userEvent.click(screen.getByTestId("admin-audit-export-btn"));
-    await waitFor(() => expect(click).toHaveBeenCalledOnce());
-    expect(created).toHaveBeenCalledOnce();
-    expect(screen.getByTestId("admin-audit-export-status").textContent).not.toBe("");
-    click.mockRestore();
+    const rows = screen.getAllByTestId("admin-audit-row");
+    expect(rows).toHaveLength(2);
+    const [known, unknown] = screen.getAllByTestId("admin-audit-row-action");
+    expect(known?.textContent).toContain("Setting changed");
+    expect(known?.textContent).toContain("settings.changed");
+    expect(known?.querySelector("code")?.getAttribute("title")).toBe("Action id: settings.changed");
+    expect(unknown?.textContent).toBe("auth.login_failed");
+    expect(screen.getByTestId("admin-audit-detail-ip").textContent).toContain("192.0.2.1");
   });
 });

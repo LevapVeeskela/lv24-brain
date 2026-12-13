@@ -38,15 +38,45 @@ export interface TailFilter {
   q: string;
 }
 
+/** Where a connection resumes: after this record of this ring (`?after=&epoch=`); null reads from now. */
+export interface TailPosition {
+  after: number;
+  epoch: string;
+}
+
+/** The first event of every connection: the ring's name for this process start. */
+export interface EpochEvent {
+  epoch: string;
+  oldestSeq: number;
+  latestSeq: number;
+}
+
+/** Before a replay: the ring already evicted `missed` records after `after`. */
+export interface GapEvent {
+  after: number;
+  oldestSeq: number;
+  missed: number;
+}
+
+/** The position was from another process (or beyond the newest record): the server restarted; the whole ring is replayed next. */
+export interface ResetEvent {
+  epoch: string;
+  oldestSeq: number;
+  latestSeq: number;
+}
+
 export interface LogTailOptions {
   api: ApiClient;
   filter: () => TailFilter;
+  /** The position a new connection resumes from; read at every connection. */
+  position: () => TailPosition | null;
   /** Lines in arrival order. */
   onLines: (lines: LogLine[]) => void;
   /** The server skipped `count` records for this slow client. */
   onDropped: (count: number) => void;
-  /** A connection opened (the first one too): the store fills the gap since its newest line. */
-  onOpen: () => void;
+  onEpoch: (event: EpochEvent) => void;
+  onGap: (event: GapEvent) => void;
+  onReset: (event: ResetEvent) => void;
   /** The tail gave up for good (403: no permission, 503: no log ring); the error is shown. */
   onFailure: (error: unknown) => void;
   onStatus: (status: TailStatus) => void;
@@ -74,11 +104,30 @@ async function probe(api: ApiClient): Promise<void> {
   await expectBody(api.GET("/v1/logs", { params: { query: { level: "error", limit: 1 } } }));
 }
 
+const seqOf = (value: unknown): number => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : -1);
+
+function toEpochEvent(raw: Record<string, unknown>): EpochEvent | null {
+  const epoch = textOf(raw.epoch);
+  const oldestSeq = seqOf(raw.oldestSeq);
+  const latestSeq = seqOf(raw.latestSeq);
+  return epoch && oldestSeq >= 0 && latestSeq >= 0 ? { epoch, oldestSeq, latestSeq } : null;
+}
+
+function toGapEvent(raw: Record<string, unknown>): GapEvent | null {
+  const after = seqOf(raw.after);
+  const oldestSeq = seqOf(raw.oldestSeq);
+  const missed = seqOf(raw.missed);
+  return after >= 0 && oldestSeq >= 0 && missed > 0 ? { after, oldestSeq, missed } : null;
+}
+
 /** Errors after which reconnecting cannot help. */
 const permanent = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 503 || error.status === 400);
 
 /**
- * The live tail of `GET /v1/logs/stream`. Every connection gets its own
+ * The live tail of `GET /v1/logs/stream`. A connection resumes after the
+ * store's position (`?after=&epoch=`): the server replays what the ring
+ * still holds, says with `gap` what it no longer holds, and with `reset`
+ * that the position belongs to an earlier process. Every connection gets its own
  * fresh ticket in the URL (EventSource cannot send the Authorization
  * header); the ticket is used once, never logged and never kept: it exists
  * only in the URL handed to the EventSource. On an error the connection is
@@ -142,6 +191,11 @@ export class LogTail {
     const { level, q } = this.#options.filter();
     const params = new URLSearchParams({ level });
     if (q) params.set("q", q);
+    const position = this.#options.position();
+    if (position && position.epoch) {
+      params.set("after", String(position.after));
+      params.set("epoch", position.epoch);
+    }
     params.set("ticket", ticket);
     const source = this.#factory(`/v1/logs/stream?${params.toString()}`);
     this.#source = source;
@@ -155,7 +209,6 @@ export class LogTail {
       clearTimeout(this.#steady);
       this.#steady = setTimeout(steady, STEADY_AFTER_MS);
       this.#options.onStatus("live");
-      this.#options.onOpen();
     };
     source.onerror = () => {
       if (!current()) return;
@@ -173,6 +226,20 @@ export class LogTail {
         // A malformed record is skipped; the stream goes on.
       }
     });
+    const structured = <T,>(type: string, parse: (fields: Record<string, unknown>) => T | null, deliver: (value: T) => void) => {
+      source.addEventListener(type, (event) => {
+        if (!current()) return;
+        try {
+          const value = parse(fieldsOf(JSON.parse(event.data), () => new InvalidAnswerError(type)));
+          if (value !== null) deliver(value);
+        } catch {
+          // A malformed control event is skipped like a malformed record.
+        }
+      });
+    };
+    structured("epoch", toEpochEvent, (value) => this.#options.onEpoch(value));
+    structured("reset", toEpochEvent, (value) => this.#options.onReset(value));
+    structured("gap", toGapEvent, (value) => this.#options.onGap(value));
     source.addEventListener("dropped", (event) => {
       if (!current()) return;
       try {

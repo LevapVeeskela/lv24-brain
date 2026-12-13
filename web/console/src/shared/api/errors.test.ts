@@ -15,6 +15,13 @@ describe("toApiError", () => {
     }
   });
 
+  it("reads details.setting (an object) and details.planHash (a non-empty string)", () => {
+    const setting = { key: "capture.level", version: 4 };
+    expect(toApiError(409, { error: { code: "conflict", message: "m", details: { setting } } }).details).toEqual({ setting });
+    expect(toApiError(409, { error: { code: "plan_changed", message: "m", details: { planHash: "abc" } } }).details).toEqual({ planHash: "abc" });
+    expect(toApiError(409, { error: { code: "conflict", message: "m", details: { setting: [1], planHash: " " } } }).details).toEqual({});
+  });
+
   it("reads details.record and ignores what it cannot use", () => {
     const record = { kind: "note", id: "note_1", projectId: "apollo" };
     expect(toApiError(409, { error: { code: "duplicate_record", message: "m", details: { record, extra: 1 } } }).details).toEqual({ record });

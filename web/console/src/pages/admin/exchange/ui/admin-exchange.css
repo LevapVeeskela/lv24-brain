@@ -9,4 +9,7 @@
 .admin-exchange-id { overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .admin-exchange-form { grid-template-columns: minmax(0, 1fr); }
+  /* Phones: the whole label row is the hit area, at least 44 px tall (WCAG 2.5.5) even with a fine pointer. */
+  .admin-exchange-check { display: flex; min-height: 44px; }
+  .admin-exchange-check input { inline-size: 1.25rem; block-size: 1.25rem; flex: none; }
 }

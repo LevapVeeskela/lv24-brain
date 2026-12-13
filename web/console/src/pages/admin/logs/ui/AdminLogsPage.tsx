@@ -7,7 +7,7 @@ import { useI18n, type MessageKey } from "@/shared/i18n";
 import { copyText, formatDateTime, formatNumber, usePageStore } from "@/shared/lib";
 import { Button, EmptyState, ErrorState, Field, Input, Loading, Notice, PageHeader, Select } from "@/shared/ui";
 import { LOG_LEVELS, MAX_LOG_QUERY_LENGTH, isLogLevel, type LogLine } from "../model/logLine";
-import { LogsStore, MAX_LINES, logFiltersFromQuery, queryFromLogFilters, type LogFilters } from "../model/LogsStore";
+import { LogsStore, MAX_LINES, logFiltersFromQuery, queryFromLogFilters, type GapCause, type LogEntry, type LogFilters } from "../model/LogsStore";
 import type { EventSourceFactory, TailStatus } from "../model/LogTail";
 import "./admin-logs.css";
 
@@ -23,6 +23,7 @@ const TAIL_STATUS: Record<TailStatus, MessageKey> = {
 };
 /** Within this many pixels of the end the view counts as "at the bottom" and follows new lines. */
 const BOTTOM_SLACK_PX = 24;
+const GAP_TEXT: Record<GapCause, MessageKey> = { server: "adminLogs.gap", paused: "adminLogs.gapPaused" };
 
 export interface AdminLogsPageProps {
   /** Tests pass a fake EventSource. */
@@ -71,7 +72,7 @@ const Toolbar = observer(function Toolbar({ store, write }: { store: LogsStore; 
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const copy = async () => {
     // Read from the store at the click: the user gesture the clipboard needs.
-    const ok = await copyText(store.text);
+    const ok = await copyText(store.text((missed, cause) => t(GAP_TEXT[cause], { count: missed })));
     setCopied(ok ? "copied" : "failed");
   };
   return (
@@ -97,7 +98,7 @@ const Toolbar = observer(function Toolbar({ store, write }: { store: LogsStore; 
         {store.tailing && (store.paused
           ? <Button type="button" variant="primary" data-testid="admin-logs-resume-btn" onClick={store.resume}>{t("adminLogs.resume")}</Button>
           : <Button type="button" variant="secondary" data-testid="admin-logs-pause-btn" onClick={store.pause}>{t("adminLogs.pause")}</Button>)}
-        <Button type="button" variant="secondary" disabled={store.lines.length === 0} data-testid="admin-logs-copy-btn"
+        <Button type="button" variant="secondary" disabled={store.entries.length === 0} data-testid="admin-logs-copy-btn"
           onClick={() => void copy()}>
           {t("adminLogs.copy")}
         </Button>
@@ -111,6 +112,18 @@ const Toolbar = observer(function Toolbar({ store, write }: { store: LogsStore; 
     </form>
   );
 });
+
+function Gap({ missed, cause }: { missed: number; cause: GapCause }) {
+  const { t } = useI18n();
+  return (
+    <li className="admin-logs-gap" data-testid="admin-logs-gap" data-missed={missed} data-cause={cause}>
+      {t(GAP_TEXT[cause], { count: missed })}
+    </li>
+  );
+}
+
+const entryView = (entry: LogEntry) =>
+  entry.kind === "line" ? <Line key={entry.key} line={entry.line} /> : <Gap key={entry.key} missed={entry.missed} cause={entry.cause} />;
 
 function Line({ line }: { line: LogLine }) {
   const { locale } = useI18n();
@@ -130,11 +143,11 @@ const Lines = observer(function Lines({ store }: { store: LogsStore }) {
   const { t, locale } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
-  const lines = store.lines;
+  const entries = store.entries;
   useLayoutEffect(() => {
     const element = box.current;
     if (element && atBottom.current) element.scrollTop = element.scrollHeight;
-  }, [lines]);
+  }, [entries]);
   const onScroll = () => {
     const element = box.current;
     if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_SLACK_PX;
@@ -152,8 +165,13 @@ const Lines = observer(function Lines({ store }: { store: LogsStore }) {
       {store.status === "ready" && (
         <>
           {store.olderAvailable && (
-            <Button type="button" variant="secondary" disabled={store.loadingOlder} data-testid="admin-logs-older-btn"
-              onClick={() => void store.loadOlder()}>{t("adminLogs.older")}</Button>
+            <Button type="button" variant="secondary" disabled={store.loadingOlder || store.full} data-testid="admin-logs-older-btn"
+              aria-describedby={store.full ? "admin-logs-older-full" : undefined} onClick={() => void store.loadOlder()}>{t("adminLogs.older")}</Button>
+          )}
+          {store.olderAvailable && store.full && (
+            <p id="admin-logs-older-full" className="small muted" data-testid="admin-logs-older-full">
+              {t("adminLogs.olderFull", { max: formatNumber(MAX_LINES, locale) })}
+            </p>
           )}
           {store.trimmed > 0 && (
             <p className="small muted" data-testid="admin-logs-trimmed">
@@ -163,12 +181,20 @@ const Lines = observer(function Lines({ store }: { store: LogsStore }) {
           {store.serverDropped > 0 && (
             <Notice variant="warning" data-testid="admin-logs-server-dropped">{t("adminLogs.serverDropped", { count: store.serverDropped })}</Notice>
           )}
-          {lines.length === 0
+          {store.restartedAt > 0 && (
+            <Notice variant="warning" data-testid="admin-logs-restart-notice">
+              {t("adminLogs.restarted", { time: formatDateTime(new Date(store.restartedAt).toISOString(), locale) })}{" "}
+              <Button type="button" variant="ghost" data-testid="admin-logs-restart-dismiss-btn" onClick={store.dismissRestart}>
+                {t("adminLogs.restartedDismiss")}
+              </Button>
+            </Notice>
+          )}
+          {entries.length === 0
             ? <EmptyState title={t("adminLogs.empty")} hint={t("adminLogs.emptyHint")} data-testid="admin-logs-empty" />
             : (
               <div ref={box} className="admin-logs-box" tabIndex={0} role="log" aria-live="off" aria-label={t("adminLogs.caption")}
                 onScroll={onScroll} data-testid="admin-logs-box">
-                <ol className="admin-logs-list">{lines.map((line) => <Line key={`${line.seq}-${line.time}`} line={line} />)}</ol>
+                <ol className="admin-logs-list">{entries.map(entryView)}</ol>
               </div>
             )}
           {store.paused && store.pendingCount > 0 && (

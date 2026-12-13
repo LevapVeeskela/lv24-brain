@@ -20,6 +20,8 @@ export interface TableProps<Row> extends Omit<HTMLAttributes<HTMLDivElement>, "c
   actions?: (row: Row) => ReactNode;
   /** Column used as the card heading under the tablet breakpoint. */
   cardTitle?: (row: Row) => ReactNode;
+  /** `data-testid` of every row (the `<tr>`, or the card's `<li>`). */
+  rowTestId?: string;
   /** Forces a layout (tests, print); by default it follows the breakpoint. */
   layout?: "table" | "cards";
 }
@@ -40,6 +42,7 @@ export function Table<Row>({
   actions,
   cardTitle,
   layout,
+  rowTestId,
   className = "",
   ...props
 }: TableProps<Row>) {
@@ -51,7 +54,7 @@ export function Table<Row>({
       <div {...props} className={`table-cards ${className}`.trim()} data-layout="cards">
         <ul className="table-card-list" aria-label={caption}>
           {rows.map((row) => (
-            <li key={rowKey(row)} className="table-card">
+            <li key={rowKey(row)} className="table-card" data-testid={rowTestId}>
               {cardTitle && <div className="table-card-title">{cardTitle(row)}</div>}
               <dl className="table-card-fields">
                 {columns.filter((column) => !column.hideInCard).map((column) => (
@@ -80,7 +83,7 @@ export function Table<Row>({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={rowKey(row)}>
+            <tr key={rowKey(row)} data-testid={rowTestId}>
               {columns.map((column) => <td key={column.id}>{column.cell(row)}</td>)}
               {actions && <td className="row-actions">{actions(row)}</td>}
             </tr>

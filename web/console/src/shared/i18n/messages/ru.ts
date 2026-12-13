@@ -17,14 +17,14 @@ import { adminUsersRu } from "./parts/ru/adminUsers";
 import { adminMachinesRu } from "./parts/ru/adminMachines";
 import { adminProjectsRu } from "./parts/ru/adminProjects";
 import { adminSessionsRu } from "./parts/ru/adminSessions";
-import { adminAuditRu } from "./parts/adminAudit";
+import { adminAuditRu } from "./parts/ru/adminAudit";
 import { adminAccessAuditRu } from "./parts/ru/adminAccessAudit";
-import { adminLogsRu } from "./parts/adminLogs";
+import { adminLogsRu } from "./parts/ru/adminLogs";
 import { adminCaptureRu } from "./parts/ru/adminCapture";
-import { adminHealthRu } from "./parts/adminHealth";
-import { adminSettingsRu } from "./parts/adminSettings";
-import { adminDatasetsRu } from "./parts/adminDatasets";
-import { adminExchangeRu } from "./parts/adminExchange";
+import { adminHealthRu } from "./parts/ru/adminHealth";
+import { adminSettingsRu } from "./parts/ru/adminSettings";
+import { adminDatasetsRu } from "./parts/ru/adminDatasets";
+import { adminExchangeRu } from "./parts/ru/adminExchange";
 import type { Messages } from "./en";
 
 export const ru: Messages = {

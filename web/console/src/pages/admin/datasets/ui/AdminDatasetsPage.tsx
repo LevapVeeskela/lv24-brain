@@ -10,7 +10,7 @@ import {
   type BadgeTone, type TableColumn,
 } from "@/shared/ui";
 import {
-  DATASET_CONSENTS, DATASET_FORMATS, DatasetsStore, KNOWN_RECIPES, isDatasetConsent, isDatasetFormat, isOpenJob, validPercent, validRecipe,
+  DATASET_CONSENTS, DATASET_FORMATS, DatasetsStore, isDatasetConsent, isDatasetFormat, isOpenJob, validPercent,
   type DatasetJob,
 } from "../model/DatasetsStore";
 import "./admin-datasets.css";
@@ -94,7 +94,10 @@ const NewJobForm = observer(function NewJobForm({ store }: { store: DatasetsStor
   const { t } = useI18n();
   const id = useId();
   const { draft } = store;
-  const recipeError = draft.recipe !== "" && !validRecipe(draft.recipe) ? t("adminDatasets.new.recipeInvalid") : undefined;
+  const recipes = store.recipes;
+  const chosen = store.recipe(draft.recipe);
+  const formats = chosen ? chosen.formats : DATASET_FORMATS;
+  const allowed = recipes.value?.allowed;
   const percentError = validPercent(draft.validationPercent) ? undefined : t("adminDatasets.new.percentInvalid");
   return (
     <section className="admin-datasets-card" aria-labelledby="admin-datasets-new-title">
@@ -104,21 +107,24 @@ const NewJobForm = observer(function NewJobForm({ store }: { store: DatasetsStor
           hint={draft.scope === "org" ? t("adminDatasets.new.orgHint") : t("adminDatasets.new.meHint")}>
           <Select id={`${id}-scope`} value={draft.scope} data-testid="admin-datasets-scope-select" aria-describedby={`${id}-scope-hint`}
             onChange={(event) => store.editDraft({ scope: event.target.value === "org" ? "org" : "me" })}>
-            <option value="me">{t("adminDatasets.new.scopeMe")}</option>
-            <option value="org">{t("adminDatasets.new.scopeOrg")}</option>
+            <option value="me" disabled={allowed !== undefined && !allowed.me}>{t("adminDatasets.new.scopeMe")}</option>
+            <option value="org" disabled={allowed !== undefined && !allowed.org}>{t("adminDatasets.new.scopeOrg")}</option>
           </Select>
         </Field>
-        <Field id={`${id}-recipe`} label={t("adminDatasets.new.recipe")} error={recipeError} required>
-          <Input id={`${id}-recipe`} value={draft.recipe} list={`${id}-recipes`} autoComplete="off" spellCheck={false} required
-            data-testid="admin-datasets-recipe-input" aria-invalid={recipeError ? true : undefined}
-            aria-describedby={recipeError ? `${id}-recipe-error` : undefined} onChange={(event) => store.editDraft({ recipe: event.target.value.trim() })} />
-          <datalist id={`${id}-recipes`}>{KNOWN_RECIPES.map((recipe) => <option key={recipe} value={recipe} />)}</datalist>
+        <Field id={`${id}-recipe`} label={t("adminDatasets.new.recipe")} required
+          hint={chosen?.summary || undefined}>
+          <Select id={`${id}-recipe`} value={draft.recipe} required disabled={recipes.view !== "ready"} data-testid="admin-datasets-recipe-select"
+            aria-describedby={chosen?.summary ? `${id}-recipe-hint` : undefined}
+            onChange={(event) => store.editDraft({ recipe: event.target.value })}>
+            <option value="">{recipes.view === "loading" ? t("common.loading") : t("adminDatasets.new.pickRecipe")}</option>
+            {(recipes.value?.items ?? []).map((recipe) => <option key={recipe.name} value={recipe.name}>{recipe.name}</option>)}
+          </Select>
         </Field>
         <Field id={`${id}-format`} label={t("adminDatasets.new.format")}>
           <Select id={`${id}-format`} value={draft.format} data-testid="admin-datasets-format-select"
             onChange={(event) => store.editDraft({ format: isDatasetFormat(event.target.value) ? event.target.value : "" })}>
-            <option value="">{t("adminDatasets.new.formatDefault")}</option>
-            {DATASET_FORMATS.map((format) => <option key={format} value={format}>{format}</option>)}
+            <option value="">{chosen?.defaultFormat ? t("adminDatasets.new.formatDefaultNamed", { format: chosen.defaultFormat }) : t("adminDatasets.new.formatDefault")}</option>
+            {formats.map((format) => <option key={format} value={format}>{format}</option>)}
           </Select>
         </Field>
         <Field id={`${id}-percent`} label={t("adminDatasets.new.validation")} error={percentError}>
@@ -137,6 +143,8 @@ const NewJobForm = observer(function NewJobForm({ store }: { store: DatasetsStor
             {t("adminDatasets.new.create")}</Button>
         </div>
       </form>
+      {store.noScopeAllowed && <Notice variant="info" data-testid="admin-datasets-no-scope">{t("adminDatasets.new.noScope")}</Notice>}
+      {recipes.view === "error" && <ErrorState error={recipes.error} onRetry={() => void recipes.load()} data-testid="admin-datasets-recipes-error" />}
       {store.createError !== null && <ErrorState error={store.createError} data-testid="admin-datasets-create-error" />}
       <ReasonDialog open={store.reasonRequired} testId="admin-datasets-reason-dialog" busy={store.creating}
         onCancel={store.dismissReason} onConfirm={(reason) => void store.create(reason)} />

@@ -20,14 +20,21 @@ const SETTINGS = [
   { key: "future.flag", type: "bool", value: false, default: false, set: false, capability: "settings.manage", description: "A key from a newer server" },
 ];
 
-function open(principal: Principal) {
-  let days: Record<string, unknown> = { ...SETTINGS[1] };
+function open(principal: Principal, conflictOnce = false) {
+  let days: Record<string, unknown> = { ...SETTINGS[1], version: 2 };
+  let conflict = conflictOnce;
   const { api, requests } = fakeApi((request) => {
     if (request.path === "/v1/users") return principal === superadmin ? json(200, { items: [{ id: "u-root", login: "root", displayName: "Root", role: "superadmin" }] }) : apiError(403, "forbidden");
     if (request.path === "/v1/settings") return json(200, { items: [SETTINGS[0], days, SETTINGS[2]] });
     if (request.path === "/v1/settings/retention.audit_days" && request.method === "GET") return json(200, days);
     if (request.path === "/v1/settings/retention.audit_days" && request.method === "PUT") {
-      days = { ...days, value: (request.body as { value: number }).value, updatedAt: "2026-12-12T10:00:00Z" };
+      const { value, expectedVersion } = request.body as { value: number; expectedVersion: number };
+      if (conflict) {
+        conflict = false;
+        days = { ...days, value: 400, version: 7, updatedBy: "u-root", updatedAt: "2026-12-12T09:59:00Z" };
+      }
+      if (expectedVersion !== days.version) return json(409, { error: { code: "conflict", message: "stale", details: { setting: days } } });
+      days = { ...days, value, version: Number(days.version) + 1, updatedAt: "2026-12-12T10:00:00Z" };
       return json(200, days);
     }
     return undefined;
@@ -60,8 +67,37 @@ describe("admin settings page", () => {
     expect(within(dialog).getByTestId("admin-settings-confirm-to").textContent).toBe("365 days");
     expect(within(dialog).queryByTestId("admin-settings-protection-warning")).toBeNull();
     await userEvent.click(screen.getByTestId("admin-settings-confirm-btn"));
-    await waitFor(() => expect(requests.find((request) => request.method === "PUT")?.body).toEqual({ value: 365 }));
+    await waitFor(() => expect(requests.find((request) => request.method === "PUT")?.body).toEqual({ value: 365, expectedVersion: 2 }));
     await waitFor(() => expect(screen.getByTestId("admin-settings-saved").textContent).toContain("retention.audit_days"));
+  });
+
+  it("shows the server's value next to the typed one on a conflict and overwrites only when asked", async () => {
+    const { requests } = open(superadmin, true);
+    const input = await screen.findByTestId("admin-settings-retention-audit-days-input");
+    await userEvent.clear(input);
+    await userEvent.type(input, "365");
+    await userEvent.click(screen.getByTestId("admin-settings-retention-audit-days-save-btn"));
+    await userEvent.click(screen.getByTestId("admin-settings-confirm-btn"));
+    const dialog = screen.getByTestId("admin-settings-confirm-dialog");
+    await waitFor(() => expect(within(dialog).getByTestId("admin-settings-changed-meanwhile")).toBeTruthy());
+    expect(within(dialog).getByTestId("admin-settings-confirm-from").textContent).toBe("400 days");
+    expect(within(dialog).getByTestId("admin-settings-confirm-to").textContent).toBe("365 days");
+    expect(screen.getByTestId("admin-settings-confirm-btn").textContent).toBe("Overwrite with my value");
+    await userEvent.click(screen.getByTestId("admin-settings-confirm-btn"));
+    await waitFor(() => expect(requests.filter((request) => request.method === "PUT").at(-1)?.body).toEqual({ value: 365, expectedVersion: 7 }));
+    await waitFor(() => expect(screen.queryByTestId("admin-settings-confirm-dialog")?.hasAttribute("open") ?? false).toBe(false));
+  });
+
+  it("reload after a conflict keeps the server's value", async () => {
+    const { requests } = open(superadmin, true);
+    const input = await screen.findByTestId("admin-settings-retention-audit-days-input");
+    await userEvent.clear(input);
+    await userEvent.type(input, "365");
+    await userEvent.click(screen.getByTestId("admin-settings-retention-audit-days-save-btn"));
+    await userEvent.click(screen.getByTestId("admin-settings-confirm-btn"));
+    await userEvent.click(await screen.findByTestId("admin-settings-conflict-reload-btn"));
+    expect((screen.getByTestId("admin-settings-retention-audit-days-input") as HTMLInputElement).value).toBe("400");
+    expect(requests.filter((request) => request.method === "PUT")).toHaveLength(1);
   });
 
   it("warns before a change that shortens the audit log", async () => {

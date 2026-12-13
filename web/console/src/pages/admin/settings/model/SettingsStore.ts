@@ -25,6 +25,8 @@ export interface Setting {
   updatedAt: string;
   /** The server's English description, shown for keys this console does not know. */
   description: string;
+  /** Changes of this key so far; every write sends the version it was based on (`expectedVersion`). */
+  version: number;
 }
 
 const scalar = (value: unknown): SettingValue | null =>
@@ -40,6 +42,7 @@ export function toSetting(value: unknown): Setting {
     key, type, value: current, default: scalar(raw.default) ?? current, set: boolOf(raw.set), allowed: textsOf(raw.allowed),
     min: typeof raw.min === "number" ? raw.min : null, max: typeof raw.max === "number" ? raw.max : null,
     capability: textOf(raw.capability), updatedBy: textOf(raw.updatedBy), updatedAt: timeOf(raw.updatedAt), description: textOf(raw.description),
+    version: typeof raw.version === "number" && Number.isSafeInteger(raw.version) && raw.version >= 0 ? raw.version : 0,
   };
 }
 
@@ -86,8 +89,29 @@ export interface PendingChange {
   key: string;
   from: SettingValue;
   to: SettingValue | null;
-  /** The key changed on the server since the page read it: its current state, shown before a second confirmation. */
+  /**
+   * The version `from` was read at: the write is sent against it, so a list
+   * reload between proposing and confirming cannot approve a write over a
+   * change the dialog does not show. A 409 moves it to the server's version.
+   */
+  version: number;
+  /**
+   * The server refused the write as stale (409 conflict): the key's current
+   * state there. The admin's value is kept; "overwrite" sends it again based
+   * on this version, "reload" takes the server's value.
+   */
   changedMeanwhile: Setting | null;
+}
+
+/** The current setting a 409 conflict carries, or null when it carries none that reads. */
+function conflictSetting(error: unknown, key: string): Setting | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || !error.details.setting) return null;
+  try {
+    const setting = toSetting(error.details.setting);
+    return setting.key === key ? setting : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The server settings page: read for settings.read, changed only with settings.manage. */
@@ -149,14 +173,14 @@ export class SettingsStore {
     if (!setting || !this.canWrite) return;
     const parsed = parseDraft(setting, this.draft(setting));
     if (!("value" in parsed)) return;
-    this.pending = { key, from: setting.value, to: parsed.value, changedMeanwhile: null };
+    this.pending = { key, from: setting.value, to: parsed.value, version: setting.version, changedMeanwhile: null };
     this.saveError = null;
   }
 
   proposeReset(key: string) {
     const setting = this.setting(key);
     if (!setting || !this.canWrite || !setting.set) return;
-    this.pending = { key, from: setting.value, to: null, changedMeanwhile: null };
+    this.pending = { key, from: setting.value, to: null, version: setting.version, changedMeanwhile: null };
     this.saveError = null;
   }
 
@@ -166,10 +190,12 @@ export class SettingsStore {
   }
 
   /**
-   * Sends the pending change. The server has no version check on settings,
-   * so the key is read once more first: if it changed since the page read
-   * it, the change is held and the current value shown (confirming again
-   * sends it). The server audits every change with both values.
+   * Sends the pending change with the version it was proposed at
+   * (`expectedVersion`). A stale version is refused by the server (409
+   * conflict, nothing changed): the key's current state replaces the stored
+   * one, the admin's value stays in the dialog next to it, and only a second,
+   * explicit "overwrite" sends it again, based on the new version. Other keys
+   * are untouched. The server audits every change with both values.
    */
   async confirm(): Promise<void> {
     const pending = this.pending;
@@ -177,19 +203,9 @@ export class SettingsStore {
     this.saving = true;
     this.saveError = null;
     try {
-      if (!pending.changedMeanwhile) {
-        const fresh = toSetting(await expectBody(this.#api.GET("/v1/settings/{key}", { params: { path: { key: pending.key } } })));
-        const known = this.setting(pending.key);
-        if (known && (fresh.value !== known.value || fresh.updatedAt !== known.updatedAt)) {
-          runInAction(() => {
-            this.#replace(fresh);
-            this.pending = { ...pending, from: fresh.value, changedMeanwhile: fresh };
-            this.saving = false;
-          });
-          return;
-        }
-      }
-      const body = await expectBody(this.#api.PUT("/v1/settings/{key}", { params: { path: { key: pending.key } }, body: { value: pending.to } }));
+      const body = await expectBody(this.#api.PUT("/v1/settings/{key}", {
+        params: { path: { key: pending.key } }, body: { value: pending.to, expectedVersion: pending.version },
+      }));
       const saved = toSetting(body);
       runInAction(() => {
         this.#replace(saved);
@@ -199,12 +215,27 @@ export class SettingsStore {
         this.savedKey = pending.key;
       });
     } catch (error) {
+      const fresh = conflictSetting(error, pending.key);
       runInAction(() => {
-        this.saveError = toLoadError(error);
         this.saving = false;
+        if (fresh) {
+          this.#replace(fresh);
+          this.pending = { ...pending, from: fresh.value, version: fresh.version, changedMeanwhile: fresh };
+          return;
+        }
+        this.saveError = toLoadError(error);
         if (error instanceof ApiError && error.status === 409) void this.list.reload();
       });
     }
+  }
+
+  /** After a conflict: take the server's current value; the admin's draft for the key is dropped. */
+  reloadConflict() {
+    const pending = this.pending;
+    if (!pending) return;
+    this.drafts = Object.fromEntries(Object.entries(this.drafts).filter(([key]) => key !== pending.key));
+    this.pending = null;
+    this.saveError = null;
   }
 
   dispose() {

@@ -1,18 +1,17 @@
 import { makeAutoObservable, observableRef, runInAction } from "mobx";
 import { expectBody, type ApiClient } from "@/shared/api";
-import { InvalidAnswerError, itemsOf, toLoadError } from "@/shared/lib";
+import { InvalidAnswerError, fieldsOf, itemsOf, textOf, toLoadError } from "@/shared/lib";
 import {
-  DEFAULT_LOG_LEVEL, LineCursor, MAX_LOG_QUERY_LENGTH, isLogLevel, logLineText, toLogLine, type LogLevel, type LogLine,
+  DEFAULT_LOG_LEVEL, MAX_LOG_QUERY_LENGTH, isLogLevel, logLineText, toLogLine, type LogLevel, type LogLine,
 } from "./logLine";
-import { LogTail, type EventSourceFactory, type TailStatus } from "./LogTail";
+import { LogTail, type EventSourceFactory, type TailPosition, type TailStatus } from "./LogTail";
 
 /** The most lines held on the page; the oldest are dropped beyond it. */
 export const MAX_LINES = 2000;
 /** The most lines held back while paused; beyond it the newest are counted, not kept. */
 export const MAX_PENDING = 1000;
-/** Lines read first; "Show older" doubles it up to the server's maximum. */
+/** Lines per read: the first page and every older page. */
 export const HISTORY_LIMIT = 500;
-export const MAX_HISTORY_LIMIT = 5000;
 export const QUERY_DEBOUNCE_MS = 300;
 /** A screen reader hears about new lines at most this often. */
 export const ANNOUNCE_EVERY_MS = 10_000;
@@ -40,10 +39,57 @@ export function queryFromLogFilters(filters: LogFilters): Record<string, string>
   return query;
 }
 
-async function readLogs(api: ApiClient, query: { level: LogLevel; q?: string; since?: string; limit: number }, signal?: AbortSignal): Promise<LogLine[]> {
-  const body = await expectBody(api.GET("/v1/logs", { params: { query }, signal }));
-  return itemsOf(body, () => new InvalidAnswerError("log records")).map(toLogLine);
+/** One answer of `GET /v1/logs`: lines oldest first and where they sit in the ring. */
+export interface LogPage {
+  lines: LogLine[];
+  epoch: string;
+  oldestSeq: number;
+  latestSeq: number;
+  /** The cursor was from another process (or beyond the newest record): the server restarted. */
+  reset: boolean;
 }
+
+const seqField = (value: unknown): number => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
+
+export function toLogPage(body: unknown): LogPage {
+  const raw = fieldsOf(body, () => new InvalidAnswerError("log records"));
+  const lines = itemsOf(body, () => new InvalidAnswerError("log records")).map(toLogLine);
+  return { lines, epoch: textOf(raw.epoch), oldestSeq: seqField(raw.oldestSeq), latestSeq: seqField(raw.latestSeq), reset: raw.reset === true };
+}
+
+interface LogQuery { level: LogLevel; q?: string; limit: number; before?: number; epoch?: string }
+
+async function readLogs(api: ApiClient, query: LogQuery, signal?: AbortSignal): Promise<LogPage> {
+  return toLogPage(await expectBody(api.GET("/v1/logs", { params: { query }, signal })));
+}
+
+/**
+ * Where `missed` records are absent between two entries: the server's ring
+ * evicted them before this view read them ("server"), or they arrived while
+ * the view was paused beyond MAX_PENDING ("paused").
+ */
+export type GapCause = "server" | "paused";
+
+/** What the page shows: a log line, or a marker where `missed` records are absent. */
+export type LogEntry =
+  | { kind: "line"; key: string; line: LogLine }
+  | { kind: "gap"; key: string; missed: number; cause: GapCause };
+
+const missedIn = (entries: readonly LogEntry[]) => entries.reduce((sum, entry) => sum + (entry.kind === "line" ? 1 : entry.missed), 0);
+
+/**
+ * Where the tail's next connection starts: after `position` of `epoch` (the
+ * list's latestSeq, then the newest record seen). `after=0` replays the whole
+ * ring (with a `gap` first when the ring already evicted records of this
+ * epoch), so nothing written between the list read and the subscription is
+ * lost. Before the first list answer (no epoch) it follows from now. A new
+ * connection always sends this position again: `Last-Event-ID` cannot carry 0.
+ */
+export function tailStart(epoch: string, position: number): TailPosition | null {
+  return epoch ? { after: position, epoch } : null;
+}
+
+const lineEntry = (epoch: string, line: LogLine): LogEntry => ({ kind: "line", key: `${epoch}:${line.seq}`, line });
 
 /** Whether the tab is hidden, and a way to hear when that changes; tests pass a fake. */
 export interface PageVisibility {
@@ -66,39 +112,51 @@ export interface LogsStoreOptions {
 }
 
 /**
- * The server log page: the newest lines of the in-memory ring, older ones on
- * request, and a live tail with pause. Everything is bounded: MAX_LINES on
- * the page, MAX_PENDING while paused (and while a gap is read); what does
- * not fit is counted. Every list read belongs to one generation, started by
- * `load()` (a filter change): an answer of an older one is dropped. Stopping
- * the tail is remembered across filter changes; a hidden tab closes its
- * stream and reopens it, with the gap read, when it is visible again.
+ * The server log page: the newest lines of the in-memory ring, older pages
+ * by the backwards cursor, and a live tail with pause that resumes after the
+ * last record seen (`?after=&epoch=`). Memory is bounded: MAX_LINES entries
+ * on the page, MAX_PENDING while paused; what does not fit is counted.
+ *
+ * Lines of two server processes are never mixed: the ring's `epoch` names
+ * the process, and a new epoch (a `reset` from a cursor, the stream's
+ * `epoch` or `reset` event) clears the view with a visible notice and starts
+ * over. Where the ring evicted records the stream did not deliver, a gap
+ * marker says how many. Every list read belongs to one generation, started
+ * by `load()` (a filter change): an answer of an older one is dropped.
+ * Stopping the tail is remembered across filter changes; a hidden tab closes
+ * its stream and resumes from its position when it is visible again.
  */
 export class LogsStore {
   filters: LogFilters;
-  lines: LogLine[] = [];
+  entries: LogEntry[] = [];
   status: "loading" | "ready" | "error" = "loading";
   error: unknown = null;
-  /** The newest `limit` lines matching were read; more may exist in the ring. */
-  limit = HISTORY_LIMIT;
   olderAvailable = false;
   loadingOlder = false;
   tailStatus: TailStatus = "off";
   tailError: unknown = null;
   paused = false;
-  pending: LogLine[] = [];
+  pending: LogEntry[] = [];
   /** Lines that arrived while paused beyond MAX_PENDING: not kept. */
   pendingOverflow = 0;
-  /** Lines dropped from the top of the page (MAX_LINES). */
+  /** Entries dropped from the top of the page (MAX_LINES). */
   trimmed = 0;
   /** Records the server skipped for this slow client. */
   serverDropped = 0;
+  /** When the view last started over because the server restarted (ms), or 0. */
+  restartedAt = 0;
   /** The polite announcement; changes at most every ANNOUNCE_EVERY_MS. */
   announcement = "";
+  /** The ring the entries belong to ("" before the first answer). */
+  epoch = "";
   readonly #api: ApiClient;
   readonly #tail: LogTail;
-  readonly #cursor = new LineCursor();
   readonly #now: () => number;
+  /** The newest record seq this view covers in `epoch`: the tail resumes after it. */
+  #position = 0;
+  /** The epoch the view already started over for on this connection (a `reset` after its `epoch` event is the same restart). */
+  #restartedFor = "";
+  #gaps = 0;
   #controller: AbortController | null = null;
   readonly #visibility: PageVisibility;
   #unsubscribe: (() => void) | null = null;
@@ -111,8 +169,6 @@ export class LogsStore {
     else this.#tail.start();
   };
   #debounce: ReturnType<typeof setTimeout> | undefined;
-  /** Live lines held while the gap since the newest line is read. */
-  #held: LogLine[] | null = null;
   #unannounced = 0;
   #announcedAt = 0;
   #announce: (count: number) => string = (count) => String(count);
@@ -125,30 +181,46 @@ export class LogsStore {
     this.#tail = new LogTail({
       api, factory: options.factory,
       filter: () => ({ level: this.filters.level, q: this.filters.q }),
-      onLines: (lines) => this.#arrived(lines),
+      // The server takes positive cursors only: a view that has seen nothing of this ring follows from now.
+      position: () => tailStart(this.epoch, this.#position),
+      onLines: (lines) => runInAction(() => this.#arrived(lines)),
       onDropped: (count) => runInAction(() => { this.serverDropped += count; }),
-      onOpen: () => void this.#fillGap(),
+      onEpoch: (event) => runInAction(() => this.#streamEpoch(event.epoch)),
+      onReset: (event) => runInAction(() => this.#streamReset(event.epoch)),
+      onGap: (event) => runInAction(() => this.#deliver([this.#gap(event.missed, "server")], 0)),
       onFailure: (error) => runInAction(() => { this.tailError = toLoadError(error); }),
       onStatus: (status) => runInAction(() => { this.tailStatus = status; }),
     });
-    makeAutoObservable(this, { lines: observableRef, pending: observableRef }, { autoBind: true });
+    makeAutoObservable(this, { entries: observableRef, pending: observableRef }, { autoBind: true });
   }
 
   get tailing(): boolean {
     return this.tailStatus !== "off" && this.tailStatus !== "stopped";
   }
 
+  get lineCount(): number {
+    return this.entries.filter((entry) => entry.kind === "line").length;
+  }
+
   get pendingCount(): number {
-    return this.pending.length + this.pendingOverflow;
+    return this.pending.filter((entry) => entry.kind === "line").length + this.pendingOverflow;
   }
 
   get queryTooLong(): boolean {
     return [...this.filters.q].length > MAX_LOG_QUERY_LENGTH;
   }
 
-  /** The lines on the page as plain text, one per line. */
-  get text(): string {
-    return this.lines.map(logLineText).join("\n");
+  /** The entries on the page as plain text, one per line; `gap` words a gap marker. */
+  text(gap: (missed: number, cause: GapCause) => string): string {
+    return this.entries.map((entry) => (entry.kind === "line" ? logLineText(entry.line) : gap(entry.missed, entry.cause))).join("\n");
+  }
+
+  /**
+   * The view holds MAX_LINES entries: an older page would push out the
+   * newest ones, so "older" is refused; a narrower filter reads again.
+   */
+  get full(): boolean {
+    return this.entries.length >= MAX_LINES;
   }
 
   /** The page's wording of the polite announcement ("3 new lines"). */
@@ -164,18 +236,18 @@ export class LogsStore {
     this.status = "loading";
     this.error = null;
     this.tailError = null;
-    this.#resetLines();
+    this.restartedAt = 0;
+    this.#resetView("");
     try {
-      const lines = await readLogs(this.#api, this.#query(this.limit), controller.signal);
-      if (controller.signal.aborted) return;
+      const page = await readLogs(this.#api, this.#query(), controller.signal);
+      if (controller !== this.#controller) return;
       runInAction(() => {
-        this.#appendFresh(lines.filter((line) => this.#cursor.advance(line)));
-        this.olderAvailable = lines.length >= this.limit && this.limit < MAX_HISTORY_LIMIT;
+        this.#showPage(page);
         this.status = "ready";
       });
       this.#startTailIfWanted();
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller !== this.#controller) return;
       runInAction(() => {
         this.error = toLoadError(error);
         this.status = "error";
@@ -183,28 +255,31 @@ export class LogsStore {
     }
   }
 
-  /**
-   * Older lines: the server reads the newest `limit` only (no cursor
-   * backwards), so the page asks again with a doubled limit and puts the
-   * lines before the first one shown in front.
-   */
+  /** The page before the first line shown (`?before=` with this epoch). A reset answer means the server restarted. */
   async loadOlder(): Promise<void> {
     const controller = this.#controller;
-    if (this.loadingOlder || !this.olderAvailable || !controller) return;
-    const first = this.lines[0];
-    const limit = Math.min(MAX_HISTORY_LIMIT, this.limit * 2);
+    const first = this.entries.find((entry) => entry.kind === "line");
+    if (this.loadingOlder || !this.olderAvailable || this.full || !controller || !first || first.kind !== "line") return;
     this.loadingOlder = true;
     try {
-      const lines = await readLogs(this.#api, this.#query(limit), controller.signal);
+      const page = await readLogs(this.#api, { ...this.#query(), before: first.line.seq, epoch: this.epoch }, controller.signal);
       if (controller !== this.#controller) return;
       runInAction(() => {
-        const older = first ? lines.filter((line) => line.seq < first.seq) : lines;
-        const room = Math.max(0, MAX_LINES - this.lines.length);
-        const kept = older.slice(Math.max(0, older.length - room));
-        this.lines = [...kept, ...this.lines];
-        this.limit = limit;
-        this.olderAvailable = lines.length >= limit && limit < MAX_HISTORY_LIMIT && kept.length > 0;
         this.loadingOlder = false;
+        if (page.reset || page.epoch !== this.epoch) {
+          this.#restarted(page.epoch);
+          this.#showPage(page);
+          // The live tail's position belonged to the earlier process: it starts again from this page.
+          this.#tail.stop();
+          this.#startTailIfWanted();
+          return;
+        }
+        const room = Math.max(0, MAX_LINES - this.entries.length);
+        const kept = page.lines.slice(Math.max(0, page.lines.length - room));
+        this.entries = [...kept.map((line) => lineEntry(this.epoch, line)), ...this.entries];
+        const oldest = page.lines[0];
+        this.olderAvailable = kept.length === page.lines.length && page.lines.length >= HISTORY_LIMIT
+          && oldest !== undefined && oldest.seq > page.oldestSeq;
       });
     } catch (error) {
       if (controller !== this.#controller) return;
@@ -217,7 +292,6 @@ export class LogsStore {
 
   setLevel(level: LogLevel): Promise<void> {
     this.filters = { ...this.filters, level };
-    this.limit = HISTORY_LIMIT;
     clearTimeout(this.#debounce);
     return this.load();
   }
@@ -225,7 +299,6 @@ export class LogsStore {
   /** Typed text: read 300 ms after the last keystroke, never above the server's 200 characters. */
   setQuery(q: string) {
     this.filters = { ...this.filters, q };
-    this.limit = HISTORY_LIMIT;
     clearTimeout(this.#debounce);
     if (this.queryTooLong) return;
     this.#debounce = setTimeout(() => void this.load(), QUERY_DEBOUNCE_MS);
@@ -234,7 +307,6 @@ export class LogsStore {
   syncFrom(filters: LogFilters): Promise<void> {
     if (filters.level === this.filters.level && filters.q === this.filters.q) return Promise.resolve();
     this.filters = filters;
-    this.limit = HISTORY_LIMIT;
     clearTimeout(this.#debounce);
     return this.load();
   }
@@ -255,14 +327,22 @@ export class LogsStore {
     this.paused = true;
   }
 
-  /** Shows the held lines (and how many did not fit) and follows the tail again. */
+  /**
+   * Shows the held entries and follows the tail again. What did not fit while
+   * paused was the newest part: a gap marker stands at the seam between the
+   * held entries and the live tail that continues after them.
+   */
   resume() {
     this.paused = false;
     const held = this.pending;
+    const overflow = this.pendingOverflow;
     this.pending = [];
-    if (this.pendingOverflow > 0) this.trimmed += this.pendingOverflow;
     this.pendingOverflow = 0;
-    this.#appendFresh(held);
+    this.#append(overflow > 0 ? [...held, this.#gap(overflow, "paused")] : held);
+  }
+
+  dismissRestart() {
+    this.restartedAt = 0;
   }
 
   dispose() {
@@ -292,77 +372,84 @@ export class LogsStore {
     this.#tail.start();
   }
 
-
-
-  #query(limit: number) {
-    return { level: this.filters.level, ...(this.filters.q ? { q: this.filters.q } : {}), limit };
+  #query(): LogQuery {
+    return { level: this.filters.level, ...(this.filters.q ? { q: this.filters.q } : {}), limit: HISTORY_LIMIT };
   }
 
-  #resetLines() {
-    this.lines = [];
+  /** The newest page of a ring: the view shows it and the tail resumes after the newest record the ring had. */
+  #showPage(page: LogPage) {
+    this.epoch = page.epoch;
+    const newest = page.lines.at(-1)?.seq ?? 0;
+    this.#position = Math.max(page.latestSeq, newest);
+    this.entries = page.lines.map((line) => lineEntry(page.epoch, line));
+    const oldest = page.lines[0];
+    this.olderAvailable = page.lines.length >= HISTORY_LIMIT && oldest !== undefined && oldest.seq > page.oldestSeq;
+  }
+
+  #resetView(epoch: string) {
+    this.entries = [];
     this.pending = [];
     this.pendingOverflow = 0;
     this.trimmed = 0;
     this.serverDropped = 0;
     this.olderAvailable = false;
-    this.#held = null;
-    this.#cursor.reset();
+    this.epoch = epoch;
+    this.#position = 0;
   }
 
-  /** A connection opened: read what was written since the newest line, then release the live lines held meanwhile. */
-  async #fillGap(): Promise<void> {
-    const controller = this.#controller;
-    if (this.#held !== null || !controller) return;
-    this.#held = [];
-    const since = this.#cursor.time;
-    let gap: LogLine[] = [];
-    try {
-      if (since) gap = await readLogs(this.#api, { ...this.#query(MAX_HISTORY_LIMIT), since }, controller.signal);
-    } catch {
-      // The live lines still come; a gap that could not be read is the only loss.
-    }
-    // A filter change since: its load() reset the held lines; this gap belongs to the old filters.
-    if (controller !== this.#controller) return;
-    runInAction(() => {
-      const held = this.#held ?? [];
-      this.#held = null;
-      this.#deliver([...gap, ...held]);
-    });
+  /** The server restarted: the earlier process's lines leave the view, and a notice says so. */
+  #restarted(epoch: string) {
+    this.#resetView(epoch);
+    this.#restartedFor = epoch;
+    this.restartedAt = this.#now();
+  }
+
+  #streamEpoch(epoch: string) {
+    this.#restartedFor = "";
+    if (this.epoch && epoch !== this.epoch) this.#restarted(epoch);
+    else this.epoch = epoch;
+  }
+
+  #streamReset(epoch: string) {
+    if (this.#restartedFor === epoch) return;
+    this.#restarted(epoch);
   }
 
   #arrived(lines: LogLine[]) {
-    if (this.#held !== null) {
-      this.#held.push(...lines);
-      const over = this.#held.length - MAX_PENDING;
-      if (over > 0) {
-        this.#held.splice(0, over);
-        runInAction(() => { this.trimmed += over; });
-      }
-      return;
-    }
-    runInAction(() => this.#deliver(lines));
-  }
-
-  #deliver(lines: LogLine[]) {
-    const fresh = lines.filter((line) => this.#cursor.advance(line));
+    const fresh = lines.filter((line) => line.seq > this.#position);
     if (fresh.length === 0) return;
-    this.#unannounced += fresh.length;
-    this.#maybeAnnounce();
-    if (!this.paused) {
-      this.#appendFresh(fresh);
-      return;
-    }
-    const room = Math.max(0, MAX_PENDING - this.pending.length);
-    this.pending = [...this.pending, ...fresh.slice(0, room)];
-    this.pendingOverflow += Math.max(0, fresh.length - room);
+    this.#position = fresh.reduce((max, line) => Math.max(max, line.seq), this.#position);
+    this.#deliver(fresh.map((line) => lineEntry(this.epoch, line)), fresh.length);
   }
 
-  #appendFresh(lines: readonly LogLine[]) {
-    if (lines.length === 0) return;
-    const all = [...this.lines, ...lines];
+  #deliver(entries: LogEntry[], lines: number) {
+    if (lines > 0) {
+      this.#unannounced += lines;
+      this.#maybeAnnounce();
+    }
+    if (!this.paused) {
+      this.#append(entries);
+      return;
+    }
+    // Once anything overflowed, nothing more is held: the held part stays contiguous and one gap follows it.
+    const room = this.pendingOverflow > 0 ? 0 : Math.max(0, MAX_PENDING - this.pending.length);
+    this.pending = [...this.pending, ...entries.slice(0, room)];
+    this.pendingOverflow += missedIn(entries.slice(room));
+  }
+
+  #gap(missed: number, cause: GapCause): LogEntry {
+    return { kind: "gap", key: `gap-${++this.#gaps}`, missed, cause };
+  }
+
+  #append(entries: readonly LogEntry[]) {
+    if (entries.length === 0) return;
+    const all = [...this.entries, ...entries];
     const over = Math.max(0, all.length - MAX_LINES);
-    this.trimmed += over;
-    this.lines = over > 0 ? all.slice(over) : all;
+    if (over > 0) {
+      this.trimmed += all.slice(0, over).filter((entry) => entry.kind === "line").length;
+      this.olderAvailable = true;
+    }
+    this.entries = over > 0 ? all.slice(over) : all;
   }
 
   #maybeAnnounce() {

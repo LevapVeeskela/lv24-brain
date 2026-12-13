@@ -1,3 +1,5 @@
 .admin-health-card { display: grid; gap: var(--space-3); max-width: 48rem; }
 .admin-health-card > p { margin: 0; }
 .admin-health-card .key-value dd { overflow-wrap: anywhere; }
+.admin-health-heading { margin: 0; font-size: var(--text-lg); }
+.admin-health-stale { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; }

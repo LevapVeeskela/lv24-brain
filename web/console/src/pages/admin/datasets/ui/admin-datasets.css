@@ -11,4 +11,7 @@
 .admin-datasets-status, .admin-datasets-actions { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; }
 @media (max-width: 767px) {
   .admin-datasets-form { grid-template-columns: minmax(0, 1fr); }
+  /* Phones: the whole label row is the hit area, at least 44 px tall (WCAG 2.5.5) even with a fine pointer. */
+  .admin-datasets-check { display: flex; min-height: 44px; }
+  .admin-datasets-check input { inline-size: 1.25rem; block-size: 1.25rem; flex: none; }
 }

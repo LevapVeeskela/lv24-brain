@@ -7,6 +7,7 @@
 .admin-logs-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; }
 .admin-logs-line[data-level="WARN"] .admin-logs-level { color: var(--warning); }
 .admin-logs-line[data-level="ERROR"] .admin-logs-level { color: var(--danger); font-weight: 600; }
+.admin-logs-gap { margin: var(--space-1) 0; padding: var(--space-1) var(--space-2); border-left: 3px solid var(--warning); color: var(--text-muted); font-family: var(--font-sans); }
 .admin-logs-time { color: var(--text-muted); }
 .admin-logs-new { position: sticky; bottom: var(--space-3); }
 @media (max-width: 767px) {

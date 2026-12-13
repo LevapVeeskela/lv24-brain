@@ -13,14 +13,34 @@ export const DATASET_FORMATS = ["chat", "alpaca", "sharegpt", "dpo", "triplets"]
 export type DatasetFormat = (typeof DATASET_FORMATS)[number];
 export const DATASET_CONSENTS = ["none", "own", "org"] as const;
 export type DatasetConsent = (typeof DATASET_CONSENTS)[number];
-/**
- * The built-in recipes (`brain dataset recipes`). The server has no route
- * that lists them, so this list is offered as suggestions; any name can be
- * typed and the server validates it.
- */
-export const KNOWN_RECIPES = [
-  "decision-rationale", "attempt-diagnosis", "handoff-summarisation", "takeaways-sft", "session-trajectories", "preference-pairs", "retrieval-triplets",
-] as const;
+/** One recipe of the server's registry (`GET /v1/datasets/recipes`). */
+export interface DatasetRecipe {
+  name: string;
+  summary: string;
+  formats: DatasetFormat[];
+  defaultFormat: DatasetFormat | "";
+}
+
+export interface DatasetRecipes {
+  items: DatasetRecipe[];
+  /** Whether the caller may start a job of each scope. */
+  allowed: { me: boolean; org: boolean };
+}
+
+export function toDatasetRecipes(value: unknown): DatasetRecipes {
+  const invalid = () => new InvalidAnswerError("dataset recipes");
+  const raw = fieldsOf(value, invalid);
+  const items = itemsOf(value, invalid).map((item): DatasetRecipe => {
+    const recipe = fieldsOf(item, invalid);
+    const name = textOf(recipe.name);
+    if (!validRecipe(name)) throw invalid();
+    const formats = Array.isArray(recipe.formats) ? recipe.formats.filter(isDatasetFormat) : [];
+    return { name, summary: textOf(recipe.summary), formats, defaultFormat: isDatasetFormat(recipe.defaultFormat) ? recipe.defaultFormat : "" };
+  });
+  const scopes = Array.isArray(raw.scopes) ? raw.scopes.map((scope) => fieldsOf(scope, invalid)) : [];
+  const allowed = (name: string) => scopes.some((scope) => scope.scope === name && scope.allowed === true);
+  return { items, allowed: { me: allowed("me"), org: allowed("org") } };
+}
 
 export const isDatasetFormat = (value: unknown): value is DatasetFormat => typeof value === "string" && (DATASET_FORMATS as readonly string[]).includes(value);
 export const isDatasetConsent = (value: unknown): value is DatasetConsent => typeof value === "string" && (DATASET_CONSENTS as readonly string[]).includes(value);
@@ -92,6 +112,8 @@ export class DatasetsStore {
   readonly jobs: ResourceStore<DatasetJob[]>;
   readonly consent: ResourceStore<ConsentState>;
   readonly users: ResourceStore<User[]>;
+  /** The server's recipe registry: the only recipes a job can be started with. */
+  readonly recipes: ResourceStore<DatasetRecipes>;
   draft: NewJob = { ...EMPTY_NEW_JOB };
   creating = false;
   createError: unknown = null;
@@ -117,11 +139,23 @@ export class DatasetsStore {
       return { consent: isDatasetConsent(raw.consent) ? raw.consent : "none", requireUserConsent: boolOf(raw.requireUserConsent) };
     });
     this.users = new ResourceStore((signal) => listUsers(api, signal));
-    makeAutoObservable(this, { jobs: false, consent: false, users: false }, { autoBind: true });
+    this.recipes = new ResourceStore(async (signal) => toDatasetRecipes(await expectBody(api.GET("/v1/datasets/recipes", { signal }))));
+    makeAutoObservable(this, { jobs: false, consent: false, users: false, recipes: false }, { autoBind: true });
   }
 
   async load(): Promise<void> {
-    await Promise.all([this.jobs.load(), this.consent.load(), this.users.load()]);
+    await Promise.all([this.jobs.load(), this.consent.load(), this.users.load(), this.recipes.load()]);
+    runInAction(() => this.editDraft({}));
+  }
+
+  /** Whether the server lets the caller start a job of `scope` (false until the registry answered). */
+  scopeAllowed(scope: NewJob["scope"]): boolean {
+    return this.recipes.value?.allowed[scope] === true;
+  }
+
+  /** The caller may start no job at all (neither scope is allowed). */
+  get noScopeAllowed(): boolean {
+    return this.recipes.value !== undefined && !this.scopeAllowed("me") && !this.scopeAllowed("org");
   }
 
   userName(id: string): string {
@@ -140,12 +174,24 @@ export class DatasetsStore {
   }
 
   editDraft(change: Partial<NewJob>) {
-    this.draft = { ...this.draft, ...change };
+    const draft = { ...this.draft, ...change };
+    // A format the chosen recipe cannot render falls back to the recipe's own.
+    const recipe = this.recipe(draft.recipe);
+    if (draft.format && recipe && !recipe.formats.includes(draft.format)) draft.format = "";
+    // A scope the server does not allow falls back to the other one when that one is allowed.
+    const other = draft.scope === "me" ? "org" : "me";
+    if (this.recipes.value && !this.scopeAllowed(draft.scope) && this.scopeAllowed(other)) draft.scope = other;
+    this.draft = draft;
     this.createError = null;
   }
 
+  /** A recipe of the server's registry by name. */
+  recipe(name: string): DatasetRecipe | undefined {
+    return this.recipes.value?.items.find((item) => item.name === name);
+  }
+
   get draftValid(): boolean {
-    return validRecipe(this.draft.recipe) && validPercent(this.draft.validationPercent);
+    return this.recipe(this.draft.recipe) !== undefined && this.scopeAllowed(this.draft.scope) && validPercent(this.draft.validationPercent);
   }
 
   async create(reason?: string): Promise<boolean> {

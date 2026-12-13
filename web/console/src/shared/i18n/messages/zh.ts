@@ -17,14 +17,14 @@ import { adminUsersZh } from "./parts/zh/adminUsers";
 import { adminMachinesZh } from "./parts/zh/adminMachines";
 import { adminProjectsZh } from "./parts/zh/adminProjects";
 import { adminSessionsZh } from "./parts/zh/adminSessions";
-import { adminAuditZh } from "./parts/adminAudit";
+import { adminAuditZh } from "./parts/zh/adminAudit";
 import { adminAccessAuditZh } from "./parts/zh/adminAccessAudit";
-import { adminLogsZh } from "./parts/adminLogs";
+import { adminLogsZh } from "./parts/zh/adminLogs";
 import { adminCaptureZh } from "./parts/zh/adminCapture";
-import { adminHealthZh } from "./parts/adminHealth";
-import { adminSettingsZh } from "./parts/adminSettings";
-import { adminDatasetsZh } from "./parts/adminDatasets";
-import { adminExchangeZh } from "./parts/adminExchange";
+import { adminHealthZh } from "./parts/zh/adminHealth";
+import { adminSettingsZh } from "./parts/zh/adminSettings";
+import { adminDatasetsZh } from "./parts/zh/adminDatasets";
+import { adminExchangeZh } from "./parts/zh/adminExchange";
 import type { Messages } from "./en";
 
 export const zh: Messages = {

@@ -4,11 +4,12 @@ import { useSearchParams } from "react-router";
 import { ApiError, useApi } from "@/shared/api";
 import { routeById } from "@/shared/config";
 import { useI18n, type MessageKey } from "@/shared/i18n";
-import { formatDateTime, formatNumber, formatRelativeTime, saveBlob, usePageStore } from "@/shared/lib";
+import { downloadPath, formatDateTime, formatNumber, formatRelativeTime, usePageStore } from "@/shared/lib";
 import {
   Button, EmptyState, ErrorState, Field, Input, KeyValue, LoadMore, Loading, Notice, PageHeader, Table, type TableColumn,
 } from "@/shared/ui";
 import { AUDIT_EXPORT_LIMIT, AuditStore, type AuditEntry } from "../model/AuditStore";
+import { auditActionLabel } from "../model/actions";
 import { auditFiltersFromQuery, queryFromAuditFilters, type AuditFilters, type AuditTextFilter } from "../model/filters";
 import "./admin-audit.css";
 
@@ -22,10 +23,19 @@ const TEXT_FIELDS: ReadonlyArray<{ key: AuditTextFilter; label: MessageKey; test
   { key: "entityId", label: "adminAudit.filter.entityId", testId: "admin-audit-entity-id-input" },
 ];
 
-/** `brain-audit-<YYYYMMDD-HHMM>.csv` in local time. */
-function csvFileName(now = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `brain-audit-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.csv`;
+const startDownload = (path: string, name: string) => downloadPath(path, name);
+
+/** A known action's label with its raw id as secondary text; an unknown action shows the raw id. */
+function ActionName({ action }: { action: string }) {
+  const { t } = useI18n();
+  const label = auditActionLabel(action);
+  if (!label) return <code data-testid="admin-audit-row-action" data-action={action}>{action}</code>;
+  return (
+    <span className="admin-audit-action" data-testid="admin-audit-row-action" data-action={action}>
+      <span>{t(label)}</span>
+      <code className="admin-audit-action-id small muted" title={t("adminAudit.actionId", { id: action })}>{action}</code>
+    </span>
+  );
 }
 
 /** Route `admin-audit`: the server's audit log (entity changes and security events), filtered, paged, exportable as CSV. */
@@ -102,20 +112,20 @@ const AuditFilterBar = observer(function AuditFilterBar({ store, write }: { stor
 const ExportBar = observer(function ExportBar({ store }: { store: AuditStore }) {
   const { t, locale } = useI18n();
   const state = store.exportState;
-  const run = async () => {
-    const csv = await store.exportCsv();
-    if (csv !== null) saveBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), csvFileName());
-  };
+  const run = () => store.exportCsv(startDownload);
+  const unavailable = state.status === "error" && state.error instanceof ApiError && state.error.code === "audit_unavailable";
   return (
     <div className="admin-audit-export" data-testid="admin-audit-export">
       <Button type="button" variant="secondary" disabled={!store.sendable || state.status === "running"} data-testid="admin-audit-export-btn"
         onClick={() => void run()}>{t("adminAudit.export.button")}</Button>
       <p className="muted small">{t("adminAudit.export.limit", { limit: formatNumber(AUDIT_EXPORT_LIMIT, locale) })}</p>
       <p className="small" role="status" data-testid="admin-audit-export-status">
-        {state.status === "running" && t("adminAudit.export.running", { count: state.rows })}
-        {state.status === "done" && t(state.truncated ? "adminAudit.export.truncated" : "adminAudit.export.done", { count: state.rows })}
+        {state.status === "running" && t("adminAudit.export.running")}
+        {state.status === "done" && t("adminAudit.export.done", { until: formatDateTime(state.expiresAt, locale) })}
       </p>
-      {state.status === "error" && <ErrorState error={state.error} onRetry={() => void run()} data-testid="admin-audit-export-error" />}
+      {state.status === "done" && <p className="muted small" data-testid="admin-audit-export-failed-hint">{t("adminAudit.export.failedDownload")}</p>}
+      {unavailable && <Notice variant="error" data-testid="admin-audit-export-error">{t("adminAudit.export.auditUnavailable")}</Notice>}
+      {state.status === "error" && !unavailable && <ErrorState error={state.error} onRetry={() => void run()} data-testid="admin-audit-export-error" />}
     </div>
   );
 });
@@ -126,7 +136,9 @@ function Detail({ row }: { row: AuditEntry }) {
   return (
     <details className="admin-audit-detail" data-testid="admin-audit-row-detail">
       <summary>{t("adminAudit.detail.summary", { count: row.detail.length })}</summary>
-      <KeyValue items={row.detail.map(([key, value]) => ({ label: key, value: <span className="admin-audit-value">{value}</span> }))} />
+      <KeyValue items={row.detail.map(([key, value]) => ({
+        label: key, value: <span className="admin-audit-value">{value}</span>, testId: `admin-audit-detail-${key.replace(/[^\w-]+/g, "-")}`,
+      }))} />
     </details>
   );
 }
@@ -136,13 +148,14 @@ const AuditResults = observer(function AuditResults({ store }: { store: AuditSto
   const { list } = store;
   const columns: TableColumn<AuditEntry>[] = [
     { id: "when", header: t("adminAudit.column.when"), cell: (row) => (
-      <time dateTime={row.createdAt} title={formatDateTime(row.createdAt, locale)}>{formatRelativeTime(row.createdAt, locale)}</time>
+      <time dateTime={row.createdAt} title={formatDateTime(row.createdAt, locale)} data-testid="admin-audit-row-when">{formatRelativeTime(row.createdAt, locale)}</time>
     ) },
     { id: "actor", header: t("adminAudit.column.actor"), cell: (row) => (row.actor
       ? <bdi data-testid="admin-audit-row-actor">{row.actor}</bdi> : <span className="muted">{t("adminAudit.system")}</span>) },
-    { id: "action", header: t("adminAudit.column.action"), cell: (row) => <code data-testid="admin-audit-row-action">{row.action}</code> },
+    { id: "action", header: t("adminAudit.column.action"), cell: (row) => <ActionName action={row.action} /> },
     { id: "entity", header: t("adminAudit.column.entity"), cell: (row) => (row.entityKind || row.entityId
-      ? <span className="admin-audit-value"><code>{row.entityKind}</code> <bdi>{row.entityId}</bdi></span> : <span className="muted">—</span>) },
+      ? <span className="admin-audit-value" data-testid="admin-audit-row-entity"><code>{row.entityKind}</code> <bdi>{row.entityId}</bdi></span>
+      : <span className="muted">—</span>) },
     { id: "detail", header: t("adminAudit.column.detail"), cell: (row) => <Detail row={row} /> },
   ];
   return (
@@ -156,7 +169,8 @@ const AuditResults = observer(function AuditResults({ store }: { store: AuditSto
       {list.view === "filled" && (
         <>
           <Table caption={t("adminAudit.caption")} columns={columns} rows={list.items} rowKey={(row) => row.id}
-            cardTitle={(row) => <code>{row.action}</code>} data-testid="admin-audit-table" />
+            cardTitle={(row) => { const label = auditActionLabel(row.action); return label ? t(label) : <code>{row.action}</code>; }}
+            rowTestId="admin-audit-row" data-testid="admin-audit-table" />
           <LoadMore shown={list.items.length} hasMore={list.hasMore} loading={list.loadingMore} error={list.moreError}
             onLoadMore={list.loadMore} testId="admin-audit-load-more" />
         </>
