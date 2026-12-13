@@ -21,10 +21,13 @@ const USERS = [
   { id: "u-erin", login: "erin", displayName: "Erin", role: "member" },
 ];
 
-/** GET /v1/projects as the server answers it: q (id or name), limit/offset, total before paging. */
+/** GET /v1/projects as the server answers it: q (id or name), access, limit/offset, total before paging. */
 function serveProjects(query: URLSearchParams, projects: readonly (typeof PROJECTS)[number][] = PROJECTS) {
   const q = (query.get("q") ?? "").toLowerCase();
-  const matching = projects.filter((project) => !q || project.id.includes(q) || project.name.toLowerCase().includes(q));
+  const access = query.get("access");
+  const matching = projects
+    .filter((project) => !q || project.id.includes(q) || project.name.toLowerCase().includes(q))
+    .filter((project) => !access || (access === "restricted") === project.restricted);
   const offset = Number(query.get("offset") ?? 0);
   const limit = query.has("limit") ? Number(query.get("limit")) : matching.length;
   return json(200, { items: matching.slice(offset, offset + limit), total: matching.length });
@@ -72,14 +75,16 @@ function open(path: string, members: Members, extra: FakeHandler = () => undefin
 }
 
 describe("admin projects list", () => {
-  it("shows the restriction state and filters by access through the URL", async () => {
-    const { router } = open("/admin/projects", { restricted: false, items: [] });
+  it("shows the restriction state and filters by access on the server through the URL", async () => {
+    const { router, requests } = open("/admin/projects", { restricted: false, items: [] });
     await screen.findByTestId("admin-projects-table");
     expect(screen.getAllByTestId("admin-projects-row-access").map((cell) => cell.textContent)).toEqual(["Members only", "Open"]);
     await userEvent.selectOptions(screen.getByTestId("admin-projects-access-select"), "open");
     expect(screen.getAllByTestId("admin-projects-row-link").map((link) => link.textContent)).toEqual(["Zephyr"]);
     expect(new URLSearchParams(router.state.location.search).get("access")).toBe("open");
     expect(screen.getByTestId("admin-projects-count").dataset.total).toBe("1");
+    const filtered = requests.filter((request) => request.path === "/v1/projects" && request.query.has("access"));
+    expect(filtered.map((request) => request.query.get("access"))).toEqual(["open"]);
   });
 
   it("searches on the server after typing stops and shows N of M", async () => {

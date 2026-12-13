@@ -75,17 +75,11 @@ test("an admin reads a member's private record through the audited gate; the mem
   const bobPage = await guard.newPage();
   await signIn(bobPage, "bob");
   await bobPage.goto(`/knowledge/note/${noteId}`);
-  const gate = bobPage.getByTestId("knowledge-record-reason-required");
+  // The main stand runs with access.require_reason off (run.mjs checks it), so
+  // the read goes through at once; the reason-required path is strict/reason.spec.ts.
   const read = bobPage.getByTestId("knowledge-record-audited-read");
-  await expect(gate.or(read)).toBeVisible();
-  // `access.require_reason` decides whether the server asks for a reason first.
-  if (await gate.isVisible()) {
-    // With access.require_reason on, the first read is refused until a reason comes.
-    guard.allowConsoleErrors({ url: new RegExp(`/v1/notes/${noteId}$`), text: /4\d\d/, max: 1 });
-    await bobPage.getByTestId("knowledge-record-reason-dialog-input").fill("End-to-end check of the audited read");
-    await bobPage.getByTestId("knowledge-record-reason-dialog-confirm-btn").click();
-  }
   await expect(read).toBeVisible();
+  await expect(bobPage.getByTestId("knowledge-record-reason-required")).toHaveCount(0);
   await expect(bobPage.getByTestId("knowledge-record-body")).toBeVisible();
 
   const carolPage = await guard.newPage();

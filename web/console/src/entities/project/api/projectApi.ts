@@ -82,10 +82,10 @@ export async function listProjectSummaries(api: ApiClient, signal?: AbortSignal)
  * before paging; without `limit` the server answers every match.
  */
 export async function searchProjects(
-  api: ApiClient, query: { q?: string; limit?: number; offset?: number }, signal?: AbortSignal,
+  api: ApiClient, query: { q?: string; access?: "restricted" | "open"; limit?: number; offset?: number }, signal?: AbortSignal,
 ): Promise<{ items: ProjectSummary[]; total: number }> {
   const body = await expectBody(api.GET("/v1/projects", {
-    params: { query: { ...(query.limit !== undefined ? { limit: query.limit } : {}), ...(query.offset ? { offset: query.offset } : {}), ...(query.q ? { q: query.q } : {}) } },
+    params: { query: { ...(query.limit !== undefined ? { limit: query.limit } : {}), ...(query.offset ? { offset: query.offset } : {}), ...(query.q ? { q: query.q } : {}), ...(query.access ? { access: query.access } : {}) } },
     signal,
   }));
   const invalid = () => new InvalidAnswerError("project list");

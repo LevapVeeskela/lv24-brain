@@ -177,7 +177,7 @@ downloads a browser: do not run `npx playwright install`. Without Chrome it stop
 
 ```sh
 cd web/console
-npm run e2e                      # build, stand up, seed --graph-nodes 2000, playwright test, stand down
+npm run e2e                      # build, two stands up and seeded, playwright test, both stands down
 npm run e2e -- --skip-build      # reuse the current console build
 npm run e2e -- -- --grep graph   # options after a second -- go to Playwright
 npm run e2e:typecheck            # type-check the tests (their own tsconfig)
@@ -190,15 +190,30 @@ test is your tree, not a commit.
 
 `npm run e2e` (`e2e/tests/run.mjs`, Node only, no shell syntax):
 
-1. refuses to start when a stand named `e2e` is already up, and refuses `--reporter`, `--trace`
-   and `--video` after the second `--` (they would put typed passwords and tokens on disk);
+1. refuses to start when `status --json` shows anything of a stand named `e2e` or `e2e-strict`
+   (a server, a container or a state file), and refuses `--reporter`, `--trace` and `--video`
+   after the second `--` (they would put typed passwords and tokens on disk);
 2. runs `npm run build` (into the checkout's `dist`, see above);
-3. `stand.mjs up --name e2e --port <free port>` (once more on another port if that one was taken
-   in the meantime), then `seed --name e2e --graph-nodes 2000`;
-4. `playwright test` with `E2E_BASE_URL` and `E2E_CREDS_DIR` (the stand's `creds/` directory);
-5. always `stand.mjs down --name e2e`, also after a failure. The first Ctrl+C stops the running
-   child by its PID and skips to this step; further Ctrl+C are ignored while the stand goes down.
-   If `down` fails, the runner prints the command to take it down by hand.
+3. starts two stands, each on a free port (once more on another port if that one was taken in the
+   meantime), and seeds them:
+   - `e2e`: `up` with no options, so `access.require_reason` is off and access tokens keep the
+     server's lifetime; `seed --graph-nodes 2000`;
+   - `e2e-strict`: `up --access-token-ttl 10 --require-reason`; `seed --graph-nodes 50`;
+   then checks both with `status --json` (up, and the options in effect) and reads their
+   credentials directories with `creds --dir`;
+4. `playwright test` with `E2E_BASE_URL`/`E2E_CREDS_DIR` (main stand) and
+   `E2E_STRICT_URL`/`E2E_STRICT_CREDS_DIR` (strict stand);
+5. always `stand.mjs down` for every stand it started, also after a failure. The first Ctrl+C stops
+   the running child by its PID and skips to this step; further Ctrl+C are ignored while the stands
+   go down. If `down` fails, the runner prints the command to take it down by hand.
+
+**Two stands.** The Playwright project `chrome` runs every spec outside `e2e/tests/strict/` on the
+main stand; the project `strict` runs `e2e/tests/strict/` on the second one. A 10-second token
+lifetime on the main stand would make every other test's console errors depend on when a token
+expires, and switching `--require-reason` on the main stand inside a spec would leave it in reason
+mode for the other specs if the run crashed in between. The second stand has neither problem: it is
+started with both options and taken down at the end, and the main stand's plain `up` always turns
+the setting off (the runner also checks `requireReason: false`).
 
 **When someone else builds from the same tree** (another agent, an editor's build on save), run
 the suite from an exported copy instead, so neither the checkout's `dist` nor its server build is
@@ -208,7 +223,7 @@ finds every path from its own location, so it works the same in the copy.
 
 | Spec | Scenario |
 |---|---|
-| `auth.spec.ts` | Menu per role (viewer, member, admin, super-admin), a forbidden admin URL, sign-out, wrong password, an expired token renewed by one refresh, then the sign-in page without the refresh cookie |
+| `auth.spec.ts` | Menu per role (viewer, member, admin, super-admin), a forbidden admin URL, sign-out, wrong password |
 | `visibility.spec.ts` | S4 acceptance 2: a private note hidden from another member (list, search, URL, API 404) until shared, then found by the same search; an admin's audited read shown on the owner's access page; `cassini` hidden from a non-member (UI, search, API 404) while its member finds it |
 | `graph.spec.ts` | 2,000-node fixture: load, the WebGL layer drew (labels hidden for the check), frame time while zooming, search; the list at 375 px |
 | `settings.spec.ts` | Serial (both tests use one key). An admin is refused (menu, page, forced API write); a super-admin changes `capture.level`, the audit row shows both values, then resets it |
@@ -217,6 +232,8 @@ finds every path from its own location, so it works the same in the copy.
 | `downloads.spec.ts` | Audit CSV (BOM, CRLF, header columns, rows), exchange zip (central directory with `manifest.json`), graph PNG (IHDR size, size floor) and JSON (node and edge counts of the canvas): a real download each |
 | `preferences.spec.ts` | ru and zh load only their chunk, `lang` follows, the theme is set before first paint, reload keeps both, storage holds only those two keys |
 | `adaptive.spec.ts` | 375 px: six pages without horizontal scroll, tables as cards, full-screen dialogs |
+| `strict/expiry.spec.ts` | Strict stand. A real expiry: the page's clock is paused (Playwright's clock) so the proactive refresh does not run, real time passes beyond the lifetime and the server's 30-second leeway, then the next call gets the server's 401, one silent refresh and a successful retry; a second page without the refresh cookie ends on the sign-in page |
+| `strict/reason.spec.ts` | Strict stand. For a private record, a private session and an account's counts of a user created for the test: the admin is asked for a reason, a reason under 10 characters cannot be sent, cancel sends nothing and records nothing, a reason lets the read through, and the owner's access audit holds exactly the rows of that read with the reason |
 
 Every test runs under a shared guard (`support/fixtures.ts`): it fails on any
 `securitypolicyviolation` event and on any console or page error, except the 401 of the first
@@ -225,7 +242,8 @@ route, the text and a maximum count (`{ url, text, max }`); one more match fails
 does a declaration that never matched.
 
 Rules the tests follow: `data-testid` and roles, never interface text (the suite runs in en; only
-`preferences.spec.ts` switches language); no fixed sleeps; tests that write create their own data
+`preferences.spec.ts` switches language); no fixed sleeps, except the one wait for real time to pass
+in `strict/expiry.spec.ts` (the server's clock cannot be moved); tests that write create their own data
 with a unique suffix (the stand is seeded once per run, not per test). Data the console cannot
 create (a note, a proposal, a disposable user) is written through the API with that user's own
 session (`support/api.ts`).

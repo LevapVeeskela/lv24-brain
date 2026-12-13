@@ -1,10 +1,9 @@
 import { DIRECTORY_QUERY_MAX_LENGTH } from "@/shared/config";
-import type { ProjectSummary } from "@/entities/project";
 
 export const PROJECT_ACCESS_FILTERS = ["restricted", "open"] as const;
 export type ProjectAccessFilter = (typeof PROJECT_ACCESS_FILTERS)[number];
 
-/** The projects list's filters, kept in the URL (`q`, `access`). The server searches `q`; `access` is applied here. */
+/** The projects list's filters, kept in the URL (`q`, `access`); the server applies both. */
 export interface ProjectFilters {
   q: string;
   access: ProjectAccessFilter | "";
@@ -24,7 +23,3 @@ export function queryFromProjectFilters(filters: ProjectFilters): Record<string,
 }
 
 export const sameProjectFilters = (a: ProjectFilters, b: ProjectFilters) => a.q === b.q && a.access === b.access;
-
-/** Whether the project passes the access filter (the server has none). */
-export const matchesAccess = (project: Pick<ProjectSummary, "restricted">, access: ProjectAccessFilter | "") =>
-  !access || (access === "restricted") === project.restricted;

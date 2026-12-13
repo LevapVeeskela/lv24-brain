@@ -28,28 +28,28 @@ describe("AdminProjectsStore", () => {
     store.dispose();
   });
 
-  it("with an access filter reads the whole search result once and filters it here", async () => {
-    const { api, requests } = fakeApi(() => json(200, { items: projects(5), total: 5 }));
-    const store = new AdminProjectsStore(api, { q: "", access: "restricted" });
+  it("sends the access filter to the server with q and paging, and keeps its total", async () => {
+    const { api, requests } = fakeApi((request) => {
+      const offset = Number(request.query.get("offset") ?? 0);
+      return json(200, { items: offset === 0 ? projects(PAGE_SIZE) : projects(2, PAGE_SIZE), total: PAGE_SIZE + 2 });
+    });
+    const store = new AdminProjectsStore(api, { q: " ap ", access: "restricted" });
     await store.load();
-    expect(requests[0]?.query.has("limit")).toBe(false);
-    expect(store.list.items.map((item) => item.id)).toEqual(["p0", "p2", "p4"]);
-    expect(store.total).toBe(3);
+    expect(Object.fromEntries(requests[0]?.query ?? [])).toEqual({ q: "ap", access: "restricted", limit: String(PAGE_SIZE) });
+    expect(store.total).toBe(PAGE_SIZE + 2);
+    expect(store.list.hasMore).toBe(true);
+    await store.list.loadMore();
+    expect(Object.fromEntries(requests[1]?.query ?? [])).toEqual({ q: "ap", access: "restricted", limit: String(PAGE_SIZE), offset: String(PAGE_SIZE) });
+    expect(store.list.items).toHaveLength(PAGE_SIZE + 2);
     expect(store.list.hasMore).toBe(false);
     store.dispose();
   });
 
-  it("with an access filter hands out the local matches in pages, reading the server once", async () => {
-    const { api, requests } = fakeApi(() => json(200, { items: projects(2 * PAGE_SIZE + 6), total: 2 * PAGE_SIZE + 6 }));
-    const store = new AdminProjectsStore(api, { q: "", access: "restricted" });
+  it("sends no access parameter without the filter", async () => {
+    const { api, requests } = fakeApi(() => json(200, { items: projects(2), total: 2 }));
+    const store = new AdminProjectsStore(api, { q: "", access: "" });
     await store.load();
-    expect(store.list.items).toHaveLength(PAGE_SIZE);
-    expect(store.total).toBe(PAGE_SIZE + 3);
-    expect(store.list.hasMore).toBe(true);
-    await store.list.loadMore();
-    expect(store.list.items).toHaveLength(PAGE_SIZE + 3);
-    expect(store.list.hasMore).toBe(false);
-    expect(requests).toHaveLength(1);
+    expect(requests[0]?.query.has("access")).toBe(false);
     store.dispose();
   });
 });

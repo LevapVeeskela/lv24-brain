@@ -19,6 +19,11 @@ export class Api {
     return new Api(session.accessToken, session.user.id);
   }
 
+  /** A token the test already holds, e.g. a machine token from an enrolment. */
+  static bearer(token: string, userId: string): Api {
+    return new Api(token, userId);
+  }
+
   /** Any login, e.g. a user a test created; the caller supplies the password. */
   static async signIn(login: string, password: string): Promise<Api> {
     return Api.as(login as Login, password);

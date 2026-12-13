@@ -19,7 +19,14 @@ import path from "node:path";
  *   too); e2e/tests/support/redact-reporter.ts removes them when the test ends.
  *   Keep it in `reporter`; run.mjs refuses a `--reporter` override.
  * - Output stays outside the repository (the OS temp directory).
+ * - Two projects on two stands: "chrome" runs every spec outside
+ *   e2e/tests/strict on the main stand (the server's default access-token
+ *   lifetime, no reason required); "strict" runs e2e/tests/strict on a second
+ *   stand started with `--access-token-ttl 10 --require-reason`. A short
+ *   lifetime on the main stand would make the other tests' console errors
+ *   depend on timing.
  */
+const desktop = { ...devices["Desktop Chrome"], channel: "chrome" as const, viewport: { width: 1280, height: 900 } };
 const outputRoot = path.join(os.tmpdir(), "lv24-brain-console-e2e-output");
 
 export default defineConfig({
@@ -49,5 +56,18 @@ export default defineConfig({
       args: ["--enable-unsafe-swiftshader"],
     },
   },
-  projects: [{ name: "chrome", use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1280, height: 900 } } }],
+  projects: [
+    {
+      name: "chrome",
+      testIgnore: "**/strict/**",
+      metadata: { standUrl: process.env.E2E_BASE_URL, credsDir: process.env.E2E_CREDS_DIR },
+      use: { ...desktop, baseURL: process.env.E2E_BASE_URL },
+    },
+    {
+      name: "strict",
+      testDir: "e2e/tests/strict",
+      metadata: { standUrl: process.env.E2E_STRICT_URL, credsDir: process.env.E2E_STRICT_CREDS_DIR },
+      use: { ...desktop, baseURL: process.env.E2E_STRICT_URL },
+    },
+  ],
 });

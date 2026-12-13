@@ -2,8 +2,9 @@ import { chromium } from "@playwright/test";
 
 /** Fails early with a clear message instead of Playwright's "run npx playwright install" advice. */
 export default async function globalSetup(): Promise<void> {
-  if (!process.env.E2E_BASE_URL || !process.env.E2E_CREDS_DIR) {
-    throw new Error("E2E_BASE_URL and E2E_CREDS_DIR are not set: run the suite with `npm run e2e` (e2e/README.md).");
+  const missing = ["E2E_BASE_URL", "E2E_CREDS_DIR", "E2E_STRICT_URL", "E2E_STRICT_CREDS_DIR"].filter((name) => !process.env[name]);
+  if (missing.length > 0) {
+    throw new Error(`${missing.join(", ")} not set: run the suite with \`npm run e2e\`, which starts both stands (e2e/README.md).`);
   }
   try {
     const browser = await chromium.launch({ channel: "chrome" });

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// `npm run e2e`: build the console, start and seed a stand named "e2e" on a free
-// port, run the Playwright suite against the embedded production build, and
-// always take the stand down. Location-independent: every path comes from this
+// `npm run e2e`: build the console, start and seed two stands on free ports
+// ("e2e" for the main suite, "e2e-strict" with 10-second access tokens and a
+// reason required for admin reads), run the Playwright suite against the
+// embedded production build, and always take both stands down. Location-independent: every path comes from this
 // file's own location, so it works in any checkout or exported copy.
 //
 //   npm run e2e                         # the whole suite
@@ -13,19 +14,27 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const STAND_NAME = "e2e";
-const GRAPH_NODES = "2000";
+/**
+ * The two stands. "e2e" runs every spec outside tests/strict. "e2e-strict"
+ * runs tests/strict: its access tokens live 10 seconds (the stand's minimum;
+ * only set at start) and `access.require_reason` is on. Keeping these on a
+ * stand of their own means the main stand never runs with either, so a crash
+ * cannot leave it in reason mode, and no other test's console errors depend on
+ * a token expiring mid-test. The main stand's plain `up` turns the setting off.
+ */
+const STANDS = [
+  { key: "main", name: "e2e", up: [], seed: ["--graph-nodes", "2000"], urlEnv: "E2E_BASE_URL", credsEnv: "E2E_CREDS_DIR" },
+  { key: "strict", name: "e2e-strict", up: ["--access-token-ttl", "10", "--require-reason"], seed: ["--graph-nodes", "50"],
+    urlEnv: "E2E_STRICT_URL", credsEnv: "E2E_STRICT_CREDS_DIR" },
+];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const consoleDir = path.resolve(here, "..", "..");
 const repoRoot = path.resolve(consoleDir, "..", "..");
 const standScript = path.join(consoleDir, "e2e", "stand", "stand.mjs");
 const playwrightCli = path.join(consoleDir, "node_modules", "@playwright", "test", "cli.js");
-// Same formula as the stand (e2e/stand/lib/config.mjs standNames).
-const standStateDir = path.join(os.tmpdir(), `lv24-brain-console-stand-${STAND_NAME}`);
 
 /** @type {import("node:child_process").ChildProcess | null} */
 let running = null;
@@ -75,14 +84,43 @@ function run(command, args, options = {}) {
   });
 }
 
-/** @param {string[]} args */
-const stand = (args, capture = false) => run(process.execPath, [standScript, ...args, "--name", STAND_NAME], { capture });
+/**
+ * @param {string} name
+ * @param {string[]} args
+ */
+const stand = (name, args, capture = false) => run(process.execPath, [standScript, ...args, "--name", name], { capture });
 
-/** `up` on a free port; once more on a new port if another process took it in the meantime. */
-async function standUp() {
+/**
+ * `status --json` of a stand: the one JSON line the stand prints for scripts.
+ * @param {string} name
+ * @returns {Promise<{up: boolean, pid: number | null, url: string | null, containerState: string, stateDir: string, accessTokenTtl: number, requireReason: boolean | null}>}
+ */
+async function standStatus(name) {
+  const status = await stand(name, ["status", "--json"], true);
+  const line = status.stdout.trim().split(/\r?\n/).pop() ?? "";
+  if (status.code !== 0) throw new Error(`status of the stand "${name}" failed`);
+  return JSON.parse(line);
+}
+
+/**
+ * `creds --dir`: the stand's credentials directory.
+ * @param {string} name
+ */
+async function standCredsDir(name) {
+  const creds = await stand(name, ["creds", "--dir"], true);
+  const dir = creds.stdout.trim().split(/\r?\n/).pop() ?? "";
+  if (creds.code !== 0 || !existsSync(dir)) throw new Error(`the stand "${name}" did not report its credentials directory`);
+  return dir;
+}
+
+/**
+ * `up` on a free port; once more on a new port if another process took it in the meantime.
+ * @param {(typeof STANDS)[number]} spec
+ */
+async function standUp(spec) {
   for (let attempt = 1; ; attempt += 1) {
     const port = await freePort();
-    const up = await stand(["up", "--port", String(port)]);
+    const up = await stand(spec.name, ["up", "--port", String(port), ...spec.up]);
     if (up.code === 0 || attempt === 2 || interrupted || !/port \d+ .* is in use/.test(up.stderr)) return { ...up, port };
     console.error(`e2e: port ${port} was taken before the stand started; trying another`);
   }
@@ -144,9 +182,13 @@ async function main() {
       "the suite keeps only failure screenshots and a redacted error context");
   }
   if (!existsSync(playwrightCli)) throw new Error("@playwright/test is not installed: run `npm ci --ignore-scripts` in web/console");
-  if (existsSync(path.join(standStateDir, "state.json"))) {
-    throw new Error(`a stand named "${STAND_NAME}" is already up (${standStateDir}); take it down first: ` +
-      `node web/console/e2e/stand/stand.mjs down --name ${STAND_NAME}`);
+  for (const spec of STANDS) {
+    // Anything left of an earlier run (a server, a container, a state file) is refused, not reused.
+    const status = await standStatus(spec.name);
+    if (status.up || status.pid !== null || status.url !== null || status.containerState !== "missing") {
+      throw new Error(`a stand named "${spec.name}" is already up or left behind (${status.stateDir}); take it down first: ` +
+        `node web/console/e2e/stand/stand.mjs down --name ${spec.name}`);
+    }
   }
   forwardInterrupts();
 
@@ -156,27 +198,43 @@ async function main() {
   }
   const started = Date.now();
   let code = 1;
+  /** Stands `up` was started for: each is taken down, also after a failure. */
+  const standsUp = [];
   try {
-    const up = await standUp();
-    if (up.code !== 0 || interrupted) return up.code || 130;
-    const seed = await stand(["seed", "--graph-nodes", GRAPH_NODES]);
-    if (seed.code !== 0 || interrupted) return seed.code || 130;
-    const creds = await stand(["creds", "alice"], true);
-    if (interrupted) return 130;
-    const credsFile = creds.stdout.trim().split(/\r?\n/).pop() ?? "";
-    if (creds.code !== 0 || !existsSync(credsFile)) throw new Error("the stand did not report the credentials directory");
-    const env = { ...process.env, E2E_BASE_URL: `http://127.0.0.1:${up.port}`, E2E_CREDS_DIR: path.dirname(credsFile) };
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env };
+    for (const spec of STANDS) {
+      standsUp.push(spec);
+      const up = await standUp(spec);
+      if (up.code !== 0 || interrupted) return up.code || 130;
+      const seed = await stand(spec.name, ["seed", ...spec.seed]);
+      if (seed.code !== 0 || interrupted) return seed.code || 130;
+      const status = await standStatus(spec.name);
+      if (interrupted) return 130;
+      if (!status.up || !status.url) throw new Error(`the stand "${spec.name}" is not up after seeding`);
+      if (spec.key === "strict" && (status.accessTokenTtl !== 10 || status.requireReason !== true)) {
+        throw new Error(`the stand "${spec.name}" runs without its options (accessTokenTtl ${status.accessTokenTtl}, requireReason ${status.requireReason})`);
+      }
+      if (spec.key === "main" && status.requireReason !== false) {
+        throw new Error(`the stand "${spec.name}" must run with access.require_reason off (reads ${status.requireReason})`);
+      }
+      env[spec.urlEnv] = status.url;
+      env[spec.credsEnv] = await standCredsDir(spec.name);
+      if (interrupted) return 130;
+    }
     const suite = await run(process.execPath, [playwrightCli, "test", ...playwrightArgs], { cwd: consoleDir, env });
     code = interrupted ? 130 : suite.code;
   } finally {
     // Always, also after an interrupt or a failed `up` (it may have left a container behind).
     tearingDown = true;
-    const down = await stand(["down"]);
-    if (down.code !== 0) {
-      console.error(`e2e: the stand did not go down; take it down by hand: node web/console/e2e/stand/stand.mjs down --name ${STAND_NAME}`);
-      code = code || down.code;
+    for (const spec of standsUp.reverse()) {
+      const down = await stand(spec.name, ["down"]);
+      if (down.code !== 0) {
+        console.error(`e2e: the stand "${spec.name}" did not go down; take it down by hand: node web/console/e2e/stand/stand.mjs down --name ${spec.name}`);
+        code = code || down.code;
+      }
     }
-    console.log(`e2e: stand and suite took ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    console.log(`e2e: stands and suite took ${((Date.now() - started) / 1000).toFixed(1)} s`);
   }
   return code;
 }
