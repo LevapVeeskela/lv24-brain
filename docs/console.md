@@ -257,11 +257,18 @@ revoked by someone other than its owner cannot be enrolled again.
 
 ### Audit log
 
-<!-- Second pass after server package 5: the CSV export moves to a server-side download link. -->
-
 The server's audit log of changes and security events, filtered by actor, action, entity and
-dates. **Export CSV** saves the rows matching the filters (UTF-8 with a byte-order mark, CRLF
-line ends; cells that look like formulas are protected).
+dates. Each action is shown with a translated label and its raw id (for example
+`settings.changed`); the **Action** filter takes the raw id.
+
+**Export CSV** asks the server for a single-use link for the current filters and hands it to the
+browser's download manager. The link works once and for 15 minutes; **Export CSV** again makes a
+new one and voids your previous unused one. The server builds the file: at most 5,000 events, newest first, and when more match the
+last row is `# truncated`, so narrow the filters to get the rest. The file is UTF-8 with a
+byte-order mark and CRLF line ends, and cells that a spreadsheet would read as formulas are
+protected. Each download is itself recorded in the audit log (`audit.csv_exported`); when that
+record cannot be written the server answers `503` and serves no file: the browser's download
+then fails or holds only that short error answer instead of the CSV. Try again later. See [security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-unreleased-034).
 
 ### Read audit
 
@@ -271,11 +278,26 @@ causes no new audited reads.
 
 ### Server logs
 
-<!-- Second pass after server package 5: log paging, stream resume, gap and reset events. -->
+The newest log lines of this server process, already redacted by the server, filtered by lowest
+level and text, newest at the bottom. **Show older lines** loads the page before the oldest one
+shown. **Follow live** tails the log as it is written; **Pause** holds the view while new lines
+are counted, and **Resume** shows them. **Copy as text** copies what is shown.
 
-Recent server log lines, already redacted by the server, filtered by level and text.
-**Follow live** tails the log as it is written; **Pause** holds the view; **Copy as text** copies
-what is shown. See [deploy.md](deploy.md#server-logs-and-hook-health).
+- **What the view holds.** At most 2,000 lines are on the page; older ones drop off the top and
+  a notice counts them. While paused, at most 1,000 new lines are held; lines beyond that are not
+  kept, and a marker in the list says how many are missing. When the page is full, **Show older
+  lines** is disabled: narrow the filter to read further back.
+- **Resume without duplicates.** After a network drop, or when a hidden tab becomes visible
+  again, the live stream resumes after the last line it received. Lines it could not get are
+  never hidden: a marker counts lines the ring dropped, and a notice counts lines the server
+  skipped because the page fell behind.
+- **Lines the server no longer keeps.** The server keeps recent lines in a ring in memory (lost
+  on restart). When the ring dropped lines before the view received them, a marker in the list
+  says how many.
+- **Server restart.** When the server process changes, the view starts over with the new
+  process's log and shows a notice; lines of two processes are never mixed.
+
+See [deploy.md](deploy.md#server-logs-and-hook-health).
 
 ### Capture health
 
@@ -286,39 +308,68 @@ page cannot show them.
 
 ### Server
 
-<!-- Second pass after server package 5: retention job state. -->
-
 Version, commit, build date, Go version, whether the database answers, the schema version
 against the one this build supports, and readiness with its reason. It is read once and again on
 **Refresh**; it does not poll. A schema that does not match the build is shown as a warning.
+
+- **Retention.** Whether this process runs the retention job (and how often, or that
+  `BRAIN_RETENTION_DISABLED` turned it off), the next run, and the last run: none recorded yet,
+  completed with the rows it deleted per table, or failed with its message (redacted by the server)
+  and the rows deleted before the error. A run skipped because another replica held the retention
+  lock records nothing. In memory mode, or when the database did not answer, the card says that
+  retention is not reported.
+- **Record counts.** Rows per table, counted up to 100,000 per table; "+" means the table holds
+  more. Counts are cached for about 20 seconds and show their age. When the latest pass could not
+  count a table, its earlier count is shown with an "Earlier count" badge; a table this process has
+  not counted yet shows "not counted by this process yet".
 
 ## Super-administration pages
 
 ### Settings
 
-<!-- Second pass after server package 5: setting versions and the 409 write guard. -->
-
 The typed server settings, grouped by area (visibility, capture, reflection, retention,
 datasets, access). Each setting has **Save** and **Use the default**; a confirmation shows the
 old and new value, and settings that weaken a protection carry a warning. Every change is
-written to the audit log. The page is for super-administrators only; an administrator gets "Not
-available for your role". The keys are listed in [deploy.md](deploy.md#server-settings).
+written to the audit log.
+
+Each write carries the version of the setting the page saw when you proposed the change. If
+someone else changed the setting in the meantime, nothing is saved: the dialog names who changed
+it and shows the value on the server next to yours, with **Reload: keep the server's value** and
+**Overwrite with my value**.
+
+The page is for super-administrators only; an administrator gets "Not available for your role".
+The keys are listed in [deploy.md](deploy.md#server-settings).
 
 ### Datasets
 
-<!-- Second pass after server package 5: recipes list and server-side download links. -->
-
 Training-dataset jobs on the server: your own consent, a new job (scope, recipe, format,
 validation share, dry run), the job list (yours or everyone's; everyone's is audited), and per
-job **Download**, cancel and delete. See [datasets.md](datasets.md).
+job **Download**, cancel and delete. The recipes offered are the server's list
+(`GET /v1/datasets/recipes`), and a scope the server does not allow you is disabled; when
+neither is allowed, the page says which capability is missing. **Download** uses a single-use
+link of the server (15 minutes, one download) that only the account that started the job can
+use. See [datasets.md](datasets.md).
 
 ### Export and import
 
-<!-- Second pass after server package 5: export download link and the import plan hash. -->
-
 **Export** writes an LvEF archive of your data, the organisation's or one user's, optionally one
-project, a start date and sessions. **Import** checks the archive first (**Check the archive**)
-and then imports it after a confirmation, with a result report. See [exchange.md](exchange.md).
+project, a start date and sessions. The page asks the server for a single-use link (15 minutes,
+one download) and hands it to the browser's download manager; the link is never shown or kept.
+When the export holds other users' private records and the server requires a reason, the reason
+is asked before the link is made. For an export that reaches beyond your own data, the archive
+limits are also checked before the link is made: one over them is refused with a hint to narrow
+it (one user, one project or a later start day). An export of only your own data is checked when
+it is downloaded: if it is too large, the browser's download fails or holds only the short error
+answer instead of the archive, and the page shows no hint. **Export again** makes a new link and
+voids your previous unused one.
+
+**Import** is two steps. **Check the archive** is a dry run: the server reads the archive and
+answers what it would write, and nothing is written. **Import** then writes it after a
+confirmation, with a result report. The import is bound to that check: if the server's data
+changed since, nothing is written, the page checks the archive again and asks you to confirm
+the new plan. Choosing another file or changing an option drops the check, so it must be run
+again. The rare case where data changes during the import itself is reported with a warning,
+and the summary shows what was applied. See [exchange.md](exchange.md).
 
 ## What the browser keeps
 
@@ -330,18 +381,18 @@ and then imports it after a confirmation, with a result report. See [exchange.md
   `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`:
   no inline scripts or styles, no remote fonts, images or scripts, no framing. The console calls
   only its own origin.
-<!-- Second pass after server package 5: export archives and the audit CSV move to server links. -->
 
-- **Downloads.** CSV, PNG, JSON and export archives are saved from memory through a temporary
-  link that is released after the download. Dataset results are downloaded through a
-  single-use link of the server. Nothing is opened in a new window.
+- **Downloads.** Dataset results, export archives and the audit CSV are downloaded through
+  single-use links of the server (15 minutes, one download, kept in the server's memory, so a
+  restart voids unused ones); the page never shows or stores them. The graph's PNG and JSON are
+  built in the page and saved from memory through a temporary link that is released after the
+  download. Nothing is opened in a new window.
 - **Filters** that survive a reload live in the address, not in storage.
 
 ## Languages, themes, accessibility and phones
 
 - Languages: English, Русский and 中文, switched in the top bar or on the account page. Russian
-  and Chinese are downloaded only when chosen (the strings of the Audit log, Server logs, Server, Settings,
-  Datasets and Export and import pages still ship in all three languages until they are split). Themes: System, Dark and Light. A small same-origin script sets the saved theme
+  and Chinese are downloaded only when chosen. Themes: System, Dark and Light. A small same-origin script sets the saved theme
   before the page is drawn, so a reload does not flash; without JavaScript the system theme is
   used.
 - Accessibility: pages use landmarks, labelled controls, and dialogs that return focus when they
@@ -375,8 +426,6 @@ and then imports it after a confirmation, with a result report. See [exchange.md
   full session transcript.
 - The server-side gaps are listed in [status.md](status.md#known-gaps).
 
-<!-- Second pass after server package 5: re-check this list against status.md. -->
-
 ## For developers
 
 - Layout: `web/console` is a Vite and React application in feature-sliced layers
@@ -389,4 +438,5 @@ and then imports it after a confirmation, with a result report. See [exchange.md
   (`deploy/Dockerfile`) runs only `npm run build`, which is the type check and the Vite build.
 - A local stand (`brain-server` plus Postgres with seeded users) and the end-to-end suite
   (`npm run e2e`, Playwright on the embedded production build) are described in
-  [web/console/e2e/README.md](../web/console/e2e/README.md). The suite is local only.
+  [web/console/e2e/README.md](../web/console/e2e/README.md). The suite is local only; it runs two
+  stands, a plain one and one with a 10-second token lifetime and required reasons.
