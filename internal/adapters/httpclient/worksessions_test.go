@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -394,10 +395,10 @@ func TestCreateSessionOfflineQueuesPutBeforeEvents(t *testing.T) {
 		return front.URL
 	})
 	// Fail every request (not only /events) when down.
-	failAll := false
+	var failAll atomic.Bool
 	targetURL, _ := url.Parse(f.server.url)
 	allDown := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if failAll {
+		if failAll.Load() {
 			hijacker, _ := w.(http.Hijacker)
 			conn, _, _ := hijacker.Hijack()
 			_ = conn.Close()
@@ -412,7 +413,7 @@ func TestCreateSessionOfflineQueuesPutBeforeEvents(t *testing.T) {
 	uploader := NewSessionEventUploader(f.client, newMemoryEventLog(), domain.CaptureMetadata)
 	ctx := context.Background()
 
-	failAll = true
+	failAll.Store(true)
 	sess, created, err := f.client.CreateSession(ctx, newClientSession(t, "native-offline"))
 	var queued *ports.QueuedError
 	if !created || sess.ID == "" || !errors.As(err, &queued) || queued.Kind != ports.OutboxSessionPut {
@@ -428,7 +429,7 @@ func TestCreateSessionOfflineQueuesPutBeforeEvents(t *testing.T) {
 		t.Fatalf("outbox = %+v %v", entries, err)
 	}
 
-	failAll = false
+	failAll.Store(false)
 	for _, entry := range entries {
 		if err := f.client.SendOutbox(ctx, entry); err != nil {
 			t.Fatalf("replay %s (%s): %v", entry.ID, entry.Kind, err)
