@@ -55,6 +55,9 @@ index stays at schema **14** and the MCP profile stays at **21** tools.
   on a fresh store failed with a sharing violation on Windows; a write that
   loses to another process now succeeds when the file already holds acceptable
   content. The prompts ignore file is written atomically.
+- **Concurrent proposal reads on Windows.** Proposal reads retry briefly when
+  a sharing violation occurs during atomic replacement, so parallel reopen
+  and promote calls can reach the proposal lock and check its current state.
 
 ### Roles and capabilities
 

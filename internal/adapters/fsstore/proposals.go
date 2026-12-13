@@ -926,7 +926,7 @@ func renderProposalBody(proposal domain.Proposal) string {
 // a complete record or a content-free error. Optional provenance timestamps
 // are parsed leniently so a hand edit cannot hide the record.
 func readProposalFile(path string) (domain.Proposal, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readFileRetry(path)
 	if err != nil {
 		return domain.Proposal{}, proposalReadError(err)
 	}
