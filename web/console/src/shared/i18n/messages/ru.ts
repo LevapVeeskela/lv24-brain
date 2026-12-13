@@ -1,26 +1,26 @@
-import { homeRu } from "./parts/home";
-import { knowledgeRu } from "./parts/knowledge";
-import { recordRu } from "./parts/record";
-import { graphRu } from "./parts/graph";
-import { takeawaysRu } from "./parts/takeaways";
-import { inboxRu } from "./parts/inbox";
-import { workSessionRu } from "./parts/workSession";
-import { machineRu } from "./parts/machine";
-import { sessionsRu } from "./parts/sessions";
-import { machinesRu } from "./parts/machines";
-import { tokensRu } from "./parts/tokens";
-import { accountRu } from "./parts/account";
-import { accessRu } from "./parts/access";
-import { userRu } from "./parts/user";
-import { projectRu } from "./parts/project";
-import { adminUsersRu } from "./parts/adminUsers";
-import { adminMachinesRu } from "./parts/adminMachines";
-import { adminProjectsRu } from "./parts/adminProjects";
-import { adminSessionsRu } from "./parts/adminSessions";
+import { homeRu } from "./parts/ru/home";
+import { knowledgeRu } from "./parts/ru/knowledge";
+import { recordRu } from "./parts/ru/record";
+import { graphRu } from "./parts/ru/graph";
+import { takeawaysRu } from "./parts/ru/takeaways";
+import { inboxRu } from "./parts/ru/inbox";
+import { workSessionRu } from "./parts/ru/workSession";
+import { machineRu } from "./parts/ru/machine";
+import { sessionsRu } from "./parts/ru/sessions";
+import { machinesRu } from "./parts/ru/machines";
+import { tokensRu } from "./parts/ru/tokens";
+import { accountRu } from "./parts/ru/account";
+import { accessRu } from "./parts/ru/access";
+import { userRu } from "./parts/ru/user";
+import { projectRu } from "./parts/ru/project";
+import { adminUsersRu } from "./parts/ru/adminUsers";
+import { adminMachinesRu } from "./parts/ru/adminMachines";
+import { adminProjectsRu } from "./parts/ru/adminProjects";
+import { adminSessionsRu } from "./parts/ru/adminSessions";
 import { adminAuditRu } from "./parts/adminAudit";
-import { adminAccessAuditRu } from "./parts/adminAccessAudit";
+import { adminAccessAuditRu } from "./parts/ru/adminAccessAudit";
 import { adminLogsRu } from "./parts/adminLogs";
-import { adminCaptureRu } from "./parts/adminCapture";
+import { adminCaptureRu } from "./parts/ru/adminCapture";
 import { adminHealthRu } from "./parts/adminHealth";
 import { adminSettingsRu } from "./parts/adminSettings";
 import { adminDatasetsRu } from "./parts/adminDatasets";
@@ -41,6 +41,9 @@ export const ru: Messages = {
   "app.userMenu": "Учётная запись",
   "app.language": "Язык",
   "app.theme": "Тема",
+  "app.languageLoading": "Загрузка: {language}…",
+  "app.languageFailed": "Не удалось загрузить язык {language}. Страница остаётся на текущем языке. Возможно, консоль обновилась: перезагрузите страницу.",
+  "app.languageReload": "Перезагрузить страницу",
   "app.devPrincipal": "Заглушка разработки: {role}",
   "theme.system": "Как в системе",
   "theme.dark": "Тёмная",

@@ -1,26 +1,26 @@
-import { homeZh } from "./parts/home";
-import { knowledgeZh } from "./parts/knowledge";
-import { recordZh } from "./parts/record";
-import { graphZh } from "./parts/graph";
-import { takeawaysZh } from "./parts/takeaways";
-import { inboxZh } from "./parts/inbox";
-import { workSessionZh } from "./parts/workSession";
-import { machineZh } from "./parts/machine";
-import { sessionsZh } from "./parts/sessions";
-import { machinesZh } from "./parts/machines";
-import { tokensZh } from "./parts/tokens";
-import { accountZh } from "./parts/account";
-import { accessZh } from "./parts/access";
-import { userZh } from "./parts/user";
-import { projectZh } from "./parts/project";
-import { adminUsersZh } from "./parts/adminUsers";
-import { adminMachinesZh } from "./parts/adminMachines";
-import { adminProjectsZh } from "./parts/adminProjects";
-import { adminSessionsZh } from "./parts/adminSessions";
+import { homeZh } from "./parts/zh/home";
+import { knowledgeZh } from "./parts/zh/knowledge";
+import { recordZh } from "./parts/zh/record";
+import { graphZh } from "./parts/zh/graph";
+import { takeawaysZh } from "./parts/zh/takeaways";
+import { inboxZh } from "./parts/zh/inbox";
+import { workSessionZh } from "./parts/zh/workSession";
+import { machineZh } from "./parts/zh/machine";
+import { sessionsZh } from "./parts/zh/sessions";
+import { machinesZh } from "./parts/zh/machines";
+import { tokensZh } from "./parts/zh/tokens";
+import { accountZh } from "./parts/zh/account";
+import { accessZh } from "./parts/zh/access";
+import { userZh } from "./parts/zh/user";
+import { projectZh } from "./parts/zh/project";
+import { adminUsersZh } from "./parts/zh/adminUsers";
+import { adminMachinesZh } from "./parts/zh/adminMachines";
+import { adminProjectsZh } from "./parts/zh/adminProjects";
+import { adminSessionsZh } from "./parts/zh/adminSessions";
 import { adminAuditZh } from "./parts/adminAudit";
-import { adminAccessAuditZh } from "./parts/adminAccessAudit";
+import { adminAccessAuditZh } from "./parts/zh/adminAccessAudit";
 import { adminLogsZh } from "./parts/adminLogs";
-import { adminCaptureZh } from "./parts/adminCapture";
+import { adminCaptureZh } from "./parts/zh/adminCapture";
 import { adminHealthZh } from "./parts/adminHealth";
 import { adminSettingsZh } from "./parts/adminSettings";
 import { adminDatasetsZh } from "./parts/adminDatasets";
@@ -41,6 +41,9 @@ export const zh: Messages = {
   "app.userMenu": "账户",
   "app.language": "语言",
   "app.theme": "主题",
+  "app.languageLoading": "正在加载{language}…",
+  "app.languageFailed": "无法加载{language}。页面保持当前语言。控制台可能已更新：请重新加载页面。",
+  "app.languageReload": "重新加载页面",
   "app.devPrincipal": "开发桩身份：{role}",
   "theme.system": "跟随系统",
   "theme.dark": "深色",

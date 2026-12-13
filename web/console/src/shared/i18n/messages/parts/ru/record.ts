@@ -1,0 +1,27 @@
+import type { recordEn } from "../record";
+
+export const recordRu = {
+  "record.kind.note": "Заметка",
+  "record.kind.decision": "Решение",
+  "record.kind.attempt": "Попытка",
+  "record.kind.handoff": "Передача",
+  "record.kinds.note": "Заметки",
+  "record.kinds.decision": "Решения",
+  "record.kinds.attempt": "Попытки",
+  "record.kinds.handoff": "Передачи",
+  "record.visibility.private": "Личная",
+  "record.visibility.project": "Проект",
+  "record.visibility.org": "Организация",
+  "record.visibility.privateMeaning": "Только владелец и администраторы (каждое чтение администратором записывается и видно владельцу).",
+  "record.visibility.projectMeaning": "Все, кто может читать проект.",
+  "record.visibility.orgMeaning": "Все вошедшие пользователи, независимо от списка доступа проекта.",
+  "record.field.context": "Контекст",
+  "record.field.alternatives": "Альтернативы",
+  "record.field.consequences": "Последствия",
+  "record.field.evidence": "Подтверждения",
+  "record.field.hypothesis": "Гипотеза",
+  "record.field.result": "Результат",
+  "record.field.reason": "Причина",
+  "record.field.nextAction": "Следующий шаг",
+  "record.field.gitContext": "Контекст git",
+} as const satisfies Record<keyof typeof recordEn, string>;

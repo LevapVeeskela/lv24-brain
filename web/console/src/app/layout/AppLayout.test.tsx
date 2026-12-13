@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadAllLocales } from "@/shared/i18n/testing";
 import { renderStatic } from "@/shared/lib/testing";
 import { ForbiddenState } from "./AppLayout";
+
+beforeAll(loadAllLocales);
 
 describe("forbidden state", () => {
   it("renders the API's 403 as not available for the role", () => {

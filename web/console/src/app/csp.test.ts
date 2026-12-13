@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { assetProblems, cspProblems, DOWNLOAD_CHUNK_ALLOWANCE } from "../../scripts/scan-build.mjs";
+import { assetProblems, classicScriptProblems, cspProblems, DOWNLOAD_CHUNK_ALLOWANCE } from "../../scripts/scan-build.mjs";
 
 /**
  * The server sends: default-src 'self'; script-src 'self'; style-src 'self';
@@ -112,5 +112,25 @@ describe("Content-Security-Policy compatibility", () => {
       .filter((file) => OBJECT_URL.test(readFileSync(file, "utf8")))
       .map((file) => file.slice(ROOT.length + 1).replace(/\\/g, "/"));
     expect(callers).toEqual(["src/shared/lib/download.ts"]);
+  });
+});
+
+describe("theme boot script in the built index.html (scan-build)", () => {
+  const boot = '<script src="/assets/theme-boot-AbC1.js"></script>';
+  const entry = '<script type="module" crossorigin src="/assets/index-x.js"></script>';
+  const tiny = () => "document.documentElement.setAttribute('data-theme','dark');";
+
+  it("accepts one small theme boot before the module entry", () => {
+    expect(classicScriptProblems(`<head>${boot}${entry}</head>`, tiny)).toEqual([]);
+  });
+
+  it("reports any other classic script, a missing or repeated boot, a late or large one", () => {
+    expect(classicScriptProblems(`<head>${boot}<script src="/assets/x.js"></script>${entry}</head>`, tiny)).toContain("classic script other than the theme boot: /assets/x.js");
+    expect(classicScriptProblems(`<head>${entry}</head>`, tiny)).toContain("theme boot script missing");
+    expect(classicScriptProblems(`<head>${boot}${boot}${entry}</head>`, tiny)).toContain("theme boot script repeated");
+    expect(classicScriptProblems(`<head>${entry}${boot}</head>`, tiny)).toContain("theme boot script after a module script");
+    expect(classicScriptProblems(`<head>${boot}${entry}</head>`, () => "x".repeat(2000))[0]).toMatch(/2000 bytes/);
+    expect(classicScriptProblems(`<head>${boot}${entry}</head>`, () => "fetch('/v1/x')")).toContain("theme boot script does more than set the theme");
+    expect(classicScriptProblems(`<head>${boot}${entry}</head>`, () => null)[0]).toMatch(/is missing/);
   });
 });

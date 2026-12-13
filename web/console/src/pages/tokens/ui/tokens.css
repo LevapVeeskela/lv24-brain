@@ -1,7 +1,7 @@
 .tokens-create { display: grid; gap: var(--space-3); }
 .tokens-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
 .tokens-choices { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); margin: 0; display: grid; gap: var(--space-2); min-width: 0; }
-.tokens-choice { display: flex; gap: var(--space-2); align-items: center; overflow-wrap: anywhere; }
+.tokens-choice { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-min); overflow-wrap: anywhere; cursor: pointer; }
 .tokens-form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 .tokens-form .error-state { grid-column: 1 / -1; }
 .tokens-results { display: grid; gap: var(--space-3); }

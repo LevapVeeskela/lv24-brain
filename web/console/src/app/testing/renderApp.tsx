@@ -42,12 +42,14 @@ export interface RenderAppOptions {
   gateway?: SessionGateway;
   /** The client pages get (default: one that refuses every request). */
   api?: ApiClient;
+  /** Language and theme (default: en, memory storage, the real dictionaries). */
+  preferences?: PreferencesStore;
 }
 
-export function renderApp({ path = "/", role = "member", gateway, api }: RenderAppOptions = {}) {
+export function renderApp({ path = "/", role = "member", gateway, api, preferences: given }: RenderAppOptions = {}) {
   const session = new SessionStore(gateway ?? new InMemorySessionGateway(role ? principalFor(role) : null));
   void session.bootstrap();
-  const preferences = new PreferencesStore(memoryStorage(), document.documentElement, "en");
+  const preferences = given ?? new PreferencesStore(memoryStorage(), document.documentElement, "en");
   const router = createMemoryRouter(buildRoutes(), { initialEntries: [path] });
   const view = render(<AppRoot services={{ session, preferences, api: api ?? createApiClient({ baseUrl: "http://console.example.test", fetch: noNetwork }), devStub: false }} router={router} />);
   return { ...view, router, session, preferences };

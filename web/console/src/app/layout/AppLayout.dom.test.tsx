@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { loadAllLocales } from "@/shared/i18n/testing";
 import { NetworkError } from "@/shared/api";
 import { setViewport, useDom } from "@/shared/lib/testing/dom";
-import { principalFor, renderApp } from "../testing/renderApp";
+import { PreferencesStore } from "../model/PreferencesStore";
+import { memoryStorage, principalFor, renderApp } from "../testing/renderApp";
+
+beforeAll(loadAllLocales);
 
 useDom(1280);
 
@@ -78,6 +82,52 @@ describe("AppLayout gate (behaviour)", () => {
     await userEvent.selectOptions(screen.getByTestId("app-theme-select"), "light");
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect([preferences.locale, preferences.theme]).toEqual(["ru", "light"]);
+  });
+});
+
+describe("route title, focus and language download (behaviour)", () => {
+  it("titles the document after the route, in the current language", async () => {
+    const { router } = renderApp({ role: "member", path: "/sessions" });
+    await page("app-shell");
+    await waitFor(() => expect(document.title).toBe("Sessions — LV24 Brain"));
+    await act(() => router.navigate("/tokens"));
+    await waitFor(() => expect(document.title).toMatch(/ — LV24 Brain$/));
+    expect(document.title).not.toBe("Sessions — LV24 Brain");
+    await userEvent.selectOptions(screen.getByTestId("app-locale-select"), "ru");
+    await waitFor(() => expect(document.title).toMatch(/[А-я]/));
+  });
+
+  it("moves focus to main after a navigation from the menu", async () => {
+    renderApp({ role: "member", path: "/" });
+    await page("home-dashboard-page-root");
+    await userEvent.click(screen.getByTestId("nav-sessions-link"));
+    await page("sessions-list-page-root");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("app-main")));
+  });
+
+  it("a language that fails to download leaves the page as it was and says so once", async () => {
+    const preferences = new PreferencesStore(memoryStorage(), document.documentElement, "en", {
+      isLoaded: (locale) => locale === "en",
+      load: () => Promise.reject(new Error("offline")),
+    });
+    renderApp({ role: "member", path: "/", preferences });
+    await page("app-shell");
+    await userEvent.selectOptions(screen.getByTestId("app-locale-select"), "zh");
+    const text = "中文 could not be loaded. The page stays in the current language. The console may have been updated: reload the page to get it.";
+    await waitFor(() => expect(screen.getByTestId("feedback-channel").textContent).toContain(text));
+    expect(screen.getByTestId("feedback-live-assertive").textContent).toBe(text);
+    expect(document.documentElement.lang).toBe("en");
+    expect((screen.getByTestId("app-locale-select") as HTMLSelectElement).value).toBe("en");
+    expect(screen.getByTestId("app-sign-out-btn").textContent).toBe("Sign out");
+    expect(screen.getByTestId("feedback-channel").querySelectorAll("[data-variant=error]")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Reload the page" })).toHaveLength(1);
+    // A new attempt takes the old message away.
+    await userEvent.selectOptions(screen.getByTestId("app-locale-select"), "ru");
+    await waitFor(() => expect(screen.getByTestId("feedback-channel").querySelectorAll("[data-variant=error]")).toHaveLength(1));
+    expect(screen.getByTestId("feedback-channel").textContent).toContain("Русский could not be loaded");
+    expect(screen.getByTestId("feedback-channel").textContent).not.toContain("中文 could not be loaded");
+    // The second failure offers the reload again.
+    expect(screen.getAllByRole("button", { name: "Reload the page" })).toHaveLength(1);
   });
 });
 

@@ -1,0 +1,27 @@
+import type { recordEn } from "../record";
+
+export const recordZh = {
+  "record.kind.note": "笔记",
+  "record.kind.decision": "决策",
+  "record.kind.attempt": "尝试",
+  "record.kind.handoff": "交接",
+  "record.kinds.note": "笔记",
+  "record.kinds.decision": "决策",
+  "record.kinds.attempt": "尝试",
+  "record.kinds.handoff": "交接",
+  "record.visibility.private": "私有",
+  "record.visibility.project": "项目",
+  "record.visibility.org": "组织",
+  "record.visibility.privateMeaning": "仅所有者和管理员可见（每次管理员读取都会被记录并向所有者显示）。",
+  "record.visibility.projectMeaning": "所有可以读取该项目的人。",
+  "record.visibility.orgMeaning": "所有已登录用户，不受项目访问列表限制。",
+  "record.field.context": "背景",
+  "record.field.alternatives": "备选方案",
+  "record.field.consequences": "后果",
+  "record.field.evidence": "证据",
+  "record.field.hypothesis": "假设",
+  "record.field.result": "结果",
+  "record.field.reason": "原因",
+  "record.field.nextAction": "下一步",
+  "record.field.gitContext": "Git 上下文",
+} as const satisfies Record<keyof typeof recordEn, string>;

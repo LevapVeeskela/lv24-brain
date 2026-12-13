@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadAllLocales } from "@/shared/i18n/testing";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderRoutes } from "@/entities/session/testing";
 import { apiError, fakeApi, json, type FakeHandler } from "@/shared/api/testing/fakeApi";
 import { useDom } from "@/shared/lib/testing/dom";
 import { AccountPage } from "./AccountPage";
+
+beforeAll(loadAllLocales);
 
 useDom();
 

@@ -254,7 +254,7 @@ function SessionLink({ id }: { id: string }) {
 function EvidenceList({ items }: { items: readonly TakeawayEvidence[] }) {
   const { t } = useI18n();
   return (
-    <section className="takeaways-evidence" aria-label={t("takeaways.evidence")}>
+    <section className="takeaways-evidence">
       <h3>{t("takeaways.evidence")}</h3>
       <ul>
         {items.map((item) => (

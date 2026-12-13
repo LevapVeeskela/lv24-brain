@@ -1,11 +1,11 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { observer } from "mobx-react-lite";
 import { useI18n } from "@/shared/i18n";
 import { Button, describedBy, Field, InlineError, Input, Select } from "@/shared/ui";
 import { saveBlob } from "@/shared/lib";
 import { exportFileName } from "../lib/download";
 import { MAX_DEPTH } from "../model/graphModel";
-import type { GraphStore } from "../model/GraphStore";
+import { SEARCH_URL_DEBOUNCE_MS, type GraphStore } from "../model/GraphStore";
 import { KindLabel, projectName } from "./NodeDetails";
 
 export interface GraphControlsProps {
@@ -33,6 +33,14 @@ export const GraphControls = observer(function GraphControls({ store, write, com
   const projects = model?.projects ?? [];
   const matches = store.matches;
   const [exportError, setExportError] = useState<string | null>(null);
+  const searching = query.q.trim() !== "";
+  // The match count is announced once typing pauses, not on every keystroke.
+  const [announced, setAnnounced] = useState("");
+  const matchText = searching ? t("graph.filters.matches", { count: matches.length }) : "";
+  useEffect(() => {
+    const timer = setTimeout(() => setAnnounced(matchText), SEARCH_URL_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [matchText]);
   const dateErrors = store.dateErrors;
   const dateError = (problem: typeof dateErrors.since) => (problem === null ? undefined : t(`graph.filters.date.${problem}`));
 
@@ -106,9 +114,11 @@ export const GraphControls = observer(function GraphControls({ store, write, com
             placeholder={t("graph.filters.searchPlaceholder")} aria-controls={`${id}-results`}
             onKeyDown={onSearchKey} onChange={(event) => store.setSearch(event.target.value, commit)} />
         </Field>
-        {query.q.trim() !== "" && (
-          <div id={`${id}-results`} className="graph-search-results" data-testid="graph-search-results" aria-live="polite">
-            <p className="muted">{t("graph.filters.matches", { count: matches.length })}</p>
+        <p className="sr-only" role="status" data-testid="graph-search-status">{announced}</p>
+        {/* Always present, so the input's aria-controls resolves; empty and hidden without a query. */}
+        <div id={`${id}-results`} className="graph-search-results" data-testid="graph-search-results" hidden={!searching}>
+          {searching && <>
+            <p className="muted">{matchText}</p>
             {matches.length > 1 && (
               <ul>
                 {matches.map((node) => (
@@ -124,8 +134,8 @@ export const GraphControls = observer(function GraphControls({ store, write, com
                 {t("graph.filters.showHit", { label: matches[0].label })}
               </Button>
             )}
-          </div>
-        )}
+          </>}
+        </div>
       </div>
       <div className="graph-control-row graph-toggles">
         <label className="graph-check">

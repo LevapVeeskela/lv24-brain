@@ -10,6 +10,7 @@ import { Badge, Button } from "@/shared/ui";
 import type { BadgeTone } from "@/shared/ui";
 import { BrandMark, CloseIcon, MenuIcon } from "./icons";
 import { navView } from "./navState";
+import { useRouteTitle } from "./useRouteTitle";
 
 /** The role badge next to the user name. */
 const ROLE_TONE: Record<Principal["role"], BadgeTone> = {
@@ -29,6 +30,27 @@ export interface AppShellProps {
   /** Initial state of the tablet/phone toggle (tests). */
   initialNavOpen?: boolean;
   children: ReactNode;
+}
+
+/** How long a route change waits for the element its URL hash names. */
+const ANCHOR_WAIT_MS = 5000;
+
+function focusAnchor(anchor: HTMLElement): void {
+  if (!anchor.matches("a[href], button, input, select, textarea, [tabindex]")) anchor.setAttribute("tabindex", "-1");
+  anchor.focus();
+  anchor.scrollIntoView?.({ block: "start" });
+}
+
+/** The element a URL hash names (`#machines`), if the page has it. */
+function anchorTarget(hash: string): HTMLElement | null {
+  if (hash.length < 2) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(hash.slice(1));
+  } catch {
+    return null;
+  }
+  return document.getElementById(id);
 }
 
 export function AppShell({
@@ -55,6 +77,39 @@ export function AppShell({
   const closeTarget = useRef<"toggle" | "main">("toggle");
   const drawerOpen = view.mode === "drawer" && view.visible;
   const wasDrawerOpen = useRef(drawerOpen);
+  const shownPath = useRef(location.pathname);
+  useRouteTitle();
+
+  // A route change moves focus to main (WCAG 2.4.3), so keyboard and screen reader users start
+  // at the new page; a page that focused something of its own on mount keeps it. The drawer's
+  // own close (below) does this on phones.
+  useEffect(() => {
+    if (shownPath.current === location.pathname) return;
+    shownPath.current = location.pathname;
+    const main = mainRef.current;
+    const active = document.activeElement;
+    if (!main || view.mode === "drawer" || (active && active !== document.body && main.contains(active) && active !== main)) return;
+    const anchor = anchorTarget(location.hash);
+    if (anchor) {
+      focusAnchor(anchor);
+      return undefined;
+    }
+    main.focus({ preventScroll: true });
+    if (location.hash.length < 2) return undefined;
+    // The named element may come with the page's data: focus it when it appears, unless focus moved on.
+    const watcher = new MutationObserver(() => {
+      const late = anchorTarget(location.hash);
+      if (!late) return;
+      watcher.disconnect();
+      if (document.activeElement === main) focusAnchor(late);
+    });
+    watcher.observe(main, { childList: true, subtree: true });
+    const stop = setTimeout(() => watcher.disconnect(), ANCHOR_WAIT_MS);
+    return () => {
+      watcher.disconnect();
+      clearTimeout(stop);
+    };
+  }, [location.pathname, location.hash, view.mode]);
 
   // A navigation on a phone closes the drawer; Escape closes it too.
   useEffect(() => {

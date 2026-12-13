@@ -52,8 +52,9 @@ function open(path: string, items: unknown[] | ((query: URLSearchParams) => unkn
 }
 
 /** The promotion route answering a new note. */
+/** Promotion answers for the proposal in the path (the server echoes the promoted proposal). */
 const promotes: FakeHandler = (request) => request.path.endsWith("/promotion")
-  ? json(201, { proposal: proposal("p1", { status: "promoted", promotedRecordId: "note_9" }), record: { kind: "note", id: "note_9", projectId: "apollo", reviewed: true }, already: false })
+  ? json(201, { proposal: proposal(/\/v1\/proposals\/([^/]+)\//.exec(request.path)?.[1] ?? "p1", { status: "promoted", promotedRecordId: "note_9" }), record: { kind: "note", id: "note_9", projectId: "apollo", reviewed: true }, already: false })
   : undefined;
 
 describe("proposals page", () => {

@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { loadAllLocales } from "@/shared/i18n/testing";
 import { ApiError, NetworkError, describeError, toApiError } from "../api/errors";
 import { renderStatic } from "../lib/testing";
 import { ErrorState, errorText } from "./ErrorState";
+
+beforeAll(loadAllLocales);
 
 const envelope = (status: number, retry?: string) => toApiError(status, { error: { code: "some_code", message: "field name is required" } }, retry);
 

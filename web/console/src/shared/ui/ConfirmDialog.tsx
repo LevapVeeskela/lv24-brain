@@ -59,10 +59,11 @@ export function ConfirmDialog({
     restoreFocusIfConnected(target);
   }, [open]);
 
+  // Unmounted while open: focus goes back to the trigger. The ref is kept, not cleared: under
+  // StrictMode (development) React runs this cleanup and the effects once more on the same
+  // instance, the dialog is still open then, so the trigger would not be captured again.
   useEffect(() => () => {
-    const target = restoreFocusRef.current;
-    restoreFocusRef.current = null;
-    restoreFocusIfConnected(target);
+    restoreFocusIfConnected(restoreFocusRef.current);
   }, []);
 
   const classes = ["dialog", fullScreen ? "dialog-fullscreen" : "", className].filter(Boolean).join(" ");

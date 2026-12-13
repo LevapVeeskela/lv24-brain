@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { assertSafeOutDir, resolveOutDir, writeBuildMarker } from "./scripts/out-dir.mjs";
@@ -24,8 +25,36 @@ function outputGuard(dir: string): Plugin {
   };
 }
 
+/** Source of the theme boot script; the build emits it as assets/theme-boot-<hash>.js. */
+const THEME_BOOT = fileURLToPath(new URL("./src/app/boot/theme-boot.js", import.meta.url));
+const THEME_BOOT_PREFIX = "assets/theme-boot-";
+
+/**
+ * The only classic script: put first in <head>, it sets data-theme from the
+ * stored choice before the first paint (no inline script under the CSP).
+ * Build: a hashed asset of this origin (scripts/scan-build.mjs keeps it the
+ * only classic script and small). Dev: the source file as is.
+ */
+function themeBoot(): Plugin {
+  return {
+    name: "brain-console-theme-boot",
+    buildStart() {
+      if (this.meta.watchMode) return;
+      this.emitFile({ type: "asset", name: "theme-boot.js", source: readFileSync(THEME_BOOT, "utf8") });
+    },
+    transformIndexHtml(html, ctx) {
+      const emitted = ctx.bundle ? Object.keys(ctx.bundle).find((name) => name.startsWith(THEME_BOOT_PREFIX)) : undefined;
+      if (ctx.bundle && !emitted) throw new Error("theme boot script was not emitted");
+      const tag = `<script src="${emitted ? `/${emitted}` : "/src/app/boot/theme-boot.js"}"></script>`;
+      const charset = '<meta charset="UTF-8" />';
+      if (!html.includes(charset)) throw new Error("index.html lost its charset meta");
+      return html.replace(charset, `${charset}\n    ${tag}`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), outputGuard(outDir)],
+  plugins: [react(), outputGuard(outDir), themeBoot()],
   base: "/",
   clearScreen: false,
   resolve: {

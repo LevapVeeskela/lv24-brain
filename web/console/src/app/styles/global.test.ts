@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(new URL("./global.css", import.meta.url), "utf8");
@@ -8,12 +10,12 @@ const tokenPart = css.slice(0, markerAt);
 const body = css.slice(markerAt + MARKER.length);
 
 /** Custom properties declared in the block that starts at `selector`. */
-function block(selector: string): Map<string, string> {
-  const start = tokenPart.indexOf(selector);
+function block(selector: string, source = tokenPart): Map<string, string> {
+  const start = source.indexOf(selector);
   if (start < 0) throw new Error(`no block ${selector}`);
-  const open = tokenPart.indexOf("{", start);
-  const close = tokenPart.indexOf("}", open);
-  const text = tokenPart.slice(open + 1, close);
+  const open = source.indexOf("{", start);
+  const close = source.indexOf("}", open);
+  const text = source.slice(open + 1, close);
   return new Map([...text.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((match) => [match[1] ?? "", (match[2] ?? "").trim()]));
 }
 
@@ -113,8 +115,104 @@ describe("design tokens", () => {
     expect(code).toContain("forced-colors");
   });
 
+  it("grows controls to 44 px on touch screens", () => {
+    expect(tokenPart).toMatch(/@media \(pointer: coarse\) \{\s*:root \{ --control-min: 44px; \}/);
+  });
+
   it("styles a visible focus ring and the skip link", () => {
     expect(body).toContain(":focus-visible { outline: 2px solid var(--accent)");
     expect(body).toContain(".skip-link:focus");
+  });
+});
+
+const SRC = fileURLToPath(new URL("../../", import.meta.url));
+
+function cssFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return cssFiles(path);
+    return entry.name.endsWith(".css") ? [path] : [];
+  });
+}
+
+const sheets = cssFiles(SRC).map((path) => ({ name: relative(SRC, path).replaceAll("\\", "/"), css: readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "") }));
+const SURFACES = ["--canvas", "--surface", "--surface-hover", "--inset"];
+/** Text tokens made for one fill only. */
+const ON_FILL: Record<string, string[]> = { "--text-on-accent": ["--accent", "--accent-hover"], "--text-on-danger": ["--danger"] };
+
+/** `var(--token)` or `var(--token, fallback)`: the token is what the theme sets. */
+const VAR = String.raw`var\((--[\w-]+)(?:\s*,[^)]*)?\)`;
+const TEXT_COLOR = new RegExp(String.raw`(?:^|[;\s])color:\s*${VAR}`);
+const FILL_COLOR = new RegExp(String.raw`background(?:-color)?:\s*${VAR}`);
+
+/** `color` and `background` tokens of every rule in every stylesheet. */
+function usedColors(): { pairs: Map<string, string[]>; texts: Set<string> } {
+  const pairs = new Map<string, string[]>();
+  const texts = new Set<string>();
+  for (const { name, css } of sheets) {
+    for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const declarations = rule[2] ?? "";
+      const text = TEXT_COLOR.exec(declarations)?.[1];
+      const fill = FILL_COLOR.exec(declarations)?.[1];
+      if (text) texts.add(text);
+      if (text && fill) pairs.set(`${text} on ${fill}`, [...(pairs.get(`${text} on ${fill}`) ?? []), `${name} ${(rule[1] ?? "").trim()}`]);
+    }
+  }
+  return { pairs, texts };
+}
+
+describe("contrast of the colours the stylesheets use", () => {
+  const { pairs, texts } = usedColors();
+  const graph = sheets.find((sheet) => sheet.name === "widgets/graph/ui/graph.css")?.css ?? "";
+  const themes = [
+    ["dark", new Map([...dark, ...block(".graph-widget {", graph)])],
+    ["light", new Map([...dark, ...light, ...block(':root[data-theme="light"] .graph-widget', graph)])],
+  ] as const;
+
+  it("finds the rules (guards the parser)", () => {
+    expect(sheets.length).toBeGreaterThan(20);
+    expect(pairs.size).toBeGreaterThanOrEqual(10);
+    expect(texts.size).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each(themes)("%s theme: every color/background pair set in one rule has 4.5:1", (_name, tokens) => {
+    for (const [pair, where] of pairs) {
+      const [text = "", , fill = ""] = pair.split(" ");
+      expect(contrast(tokens, text, fill), `${pair} (${where[0]})`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(themes)("%s theme: every text colour has 4.5:1 on every page surface it can inherit", (_name, tokens) => {
+    for (const text of texts) {
+      const fills = ON_FILL[text];
+      if (fills) {
+        const misuse = [...pairs.keys()].filter((pair) => pair.startsWith(`${text} on `) && !fills.includes(pair.split(" ")[2] ?? ""));
+        expect(misuse, `${text} only on its fill`).toEqual([]);
+        continue;
+      }
+      for (const surface of SURFACES) expect(contrast(tokens, text, surface), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(themes)("%s theme: graph node colours and edges have 3:1 on the canvas (graphical objects)", (_name, tokens) => {
+    const graphTokens = [...tokens.keys()].filter((key) => /^--graph-(kind|community)-/.test(key));
+    expect(graphTokens.length).toBeGreaterThanOrEqual(20);
+    for (const token of [...graphTokens, "--border-strong", "--accent"]) {
+      expect(contrast(tokens, token, "--canvas"), `${token} on --canvas`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("gives the graph the same light colours for the manual switch and the system theme", () => {
+    expect([...block(':root:not([data-theme="dark"]):not([data-theme="light"]) .graph-widget', graph)])
+      .toEqual([...block(':root[data-theme="light"] .graph-widget', graph)]);
+  });
+
+  it("keeps raw colours out of every page stylesheet (graph.css: only its --graph-* definitions)", () => {
+    const offenders = sheets.flatMap(({ name, css }) => {
+      if (name === "app/styles/global.css") return [];
+      const code = name === "widgets/graph/ui/graph.css" ? css.replace(/--graph-[\w-]+:\s*[^;{}]+;/g, "") : css;
+      return [...code.matchAll(/#[a-f\d]{3,8}\b|rgba?\(|hsla?\(/gi)].map((match) => `${name}: ${match[0]}`);
+    });
+    expect(offenders).toEqual([]);
   });
 });

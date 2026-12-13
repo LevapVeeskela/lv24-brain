@@ -164,6 +164,36 @@ export function assetProblems(name, text) {
   return problems;
 }
 
+/** The one classic (non-module) script: the theme boot (vite.config.ts, src/app/boot/theme-boot.js). */
+export const THEME_BOOT_SRC = /^\/assets\/theme-boot-[\w-]+\.js$/;
+/** Largest theme boot script in bytes: it blocks the first paint, so it stays tiny. */
+export const THEME_BOOT_MAX_BYTES = 1024;
+
+/**
+ * Classic-script problems of an HTML document: only the theme boot may be a
+ * classic script, exactly once, before the module entry, and small.
+ * @param {string} html
+ * @param {(src: string) => string | null} readAsset the file's text, or null when it is missing
+ * @returns {string[]}
+ */
+export function classicScriptProblems(html, readAsset) {
+  const problems = [];
+  const scripts = [...html.matchAll(/<script\b([^>]*)>/gi)].map((match) => match[1] ?? "");
+  const classic = scripts.filter((attrs) => !/\btype\s*=\s*"module"/.test(attrs));
+  const boot = classic.map((attrs) => /\bsrc\s*=\s*"([^"]*)"/.exec(attrs)?.[1] ?? "");
+  for (const src of boot) if (!THEME_BOOT_SRC.test(src)) problems.push(`classic script other than the theme boot: ${src || "(no src)"}`);
+  if (boot.filter((src) => THEME_BOOT_SRC.test(src)).length !== 1) problems.push(`theme boot script ${boot.length === 0 ? "missing" : "repeated"}`);
+  const first = scripts.findIndex((attrs) => !/\btype\s*=\s*"module"/.test(attrs));
+  if (first > 0) problems.push("theme boot script after a module script");
+  for (const src of boot.filter((value) => THEME_BOOT_SRC.test(value))) {
+    const text = readAsset(src);
+    if (text === null) problems.push(`theme boot script ${src} is missing`);
+    else if (Buffer.byteLength(text, "utf8") > THEME_BOOT_MAX_BYTES) problems.push(`theme boot script is ${Buffer.byteLength(text, "utf8")} bytes (at most ${THEME_BOOT_MAX_BYTES})`);
+    else if (/\b(?:import|export)\b|\beval\(|new Function|fetch\(|XMLHttpRequest/.test(text.replace(/\/\/[^\n]*/g, ""))) problems.push("theme boot script does more than set the theme");
+  }
+  return problems;
+}
+
 /**
  * Every problem in a built output directory.
  * @param {string} dir
@@ -172,7 +202,13 @@ export function assetProblems(name, text) {
 export function scanBuild(dir) {
   const index = join(dir, "index.html");
   if (!existsSync(index)) return [`${index} does not exist: run npm run build first`];
-  const problems = cspProblems(readFileSync(index, "utf8")).map((problem) => `index.html: ${problem}`);
+  const html = readFileSync(index, "utf8");
+  const problems = cspProblems(html).map((problem) => `index.html: ${problem}`);
+  const readAsset = (/** @type {string} */ src) => {
+    const path = join(dir, src.replace(/^\//, ""));
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  };
+  problems.push(...classicScriptProblems(html, readAsset).map((problem) => `index.html: ${problem}`));
   /** @type {(path: string) => string[]} */
   const walk = (path) =>
     statSync(path).isDirectory() ? readdirSync(path).flatMap((entry) => walk(join(path, entry))) : [path];

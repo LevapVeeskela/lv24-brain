@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { pressEscapeIn, useDom } from "../lib/testing/dom";
@@ -40,6 +40,29 @@ describe("ConfirmDialog (behaviour)", () => {
     await userEvent.click(screen.getByTestId("dialog-confirm"));
     expect(onConfirm).toHaveBeenCalledOnce();
     expect(dialog.open).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId("opener"));
+  });
+
+  it("returns focus to the opener when it is mounted only while open, under StrictMode too", async () => {
+    function Mounted() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" data-testid="opener" onClick={() => setOpen(true)}>Open</button>
+          {open && (
+            <ConfirmDialog open title="Disable bob" confirmLabel="Disable" cancelLabel="Cancel" data-testid="dialog"
+              confirmTestId="dialog-confirm" cancelTestId="dialog-cancel" onConfirm={() => setOpen(false)} onCancel={() => setOpen(false)}>
+              <p>Sure?</p>
+            </ConfirmDialog>
+          )}
+        </>
+      );
+    }
+    wrap(<StrictMode><Mounted /></StrictMode>);
+    await userEvent.click(screen.getByTestId("opener"));
+    expect(document.activeElement).toBe(screen.getByTestId("dialog-cancel"));
+    act(() => pressEscapeIn(screen.getByTestId("dialog")));
+    expect(screen.queryByTestId("dialog")).toBeNull();
     expect(document.activeElement).toBe(screen.getByTestId("opener"));
   });
 

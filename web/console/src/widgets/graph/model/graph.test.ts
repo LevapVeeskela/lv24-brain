@@ -3,7 +3,9 @@ import { buildModel, groupNeighbours, MAX_NODE_SIZE, MIN_NODE_SIZE, neighbourhoo
 import { InvalidGraphError, parseGraph } from "./parse";
 import { dateProblems, EMPTY_QUERY, localDay, paramsFromQuery, queryFromParams, serverKey, sinceInstant, untilInstant } from "./query";
 import { SAMPLE } from "../testing/fakes";
-import { graphEn, graphRu, graphZh } from "@/shared/i18n/messages/parts/graph";
+import { graphEn } from "@/shared/i18n/messages/parts/graph";
+import { graphRu } from "@/shared/i18n/messages/parts/ru/graph";
+import { graphZh } from "@/shared/i18n/messages/parts/zh/graph";
 import { selectPlural } from "@/shared/i18n";
 
 const sample = () => buildModel(parseGraph(JSON.stringify(SAMPLE)));

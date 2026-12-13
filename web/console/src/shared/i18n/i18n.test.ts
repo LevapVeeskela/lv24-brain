@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { LOCALE_STORAGE_KEY, applyDocumentLocale, detectLocale, messageParams, normalizeLocale, persistLocale, pluralBlocks, selectPlural, translate } from "./index";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { LOCALE_STORAGE_KEY, applyDocumentLocale, createLocaleRegistry, detectLocale, messageParams, normalizeLocale, persistLocale, pluralBlocks, selectPlural, translate } from "./index";
+import { loadAllLocales } from "./testing";
 import { en } from "./messages/en";
 import { ru } from "./messages/ru";
 import { zh } from "./messages/zh";
+
+// Renders ru and zh synchronously; the registry tests below use their own registries.
+beforeAll(loadAllLocales);
 
 describe("i18n dictionaries", () => {
   it("have the same keys in en, ru and zh (no missing, no extra)", () => {
@@ -63,7 +67,41 @@ describe("i18n dictionaries", () => {
   });
 });
 
+describe("i18n language registry", () => {
+  it("has en at once, downloads a language once and shares concurrent requests", async () => {
+    const ruLoader = vi.fn(() => Promise.resolve(ru));
+    const registry = createLocaleRegistry({ ru: ruLoader, zh: () => Promise.resolve(zh) });
+    expect(registry.isLoaded("en")).toBe(true);
+    expect(registry.isLoaded("ru")).toBe(false);
+    await Promise.all([registry.load("ru"), registry.load("ru")]);
+    await registry.load("ru");
+    expect(ruLoader).toHaveBeenCalledTimes(1);
+    expect(registry.get("ru")?.["app.signOut"]).toBe("Выйти");
+  });
+
+  it("formats an en fallback with en plural rules, a translated text with its own", async () => {
+    const { "access.group.summary": _missing, ...partial } = ru;
+    const registry = createLocaleRegistry({ ru: () => Promise.resolve({ ...partial } as typeof ru), zh: () => Promise.resolve(zh) });
+    await registry.load("ru");
+    // Missing in ru: the en text with en forms; ru rules would pick "one" for 21 ("21 read").
+    expect(registry.translate("ru", "access.group.summary", { count: 21 })).toBe("21 reads");
+    expect(registry.translate("ru", "access.group.items", { count: 21 })).toBe(translate("ru", "access.group.items", { count: 21 }));
+    expect(registry.translate("ru", "access.group.items", { count: 21 })).not.toBe(registry.translate("en", "access.group.items", { count: 21 }));
+  });
+
+  it("forgets a failed download so the next call tries again", async () => {
+    const zhLoader = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(zh);
+    const registry = createLocaleRegistry({ ru: () => Promise.resolve(ru), zh: zhLoader });
+    await expect(registry.load("zh")).rejects.toThrow("offline");
+    expect(registry.isLoaded("zh")).toBe(false);
+    await registry.load("zh");
+    expect(registry.isLoaded("zh")).toBe(true);
+    expect(zhLoader).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("i18n runtime", () => {
+
   it("interpolates parameters and leaves unknown ones visible", () => {
     expect(translate("en", "app.signedInAs", { name: "alice" })).toBe("Signed in as alice");
     expect(translate("ru", "reason.tooShort", { min: 10 })).toBe("Введите не меньше 10 символов.");

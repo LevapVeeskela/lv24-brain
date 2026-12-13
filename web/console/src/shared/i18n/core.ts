@@ -1,6 +1,4 @@
-import { en, type MessageKey, type MessageParams } from "./messages/en";
-import { ru } from "./messages/ru";
-import { zh } from "./messages/zh";
+import { en, type MessageKey, type MessageParams, type Messages } from "./messages/en";
 import { STORAGE_KEYS, browserStorage, type PreferenceStorage } from "../storage";
 
 export const LOCALES = ["en", "ru", "zh"] as const;
@@ -9,7 +7,65 @@ export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "en";
 export const LOCALE_STORAGE_KEY = STORAGE_KEYS.locale;
 
-export const dictionaries = { en, ru, zh } satisfies Record<Locale, object>;
+/** Downloads of the languages other than en. */
+export type LocaleLoaders = Record<Exclude<Locale, "en">, () => Promise<Messages>>;
+
+export interface LocaleRegistry {
+  /** The dictionary of a language, if it is in memory. */
+  get(locale: Locale): Messages | undefined;
+  /** Whether the language can be shown at once (no download). */
+  isLoaded(locale: Locale): boolean;
+  /**
+   * Fetches a language once; concurrent calls share the request. A failure
+   * rejects and is forgotten, so a later call tries again.
+   */
+  load(locale: Locale): Promise<void>;
+  /**
+   * The message in `locale`, or the en text while that language is not in
+   * memory or lacks the key. Plurals follow the language the text is in, so an
+   * en fallback never gets Russian forms ("21 file").
+   */
+  translate(locale: Locale, key: MessageKey, params?: MessageParams): string;
+}
+
+export function createLocaleRegistry(loaders: LocaleLoaders): LocaleRegistry {
+  const loaded = new Map<Locale, Messages>([["en", en]]);
+  const loading = new Map<Locale, Promise<void>>();
+  return {
+    get: (locale) => loaded.get(locale),
+    translate(locale, key, params) {
+      const own = loaded.get(locale)?.[key];
+      const text = own ?? en[key];
+      return params ? selectPlural(own === undefined ? "en" : locale, text, params) : text;
+    },
+    isLoaded: (locale) => loaded.has(locale),
+    load(locale) {
+      if (locale === "en" || loaded.has(locale)) return Promise.resolve();
+      const pending = loading.get(locale);
+      if (pending) return pending;
+      const request = loaders[locale]()
+        .then((messages) => { loaded.set(locale, messages); })
+        .finally(() => { loading.delete(locale); });
+      loading.set(locale, request);
+      return request;
+    },
+  };
+}
+
+/**
+ * Dictionaries. en is in the start bundle: it is the source of the keys and
+ * the fallback for a missing one, so a failed download of another language
+ * never leaves a key on screen. ru and zh are separate chunks (hashed files
+ * of the same origin, so the CSP stays `script-src 'self'`), fetched on
+ * first use and kept for the page's life.
+ */
+const registry = createLocaleRegistry({
+  ru: () => import("./messages/ru").then((module) => module.ru),
+  zh: () => import("./messages/zh").then((module) => module.zh),
+});
+
+export const isLocaleLoaded = (locale: Locale): boolean => registry.isLoaded(locale);
+export const loadLocale = (locale: Locale): Promise<void> => registry.load(locale);
 
 export function isLocale(value: unknown): value is Locale {
   return value === "en" || value === "ru" || value === "zh";
@@ -105,8 +161,7 @@ export function selectPlural(locale: Locale, template: string, params: MessagePa
 }
 
 export function translate(locale: Locale, key: MessageKey, params?: MessageParams): string {
-  const raw = dictionaries[locale][key] ?? en[key];
-  return params ? selectPlural(locale, raw, params) : raw;
+  return registry.translate(locale, key, params);
 }
 
 function browserLanguage(): string | undefined {

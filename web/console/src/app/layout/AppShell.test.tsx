@@ -1,10 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { loadAllLocales } from "@/shared/i18n/testing";
 import type { Principal } from "@/entities/session";
 import { menuFor, type Breakpoint } from "@/shared/config";
 import { VIEWPORTS, renderStatic, withViewport } from "@/shared/lib/testing";
 import type { Locale } from "@/shared/i18n";
 import { useBreakpoint } from "@/shared/lib";
 import { AppShell } from "./AppShell";
+
+beforeAll(loadAllLocales);
 
 const member: Principal = {
   id: "u1", login: "alice", displayName: "Alice Example", role: "member",

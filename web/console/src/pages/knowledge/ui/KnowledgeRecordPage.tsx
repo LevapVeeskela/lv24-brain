@@ -107,7 +107,11 @@ const RecordContent = observer(function RecordContent({ store, value, viewer, au
       <div className="knowledge-record-layout">
         <div className="knowledge-record-main">
           <Card className="knowledge-record-body" data-testid="knowledge-record-body">
-            {value.body && <MarkdownBody body={value.body} />}
+            {value.body && <>
+              {/* Gives the body's headings (h3 and lower) their parent level. */}
+              <h2 className="sr-only">{t("knowledge.record.content")}</h2>
+              <MarkdownBody body={value.body} />
+            </>}
             {value.fields.map((field) => (
               <section key={field.labelKey} className="knowledge-record-field">
                 <h2>{t(field.labelKey)}</h2>

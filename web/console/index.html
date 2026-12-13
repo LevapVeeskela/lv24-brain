@@ -10,7 +10,9 @@
     <title>LV24 Brain</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Static placeholder until the first render (it replaces the contents of #root):
+         language-neutral, no inline script or style (CSP); styled by .app-boot in global.css. -->
+    <div id="root"><div class="app-boot" role="status" aria-label="LV24 Brain" data-testid="app-boot"><span class="app-boot-mark"></span></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
