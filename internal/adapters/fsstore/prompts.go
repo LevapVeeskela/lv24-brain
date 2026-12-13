@@ -79,11 +79,9 @@ func (s *Store) AppendPrompt(ctx context.Context, prompt domain.Prompt) error {
 // file is repaired instead of trusted.
 func ensurePromptGitignore(dir string) error {
 	path := filepath.Join(dir, ".gitignore")
-	if raw, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(raw)) == promptGitignore {
-		return nil
-	}
-	if err := os.WriteFile(path, []byte(promptGitignore+"\n"), 0o644); err != nil {
-		return fmt.Errorf("fsstore: write prompt ignore file %s: %w", path, err)
+	covers := func(raw []byte) bool { return strings.TrimSpace(string(raw)) == promptGitignore }
+	if err := ensureMarkerFile(path, []byte(promptGitignore+"\n"), covers); err != nil {
+		return fmt.Errorf("fsstore: prompt ignore file: %w", err)
 	}
 	return nil
 }

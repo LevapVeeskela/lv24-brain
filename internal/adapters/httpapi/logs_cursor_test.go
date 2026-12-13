@@ -86,7 +86,7 @@ func TestLogListPagesBothWaysAndReportsEvictedRecords(t *testing.T) {
 	if page := get("epoch=fakeepoch1&limit=2"); logSeqs(page.Items) != "9,10" || page.Reset {
 		t.Fatalf("no cursor = %+v", page)
 	}
-	for _, query := range []string{"after=0", "before=x", "after=2&before=5", "after=2&epoch=not-an-epoch"} {
+	for _, query := range []string{"after=-1", "before=0", "before=x", "after=2&before=5", "after=0&before=5", "after=2&epoch=not-an-epoch"} {
 		f.do(t, http.MethodGet, "/v1/logs?"+query, nil, admin, http.StatusBadRequest)
 	}
 	f.do(t, http.MethodGet, "/v1/logs/stream?before=5", nil, admin, http.StatusBadRequest)
@@ -189,5 +189,88 @@ func TestLogStreamSameEpochResumesFromItsPosition(t *testing.T) {
 		if frame := nextLogFrame(t, stream); !strings.HasPrefix(frame, "id: fakeepoch1:"+seq+"\n") {
 			t.Fatalf("replay frame = %q, want id %s", frame, seq)
 		}
+	}
+}
+
+func TestLogListFromZeroStartsAtTheOldestKeptRecordAndCountsTheEvicted(t *testing.T) {
+	// Arrange: records 1-6, the ring evicted 1-3.
+	f, logs := newLogCursorFixture(t, 6)
+	admin := f.sessions["admin"].AccessToken
+	get := func(query string) logListResponse {
+		return decodeLogPage(t, f.do(t, http.MethodGet, "/v1/logs?"+query, nil, admin, http.StatusOK))
+	}
+	// Act + Assert: after=0 pages forwards from the oldest kept record and
+	// counts every evicted one; no after= stays the newest records, no gap.
+	if page := get("after=0&limit=2"); logSeqs(page.Items) != "1,2" || page.Missed != 0 || page.Reset {
+		t.Fatalf("after=0 before an eviction = %+v", page)
+	}
+	logs.evict(3)
+	if page := get("after=0&limit=2"); logSeqs(page.Items) != "4,5" || page.Missed != 3 || page.Reset {
+		t.Fatalf("after=0 = %+v", page)
+	}
+	if page := get("after=0&epoch=fakeepoch1&limit=2"); logSeqs(page.Items) != "4,5" || page.Missed != 3 || page.Reset {
+		t.Fatalf("after=0 with this epoch = %+v", page)
+	}
+	if page := get("limit=2"); logSeqs(page.Items) != "5,6" || page.Missed != 0 {
+		t.Fatalf("no after = %+v", page)
+	}
+	// From another epoch: reset, from the oldest record, no gap count.
+	if page := get("after=0&epoch=oldepoch&limit=2"); logSeqs(page.Items) != "4,5" || !page.Reset || page.Missed != 0 {
+		t.Fatalf("after=0 from another epoch = %+v", page)
+	}
+}
+
+func TestLogStreamFromZeroOnAnEmptyRingDeliversTheFirstRecord(t *testing.T) {
+	// Arrange: an empty ring, as the console sees it (latestSeq 0).
+	f, logs := newLogCursorFixture(t, 0)
+	stream := openSSEAt(t, f.ts.URL+"/v1/logs/stream?after=0&epoch=fakeepoch1", f.sessions["admin"].AccessToken, "")
+	defer stream.Close()
+	skipEpochFrame(t, stream, "fakeepoch1")
+	if logs.subscribers() == 0 {
+		t.Fatal("the stream did not subscribe")
+	}
+	// Act: a record arrives after the stream opened.
+	logs.add(slog.LevelInfo, "record 1", time.Now())
+	// Assert: delivered once, with no gap or reset before it.
+	if frame := nextLogFrame(t, stream); !strings.HasPrefix(frame, "id: fakeepoch1:1\nevent: log\n") {
+		t.Fatalf("frame = %q, want record 1", frame)
+	}
+}
+
+func TestLogStreamFromZeroReplaysTheRingAfterAGap(t *testing.T) {
+	// Arrange: records 1-5 arrived and 1-2 were evicted before the stream
+	// opened, so a client that listed an empty ring missed 1 and 2.
+	f, logs := newLogCursorFixture(t, 5)
+	logs.evict(2)
+	stream := openSSEAt(t, f.ts.URL+"/v1/logs/stream?after=0", f.sessions["admin"].AccessToken, "")
+	defer stream.Close()
+	// Act + Assert: a gap for the two evicted records, then 3-5, then live.
+	skipEpochFrame(t, stream, "fakeepoch1")
+	gap := nextLogFrame(t, stream)
+	if !strings.HasPrefix(gap, "event: gap") || !strings.Contains(gap, `"after":0`) || !strings.Contains(gap, `"missed":2`) || !strings.Contains(gap, `"oldestSeq":3`) {
+		t.Fatalf("gap frame = %q", gap)
+	}
+	for _, seq := range []string{"3", "4", "5"} {
+		if frame := nextLogFrame(t, stream); !strings.HasPrefix(frame, "id: fakeepoch1:"+seq+"\n") {
+			t.Fatalf("replay frame = %q, want id %s", frame, seq)
+		}
+	}
+	logs.add(slog.LevelInfo, "record 6", time.Now())
+	if frame := nextLogFrame(t, stream); !strings.HasPrefix(frame, "id: fakeepoch1:6\n") {
+		t.Fatalf("live frame = %q", frame)
+	}
+}
+
+func TestLogStreamWithoutAPositionStillStartsWithNewRecordsOnly(t *testing.T) {
+	// Arrange
+	f, logs := newLogCursorFixture(t, 3)
+	stream := openSSEAt(t, f.ts.URL+"/v1/logs/stream", f.sessions["admin"].AccessToken, "")
+	defer stream.Close()
+	skipEpochFrame(t, stream, "fakeepoch1")
+	// Act
+	logs.add(slog.LevelInfo, "record 4", time.Now())
+	// Assert: no replay of 1-3.
+	if frame := nextLogFrame(t, stream); !strings.HasPrefix(frame, "id: fakeepoch1:4\n") {
+		t.Fatalf("frame = %q, want record 4 only", frame)
 	}
 }

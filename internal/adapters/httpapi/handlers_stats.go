@@ -138,12 +138,17 @@ type RetentionRun struct {
 
 // TableCount is the bounded row count of one table: AtLeast means the
 // table holds more than Rows (counting stopped at the cap). Unknown means
-// this table's count failed or timed out; Rows is then 0.
+// this table's count failed or timed out and no earlier count exists; Rows
+// is then 0. Stale means the latest pass could not count it and Rows and
+// AtLeast are an earlier pass's, AgeSeconds old.
 type TableCount struct {
 	Table   string `json:"table"`
 	Rows    int64  `json:"rows"`
 	AtLeast bool   `json:"atLeast"`
 	Unknown bool   `json:"unknown,omitempty"`
+	Stale   bool   `json:"stale,omitempty"`
+	// AgeSeconds is set only with Stale: how old Rows is.
+	AgeSeconds *int64 `json:"ageSeconds,omitempty"`
 }
 
 // AdminStatusReader is the optional store side of GET /v1/admin/status
@@ -200,7 +205,53 @@ const (
 type statusCountsCache struct {
 	mu        sync.Mutex
 	countedAt time.Time
-	tables    []TableCount
+	tables    []cachedTableCount
+}
+
+// cachedTableCount is one table's count and when it was counted: earlier
+// than the cache's countedAt when the latest pass could not count it.
+type cachedTableCount struct {
+	count     TableCount
+	countedAt time.Time
+}
+
+// mergeTableCounts takes the counts of a pass and, for each table the pass
+// left unknown, the previous pass's value with its own time.
+func mergeTableCounts(previous []cachedTableCount, tables []TableCount, now time.Time) []cachedTableCount {
+	earlier := make(map[string]cachedTableCount, len(previous))
+	for _, entry := range previous {
+		if !entry.count.Unknown {
+			earlier[entry.count.Table] = entry
+		}
+	}
+	merged := make([]cachedTableCount, 0, len(tables))
+	for _, count := range tables {
+		if entry, ok := earlier[count.Table]; ok && count.Unknown {
+			merged = append(merged, entry)
+			continue
+		}
+		merged = append(merged, cachedTableCount{count: count, countedAt: now})
+	}
+	return merged
+}
+
+// answer renders the cache at now: a table counted before the latest pass
+// is Stale with its own age.
+func (c *statusCountsCache) answer(now time.Time) *tableCounts {
+	tables := make([]TableCount, 0, len(c.tables))
+	for _, entry := range c.tables {
+		count := entry.count
+		count.Stale, count.AgeSeconds = false, nil
+		if entry.countedAt.Before(c.countedAt) {
+			age := int64(now.Sub(entry.countedAt) / time.Second)
+			count.Stale, count.AgeSeconds = true, &age
+		}
+		tables = append(tables, count)
+	}
+	return &tableCounts{
+		Limit: statusCountLimit, CountedAt: c.countedAt.UTC(),
+		AgeSeconds: int64(now.Sub(c.countedAt) / time.Second), Tables: tables,
+	}
 }
 
 // serverStatus serves GET /v1/admin/status for the console's server health
@@ -251,31 +302,31 @@ func (a *API) adminStatusDetail(ctx context.Context, r *http.Request, reader Adm
 }
 
 // statusCounts answers the cached counts, counting again once they are
-// statusCountsTTL old. A failed count keeps the previous counts (their age
-// says how old) or, before the first one, leaves the counts out.
+// statusCountsTTL old. The count runs detached from the caller (a client
+// that goes away does not cut it), within statusCountsBudget. A failed
+// count keeps the previous counts (their age says how old) or, before the
+// first one, leaves the counts out; a table one pass cannot count keeps its
+// previous value, marked stale.
 func (a *API) statusCounts(r *http.Request, reader AdminStatusReader) *tableCounts {
 	cache := &a.countsCache
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	now := a.cfg.Now()
 	if cache.tables == nil || now.Sub(cache.countedAt) >= statusCountsTTL || now.Before(cache.countedAt) {
-		ctx, cancel := context.WithTimeout(r.Context(), statusCountsBudget)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), statusCountsBudget)
 		tables, err := reader.CountStatusTables(ctx, statusCountLimit)
 		cancel()
 		switch {
 		case err != nil:
 			a.logger.Warn("status counts read failed", "request_id", requestIDFrom(r.Context()), "error", err)
 		default:
-			cache.tables, cache.countedAt = tables, now
+			cache.tables, cache.countedAt = mergeTableCounts(cache.tables, tables, now), now
 		}
 	}
 	if cache.tables == nil {
 		return nil
 	}
-	return &tableCounts{
-		Limit: statusCountLimit, CountedAt: cache.countedAt.UTC(),
-		AgeSeconds: int64(now.Sub(cache.countedAt) / time.Second), Tables: slices.Clone(cache.tables),
-	}
+	return cache.answer(now)
 }
 
 // privateReadKindUserStats is the access-audit kind of an admin's read of

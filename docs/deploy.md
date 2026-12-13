@@ -283,8 +283,11 @@ All are additive except the search keys; `openapi.json` documents each.
   17 main tables, each capped at 100000 with `atLeast`, so a count reads at
   most 100001 rows per table). Counts are cached per process for 20
   seconds (`countedAt`, `ageSeconds`), each table's count has a 500 ms
-  statement timeout, and a table whose count fails is reported
-  `unknown: true` while the others are still counted. The public
+  statement timeout and a pass has 3 s (a client that goes away does not
+  cut it). A table one pass cannot count keeps the previous pass's value,
+  marked `stale: true` with its own `ageSeconds`; with no earlier value it
+  is reported `unknown: true` (rows 0) while the others are still
+  counted. The public
   `/health`, `/ready` and `/version` are unchanged.
 - **Setting versions.** `GET /v1/settings` items carry `version`; `PUT
   /v1/settings/{key}` accepts `expectedVersion` and answers `409 conflict`
@@ -296,7 +299,10 @@ All are additive except the search keys; `openapi.json` documents each.
   /v1/logs/stream` starts with an `epoch` event, gives every record the id
   `<epoch>:<seq>`, takes `after=<seq>&epoch=` (or `Last-Event-ID`) and sends
   `gap` or `reset` events when the position is no longer in the ring or
-  comes from an earlier process.
+  comes from an earlier process. On both, `after=0` means "from the oldest
+  record the ring keeps" (a client that listed an empty ring opens the
+  stream with it and loses nothing in between); without `after=` the list
+  is the newest records and the stream sends new records only.
 - **Links, CSV, recipes, filters.** `POST /v1/export/link` with
   `GET /v1/export/download?link=`, `POST /v1/audit/csv-link` with
   `GET /v1/audit/csv?link=`, `GET /v1/datasets/recipes`,

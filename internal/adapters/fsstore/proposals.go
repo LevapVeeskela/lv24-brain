@@ -767,15 +767,8 @@ func (s *Store) ensureProposalsIgnore() error {
 		return fmt.Errorf("fsstore: create proposals directory: %w", err)
 	}
 	path := filepath.Join(dir, proposalIgnoreFile)
-	raw, err := os.ReadFile(path)
-	if err == nil && proposalsIgnoreCoversAll(raw) {
-		return nil
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("fsstore: check proposals ignore: %w", err)
-	}
-	if err := writeFileAtomic(path, []byte(proposalIgnore)); err != nil {
-		return fmt.Errorf("fsstore: write proposals ignore: %w", err)
+	if err := ensureMarkerFile(path, []byte(proposalIgnore), proposalsIgnoreCoversAll); err != nil {
+		return fmt.Errorf("fsstore: proposals ignore: %w", err)
 	}
 	return nil
 }

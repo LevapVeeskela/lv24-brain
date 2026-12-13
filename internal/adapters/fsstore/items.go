@@ -402,10 +402,11 @@ func (s *ItemStore) SetPublishPolicy(ctx context.Context, connectionID string, p
 	// The marker is rewritten only when it differs, so a run that applies an
 	// unchanged policy costs one read and an older marker (which did not ignore
 	// checkpoints/) is upgraded exactly once.
-	if raw, err := os.ReadFile(path); err == nil && string(raw) == content {
-		return nil
+	same := func(raw []byte) bool { return string(raw) == content }
+	if err := ensureMarkerFile(path, []byte(content), same); err != nil {
+		return fmt.Errorf("fsstore: publish policy of %s: %w", connectionID, err)
 	}
-	return writeFileAtomic(path, []byte(content))
+	return nil
 }
 
 // PublishPolicy reads the policy SetPublishPolicy recorded. A directory
@@ -421,7 +422,7 @@ func (s *ItemStore) PublishPolicy(ctx context.Context, connectionID string) (dom
 	if err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, connectionIgnoreFile))
+	raw, err := readFileRetry(filepath.Join(dir, connectionIgnoreFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return domain.PublishLocalOnly, nil
 	}

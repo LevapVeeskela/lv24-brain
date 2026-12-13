@@ -1531,7 +1531,11 @@ upgrade promotes the oldest enabled admin; the rest is this release's rule.
   capability, a readable project, and for an export that holds other users'
   private records the archive limits and the access-reason rule, by a walk
   that only counts) and refuses as it does, as a JSON answer; the mint
-  writes no access-audit row. The link stores the minting request's query
+  writes no access-audit row. The counting walk runs only for an export
+  that reaches beyond the caller's own data: a link to the caller's own
+  export is minted without it, so its download can still answer `413` when
+  the archive is over a limit. Each such mint costs a full counting walk
+  of the export, bounded by the export timeout (30 minutes). The link stores the minting request's query
   and access-reason headers, never a token.
   `GET /v1/export/download?link=` and `GET /v1/audit/csv?link=` take no
   bearer: they re-read the account and the minting credential, take the
@@ -1589,6 +1593,8 @@ upgrade promotes the oldest enabled admin; the rest is this release's rule.
   `GET /v1/admin/status`, is redacted like the server log before it is
   stored. A run that panics, or a process that dies during one, records
   nothing: the previous run's row stays and its `finishedAt` shows its age.
+  A run skipped because another replica held the retention lock also
+  records nothing (that replica records its own run).
 
 ## Update integrity
 

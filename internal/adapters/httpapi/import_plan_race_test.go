@@ -42,7 +42,7 @@ func TestBoundImportChangedAfterTheCheckReportsInsteadOfRefusing(t *testing.T) {
 	if err != nil || len(events) == 0 {
 		t.Fatalf("audit = %v, %v", events, err)
 	}
-	if events[0].Detail["planChanged"] != true || events[0].Detail["complete"] != true {
+	if events[0].Detail["planChanged"] != true || events[0].Detail["complete"] != true || events[0].Detail["planHash"] != summary.PlanHash {
 		t.Fatalf("audit detail = %v", events[0].Detail)
 	}
 }

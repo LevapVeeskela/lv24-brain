@@ -212,7 +212,9 @@
           "table": { "type": "string" },
           "rows": { "type": "integer", "format": "int64" },
           "atLeast": { "type": "boolean", "description": "The table holds more than rows (= limit): counting stopped at the cap" },
-          "unknown": { "type": "boolean", "description": "This table's count failed or hit the 500 ms statement timeout (rows is then 0); absent when counted" }
+          "unknown": { "type": "boolean", "description": "This table's count failed or hit the 500 ms statement timeout (or the pass's 3 s budget) and no earlier pass of this process counted it (rows is then 0); absent otherwise" },
+          "stale": { "type": "boolean", "description": "The latest pass could not count this table: rows and atLeast are an earlier pass's, ageSeconds old. Absent otherwise" },
+          "ageSeconds": { "type": "integer", "format": "int64", "minimum": 0, "description": "Only with stale: how old rows is, in whole seconds" }
         }
       },
       "DownloadLink": {
@@ -232,7 +234,7 @@
           "epoch": { "type": "string", "description": "Names the ring: a new value per server process start, where sequences begin again. Send it back as ?epoch= with a cursor" },
           "oldestSeq": { "type": "integer", "format": "int64", "description": "The oldest record the ring holds (0 when empty); older ones are gone" },
           "latestSeq": { "type": "integer", "format": "int64", "description": "The newest record appended so far" },
-          "missed": { "type": "integer", "format": "int64", "description": "Records after the after= position that the ring already evicted; 0 without after= or when none" },
+          "missed": { "type": "integer", "format": "int64", "description": "Records after the after= position that the ring already evicted (after=0: every evicted record of this epoch); 0 without after= or when none" },
           "reset": { "type": "boolean", "description": "The cursor cannot be used here: its ?epoch= is not this ring's, or after= is beyond latestSeq (the server restarted). The cursor is ignored: items are the first page in its direction (the oldest records for after=, the newest for before=) and missed is 0" }
         }
       },
@@ -2235,7 +2237,7 @@
           { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 }, "description": "Case-insensitive substring of the message or an attribute" },
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 500 } },
           { "name": "before", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 1 }, "description": "Backwards cursor (0.34): the newest limit records with a seq below this; the next older page passes the seq of items[0]" },
-          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 1 }, "description": "Forwards cursor (0.34): the oldest limit records with a seq above this; the next page passes the seq of the last item. missed counts the records after it the ring already evicted" },
+          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 0 }, "description": "Forwards cursor (0.34): the oldest limit records with a seq above this; the next page passes the seq of the last item. after=0 starts at the oldest record the ring keeps. missed counts the records after it the ring already evicted (with after=0, every evicted record of this epoch). Without after= the page is the newest records" },
           { "name": "epoch", "in": "query", "schema": { "type": "string", "pattern": "^[A-Za-z0-9]{0,64}$" }, "description": "The epoch of the answer the cursor came from (0.34); another epoch resets the cursor. Absent: the cursor is taken as this ring's" }
         ],
         "responses": {
@@ -2288,13 +2290,13 @@
     "/v1/logs/stream": {
       "get": {
         "summary": "Server log lines as server-sent events (audit.read)",
-        "description": "Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit and before. The first event is always `epoch` (data {\"epoch\",\"oldestSeq\",\"latestSeq\"}): the ring's name for this process start. With Last-Event-ID (\"<epoch>:<seq>\" as the server sends it, or a bare seq from older servers) or ?after= with ?epoch= (the header wins) every matching record after the position that the ring still holds is replayed first, oldest first, then new records follow without duplicates. Events: `log` (id = \"<epoch>:<seq>\" since 0.34, so an EventSource reconnect carries both; data = LogEntry), `gap` (data {\"after\",\"oldestSeq\",\"missed\"}: before the replay, when the ring already evicted missed records after the position), `reset` (data {\"after\",\"epoch\",\"oldestSeq\",\"latestSeq\"}: the position is from another epoch, or beyond the newest record: the server restarted; the whole ring is replayed), `dropped` (data {\"count\":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.",
+        "description": "Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit and before. The first event is always `epoch` (data {\"epoch\",\"oldestSeq\",\"latestSeq\"}): the ring's name for this process start. With Last-Event-ID (\"<epoch>:<seq>\" as the server sends it, or a bare seq from older servers) or ?after= with ?epoch= (the header wins; after=0 is the start of the epoch) every matching record after the position that the ring still holds is replayed first, oldest first, then new records follow without duplicates. Events: `log` (id = \"<epoch>:<seq>\" since 0.34, so an EventSource reconnect carries both; data = LogEntry), `gap` (data {\"after\",\"oldestSeq\",\"missed\"}: before the replay, when the ring already evicted missed records after the position), `reset` (data {\"after\",\"epoch\",\"oldestSeq\",\"latestSeq\"}: the position is from another epoch, or beyond the newest record: the server restarted; the whole ring is replayed), `dropped` (data {\"count\":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.",
         "parameters": [
           { "name": "level", "in": "query", "schema": { "type": "string", "enum": ["debug", "info", "warn", "error"], "default": "info" } },
           { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
           { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 } },
           { "name": "ticket", "in": "query", "schema": { "type": "string" } },
-          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 1 }, "description": "Resume after this record seq (0.34); Last-Event-ID wins when both are sent" },
+          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 0 }, "description": "Resume after this record seq (0.34); after=0 replays everything the ring keeps, then follows (with a gap event when the ring already evicted records of this epoch). Without after= and Last-Event-ID the stream sends new records only. Last-Event-ID wins when both are sent" },
           { "name": "epoch", "in": "query", "schema": { "type": "string", "pattern": "^[A-Za-z0-9]{0,64}$" }, "description": "The epoch ?after= came from (0.34); another epoch is a reset" },
           { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" }, "description": "\"<epoch>:<seq>\" (0.34) or a bare seq" }
         ],
@@ -2420,7 +2422,7 @@
     "/v1/export/link": {
       "post": {
         "summary": "Mint a single-use download link for an export (0.34, 15 minutes)",
-        "description": "Takes the query and access-reason headers of POST /v1/export and runs every check of it that can refuse now, as JSON: not a machine-bound token, valid parameters, exchange.export for scope beyond me (a refusal writes the exchange.export audit row as the direct route does), a readable project, and for an export that holds other users' private records the archive limits and the access-reason rule (a walk that counts only; the mint writes no access-audit row). The link replays that request: GET /v1/export/download runs the whole export then (limits, the reason rule, audit of reads, the exchange.export row), as the minting account with the role it holds at download time. Same link rules as dataset links: single use, 15 minutes, bound to the account and the credential that minted it, at most 5 live links per account across datasets, exports and the audit CSV (a new export link revokes the account's older unused export link), kept in memory (a restart drops them). The link is a bearer secret.",
+        "description": "Takes the query and access-reason headers of POST /v1/export and runs every check of it that can refuse now, as JSON: not a machine-bound token, valid parameters, exchange.export for scope beyond me (a refusal writes the exchange.export audit row as the direct route does), a readable project, and for an export that holds other users' private records the archive limits and the access-reason rule (a walk that counts only, bounded by the export timeout; the mint writes no access-audit row). That walk runs only for an export reaching beyond the caller's own data: a link to the caller's own export is minted without it and can still answer 413 at download. The link replays that request: GET /v1/export/download runs the whole export then (limits, the reason rule, audit of reads, the exchange.export row), as the minting account with the role it holds at download time. Same link rules as dataset links: single use, 15 minutes, bound to the account and the credential that minted it, at most 5 live links per account across datasets, exports and the audit CSV (a new export link revokes the account's older unused export link), kept in memory (a restart drops them). The link is a bearer secret.",
         "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" },
           { "name": "scope", "in": "query", "schema": { "type": "string", "default": "me", "description": "me, org or user:<id>" } },
           { "name": "project", "in": "query", "schema": { "type": "string" } },

@@ -693,7 +693,8 @@ func (a *API) importArchive(w http.ResponseWriter, r *http.Request) {
 		"projectsCreated": summary.Projects.Created,
 	}
 	if summary.PlanChanged {
-		detail["planChanged"] = true
+		// The plan the import applied, as the answer reports it.
+		detail["planChanged"], detail["planHash"] = true, summary.PlanHash
 	}
 	a.audit(r, "", SecurityEvent{Action: AuditExchangeImport, EntityKind: "exchange", EntityID: "import", Detail: detail})
 	if err != nil {

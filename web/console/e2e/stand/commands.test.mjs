@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RefusalError, parseStandArgs } from "./lib/config.mjs";
+import { RefusalError, parseStandArgs, standNames } from "./lib/config.mjs";
 import { REQUIRE_REASON_SETTING, applyRequireReason, isStandServer, preflightUp, runCommand, samePath } from "./lib/commands.mjs";
 import { parsePublishedPort } from "./lib/docker.mjs";
 import { Scrubber, createOutput } from "./lib/scrub.mjs";
@@ -232,6 +232,26 @@ test("status --json reports a running stand without any secret", async () => {
   assert.equal(report.accessTokenTtl, 30);
   assert.equal(report.requireReason, false);
   for (const secret of [password, "pg-password-value", "jwt-secret-value-xyz", "access-token-value-1"]) assert.ok(!text.includes(secret), secret);
+});
+
+test("status --json names the stand asked about, with or without a state file", async () => {
+  const tmpdir = tempDir("stand-test-tmp-");
+  const { sys } = fakeSystem();
+  const run = async () => {
+    const { out, lines } = output();
+    await runCommand(parseStandArgs(["status", "--name", "two", "--json"]), { sys, out, env: {}, repoRoot: fakeRepo(true), tmpdir });
+    return JSON.parse(lines.join(""));
+  };
+  // No state file yet.
+  const missing = await run();
+  assert.equal(missing.name, "two");
+  assert.equal(missing.container, standNames("two", { tmpdir }).container);
+  assert.equal(missing.stateDir, standNames("two", { tmpdir }).stateDir);
+  // A state file that does not record the name (an older stand wrote it).
+  const stateDir = new StateDir(standNames("two", { tmpdir }).stateDir);
+  stateDir.ensure();
+  stateDir.writeState({ port: 18452, url: "http://127.0.0.1:18452", container: "c", pgPort: 5556, binary: "b" });
+  assert.equal((await run()).name, "two");
 });
 
 test("parses the published loopback port", () => {

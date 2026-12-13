@@ -40,7 +40,7 @@ export async function runCommand(args, deps) {
     case "seed":
       return seedCommand(args, deps, stateDir);
     case "status":
-      return args.json ? statusJSON(deps, names, stateDir) : status(deps, names, stateDir);
+      return args.json ? statusJSON(deps, args.name, names, stateDir) : status(deps, names, stateDir);
     case "down":
       return down(args, deps, names, stateDir);
     case "creds":
@@ -408,19 +408,22 @@ async function status(deps, names, stateDir) {
  * runner. up is true only when the recorded server runs the stand's binary
  * and answers /ready; version and commit come from /version (null when it
  * is not up); requireReason is read from the server as alice (null when it
- * cannot be read). Nothing secret is included.
+ * cannot be read). name is the stand asked about (--name, "" for the
+ * default), the one the container and state directory belong to, whether
+ * or not a state file records it. Nothing secret is included.
  * @param {Deps} deps
+ * @param {string} name
  * @param {{container: string, stateDir: string}} names
  * @param {StateDir} stateDir
  */
-async function statusJSON(deps, names, stateDir) {
+async function statusJSON(deps, name, names, stateDir) {
   const { sys, out } = deps;
   const state = stateDir.readState();
   const containerState = await createDocker(sys).state(names.container);
   const alive = state?.pid !== undefined && (await isStandServer(sys, state.pid, state.binary));
   /** @type {Record<string, unknown>} */
   const report = {
-    name: state?.name ?? "", up: false, url: state?.url ?? null, version: null, commit: null,
+    name, up: false, url: state?.url ?? null, version: null, commit: null,
     pid: alive ? state?.pid ?? null : null, container: names.container, containerState, stateDir: stateDir.dir,
     loginRateLimit: state?.loginRateLimit ?? 0, accessTokenTtl: state?.accessTokenTtl ?? 0, requireReason: null,
   };

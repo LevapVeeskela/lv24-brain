@@ -7078,7 +7078,7 @@ export interface paths {
                     limit?: number;
                     /** @description Backwards cursor (0.34): the newest limit records with a seq below this; the next older page passes the seq of items[0] */
                     before?: number;
-                    /** @description Forwards cursor (0.34): the oldest limit records with a seq above this; the next page passes the seq of the last item. missed counts the records after it the ring already evicted */
+                    /** @description Forwards cursor (0.34): the oldest limit records with a seq above this; the next page passes the seq of the last item. after=0 starts at the oldest record the ring keeps. missed counts the records after it the ring already evicted (with after=0, every evicted record of this epoch). Without after= the page is the newest records */
                     after?: number;
                     /** @description The epoch of the answer the cursor came from (0.34); another epoch resets the cursor. Absent: the cursor is taken as this ring's */
                     epoch?: string;
@@ -7305,7 +7305,7 @@ export interface paths {
         };
         /**
          * Server log lines as server-sent events (audit.read)
-         * @description Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit and before. The first event is always `epoch` (data {"epoch","oldestSeq","latestSeq"}): the ring's name for this process start. With Last-Event-ID ("<epoch>:<seq>" as the server sends it, or a bare seq from older servers) or ?after= with ?epoch= (the header wins) every matching record after the position that the ring still holds is replayed first, oldest first, then new records follow without duplicates. Events: `log` (id = "<epoch>:<seq>" since 0.34, so an EventSource reconnect carries both; data = LogEntry), `gap` (data {"after","oldestSeq","missed"}: before the replay, when the ring already evicted missed records after the position), `reset` (data {"after","epoch","oldestSeq","latestSeq"}: the position is from another epoch, or beyond the newest record: the server restarted; the whole ring is replayed), `dropped` (data {"count":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.
+         * @description Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit and before. The first event is always `epoch` (data {"epoch","oldestSeq","latestSeq"}): the ring's name for this process start. With Last-Event-ID ("<epoch>:<seq>" as the server sends it, or a bare seq from older servers) or ?after= with ?epoch= (the header wins; after=0 is the start of the epoch) every matching record after the position that the ring still holds is replayed first, oldest first, then new records follow without duplicates. Events: `log` (id = "<epoch>:<seq>" since 0.34, so an EventSource reconnect carries both; data = LogEntry), `gap` (data {"after","oldestSeq","missed"}: before the replay, when the ring already evicted missed records after the position), `reset` (data {"after","epoch","oldestSeq","latestSeq"}: the position is from another epoch, or beyond the newest record: the server restarted; the whole ring is replayed), `dropped` (data {"count":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.
          */
         get: {
             parameters: {
@@ -7314,7 +7314,7 @@ export interface paths {
                     since?: string;
                     q?: string;
                     ticket?: string;
-                    /** @description Resume after this record seq (0.34); Last-Event-ID wins when both are sent */
+                    /** @description Resume after this record seq (0.34); after=0 replays everything the ring keeps, then follows (with a gap event when the ring already evicted records of this epoch). Without after= and Last-Event-ID the stream sends new records only. Last-Event-ID wins when both are sent */
                     after?: number;
                     /** @description The epoch ?after= came from (0.34); another epoch is a reset */
                     epoch?: string;
@@ -7859,7 +7859,7 @@ export interface paths {
         put?: never;
         /**
          * Mint a single-use download link for an export (0.34, 15 minutes)
-         * @description Takes the query and access-reason headers of POST /v1/export and runs every check of it that can refuse now, as JSON: not a machine-bound token, valid parameters, exchange.export for scope beyond me (a refusal writes the exchange.export audit row as the direct route does), a readable project, and for an export that holds other users' private records the archive limits and the access-reason rule (a walk that counts only; the mint writes no access-audit row). The link replays that request: GET /v1/export/download runs the whole export then (limits, the reason rule, audit of reads, the exchange.export row), as the minting account with the role it holds at download time. Same link rules as dataset links: single use, 15 minutes, bound to the account and the credential that minted it, at most 5 live links per account across datasets, exports and the audit CSV (a new export link revokes the account's older unused export link), kept in memory (a restart drops them). The link is a bearer secret.
+         * @description Takes the query and access-reason headers of POST /v1/export and runs every check of it that can refuse now, as JSON: not a machine-bound token, valid parameters, exchange.export for scope beyond me (a refusal writes the exchange.export audit row as the direct route does), a readable project, and for an export that holds other users' private records the archive limits and the access-reason rule (a walk that counts only, bounded by the export timeout; the mint writes no access-audit row). That walk runs only for an export reaching beyond the caller's own data: a link to the caller's own export is minted without it and can still answer 413 at download. The link replays that request: GET /v1/export/download runs the whole export then (limits, the reason rule, audit of reads, the exchange.export row), as the minting account with the role it holds at download time. Same link rules as dataset links: single use, 15 minutes, bound to the account and the credential that minted it, at most 5 live links per account across datasets, exports and the audit CSV (a new export link revokes the account's older unused export link), kept in memory (a restart drops them). The link is a bearer secret.
          */
         post: {
             parameters: {
@@ -9374,8 +9374,15 @@ export interface components {
             rows: number;
             /** @description The table holds more than rows (= limit): counting stopped at the cap */
             atLeast: boolean;
-            /** @description This table's count failed or hit the 500 ms statement timeout (rows is then 0); absent when counted */
+            /** @description This table's count failed or hit the 500 ms statement timeout (or the pass's 3 s budget) and no earlier pass of this process counted it (rows is then 0); absent otherwise */
             unknown?: boolean;
+            /** @description The latest pass could not count this table: rows and atLeast are an earlier pass's, ageSeconds old. Absent otherwise */
+            stale?: boolean;
+            /**
+             * Format: int64
+             * @description Only with stale: how old rows is, in whole seconds
+             */
+            ageSeconds?: number;
         };
         DownloadLink: {
             /** @description Same-origin path with ?link= */
@@ -9401,7 +9408,7 @@ export interface components {
             latestSeq: number;
             /**
              * Format: int64
-             * @description Records after the after= position that the ring already evicted; 0 without after= or when none
+             * @description Records after the after= position that the ring already evicted (after=0: every evicted record of this epoch); 0 without after= or when none
              */
             missed: number;
             /** @description The cursor cannot be used here: its ?epoch= is not this ring's, or after= is beyond latestSeq (the server restarted). The cursor is ignored: items are the first page in its direction (the oldest records for after=, the newest for before=) and missed is 0 */
