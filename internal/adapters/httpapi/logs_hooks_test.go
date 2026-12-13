@@ -23,22 +23,66 @@ type fakeLogs struct {
 	mu      sync.Mutex
 	entries []LogEntry
 	subs    []chan LogEntry
+	evicted int
+	epoch   string
+}
+
+// evict drops the n oldest records, as a full ring does.
+func (f *fakeLogs) evict(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries = f.entries[n:]
+	f.evicted += n
 }
 
 func (f *fakeLogs) add(level slog.Level, msg string, at time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	entry := LogEntry{Seq: int64(len(f.entries) + 1), Time: at, Level: level.String(), Message: msg}
+	entry := LogEntry{Seq: int64(f.evicted + len(f.entries) + 1), Time: at, Level: level.String(), Message: msg}
 	f.entries = append(f.entries, entry)
 	for _, sub := range f.subs {
 		sub <- entry
 	}
 }
 
+// setEpoch models a process restart's new ring name.
+func (f *fakeLogs) setEpoch(epoch string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.epoch = epoch
+}
+
+// Epoch is the fake ring's epoch; tests may set it to model a restart.
+func (f *fakeLogs) Epoch() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.epoch == "" {
+		return "fakeepoch1"
+	}
+	return f.epoch
+}
+
+func (f *fakeLogs) Window() (int64, int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.entries) == 0 {
+		return 0, 0
+	}
+	return f.entries[0].Seq, f.entries[len(f.entries)-1].Seq
+}
+
 func (f *fakeLogs) Logs(filter LogFilter) []LogEntry {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []LogEntry
+	if filter.Oldest {
+		for _, entry := range f.entries {
+			if filter.Matches(entry) && (filter.Limit == 0 || len(out) < filter.Limit) {
+				out = append(out, entry)
+			}
+		}
+		return out
+	}
 	for i := len(f.entries) - 1; i >= 0 && (filter.Limit == 0 || len(out) < filter.Limit); i-- {
 		if filter.Matches(f.entries[i]) {
 			out = append([]LogEntry{f.entries[i]}, out...)
@@ -179,7 +223,7 @@ func TestLogStreamWithATicketReplaysAndFollows(t *testing.T) {
 			t.Fatalf("filtered record streamed: %s", line)
 		}
 	}
-	if ids[0] != "2" || ids[1] != "4" {
+	if ids[0] != "fakeepoch1:2" || ids[1] != "fakeepoch1:4" {
 		t.Fatalf("ids = %v", ids)
 	}
 }

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"testing"
@@ -111,6 +112,51 @@ func TestConcurrentFirstSettingWritesSeeEachOther(t *testing.T) {
 		}
 		if (previous[0] == nil) == (previous[1] == nil) {
 			t.Fatalf("round %d: previous = %+v, %+v; want exactly one unset", round, previous[0], previous[1])
+		}
+	}
+}
+
+// TestGuardedSettingWritesAdmitOneWriterPerVersion: writers racing with the
+// same expected version (S5 server package 5): exactly one wins, the others
+// are SettingVersionConflict at the winner's version, and every change
+// (a clear included) adds one to the version.
+func TestGuardedSettingWritesAdmitOneWriterPerVersion(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testContext(t)
+	const key, writers = "capture.level", 4
+	for round := range 5 {
+		expected := int64(round)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make([]error, writers)
+		for i := range writers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				value := json.RawMessage(`"full"`)
+				if i%2 == 1 {
+					value = nil // a clear
+				}
+				_, errs[i] = store.PutSetting(ctx, SettingChange{Key: key, Value: value, Action: "settings.changed", ExpectedVersion: &expected})
+			}()
+		}
+		close(start)
+		wg.Wait()
+		won := 0
+		for _, err := range errs {
+			var conflict *SettingVersionConflict
+			switch {
+			case err == nil:
+				won++
+			case errors.As(err, &conflict) && conflict.Current == expected+1:
+			default:
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		versions, err := store.SettingVersions(ctx)
+		if won != 1 || err != nil || versions[key] != expected+1 {
+			t.Fatalf("round %d: %d won, versions %v, %v", round, won, versions, err)
 		}
 	}
 }

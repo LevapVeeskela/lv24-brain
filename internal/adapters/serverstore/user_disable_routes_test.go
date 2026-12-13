@@ -44,11 +44,21 @@ type disableFixture struct {
 
 func newDisableFixture(t *testing.T, store httpapi.Store) *disableFixture {
 	t.Helper()
+	return newDisableFixtureWith(t, store, nil)
+}
+
+// newDisableFixtureWith applies mutate to the API config before start.
+func newDisableFixtureWith(t *testing.T, store httpapi.Store, mutate func(*httpapi.Config)) *disableFixture {
+	t.Helper()
 	params := auth.Argon2Params{Memory: 8 * 1024, Iterations: 1, Parallelism: 1}
-	api, err := httpapi.New(httpapi.Config{
+	cfg := httpapi.Config{
 		Secret: []byte("disable-walk-signing-key-12345678"), AccessTTL: 5 * time.Minute, RefreshTTL: time.Hour,
 		SSEHeartbeat: time.Hour, PasswordParams: params,
-	}, store)
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	api, err := httpapi.New(cfg, store)
 	if err != nil {
 		t.Fatalf("httpapi.New: %v", err)
 	}

@@ -54,7 +54,8 @@ var visibilityExemptRoutes = map[string]string{
 	"GET /v1/logs":                          "server log lines, audit.read (admin) only; redacted, no record content (S4 §10)",
 	"GET /v1/logs/stream":                   "server log lines, audit.read (admin) only; redacted, no record content (S4 §10)",
 	"GET /v1/hooks/health":                  "machine capture health: ids, harness names and times, no records; walked by TestWP7RouteWalk*",
-	"GET /v1/admin/status":                  "build, readiness and schema version, audit.read (admin) only; no records",
+	"GET /v1/admin/status":                  "build, readiness, schema version, retention job and bounded table counts, audit.read (admin) only; no records",
+	"GET /v1/datasets/recipes":              "the server's recipe catalogue and the caller's own scope rights; no records",
 	"GET /v1/stats/mine":                    "counts of the caller's own rows only; no record content",
 }
 

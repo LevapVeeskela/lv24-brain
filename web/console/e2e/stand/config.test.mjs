@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import {
-  DEFAULT_GRAPH_NODES, DEFAULT_PORT, REPO_ROOT, RefusalError, UsageError, assertNoForeignDatabase,
+  DEFAULT_GRAPH_NODES, DEFAULT_PORT, MAX_ACCESS_TOKEN_TTL, MIN_ACCESS_TOKEN_TTL, REPO_ROOT, RefusalError, UsageError, assertNoForeignDatabase,
   assertStateDirOutsideRepo, parseStandArgs, serverEnvironment, standNames,
 } from "./lib/config.mjs";
 
@@ -12,7 +12,36 @@ test("parses a command with defaults", () => {
     command: "up", name: "", port: DEFAULT_PORT, placeholderOk: false, keepData: false, graphNodes: DEFAULT_GRAPH_NODES,
     loginRateLimit: 0,
     devPort: 0,
+    accessTokenTtl: 0, requireReason: false, json: false, dir: false,
   });
+});
+
+test("up takes --access-token-ttl in seconds and --require-reason", () => {
+  const args = parseStandArgs(["up", "--access-token-ttl", "30", "--require-reason"]);
+  assert.equal(args.accessTokenTtl, 30);
+  assert.equal(args.requireReason, true);
+  assert.equal(parseStandArgs(["up", "--access-token-ttl", String(MAX_ACCESS_TOKEN_TTL)]).accessTokenTtl, MAX_ACCESS_TOKEN_TTL);
+  for (const value of ["9", "86401", "1.5", "-10", "30s", ""]) {
+    assert.throws(() => parseStandArgs(["up", "--access-token-ttl", value]), UsageError, value);
+  }
+  assert.equal(MIN_ACCESS_TOKEN_TTL, 10);
+});
+
+test("status --json and creds --dir", () => {
+  assert.equal(parseStandArgs(["status", "--json"]).json, true);
+  const dir = parseStandArgs(["creds", "--dir"]);
+  assert.equal(dir.dir, true);
+  assert.equal(dir.login, undefined);
+  assert.throws(() => parseStandArgs(["creds", "--dir", "carol"]), UsageError);
+});
+
+test("the new options belong to their command only", () => {
+  for (const argv of [
+    ["seed", "--access-token-ttl", "30"], ["status", "--require-reason"], ["up", "--json"], ["seed", "--json"],
+    ["status", "--dir"], ["up", "--dir"],
+  ]) {
+    assert.throws(() => parseStandArgs(argv), UsageError, argv.join(" "));
+  }
 });
 
 test("parses every option", () => {

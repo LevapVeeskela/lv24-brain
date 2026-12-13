@@ -28,13 +28,19 @@ func (s *Store) ListSettings(ctx context.Context) ([]httpapi.StoredSetting, erro
 func (s *Store) PutSetting(ctx context.Context, change httpapi.SettingChange) (*httpapi.StoredSetting, error) {
 	previous, err := s.pg.PutSetting(ctx, postgres.SettingChange{
 		Key: change.Key, Value: change.Value, UpdatedBy: change.UpdatedBy,
-		Action: change.Event.Action, AuditDetail: change.Event.Detail,
+		Action: change.Event.Action, AuditDetail: change.Event.Detail, ExpectedVersion: change.ExpectedVersion,
 	})
 	if err != nil || previous == nil {
 		return nil, mapError(err)
 	}
 	out := httpapi.StoredSetting(*previous)
 	return &out, nil
+}
+
+// SettingVersions returns the version of every key changed so far.
+func (s *Store) SettingVersions(ctx context.Context) (map[string]int64, error) {
+	versions, err := s.pg.SettingVersions(ctx)
+	return versions, mapError(err)
 }
 
 // RecordAccessAudit inserts audit-of-read rows atomically.

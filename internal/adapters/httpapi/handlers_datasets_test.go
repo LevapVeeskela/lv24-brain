@@ -553,7 +553,7 @@ func revokeTokenByRaw(t *testing.T, store *MemoryStore, userID, raw string) {
 
 func TestDatasetLinkExpiresAfterFifteenMinutes(t *testing.T) {
 	now := time.Date(2026, 3, 4, 5, 0, 0, 0, time.UTC)
-	links := newDatasetLinks(func() time.Time { return now })
+	links := newDownloadLinks(func() time.Time { return now })
 	link, expires, err := links.issue(auth.Principal{User: domain.User{ID: "user_1"}}, nil, "dsj_000000000000000000000001")
 	if err != nil || !expires.Equal(now.Add(15*time.Minute)) {
 		t.Fatalf("issue = %v %v", expires, err)
@@ -783,7 +783,7 @@ func TestDatasetLinkCaps(t *testing.T) {
 		}
 	})
 	t.Run("per account cap", func(t *testing.T) {
-		links := newDatasetLinks(time.Now)
+		links := newDownloadLinks(time.Now)
 		alice := auth.Principal{User: domain.User{ID: "user_alice"}}
 		bob := auth.Principal{User: domain.User{ID: "user_bob"}}
 		for i := range datasetUserLinkMax {

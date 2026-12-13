@@ -42,6 +42,7 @@ type MemoryStore struct {
 	datasets *memDatasets
 	// settings and accessAudit back S4 §7 and §9 (memstore_settings.go).
 	settings          map[string]StoredSetting
+	settingVersions   map[string]int64
 	accessAudit       []AccessAuditEntry
 	accessAuditNextID int64
 

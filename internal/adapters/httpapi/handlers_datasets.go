@@ -534,7 +534,7 @@ func (a *API) downloadDataset(w http.ResponseWriter, r *http.Request) {
 // redeemedDatasetJob re-checks a redeemed link at download time: the
 // Authorization header (if any), the minting credential, the setting, the
 // owner's account and access, and the job itself.
-func (a *API) redeemedDatasetJob(r *http.Request, entry datasetLink, id string) (domain.DatasetJob, bool) {
+func (a *API) redeemedDatasetJob(r *http.Request, entry downloadLink, id string) (domain.DatasetJob, bool) {
 	ctx := r.Context()
 	if bearerToken(r) != "" {
 		principal, grant, err := a.authenticate(r)

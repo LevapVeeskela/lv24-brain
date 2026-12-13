@@ -24,6 +24,8 @@ type faultStore struct {
 	*MemoryStore
 	failAudit    atomic.Bool
 	failSettings atomic.Bool
+	// failSecurity fails RecordSecurityEvent (the general audit sink).
+	failSecurity atomic.Bool
 	// beforePromote, when set, runs before PromoteProposal: between the
 	// promotion route's precheck and its transaction.
 	beforePromote atomic.Pointer[func(ctx context.Context, ownerID, id string)]
@@ -34,6 +36,13 @@ func (s *faultStore) RecordAccessAudit(ctx context.Context, entries []AccessAudi
 		return errors.New("access audit sink down")
 	}
 	return s.MemoryStore.RecordAccessAudit(ctx, entries)
+}
+
+func (s *faultStore) RecordSecurityEvent(ctx context.Context, event SecurityEvent) error {
+	if s.failSecurity.Load() {
+		return errors.New("audit sink down")
+	}
+	return s.MemoryStore.RecordSecurityEvent(ctx, event)
 }
 
 func (s *faultStore) ListSettings(ctx context.Context) ([]StoredSetting, error) {

@@ -217,6 +217,7 @@ until a backup is confirmed (`BRAIN_DATABASE_BACKUP_CONFIRMED=1`).
 | `0020_dataset_jobs.sql` | Dataset jobs and the user dataset consent |
 | `0021_dataset_consent_check.sql` | Adds the dataset consent check where 0020 left it out |
 | `0022_user_disabled.sql` | `users.disabled_at`: an admin can disable an account (unreleased 0.34) |
+| `0023_settings_versions_retention_runs.sql` | Setting versions for the write guard and the last retention run for `GET /v1/admin/status` (unreleased 0.34) |
 
 Retention is an in-process job (audit default 180 days, revisions 90 days, interval 6 hours) and
 can be disabled with `BRAIN_RETENTION_DISABLED=1`. Multi-replica deployment remains unsupported

@@ -87,6 +87,21 @@ server {
         proxy_read_timeout 10m;
     }
 
+    # Export and audit CSV downloads of 0.34 (GET /v1/export/download?link=xpl_...
+    # and GET /v1/audit/csv?link=acl_...): the same single-use bearer link in
+    # the query string, so the same rule: no access log here (a custom
+    # log_format elsewhere must use $uri, never $request, $request_uri or
+    # $args). An upstream error line in the error log still quotes the
+    # request line; the link is single-use and expires after 15 minutes, and
+    # the server's own log redacts it. An organisation export can stream for
+    # many minutes.
+    location ~ ^/v1/(export/download|audit/csv)$ {
+        access_log off;
+        proxy_buffering off;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 30m;
+    }
+
     # Server-sent events: the revision stream and the server log stream.
     # No buffering, and a read timeout well above BRAIN_SSE_HEARTBEAT (15s)
     # so an idle stream is not cut; the client reconnects with Last-Event-ID.

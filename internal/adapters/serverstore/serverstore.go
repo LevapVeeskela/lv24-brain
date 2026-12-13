@@ -638,6 +638,35 @@ func (s *Store) CountMine(ctx context.Context, filter httpapi.MyStatsFilter) (ht
 	return httpapi.MyStats(stats), mapError(err)
 }
 
+// LastRetentionRun returns the last recorded retention run.
+func (s *Store) LastRetentionRun(ctx context.Context) (*httpapi.RetentionRun, error) {
+	run, err := s.pg.LastRetentionRun(ctx)
+	if err != nil || run == nil {
+		return nil, mapError(err)
+	}
+	return &httpapi.RetentionRun{
+		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Outcome: run.Outcome, Error: run.Error,
+		Removed: httpapi.RetentionRemoved{
+			AuditEvents: run.Removed.AuditEvents, AccessAudit: run.Removed.AccessAudit,
+			Revisions: run.Removed.Revisions, AuthRevocations: run.Removed.Revocations,
+			RefreshTokens: run.Removed.RefreshTokens, APITokens: run.Removed.APITokens,
+		},
+	}, nil
+}
+
+// CountStatusTables counts the main tables, each up to limit rows.
+func (s *Store) CountStatusTables(ctx context.Context, limit int64) ([]httpapi.TableCount, error) {
+	counts, err := s.pg.CountStatusTables(ctx, limit)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	out := make([]httpapi.TableCount, 0, len(counts))
+	for _, count := range counts {
+		out = append(out, httpapi.TableCount{Table: count.Table, Rows: count.Rows, AtLeast: count.AtLeast, Unknown: count.Unknown})
+	}
+	return out, nil
+}
+
 // SchemaVersion is the newest migration applied to the database, for the
 // admin server status.
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {

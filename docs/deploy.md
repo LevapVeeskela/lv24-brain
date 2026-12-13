@@ -273,8 +273,32 @@ All are additive except the search keys; `openapi.json` documents each.
   their answer (`ProjectAccess`, `ProjectMember`). A drift test fails when a
   handler that decodes a JSON body has no documented request schema.
 - **`GET /v1/admin/status`** (`audit.read`): build, readiness and the
-  database schema version (`schemaVersion`, `supportedSchemaVersion`). The
-  public `/health`, `/ready` and `/version` are unchanged.
+  database schema version (`schemaVersion`, `supportedSchemaVersion`); with
+  PostgreSQL also `retention` (whether this process schedules runs, the
+  interval, this process's next run, and the last run of any replica with
+  its outcome and the rows removed per table) and `counts` (row counts of
+  17 main tables, each capped at 100000 with `atLeast`, so a count reads at
+  most 100001 rows per table). Counts are cached per process for 20
+  seconds (`countedAt`, `ageSeconds`), each table's count has a 500 ms
+  statement timeout, and a table whose count fails is reported
+  `unknown: true` while the others are still counted. The public
+  `/health`, `/ready` and `/version` are unchanged.
+- **Setting versions.** `GET /v1/settings` items carry `version`; `PUT
+  /v1/settings/{key}` accepts `expectedVersion` and answers `409 conflict`
+  with the current setting when it is stale.
+- **Log paging and resume.** `GET /v1/logs` takes `before=<seq>` (older
+  page) and `after=<seq>` (newer page) and answers `epoch` (the ring's name
+  for this process start), `oldestSeq`, `latestSeq`, `missed` and `reset`
+  next to `items`; a cursor sent with another `epoch=` is reset. `GET
+  /v1/logs/stream` starts with an `epoch` event, gives every record the id
+  `<epoch>:<seq>`, takes `after=<seq>&epoch=` (or `Last-Event-ID`) and sends
+  `gap` or `reset` events when the position is no longer in the ring or
+  comes from an earlier process.
+- **Links, CSV, recipes, filters.** `POST /v1/export/link` with
+  `GET /v1/export/download?link=`, `POST /v1/audit/csv-link` with
+  `GET /v1/audit/csv?link=`, `GET /v1/datasets/recipes`,
+  `GET /v1/projects?access=restricted|open` and the import `planHash`
+  ([security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-unreleased-034)).
 - **`user.authSource` is the account's source.** `GET /v1/auth/me` now
   reports `local` or `oidc` for the account, like the login and refresh
   answers already did; before 0.34 it reported `jwt` for a login session
@@ -463,6 +487,11 @@ a default changes only the catalog, under a short lock bounded by
 `BRAIN_DATABASE_BACKUP_CONFIRMED=1`; a 0.33 `brain-server` refuses a
 schema-22 database.
 
+Schema 23 (`0023_settings_versions_retention_runs`, unreleased 0.34) adds two
+new, empty tables: `server_setting_versions` (every existing setting starts
+at version 0) and `retention_runs` (filled by the next retention run). No
+existing table is rewritten. Forward-only, as above.
+
 Dataset jobs (0.33). `brain-server` runs one dataset job at a time, in its
 own process, writing into `$BRAIN_DATA_DIR/datasets/<job id>/`; with
 `BRAIN_DATA_DIR` empty the dataset routes answer `503 datasets_unavailable`.
@@ -490,6 +519,25 @@ location ~ ^/v1/datasets/[^/]+/download$ {
 ```
 
 [deploy/nginx.conf.example](../deploy/nginx.conf.example) has this location.
+The export and audit CSV links of 0.34 (`/v1/export/download?link=xpl_...`,
+`/v1/audit/csv?link=acl_...`) carry the same kind of secret; give them the
+same treatment:
+
+```nginx
+location ~ ^/v1/(export/download|audit/csv)$ {
+    access_log off;
+    proxy_buffering off;
+    proxy_pass http://127.0.0.1:8080;
+    proxy_read_timeout 30m;
+}
+```
+
+The example has this location too. With the access log off nothing logs the
+query string; a custom `log_format` used elsewhere must log `$uri`, never
+`$request`, `$request_uri` or `$args`. An upstream error in the nginx error
+log still quotes the request line: the links are single-use and expire after
+15 minutes, and the server's own log redacts them.
+
 Turn the feature on with `PUT /v1/settings/datasets.enabled`
 (`{"value": true}`). See
 [datasets.md](datasets.md#server-dataset-jobs) and

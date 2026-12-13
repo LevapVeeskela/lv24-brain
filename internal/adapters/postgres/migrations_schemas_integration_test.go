@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -93,8 +94,8 @@ func TestMigration21RepairsTheConsentCheck(t *testing.T) {
 			// Act
 			result, err := store.Migrate(ctx)
 			// Assert
-			if err != nil || !slices.Equal(result.Applied, []int{21, 22}) || result.Version != SchemaVersion {
-				t.Fatalf("migrate = %+v, %v; want 21 and 22 applied", result, err)
+			if err != nil || !slices.Equal(result.Applied, []int{21, 22, 23}) || result.Version != SchemaVersion {
+				t.Fatalf("migrate = %+v, %v; want 21 to 23 applied", result, err)
 			}
 			var count int
 			if err := store.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_constraint
@@ -126,11 +127,51 @@ func TestMigration22UpgradeSchema21AddsDisabledAt(t *testing.T) {
 	// Act
 	result, err := store.Migrate(ctx)
 	// Assert
-	if err != nil || !slices.Equal(result.Applied, []int{22}) || result.Version != 22 {
-		t.Fatalf("migrate = %+v, %v; want 22 applied", result, err)
+	if err != nil || !slices.Equal(result.Applied, []int{22, 23}) || result.Version != SchemaVersion {
+		t.Fatalf("migrate = %+v, %v; want 22 and 23 applied", result, err)
 	}
 	user, err := store.GetUser(ctx, "user_m22")
 	if err != nil || user.DisabledAt != nil {
 		t.Fatalf("user after 22 = %+v, %v; want it kept and enabled", user, err)
+	}
+}
+
+// TestMigration23UpgradeSchema22KeepsSettingsAtVersionZero: a schema at
+// version 22 with a stored setting ends at 23 with the setting kept, its
+// version 0 (no row), the first guarded write at 0 accepted and a stale one
+// refused, and no retention run recorded.
+func TestMigration23UpgradeSchema22KeepsSettingsAtVersionZero(t *testing.T) {
+	// Arrange
+	store := newEmptyTestStore(t)
+	ctx := testContext(t)
+	migrateThrough(t, store, 22)
+	if _, err := store.Pool().Exec(ctx, `INSERT INTO server_settings (key, value, updated_at) VALUES ('capture.level', '"full"', now())`); err != nil {
+		t.Fatal(err)
+	}
+	// Act
+	result, err := store.Migrate(ctx)
+	// Assert
+	if err != nil || !slices.Equal(result.Applied, []int{23}) || result.Version != 23 {
+		t.Fatalf("migrate = %+v, %v; want 23 applied", result, err)
+	}
+	settings, err := store.ListSettings(ctx)
+	if err != nil || len(settings) != 1 || string(settings[0].Value) != `"full"` {
+		t.Fatalf("settings after 23 = %+v, %v", settings, err)
+	}
+	versions, err := store.SettingVersions(ctx)
+	if err != nil || len(versions) != 0 {
+		t.Fatalf("versions after 23 = %v, %v; want none", versions, err)
+	}
+	zero := int64(0)
+	if _, err := store.PutSetting(ctx, SettingChange{Key: "capture.level", Value: []byte(`"metadata"`), Action: "settings.changed", ExpectedVersion: &zero}); err != nil {
+		t.Fatalf("first guarded write: %v", err)
+	}
+	var conflict *SettingVersionConflict
+	_, err = store.PutSetting(ctx, SettingChange{Key: "capture.level", Value: []byte(`"off"`), Action: "settings.changed", ExpectedVersion: &zero})
+	if !errors.As(err, &conflict) || conflict.Current != 1 || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("stale write = %v", err)
+	}
+	if run, err := store.LastRetentionRun(ctx); err != nil || run != nil {
+		t.Fatalf("retention run after 23 = %+v, %v", run, err)
 	}
 }

@@ -489,3 +489,13 @@ func TestLogHandlerInspectsTheTextForm(t *testing.T) {
 		}
 	}
 }
+
+func TestLogRingEpochNamesOneRing(t *testing.T) {
+	first, second := NewLogRing(4, 0), NewLogRing(4, 0)
+	if first.Epoch() == "" || len(first.Epoch()) > 64 || first.Epoch() != first.Epoch() {
+		t.Fatalf("epoch = %q", first.Epoch())
+	}
+	if first.Epoch() == second.Epoch() {
+		t.Fatalf("two rings share the epoch %q", first.Epoch())
+	}
+}

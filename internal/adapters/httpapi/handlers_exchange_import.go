@@ -3,10 +3,15 @@ package httpapi
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +51,8 @@ type importer struct {
 	projects   map[string]string // project id -> "" usable, or the refusal reason
 	redactions map[[2]string]int
 	dropped    map[string]map[string]bool
+	// plan digests every project and line decision, in order (planHash).
+	plan hash.Hash
 }
 
 // runImport plans every line before it writes any, then applies the plan in
@@ -58,6 +65,7 @@ func (a *API) runImport(r *http.Request, bundle exchange.Bundle, opts importOpti
 		api: a, r: r, ctx: ports.WithWriteVisibility(r.Context(), opts.visibility), opts: opts,
 		view: view, callerID: principal.User.ID,
 		projects: map[string]string{}, redactions: map[[2]string]int{}, dropped: map[string]map[string]bool{},
+		plan: sha256.New(),
 		summary: exchange.ImportSummary{
 			DryRun: opts.dryRun, Visibility: string(opts.visibility),
 			Kinds: map[string]*exchange.ImportCounts{}, Items: []exchange.ImportItem{},
@@ -80,13 +88,42 @@ func (a *API) runImport(r *http.Request, bundle exchange.Bundle, opts importOpti
 	}
 	summary := imp.finish()
 	summary.Complete = true
+	summary.PlanHash = imp.planHash()
 	return summary, nil
 }
 
-// finish reports redactions and dropped fields into the summary.
+// importPlanVersion versions the plan hash input.
+const importPlanVersion = "lvef-import-plan-v1"
+
+// planHash is the hex SHA-256 over the plan version, the archive's SHA-256,
+// the options that change decisions and the decision digest.
+func (imp *importer) planHash() string {
+	sum := sha256.New()
+	fmt.Fprintf(sum, "%s\n%s\n%s\n%t\n", importPlanVersion, imp.opts.archiveHash, imp.opts.visibility, imp.opts.createProjects)
+	sum.Write(imp.plan.Sum(nil))
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// planStep adds one decision to the plan digest; fields are separated by a
+// tab and ended by a newline, values quoted so no value can forge one.
+func (imp *importer) planStep(fields ...string) {
+	for i, field := range fields {
+		if i > 0 {
+			_, _ = imp.plan.Write([]byte{'\t'})
+		}
+		_, _ = imp.plan.Write([]byte(strconv.Quote(field)))
+	}
+	_, _ = imp.plan.Write([]byte{'\n'})
+}
+
+// finish reports redactions and dropped fields into the summary. The
+// plan check before a bound import (opts.quiet) reports no redactions: the
+// real run that follows does.
 func (imp *importer) finish() exchange.ImportSummary {
 	for key, count := range imp.redactions {
-		imp.api.redactWrite(imp.r, key[0], key[1], count)
+		if !imp.opts.quiet {
+			imp.api.redactWrite(imp.r, key[0], key[1], count)
+		}
 	}
 	imp.redactions = map[[2]string]int{}
 	if len(imp.dropped) > 0 {
@@ -135,6 +172,7 @@ func (imp *importer) resolveProjects(lines []exchange.ProjectEntry, records []ex
 			return err
 		}
 		imp.projects[id] = reason
+		imp.planStep("project", id, strconv.FormatBool(exists[id]), reason)
 	}
 	return nil
 }
@@ -200,6 +238,7 @@ func (imp *importer) record(line exchange.RecordEntry, action, reason string) {
 	}
 	counts.Add(action)
 	imp.summary.Totals.Add(action)
+	imp.planStep("line", line.ProjectID, line.Kind, line.ID, action, reason)
 	if len(imp.summary.Items) >= importItemsCap {
 		imp.summary.ItemsTruncated = true
 		return

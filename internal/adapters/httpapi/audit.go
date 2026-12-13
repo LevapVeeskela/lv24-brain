@@ -85,6 +85,12 @@ type SecurityEvent struct {
 // it never leaks to the caller. actor overrides the authenticated principal
 // (used before authentication, e.g. the attempted login).
 func (a *API) audit(r *http.Request, actor string, event SecurityEvent) {
+	_ = a.recordAudit(r, actor, event)
+}
+
+// recordAudit writes one audit row like audit and returns the failure, for
+// a read that must not be served unaudited (the audit CSV fails closed).
+func (a *API) recordAudit(r *http.Request, actor string, event SecurityEvent) error {
 	ctx := r.Context()
 	if actor != "" {
 		ctx = ports.WithActor(ctx, actor)
@@ -106,10 +112,27 @@ func (a *API) audit(r *http.Request, actor string, event SecurityEvent) {
 			"entity_id", event.EntityID,
 			"error", err,
 		)
+		return err
 	}
+	return nil
 }
 
 func (a *API) listAudit(w http.ResponseWriter, r *http.Request) {
+	filter, err := auditFilterFromQuery(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	events, err := a.store.ListAuditEvents(r.Context(), filter)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": events})
+}
+
+// auditFilterFromQuery reads the filters of GET /v1/audit.
+func auditFilterFromQuery(r *http.Request) (AuditFilter, error) {
 	filter := AuditFilter{
 		Actor:      queryString(r, "actor"),
 		Action:     queryString(r, "action"),
@@ -125,17 +148,11 @@ func (a *API) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		parsed, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
-			a.writeError(w, r, domain.NewValidationError("audit."+name, "must be an RFC 3339 timestamp"))
-			return
+			return filter, domain.NewValidationError("audit."+name, "must be an RFC 3339 timestamp")
 		}
 		*target = &parsed
 	}
-	events, err := a.store.ListAuditEvents(r.Context(), filter)
-	if err != nil {
-		a.writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": events})
+	return filter, nil
 }
 
 // clampAuditLimit applies the default and maximum page size.

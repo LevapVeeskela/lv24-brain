@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { RefusalError, parseStandArgs } from "./lib/config.mjs";
-import { isStandServer, preflightUp, runCommand, samePath } from "./lib/commands.mjs";
+import { REQUIRE_REASON_SETTING, applyRequireReason, isStandServer, preflightUp, runCommand, samePath } from "./lib/commands.mjs";
 import { parsePublishedPort } from "./lib/docker.mjs";
 import { Scrubber, createOutput } from "./lib/scrub.mjs";
 import { StateDir, assertRemovable } from "./lib/state.mjs";
@@ -144,6 +144,94 @@ test("creds prints only the path of the user's file", async () => {
   assert.equal(lines.join("").trim(), stateDir.credsPath("carol"));
   assert.equal(fs.readFileSync(stateDir.credsPath("carol"), "utf8"), password);
   await assert.rejects(runCommand(parseStandArgs(["creds", "zed"]), { sys, out, env: {}, repoRoot: fakeRepo(true), tmpdir }), /unknown login/);
+});
+
+test("creds --dir prints the credentials directory, once it exists", async () => {
+  const tmpdir = tempDir("stand-test-tmp-");
+  const stateDir = new StateDir(path.join(tmpdir, "lv24-brain-console-stand"));
+  const { sys } = fakeSystem();
+  const { out, lines } = output();
+  const deps = { sys, out, env: {}, repoRoot: fakeRepo(true), tmpdir };
+  await assert.rejects(runCommand(parseStandArgs(["creds", "--dir"]), deps), /run up first/);
+  stateDir.ensure();
+  stateDir.writeSecrets({ pgPassword: "pg-password-value", jwtSecret: "jwt-secret-value-xyz", passwords: { alice: "alice-password-value-1" } });
+  await runCommand(parseStandArgs(["creds", "--dir"]), deps);
+  assert.equal(lines.join("").trim(), stateDir.credsDir);
+});
+
+test("status --json without a stand reports it is not up", async () => {
+  const tmpdir = tempDir("stand-test-tmp-");
+  const { sys } = fakeSystem();
+  const { out, lines } = output();
+  await runCommand(parseStandArgs(["status", "--json"]), { sys, out, env: {}, repoRoot: fakeRepo(true), tmpdir });
+  const report = JSON.parse(lines.join(""));
+  assert.equal(report.up, false);
+  assert.equal(report.url, null);
+  assert.equal(report.version, null);
+  assert.equal(report.containerState, "missing");
+});
+
+/** A fake server: /ready, /version, sign-in and the require-reason setting. */
+function fakeServer(password) {
+  const requests = [];
+  let requireReason = false;
+  const fetch = async (url, init = {}) => {
+    const { pathname } = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    requests.push({ method: init.method ?? "GET", pathname, body, auth: init.headers?.Authorization });
+    const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+    if (pathname === "/ready") return json(200, { status: "ready" });
+    if (pathname === "/version") return json(200, { version: "0.34.0-test", commit: "abc1234" });
+    if (pathname === "/v1/auth/login") {
+      return body?.login === "alice" && body?.password === password ? json(200, { accessToken: "access-token-value-1", user: { id: "u1" } }) : json(401, { error: { code: "invalid_credentials" } });
+    }
+    if (pathname === `/v1/settings/${REQUIRE_REASON_SETTING}`) {
+      if (init.method === "PUT") requireReason = body.value;
+      return json(200, { key: REQUIRE_REASON_SETTING, value: requireReason, version: 1 });
+    }
+    return json(404, { error: { code: "not_found" } });
+  };
+  return { fetch, requests };
+}
+
+test("applyRequireReason sets the setting as alice, on and off", async () => {
+  const password = "alice-password-value-1";
+  const server = fakeServer(password);
+  const { sys } = fakeSystem();
+  const { out, lines } = output();
+  const deps = { sys: { ...sys, fetch: server.fetch }, out, env: {} };
+  await applyRequireReason(deps, "http://127.0.0.1:18451", password, true);
+  await applyRequireReason(deps, "http://127.0.0.1:18451", password, false);
+  const puts = server.requests.filter((r) => r.method === "PUT");
+  assert.deepEqual(puts.map((r) => r.body), [{ value: true }, { value: false }]);
+  assert.ok(puts.every((r) => r.auth === "Bearer access-token-value-1"));
+  assert.match(lines.join("\n"), /access\.require_reason: on[\s\S]*access\.require_reason: off/);
+  await assert.rejects(applyRequireReason(deps, "http://127.0.0.1:18451", undefined, true), RefusalError);
+});
+
+test("status --json reports a running stand without any secret", async () => {
+  const tmpdir = tempDir("stand-test-tmp-");
+  const stateDir = new StateDir(path.join(tmpdir, "lv24-brain-console-stand"));
+  stateDir.ensure();
+  const password = "alice-password-value-1";
+  stateDir.writeSecrets({ pgPassword: "pg-password-value", jwtSecret: "jwt-secret-value-xyz", passwords: { alice: password } });
+  const binary = path.join(stateDir.dir, "brain-server");
+  stateDir.writeState({ name: "", port: 18451, url: "http://127.0.0.1:18451", container: "c", pgPort: 5555, binary, pid: 4242, accessTokenTtl: 30 });
+  const server = fakeServer(password);
+  const { sys } = fakeSystem({ alive: () => true, processPath: async () => binary });
+  const scrubber = new Scrubber();
+  const lines = [];
+  const out = createOutput(scrubber, { out: (t) => lines.push(t), err: (t) => lines.push(t) });
+  await runCommand(parseStandArgs(["status", "--json"]), { sys: { ...sys, fetch: server.fetch }, out, env: {}, repoRoot: fakeRepo(true), tmpdir });
+  const text = lines.join("");
+  const report = JSON.parse(text);
+  assert.equal(report.up, true);
+  assert.equal(report.url, "http://127.0.0.1:18451");
+  assert.equal(report.version, "0.34.0-test");
+  assert.equal(report.pid, 4242);
+  assert.equal(report.accessTokenTtl, 30);
+  assert.equal(report.requireReason, false);
+  for (const secret of [password, "pg-password-value", "jwt-secret-value-xyz", "access-token-value-1"]) assert.ok(!text.includes(secret), secret);
 });
 
 test("parses the published loopback port", () => {

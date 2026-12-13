@@ -639,7 +639,7 @@ Persistence:
   refuses to start until a backup is taken and
   `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. A fresh database migrates
   immediately.
-- `postgres.SchemaVersion` is 22. Migration `0002_auth_tokens.sql` adds the
+- `postgres.SchemaVersion` is 23. Migration `0002_auth_tokens.sql` adds the
   `api_tokens` and `refresh_tokens` tables, so API tokens and refresh-token
   families survive restarts. Migration `0003_auth_revocations.sql` adds durable
   family/session revocation tombstones with no expiry, so pruning expired token
@@ -678,6 +678,11 @@ Persistence:
 - Migration `0022` (unreleased 0.34) adds `users.disabled_at`: a disabled
   account keeps its data while every credential of it refuses
   ([security.md](security.md#disabled-accounts-unreleased-034)).
+- Migration `0023` (unreleased 0.34) adds `server_setting_versions` (the
+  change count of each setting, for `PUT /v1/settings/{key}` with
+  `expectedVersion`) and `retention_runs` (one row: the last retention run
+  of any replica, shown by `GET /v1/admin/status`)
+  ([security.md](security.md#download-links-audit-csv-plan-binding-and-setting-versions-unreleased-034)).
 - The authenticated login is attached to the request context through
   `ports.WithActor`, which both the HTTP layer and the Postgres adapter use, so
   every revision and audit row records who made the change.

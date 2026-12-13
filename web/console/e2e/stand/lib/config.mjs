@@ -13,6 +13,9 @@ export const POSTGRES_IMAGE = "postgres:16-alpine";
 export const DEFAULT_GRAPH_NODES = 300;
 export const MAX_GRAPH_NODES = 5000;
 export const COMMANDS = ["up", "seed", "status", "down", "creds"];
+/** The bounds of --access-token-ttl in seconds (the server's refresh lifetime is 30 days). */
+export const MIN_ACCESS_TOKEN_TTL = 10;
+export const MAX_ACCESS_TOKEN_TTL = 86400;
 
 /** The repository root: web/console/e2e/stand/lib -> five levels up. */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
@@ -30,6 +33,10 @@ export class RefusalError extends Error {}
  * @property {number} graphNodes
  * @property {number} loginRateLimit sign-ins per minute for up; 0 turns the limit off
  * @property {number} devPort up: the Vite dev server port the browser uses; 0 = the server itself
+ * @property {number} accessTokenTtl up: access-token lifetime in seconds (BRAIN_ACCESS_TTL); 0 = the server default
+ * @property {boolean} requireReason up: access.require_reason on (true) or off (false)
+ * @property {boolean} json status: one JSON object instead of the text report
+ * @property {boolean} dir creds: print the credentials directory instead of one user's file
  * @property {string} [login] the login of `creds`
  */
 
@@ -52,6 +59,10 @@ export function parseStandArgs(argv) {
         "graph-nodes": { type: "string" },
         "login-rate-limit": { type: "string" },
         "dev-port": { type: "string" },
+        "access-token-ttl": { type: "string" },
+        "require-reason": { type: "boolean" },
+        json: { type: "boolean" },
+        dir: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -71,8 +82,19 @@ export function parseStandArgs(argv) {
     graphNodes: parseGraphNodes(values["graph-nodes"]),
     loginRateLimit: parseLoginRateLimit(values["login-rate-limit"]),
     devPort: parseDevPort(values["dev-port"]),
+    accessTokenTtl: parseAccessTokenTtl(values["access-token-ttl"]),
+    requireReason: values["require-reason"] === true,
+    json: values.json === true,
+    dir: values.dir === true,
   };
+  onlyFor(command, "up", { "--access-token-ttl": values["access-token-ttl"] !== undefined, "--require-reason": args.requireReason });
+  onlyFor(command, "status", { "--json": args.json });
+  onlyFor(command, "creds", { "--dir": args.dir });
   if (command === "creds") {
+    if (args.dir) {
+      if (rest.length > 0) throw new UsageError("creds --dir takes no login");
+      return args;
+    }
     if (rest.length !== 1) throw new UsageError("creds needs exactly one login, for example: creds carol");
     return { ...args, login: /** @type {string} */ (rest[0]) };
   }
@@ -90,6 +112,29 @@ export function parseName(value) {
     throw new UsageError("--name must be 1-20 characters of a-z, 0-9 and -");
   }
   return value;
+}
+
+/**
+ * Refuses options given to a command that does not use them.
+ * @param {string} command
+ * @param {string} owner the command the options belong to
+ * @param {Record<string, boolean>} given option -> present
+ */
+function onlyFor(command, owner, given) {
+  if (command === owner) return;
+  for (const [option, present] of Object.entries(given)) {
+    if (present) throw new UsageError(`${option} applies to ${owner} only`);
+  }
+}
+
+/** @param {string | undefined} value */
+function parseAccessTokenTtl(value) {
+  if (value === undefined) return 0;
+  const seconds = Number(value);
+  if (!/^\d+$/.test(value) || seconds < MIN_ACCESS_TOKEN_TTL || seconds > MAX_ACCESS_TOKEN_TTL) {
+    throw new UsageError(`--access-token-ttl must be a number of seconds from ${MIN_ACCESS_TOKEN_TTL} to ${MAX_ACCESS_TOKEN_TTL}`);
+  }
+  return seconds;
 }
 
 /** @param {string | undefined} value */
@@ -136,6 +181,7 @@ export function usage() {
     "  status         what is running and how much data it holds",
     "  down           stop the server, remove the container and the state directory",
     "  creds <login>  print the path of the file that holds that user's password",
+    "  creds --dir    print the credentials directory",
     "",
     "options:",
     `  --name <suffix>     a second stand with its own state, container and port`,
@@ -143,6 +189,9 @@ export function usage() {
     "  --placeholder-ok    up: start without a console build (placeholder page)",
     "  --login-rate-limit <n>  up: sign-ins per minute per address and per account (default: off)",
     "  --dev-port <port>   up: the browser opens the console through `vite dev` on this port (sets the public address)",
+    `  --access-token-ttl <s>  up: access-token lifetime in seconds, ${MIN_ACCESS_TOKEN_TTL} to ${MAX_ACCESS_TOKEN_TTL} (default: the server's 15 minutes)`,
+    "  --require-reason    up: turn access.require_reason on (without it, up turns it off)",
+    "  --json              status: one JSON object {up, url, version, ...}",
     `  --graph-nodes <n>   seed: graph size, ${DEFAULT_GRAPH_NODES} by default, up to ${MAX_GRAPH_NODES}`,
     "  --keep-data         down: stop the container and keep the state directory",
   ].join("\n");

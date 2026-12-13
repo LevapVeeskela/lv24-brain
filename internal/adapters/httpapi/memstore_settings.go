@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -59,6 +60,13 @@ func (m *MemoryStore) PutSetting(ctx context.Context, change SettingChange) (*St
 	if current, ok := m.settings[key]; ok {
 		previous = &current
 	}
+	if change.ExpectedVersion != nil && *change.ExpectedVersion != m.settingVersions[key] {
+		return nil, fmt.Errorf("%w: setting %s is at version %d", domain.ErrConflict, key, m.settingVersions[key])
+	}
+	if m.settingVersions == nil {
+		m.settingVersions = map[string]int64{}
+	}
+	m.settingVersions[key]++
 	now := m.nowUTC()
 	if change.Value == nil {
 		delete(m.settings, key)
@@ -85,6 +93,20 @@ func (m *MemoryStore) PutSetting(ctx context.Context, change SettingChange) (*St
 		m.audit = append([]AuditEvent(nil), m.audit[overflow:]...)
 	}
 	return previous, nil
+}
+
+// SettingVersions returns the version of every key changed so far.
+func (m *MemoryStore) SettingVersions(ctx context.Context) (map[string]int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]int64, len(m.settingVersions))
+	for key, version := range m.settingVersions {
+		out[key] = version
+	}
+	return out, nil
 }
 
 // RecordAccessAudit appends entries; an invalid entry stores none.

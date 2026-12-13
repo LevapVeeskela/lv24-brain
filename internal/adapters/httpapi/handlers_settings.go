@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -45,6 +46,10 @@ type SettingChange struct {
 	Value     json.RawMessage
 	UpdatedBy string
 	Event     SecurityEvent
+	// ExpectedVersion, when set, must equal the key's version; otherwise
+	// the store writes nothing and returns an error wrapping
+	// domain.ErrConflict.
+	ExpectedVersion *int64
 }
 
 // SettingsStore persists server settings (migration 0016). It stores what an
@@ -53,8 +58,12 @@ type SettingsStore interface {
 	// ListSettings returns every stored setting.
 	ListSettings(ctx context.Context) ([]StoredSetting, error)
 	// PutSetting applies change and its audit event atomically and returns
-	// the previous setting (nil when unset).
+	// the previous setting (nil when unset). Every change, a clear
+	// included, adds one to the key's version.
 	PutSetting(ctx context.Context, change SettingChange) (*StoredSetting, error)
+	// SettingVersions returns the version of every key changed so far; a
+	// key that is not listed has version 0.
+	SettingVersions(ctx context.Context) (map[string]int64, error)
 }
 
 // settingsCache keeps the resolved settings for settingsCacheTTL.
@@ -126,22 +135,26 @@ func decodeStoredSettings(stored []StoredSetting) map[string]any {
 
 // settingItem is one setting as GET /v1/settings returns it.
 type settingItem struct {
-	Key         string             `json:"key"`
-	Type        domain.SettingType `json:"type"`
-	Value       any                `json:"value"`
-	Default     any                `json:"default"`
-	Set         bool               `json:"set"`
-	Allowed     []string           `json:"allowed,omitempty"`
-	Min         *int               `json:"min,omitempty"`
-	Max         *int               `json:"max,omitempty"`
-	Capability  domain.Capability  `json:"capability"`
-	UpdatedBy   string             `json:"updatedBy,omitempty"`
-	UpdatedAt   *time.Time         `json:"updatedAt,omitempty"`
-	Description string             `json:"description"`
+	Key        string             `json:"key"`
+	Type       domain.SettingType `json:"type"`
+	Value      any                `json:"value"`
+	Default    any                `json:"default"`
+	Set        bool               `json:"set"`
+	Allowed    []string           `json:"allowed,omitempty"`
+	Min        *int               `json:"min,omitempty"`
+	Max        *int               `json:"max,omitempty"`
+	Capability domain.Capability  `json:"capability"`
+	UpdatedBy  string             `json:"updatedBy,omitempty"`
+	UpdatedAt  *time.Time         `json:"updatedAt,omitempty"`
+	// Version counts the changes of the key, clears included (0 when never
+	// changed); PUT takes it as expectedVersion.
+	Version     int64  `json:"version"`
+	Description string `json:"description"`
 }
 
-// settingItems builds the response of every key from the stored rows.
-func (a *API) settingItems(stored []StoredSetting) ([]settingItem, error) {
+// settingItems builds the response of every key from the stored rows and
+// the key versions.
+func (a *API) settingItems(stored []StoredSetting, versions map[string]int64) ([]settingItem, error) {
 	values, err := domain.ResolveSettings(decodeStoredSettings(stored), a.cfg.SettingDefaults)
 	if err != nil {
 		return nil, err
@@ -162,6 +175,7 @@ func (a *API) settingItems(stored []StoredSetting) ([]settingItem, error) {
 		item := settingItem{
 			Key: def.Key, Type: def.Type, Value: value, Default: fallback, Set: set,
 			Allowed: def.Allowed, Capability: def.Capability, Description: def.Description,
+			Version: versions[def.Key],
 		}
 		if def.Type == domain.SettingInt {
 			item.Min, item.Max = &def.Min, &def.Max
@@ -178,14 +192,22 @@ func (a *API) settingItems(stored []StoredSetting) ([]settingItem, error) {
 	return items, nil
 }
 
+// readSettingItems reads every key with its stored value and version.
+func (a *API) readSettingItems(ctx context.Context) ([]settingItem, error) {
+	stored, err := a.store.ListSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := a.store.SettingVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.settingItems(stored, versions)
+}
+
 // listSettings is GET /v1/settings (admins and superadmins).
 func (a *API) listSettings(w http.ResponseWriter, r *http.Request) {
-	stored, err := a.store.ListSettings(r.Context())
-	if err != nil {
-		a.writeError(w, r, err)
-		return
-	}
-	items, err := a.settingItems(stored)
+	items, err := a.readSettingItems(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -204,29 +226,38 @@ func (a *API) getSetting(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) writeSettingItem(w http.ResponseWriter, r *http.Request, key string) {
-	stored, err := a.store.ListSettings(r.Context())
+	item, err := a.readSettingItem(r.Context(), key)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
 	}
-	items, err := a.settingItems(stored)
+	writeJSON(w, http.StatusOK, item)
+}
+
+// readSettingItem is one key of readSettingItems; an unknown key is
+// domain.ErrNotFound.
+func (a *API) readSettingItem(ctx context.Context, key string) (settingItem, error) {
+	items, err := a.readSettingItems(ctx)
 	if err != nil {
-		a.writeError(w, r, err)
-		return
+		return settingItem{}, err
 	}
 	for _, item := range items {
 		if item.Key == key {
-			writeJSON(w, http.StatusOK, item)
-			return
+			return item, nil
 		}
 	}
-	writeErrorCode(w, http.StatusNotFound, "not_found", "unknown setting")
+	return settingItem{}, domain.ErrNotFound
 }
 
 // putSettingRequest is the PUT /v1/settings/{key} body. A null value clears
 // the setting (the default applies again); a missing value is 400.
+// ExpectedVersion, when sent, must be the key's current version (the
+// version of GET /v1/settings): a different one is 409 conflict with the
+// current item in error.details.setting, and nothing changes. Absent, the
+// write applies whatever the version (as before 0.34).
 type putSettingRequest struct {
-	Value json.RawMessage `json:"value"`
+	Value           json.RawMessage `json:"value"`
+	ExpectedVersion *int64          `json:"expectedVersion,omitempty"`
 }
 
 // putSetting is PUT /v1/settings/{key} (settings.manage: superadmin). Every
@@ -260,20 +291,44 @@ func (a *API) putSetting(w http.ResponseWriter, r *http.Request) {
 		}
 		value = normalized
 	}
+	if body.ExpectedVersion != nil && *body.ExpectedVersion < 0 {
+		a.writeError(w, r, domain.NewValidationError("expectedVersion", "must not be negative"))
+		return
+	}
 	principal, _ := principalFrom(r.Context())
 	_, err := a.store.PutSetting(r.Context(), SettingChange{
-		Key: key, Value: value, UpdatedBy: principal.User.ID,
+		Key: key, Value: value, UpdatedBy: principal.User.ID, ExpectedVersion: body.ExpectedVersion,
 		Event: SecurityEvent{
 			Action: AuditSettingChanged, EntityKind: "setting", EntityID: key,
 			Detail: map[string]any{auditDetailClientField: clientIP(r, a.cfg.TrustedProxies)},
 		},
 	})
 	a.invalidateSettings()
+	if errors.Is(err, domain.ErrConflict) {
+		a.writeSettingConflict(w, r, key)
+		return
+	}
 	if err != nil {
 		a.writeError(w, r, err)
 		return
 	}
 	a.writeSettingItem(w, r, key)
+}
+
+// writeSettingConflict answers a stale expectedVersion: 409 conflict with
+// the key's current item (value, version, who changed it) in
+// error.details.setting.
+func (a *API) writeSettingConflict(w http.ResponseWriter, r *http.Request, key string) {
+	item, err := a.readSettingItem(r.Context(), key)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusConflict, errorEnvelope{Error: errorBody{
+		Code:    "conflict",
+		Message: "the setting changed since it was read; reload it and retry with its current version",
+		Details: &errorDetails{Setting: &item},
+	}})
 }
 
 // normalizeSettingJSON validates a JSON value against def and returns its

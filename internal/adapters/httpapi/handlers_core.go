@@ -253,6 +253,11 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
+	restrictedOnly, openOnly, err := parseProjectAccessFilter(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
 	projects, err := a.store.ListProjects(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
@@ -270,6 +275,9 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if q != "" && !containsFold(project.ID, q) && !containsFold(project.Name, q) {
+			continue
+		}
+		if (restrictedOnly && !access.restricted) || (openOnly && access.restricted) {
 			continue
 		}
 		project.Restricted = access.restricted

@@ -101,4 +101,16 @@ type ImportSummary struct {
 	// archive that the server does not store (they are not written and do
 	// not take part in the unchanged/conflict comparison).
 	DroppedFields map[string][]string `json:"droppedFields,omitempty"`
+	// PlanHash (servers 0.34+) binds the plan to the archive: a SHA-256
+	// over the archive bytes, the options and every project and line
+	// decision. A dry run returns it; POST /v1/import?planHash= then
+	// refuses with 409 plan_changed when the plan would differ, before it
+	// writes anything. A complete real import returns the hash of what it
+	// applied.
+	PlanHash string `json:"planHash,omitempty"`
+	// PlanChanged (servers 0.34+) is true on a bound real import whose
+	// applied plan differs from ?planHash= although the check before it
+	// passed: a concurrent write changed the plan in between. The import
+	// was written as reported (no rollback); PlanHash is what it applied.
+	PlanChanged bool `json:"planChanged,omitempty"`
 }

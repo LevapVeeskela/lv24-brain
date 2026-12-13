@@ -2189,11 +2189,13 @@ break installed binaries:
 
 ## 6. Database migrations and the upgrade gate
 
-- Server schema version: **21** (`SchemaVersion` in
-  `internal/adapters/postgres/postgres.go`). Migrations are embedded from
-  `internal/adapters/postgres/migrations/`, from `0001_init.sql` to
-  `0021_dataset_consent_check.sql`; a 0.32 server is at 11, so the upgrade to 0.33
-  applies `0012` to `0021` in one start.
+- Server schema version: **23** on the unreleased 0.34 branch, **21** in the
+  released 0.33 (`SchemaVersion` in `internal/adapters/postgres/postgres.go`).
+  Migrations are embedded from `internal/adapters/postgres/migrations/`, from
+  `0001_init.sql` to `0023_settings_versions_retention_runs.sql`; a 0.32 server
+  is at 11, so the upgrade to 0.33 applies `0012` to `0021` in one start, and
+  0.34 adds `0022` (disabled accounts) and `0023` (setting versions, the last
+  retention run).
 - On startup the server applies embedded migrations to an empty database.
 - For an existing schema with pending migrations, the server refuses to start
   unless `BRAIN_DATABASE_BACKUP_CONFIRMED=1` is set. The message names the

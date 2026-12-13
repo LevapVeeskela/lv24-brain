@@ -1226,7 +1226,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description validation_failed: unknown role or state, or limit or offset not a positive (limit) or non-negative (offset) integer */
+                /** @description invalid_argument: unknown role or state, or limit or offset not a positive (limit) or non-negative (offset) integer */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -4751,13 +4751,15 @@ export interface paths {
         };
         /**
          * List projects
-         * @description The projects the caller may read. q filters; limit and offset page the filtered list; total is the number of readable projects q matches before paging. Without limit the answer is every matching project (older clients see everything).
+         * @description The projects the caller may read. q and access filter; limit and offset page the filtered list; total is the number of readable projects the filters match before paging. Without limit the answer is every matching project (older clients see everything).
          */
         get: {
             parameters: {
                 query?: {
                     /** @description Case-insensitive substring of the project id or name */
                     q?: string;
+                    /** @description restricted keeps only projects with member-only access, open only the others (0.34); absent keeps both */
+                    access?: "restricted" | "open";
                     /** @description Page size, 1 to 500 (larger values are capped at 500). Absent: every matching project, as before 0.34 */
                     limit?: number;
                     /** @description Matching projects to skip; 0 or more */
@@ -4782,7 +4784,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description validation_failed: limit or offset not a positive (limit) or non-negative (offset) integer */
+                /** @description invalid_argument: limit or offset not a positive (limit) or non-negative (offset) integer, or access neither restricted nor open */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -6823,6 +6825,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit/csv-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a single-use download link for the audit log as CSV (0.34, audit.read)
+         * @description Takes the filters of GET /v1/audit (limit and offset are ignored), validates them now and returns a link to GET /v1/audit/csv. Link rules as POST /v1/export/link.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    actor?: string;
+                    action?: string;
+                    entityKind?: string;
+                    entityId?: string;
+                    since?: string;
+                    until?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DownloadLink"];
+                    };
+                };
+                /** @description Invalid filter */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Admin role required; machine_token_forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description rate_limited: 5 live links for this account (or the server backstop of 1024) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit/csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the filtered audit log as CSV from its link (0.34)
+         * @description The link is the credential (rules as GET /v1/export/download; the current role must still hold audit.read). The file is the console's audit export: a UTF-8 byte-order mark, CRLF line ends, every cell quoted with quotes doubled, a cell that starts with a tab or carriage return, or with = + - @ (or their full-width forms) after leading white space, no-break or zero-width spaces, prefixed with an apostrophe; columns id, createdAt, actor, action, entityKind, entityId, revision (empty for 0), detail (empty, or a JSON object of each key, sorted as localeCompare sorts, and its value as text); newest first, at most 5000 events. When more match, one last row starts with "# truncated:" (other cells empty) and the header X-Brain-Truncated is true. The download writes one audit.csv_exported audit row (rows, truncated, the text filters) before the first byte. HEAD is 405.
+         */
+        get: {
+            parameters: {
+                query: {
+                    link: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description attachment; filename=brain-audit-<YYYYMMDD-HHMM UTC>.csv */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description HEAD (or any method but GET); Allow: GET; the link is not used */
+                405: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description audit_unavailable: the audit.csv_exported row could not be written; no file is served and the link is used up */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/graph": {
         parameters: {
             query?: never;
@@ -6938,6 +7076,12 @@ export interface paths {
                     /** @description Case-insensitive substring of the message or an attribute */
                     q?: string;
                     limit?: number;
+                    /** @description Backwards cursor (0.34): the newest limit records with a seq below this; the next older page passes the seq of items[0] */
+                    before?: number;
+                    /** @description Forwards cursor (0.34): the oldest limit records with a seq above this; the next page passes the seq of the last item. missed counts the records after it the ring already evicted */
+                    after?: number;
+                    /** @description The epoch of the answer the cursor came from (0.34); another epoch resets the cursor. Absent: the cursor is taken as this ring's */
+                    epoch?: string;
                 };
                 header?: never;
                 path?: never;
@@ -6951,12 +7095,10 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            items?: components["schemas"]["LogEntry"][];
-                        };
+                        "application/json": components["schemas"]["LogList"];
                     };
                 };
-                /** @description Invalid filter */
+                /** @description Invalid filter, a cursor that is not a positive integer, after together with before, or an epoch that is not up to 64 letters and digits */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -7003,7 +7145,7 @@ export interface paths {
         };
         /**
          * Server status for the console's health page (audit.read: admin, admin-scoped token)
-         * @description The build, whether the database answers (as /ready) and the database schema version. /health, /ready and /version stay minimal and public; the schema version is only here. A database that does not answer is ready false with 200, so the page can show it.
+         * @description The build, whether the database answers (as /ready), the database schema version and (0.34, PostgreSQL only) the retention job and bounded row counts of the main tables. /health, /ready and /version stay minimal and public; the schema version is only here. A database that does not answer is ready false with 200, so the page can show it; retention and counts are then absent, as in memory mode. Each count reads at most counts.limit + 1 rows of its table.
          */
         get: {
             parameters: {
@@ -7033,6 +7175,8 @@ export interface paths {
                             schemaVersion?: number;
                             /** @description Newest schema this binary understands; absent outside the Postgres server */
                             supportedSchemaVersion?: number;
+                            retention?: components["schemas"]["RetentionStatus"];
+                            counts?: components["schemas"]["TableCounts"];
                         };
                     };
                 };
@@ -7161,7 +7305,7 @@ export interface paths {
         };
         /**
          * Server log lines as server-sent events (audit.read)
-         * @description Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit. With Last-Event-ID (a record seq) the ring after it is replayed first. Events: `log` (id = seq, data = LogEntry), `dropped` (data {"count":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.
+         * @description Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit and before. The first event is always `epoch` (data {"epoch","oldestSeq","latestSeq"}): the ring's name for this process start. With Last-Event-ID ("<epoch>:<seq>" as the server sends it, or a bare seq from older servers) or ?after= with ?epoch= (the header wins) every matching record after the position that the ring still holds is replayed first, oldest first, then new records follow without duplicates. Events: `log` (id = "<epoch>:<seq>" since 0.34, so an EventSource reconnect carries both; data = LogEntry), `gap` (data {"after","oldestSeq","missed"}: before the replay, when the ring already evicted missed records after the position), `reset` (data {"after","epoch","oldestSeq","latestSeq"}: the position is from another epoch, or beyond the newest record: the server restarted; the whole ring is replayed), `dropped` (data {"count":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.
          */
         get: {
             parameters: {
@@ -7170,8 +7314,13 @@ export interface paths {
                     since?: string;
                     q?: string;
                     ticket?: string;
+                    /** @description Resume after this record seq (0.34); Last-Event-ID wins when both are sent */
+                    after?: number;
+                    /** @description The epoch ?after= came from (0.34); another epoch is a reset */
+                    epoch?: string;
                 };
                 header?: {
+                    /** @description "<epoch>:<seq>" (0.34) or a bare seq */
                     "Last-Event-ID"?: string;
                 };
                 path?: never;
@@ -7414,7 +7563,7 @@ export interface paths {
         };
         /**
          * Set or clear a server setting (settings.manage: superadmin)
-         * @description Body {"value": <json>}; null clears the setting so the default applies again. Every change is a settings.changed audit event with the old and new value.
+         * @description Body {"value": <json>}; null clears the setting so the default applies again. Every change is a settings.changed audit event with the old and new value and adds one to the key's version. With expectedVersion (0.34) the write, a clear included, applies only when the key is still at that version; otherwise it is 409 conflict with the current setting in error.details.setting and nothing changes. Without it the write applies as before.
          */
         put: {
             parameters: {
@@ -7429,6 +7578,11 @@ export interface paths {
                 content: {
                     "application/json": {
                         value: unknown;
+                        /**
+                         * Format: int64
+                         * @description The version the client read; absent skips the check
+                         */
+                        expectedVersion?: number;
                     };
                 };
             };
@@ -7442,7 +7596,7 @@ export interface paths {
                         "application/json": components["schemas"]["Setting"];
                     };
                 };
-                /** @description Unknown key, missing value, or a value of the wrong type or range */
+                /** @description Unknown key, missing value, a value of the wrong type or range, or a negative expectedVersion */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -7462,6 +7616,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description conflict: expectedVersion is not the key's version; error.details.setting is the current setting */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
             };
         };
@@ -7685,6 +7848,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/export/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a single-use download link for an export (0.34, 15 minutes)
+         * @description Takes the query and access-reason headers of POST /v1/export and runs every check of it that can refuse now, as JSON: not a machine-bound token, valid parameters, exchange.export for scope beyond me (a refusal writes the exchange.export audit row as the direct route does), a readable project, and for an export that holds other users' private records the archive limits and the access-reason rule (a walk that counts only; the mint writes no access-audit row). The link replays that request: GET /v1/export/download runs the whole export then (limits, the reason rule, audit of reads, the exchange.export row), as the minting account with the role it holds at download time. Same link rules as dataset links: single use, 15 minutes, bound to the account and the credential that minted it, at most 5 live links per account across datasets, exports and the audit CSV (a new export link revokes the account's older unused export link), kept in memory (a restart drops them). The link is a bearer secret.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    scope?: string;
+                    project?: string;
+                    since?: string;
+                    includeSessions?: boolean;
+                };
+                header?: {
+                    /** @description Why an admin reads another user's private data; required on detail reads when access.require_reason is on. Trimmed; control characters, U+2028, U+2029 and format characters other than U+200C and U+200D removed; at most 200 code points; stored only in the access_audit row. */
+                    "X-Access-Reason"?: components["parameters"]["AccessReason"];
+                    /** @description The same reason as X-Access-Reason, percent-encoded UTF-8 (JavaScript encodeURIComponent), so a browser can send any language. It wins over X-Access-Reason when both are present. The decoded text follows the X-Access-Reason rules (trimmed, at most 200 code points kept after decoding). Invalid percent-encoding, invalid UTF-8, a value that decodes to empty or blank text, a control character, U+2028 or U+2029, or a format character other than U+200C (zero-width non-joiner) and U+200D (zero-width joiner) answers 400 invalid_argument on any route, whatever X-Access-Reason says. A '+' is a plus sign, not a space. Never logged or echoed. */
+                    "X-Access-Reason-Encoded"?: components["parameters"]["AccessReasonEncoded"];
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The link */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DownloadLink"];
+                    };
+                };
+                /** @description Invalid scope or since; access_reason_required */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing capability or token scope; machine_token_forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The project is not readable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description export_too_large: over the archive limits */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description rate_limited: 5 live links for this account (or the server backstop of 1024) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description audit_unavailable: the settings that decide the reason rule cannot be read */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/export/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an export from its link (0.34)
+         * @description The single-use link is the credential; an Authorization header, if sent, must belong to the same account and not be machine-bound. A link that cannot be used is 404 and consumed: unknown, used, expired or of another kind, a credential revoked or expired since, an account disabled or deleted since, or a role (or token) that no longer holds exchange.export_own. Otherwise the answer is POST /v1/export's for the stored query, checked again now: its 200 stream (attachment; filename=brain-export.zip, the X-Brain-Export-Status trailer) or its refusals (403 forbidden when the current role no longer allows the scope, 404, 413, 400 access_reason_required, 503). HEAD is 405 (Allow: GET) and leaves the link alone.
+         */
+        get: {
+            parameters: {
+                query: {
+                    link: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The archive, as POST /v1/export */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/zip": string;
+                    };
+                };
+                /** @description As POST /v1/export */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description As POST /v1/export */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not found (the link), or the project is not readable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description HEAD (or any method but GET); Allow: GET; the link is not used */
+                405: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description export_too_large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description audit_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/import": {
         parameters: {
             query?: never;
@@ -7704,6 +8048,8 @@ export interface paths {
                     dryRun?: boolean;
                     createProjects?: boolean;
                     visibility?: "private" | "project" | "org";
+                    /** @description The planHash of a dry run (0.34). A real import first plans again and answers 409 plan_changed, writing nothing, when the archive bytes, the options or any project or line decision differ; a dry run with it answers 409 when its plan differs. Absent: no check */
+                    planHash?: string;
                 };
                 header?: never;
                 path?: never;
@@ -7744,6 +8090,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description plan_changed: the plan differs from planHash; error.details.planHash is the current plan */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
                 };
                 /** @description archive_too_large */
                 413: {
@@ -8001,6 +8356,59 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/datasets/recipes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The dataset recipes this server builds (0.34)
+         * @description Read from the server's built-in recipe registry, so a client does not hard-code them. scopes says what a job of each scope needs; it is the same for every recipe. Needs datasets.own; it works without a data directory and while datasets.enabled is off (it only describes).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Recipes and scopes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DatasetRecipes"];
+                    };
+                };
+                /** @description Not authenticated */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing datasets.own (viewers) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -8841,6 +9249,11 @@ export interface components {
             updatedBy?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /**
+             * Format: int64
+             * @description Changes of this key so far, clears included; 0 when never changed (0.34). PUT takes it as expectedVersion
+             */
+            version?: number;
             description?: string;
         };
         ServerPolicy: {
@@ -8893,6 +9306,147 @@ export interface components {
             keepRejected?: boolean;
             dryRun?: boolean;
         };
+        /** @description The retention job (0.34); absent in memory mode or when the database does not answer */
+        RetentionStatus: {
+            /** @description Whether this process schedules retention runs (BRAIN_RETENTION_DISABLED unset) */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Time between this process's runs; 0 when disabled
+             */
+            intervalSeconds: number;
+            /**
+             * Format: date-time
+             * @description When this process runs next; absent when disabled or while a run is in progress. Other replicas keep their own timers
+             */
+            nextRunAt?: string;
+            lastRun?: components["schemas"]["RetentionRun"];
+        };
+        /** @description The last finished run of any replica; absent until one is recorded. A run skipped because another replica held the lock is not recorded */
+        RetentionRun: {
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt: string;
+            /** @enum {string} */
+            outcome: "completed" | "failed";
+            /** @description Rows deleted per table in that run (a failed run: before the error) */
+            removed: {
+                /** Format: int64 */
+                audit_events: number;
+                /** Format: int64 */
+                access_audit: number;
+                /** Format: int64 */
+                revisions: number;
+                /** Format: int64 */
+                auth_revocations: number;
+                /** Format: int64 */
+                refresh_tokens: number;
+                /** Format: int64 */
+                api_tokens: number;
+            };
+            /** @description Failed runs only, at most 500 characters */
+            error?: string;
+        };
+        /** @description Bounded row counts (0.34); absent like retention */
+        TableCounts: {
+            /**
+             * Format: int64
+             * @description The cap of every count (100000)
+             */
+            limit: number;
+            /**
+             * Format: date-time
+             * @description When this server process counted. Counts are cached per process for 20 seconds; a failed recount keeps the previous counts
+             */
+            countedAt: string;
+            /**
+             * Format: int64
+             * @description How old the counts are, in whole seconds
+             */
+            ageSeconds: number;
+            /** @description users, projects, notes, decisions, attempts, handoffs, machines, work_sessions, session_events, takeaways, proposals, audit_events, access_audit, revisions, auth_revocations, refresh_tokens, api_tokens, in this order */
+            tables: components["schemas"]["TableCount"][];
+        };
+        TableCount: {
+            table: string;
+            /** Format: int64 */
+            rows: number;
+            /** @description The table holds more than rows (= limit): counting stopped at the cap */
+            atLeast: boolean;
+            /** @description This table's count failed or hit the 500 ms statement timeout (rows is then 0); absent when counted */
+            unknown?: boolean;
+        };
+        DownloadLink: {
+            /** @description Same-origin path with ?link= */
+            url: string;
+            /** @description The bearer secret (xpl_ for exports, acl_ for the audit CSV) */
+            link: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        LogList: {
+            items: components["schemas"]["LogEntry"][];
+            /** @description Names the ring: a new value per server process start, where sequences begin again. Send it back as ?epoch= with a cursor */
+            epoch: string;
+            /**
+             * Format: int64
+             * @description The oldest record the ring holds (0 when empty); older ones are gone
+             */
+            oldestSeq: number;
+            /**
+             * Format: int64
+             * @description The newest record appended so far
+             */
+            latestSeq: number;
+            /**
+             * Format: int64
+             * @description Records after the after= position that the ring already evicted; 0 without after= or when none
+             */
+            missed: number;
+            /** @description The cursor cannot be used here: its ?epoch= is not this ring's, or after= is beyond latestSeq (the server restarted). The cursor is ignored: items are the first page in its direction (the oldest records for after=, the newest for before=) and missed is 0 */
+            reset: boolean;
+        };
+        DatasetRecipes: {
+            items: components["schemas"]["DatasetRecipe"][];
+            scopes: components["schemas"]["DatasetScope"][];
+        };
+        DatasetRecipe: {
+            /** @description The recipe of POST /v1/datasets */
+            name: string;
+            /** @description Changes whenever the examples of the same data change */
+            version: number;
+            /** @enum {string} */
+            shape: "instruction" | "conversation" | "preference" | "triplet";
+            /** @description What one example is */
+            summary: string;
+            /** @description The label fields and their meaning, one per entry */
+            labels: string[];
+            /** @description Known limits, one per entry */
+            limits: string[];
+            /** @description Specs the recipe depends on (S1 sessions, S2 takeaways); empty for knowledge records only */
+            needs: string[];
+            /** @description The output formats that render the shape */
+            formats: ("chat" | "alpaca" | "sharegpt" | "dpo" | "triplets")[];
+            /**
+             * @description The format of a job that names none (the first of formats)
+             * @enum {string}
+             */
+            defaultFormat: "chat" | "alpaca" | "sharegpt" | "dpo" | "triplets";
+        };
+        DatasetScope: {
+            /** @enum {string} */
+            scope: "me" | "org";
+            /** @description datasets.own for me, datasets.run (superadmin) for org */
+            capability: string;
+            /**
+             * @description The consent another user must have given for their data to be included: org while datasets.require_user_consent is on, none otherwise and for me (only the requester's own data)
+             * @enum {string}
+             */
+            userConsent: "none" | "org";
+            /** @description Whether the caller, with its token, may start a job of this scope */
+            allowed: boolean;
+        };
         DatasetJob: {
             id?: string;
             userId?: string;
@@ -8935,6 +9489,10 @@ export interface components {
             requireUserConsent?: boolean;
         };
         ImportSummary: {
+            /** @description 0.34: SHA-256 (hex) over the archive bytes, the options and every project and line decision; set when the run completed. Pass a dry run's value as ?planHash= to bind the real import to that plan */
+            planHash?: string;
+            /** @description 0.34: true on a real import bound by ?planHash= whose applied plan differs from it although the check before the writes passed (a concurrent write changed it in between). The import was written as reported, not rolled back; planHash is the plan applied. Absent otherwise */
+            planChanged?: boolean;
             dryRun?: boolean;
             complete?: boolean;
             visibility?: string;
@@ -9214,6 +9772,10 @@ export interface components {
                 details?: {
                     /** @description The existing record the refusal is about (duplicate_record, proposal_imported_elsewhere), only when the caller may read it */
                     record?: components["schemas"]["RecordRef"];
+                    /** @description The current setting (value and version) when PUT /v1/settings/{key} named a stale expectedVersion (0.34) */
+                    setting?: components["schemas"]["Setting"];
+                    /** @description The current plan when POST /v1/import refused with plan_changed (0.34) */
+                    planHash?: string;
                 };
             };
         };

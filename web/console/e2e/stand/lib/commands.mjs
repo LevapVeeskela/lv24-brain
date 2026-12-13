@@ -40,11 +40,11 @@ export async function runCommand(args, deps) {
     case "seed":
       return seedCommand(args, deps, stateDir);
     case "status":
-      return status(deps, names, stateDir);
+      return args.json ? statusJSON(deps, names, stateDir) : status(deps, names, stateDir);
     case "down":
       return down(args, deps, names, stateDir);
     case "creds":
-      return creds(/** @type {string} */ (args.login), deps, stateDir);
+      return args.dir ? credsDir(deps, stateDir) : creds(/** @type {string} */ (args.login), deps, stateDir);
     default:
       throw new Error(`unknown command ${args.command}`);
   }
@@ -98,6 +98,10 @@ async function up(args, deps, names, stateDir) {
   const running = previous?.pid !== undefined && (await isStandServer(sys, previous.pid, previous.binary));
   if (running && previous) {
     out.info(`stand already up at ${previous.url} (pid ${previous.pid}); run down first to restart it`);
+    if (args.accessTokenTtl && args.accessTokenTtl !== (previous.accessTokenTtl ?? 0)) {
+      out.info(`--access-token-ttl ${args.accessTokenTtl} not applied: the running server keeps its lifetime until down and up`);
+    }
+    await applyRequireReason(deps, previous.url, stateDir.readSecrets()?.passwords?.alice, args.requireReason);
     printAccess(out, stateDir, previous.url);
     return;
   }
@@ -153,15 +157,38 @@ async function up(args, deps, names, stateDir) {
     // Off by default: the seed signs in every user. --login-rate-limit turns it on.
     BRAIN_LOGIN_RATE_LIMIT: String(args.loginRateLimit),
     BRAIN_MAX_BODY_BYTES: String(4 * 1024 * 1024),
+    // --access-token-ttl: the server's own knob, validated there too.
+    ...(args.accessTokenTtl ? { BRAIN_ACCESS_TTL: `${args.accessTokenTtl}s` } : {}),
   });
   const pid = sys.spawnDetached(binary, { cwd: stateDir.dir, env, logFile: stateDir.logPath });
   stateDir.writeState({
     name: args.name, port, url, container: names.container, pgPort, binary, pid,
     anchor: previous?.anchor, startedAt: new Date().toISOString(), loginRateLimit: args.loginRateLimit,
+    accessTokenTtl: args.accessTokenTtl,
   });
   await waitReady(sys, url, pid, stateDir);
+  await applyRequireReason(deps, url, secrets.passwords.alice, args.requireReason);
   out.info(`stand up in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   printAccess(out, stateDir, url);
+}
+
+/** The setting `up --require-reason` turns on and a plain `up` turns off. */
+export const REQUIRE_REASON_SETTING = "access.require_reason";
+
+/**
+ * Sets access.require_reason as the bootstrap superadmin (alice).
+ * @param {Deps} deps
+ * @param {string} url
+ * @param {string | undefined} password alice's password from the state directory
+ * @param {boolean} on
+ */
+export async function applyRequireReason(deps, url, password, on) {
+  const { sys, out } = deps;
+  if (!password) throw new RefusalError("no password for alice in the state directory; run down and up again");
+  const api = createApi(url, sys.fetch);
+  const session = await signIn(api, "alice", password, sys.sleep);
+  await api.request("PUT", `/v1/settings/${REQUIRE_REASON_SETTING}`, { token: session.accessToken, body: { value: on } });
+  out.info(`${REQUIRE_REASON_SETTING}: ${on ? "on" : "off"}`);
 }
 
 /**
@@ -377,6 +404,56 @@ async function status(deps, names, stateDir) {
 }
 
 /**
+ * `status --json`: one JSON object on one line for scripts and the e2e
+ * runner. up is true only when the recorded server runs the stand's binary
+ * and answers /ready; version and commit come from /version (null when it
+ * is not up); requireReason is read from the server as alice (null when it
+ * cannot be read). Nothing secret is included.
+ * @param {Deps} deps
+ * @param {{container: string, stateDir: string}} names
+ * @param {StateDir} stateDir
+ */
+async function statusJSON(deps, names, stateDir) {
+  const { sys, out } = deps;
+  const state = stateDir.readState();
+  const containerState = await createDocker(sys).state(names.container);
+  const alive = state?.pid !== undefined && (await isStandServer(sys, state.pid, state.binary));
+  /** @type {Record<string, unknown>} */
+  const report = {
+    name: state?.name ?? "", up: false, url: state?.url ?? null, version: null, commit: null,
+    pid: alive ? state?.pid ?? null : null, container: names.container, containerState, stateDir: stateDir.dir,
+    loginRateLimit: state?.loginRateLimit ?? 0, accessTokenTtl: state?.accessTokenTtl ?? 0, requireReason: null,
+  };
+  if (alive && state) {
+    const api = createApi(state.url, sys.fetch);
+    const ready = await api.request("GET", "/ready", { accept: [503] }).catch(() => undefined);
+    report.up = ready?.status === 200;
+    const version = (await api.request("GET", "/version").catch(() => undefined))?.data ?? {};
+    report.version = version.version ?? null;
+    report.commit = version.commit ?? null;
+    report.requireReason = await readRequireReason(api, sys, stateDir.readSecrets()?.passwords?.alice);
+  }
+  out.info(JSON.stringify(report));
+}
+
+/**
+ * @param {ReturnType<typeof createApi>} api
+ * @param {import("./system.mjs").System} sys
+ * @param {string | undefined} password
+ * @returns {Promise<boolean | null>}
+ */
+async function readRequireReason(api, sys, password) {
+  if (!password) return null;
+  try {
+    const session = await signIn(api, "alice", password, sys.sleep);
+    const setting = (await api.request("GET", `/v1/settings/${REQUIRE_REASON_SETTING}`, { token: session.accessToken })).data;
+    return typeof setting?.value === "boolean" ? setting.value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @param {import("./config.mjs").StandArgs} args
  * @param {Deps} deps
  * @param {{container: string, stateDir: string}} names
@@ -419,6 +496,16 @@ async function creds(login, deps, stateDir) {
   const file = stateDir.credsPath(login);
   if (!fs.existsSync(file)) throw new RefusalError(`no password for ${login} yet; run up${login === "alice" ? "" : " and seed"} first`);
   deps.out.info(file);
+}
+
+/**
+ * `creds --dir`: the directory that holds one <login>.txt per user.
+ * @param {Deps} deps
+ * @param {StateDir} stateDir
+ */
+function credsDir(deps, stateDir) {
+  if (!fs.existsSync(stateDir.credsDir)) throw new RefusalError("no credentials yet; run up first");
+  deps.out.info(stateDir.credsDir);
 }
 
 /**

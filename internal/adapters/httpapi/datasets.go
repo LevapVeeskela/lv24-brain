@@ -67,11 +67,11 @@ type datasetService struct {
 	api    *API
 	dir    string
 	runner *datasetjobs.Runner
-	links  *datasetLinks
+	links  *downloadLinks
 }
 
 func newDatasetService(api *API) *datasetService {
-	s := &datasetService{api: api, dir: api.cfg.DatasetDir, links: newDatasetLinks(api.cfg.Now)}
+	s := &datasetService{api: api, dir: api.cfg.DatasetDir, links: api.links}
 	if s.dir == "" {
 		return s
 	}

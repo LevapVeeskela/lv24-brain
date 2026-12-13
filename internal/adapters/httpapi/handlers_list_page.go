@@ -105,3 +105,18 @@ func (f userListFilter) match(user UserRecord) bool {
 	}
 	return true
 }
+
+// parseProjectAccessFilter reads ?access=restricted|open of GET /v1/projects;
+// absent or empty keeps both.
+func parseProjectAccessFilter(r *http.Request) (restricted, open bool, err error) {
+	switch value := strings.TrimSpace(r.URL.Query().Get("access")); value {
+	case "":
+		return false, false, nil
+	case "restricted":
+		return true, false, nil
+	case "open":
+		return false, true, nil
+	default:
+		return false, false, domain.NewValidationError("access", "must be restricted or open")
+	}
+}

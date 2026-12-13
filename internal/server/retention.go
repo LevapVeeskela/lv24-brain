@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/levapveeskela/lv24-brain/internal/adapters/httpapi"
 	"github.com/levapveeskela/lv24-brain/internal/adapters/postgres"
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
@@ -34,6 +36,11 @@ type retentionJob struct {
 	interval        time.Duration
 	logger          *slog.Logger
 	now             func() time.Time
+
+	// mu guards nextRun, when this process's timer fires next (zero while
+	// a sweep runs or after Run returned).
+	mu      sync.Mutex
+	nextRun time.Time
 }
 
 func newRetentionJob(store *postgres.Store, cfg Config, logger *slog.Logger) *retentionJob {
@@ -56,15 +63,50 @@ func (j *retentionJob) Run(ctx context.Context) {
 	}
 	timer := time.NewTimer(retentionInitialDelay)
 	defer timer.Stop()
+	defer j.setNextRun(time.Time{})
+	j.setNextRun(j.clock().Add(retentionInitialDelay))
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
 		}
+		j.setNextRun(time.Time{})
 		j.runOnce(ctx)
 		timer.Reset(j.interval)
+		j.setNextRun(j.clock().Add(j.interval))
 	}
+}
+
+// clock is j.now, or time.Now when unset.
+func (j *retentionJob) clock() time.Time {
+	if j.now == nil {
+		return time.Now()
+	}
+	return j.now()
+}
+
+func (j *retentionJob) setNextRun(at time.Time) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.nextRun = at.UTC()
+}
+
+// schedule is the httpapi.Config.RetentionSchedule hook: the interval and
+// this process's next run. A nil job (memory mode, retention disabled)
+// reports nil.
+func (j *retentionJob) schedule() *httpapi.RetentionSchedule {
+	if j == nil {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := &httpapi.RetentionSchedule{Interval: j.interval}
+	if !j.nextRun.IsZero() {
+		next := j.nextRun
+		out.NextRunAt = &next
+	}
+	return out
 }
 
 func (j *retentionJob) runOnce(ctx context.Context) {
@@ -82,6 +124,9 @@ func (j *retentionJob) runOnce(ctx context.Context) {
 	defer cancel()
 	started := time.Now()
 	result, err := j.store.PruneRetained(runCtx, policy)
+	if !errors.Is(err, postgres.ErrRetentionBusy) {
+		j.recordRun(ctx, now, result, err)
+	}
 	switch {
 	case errors.Is(err, postgres.ErrRetentionBusy):
 		j.logger.Debug("retention skipped: another replica is running it")
@@ -105,6 +150,36 @@ func (j *retentionJob) runOnce(ctx context.Context) {
 			"api_tokens", result.APITokens,
 			"duration_ms", time.Since(started).Milliseconds(),
 		)
+	}
+}
+
+// retentionErrorText is the stored text of a failed run's error, redacted
+// as the log ring redacts an error attribute (tokens, passwords, download
+// links), since GET /v1/admin/status shows it.
+func retentionErrorText(err error) string {
+	if text, changed := redactError(err); changed {
+		return text
+	}
+	return err.Error()
+}
+
+// recordRun stores the sweep as the last retention run for GET
+// /v1/admin/status. The write is detached from the run's deadline, so a
+// sweep cut by its timeout is still recorded; a failed write is logged
+// only. A sweep that panics, or a process that dies during one, records
+// nothing: the previous run's row stays, and its finishedAt shows how old
+// it is.
+func (j *retentionJob) recordRun(ctx context.Context, started time.Time, result postgres.RetentionResult, runErr error) {
+	run := postgres.RetentionRun{
+		StartedAt: started, FinishedAt: j.clock().UTC(), Outcome: postgres.RetentionCompleted, Removed: result,
+	}
+	if runErr != nil {
+		run.Outcome, run.Error = postgres.RetentionFailed, retentionErrorText(runErr)
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := j.store.RecordRetentionRun(recordCtx, run); err != nil {
+		j.logger.Warn("retention run not recorded", "error", err)
 	}
 }
 

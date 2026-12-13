@@ -36,6 +36,43 @@ type SettingChange struct {
 	UpdatedBy   string
 	Action      string
 	AuditDetail map[string]any
+	// ExpectedVersion, when set, must equal the key's version (0 for a key
+	// never changed); otherwise the change is a SettingVersionConflict and
+	// nothing is written.
+	ExpectedVersion *int64
+}
+
+// SettingVersionConflict refuses a change whose ExpectedVersion is not the
+// key's version. It wraps domain.ErrConflict.
+type SettingVersionConflict struct {
+	Key     string
+	Current int64
+}
+
+func (e *SettingVersionConflict) Error() string {
+	return fmt.Sprintf("setting %s is at version %d", e.Key, e.Current)
+}
+
+func (e *SettingVersionConflict) Unwrap() error { return domain.ErrConflict }
+
+// SettingVersions returns the version of every key changed since migration
+// 0023; a key that is not listed has version 0.
+func (s *Store) SettingVersions(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key, version FROM server_setting_versions`)
+	if err != nil {
+		return nil, mapPgError("list setting versions", err)
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var key string
+		var version int64
+		if err := rows.Scan(&key, &version); err != nil {
+			return nil, mapPgError("scan setting version", err)
+		}
+		out[key] = version
+	}
+	return out, mapPgError("list setting versions", rows.Err())
 }
 
 // ListSettings returns every stored setting ordered by key.
@@ -89,6 +126,19 @@ func (s *Store) PutSetting(ctx context.Context, change SettingChange) (*StoredSe
 			previous = &current
 		case !errors.Is(err, pgx.ErrNoRows):
 			return mapPgError("lock setting", err)
+		}
+		var version int64
+		err = tx.QueryRow(ctx, `SELECT version FROM server_setting_versions WHERE key = $1`, key).Scan(&version)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return mapPgError("read setting version", err)
+		}
+		if change.ExpectedVersion != nil && *change.ExpectedVersion != version {
+			return &SettingVersionConflict{Key: key, Current: version}
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO server_setting_versions (key, version) VALUES ($1, 1)
+			 ON CONFLICT (key) DO UPDATE SET version = server_setting_versions.version + 1`, key); err != nil {
+			return mapPgError("bump setting version", err)
 		}
 		if change.Value == nil {
 			if _, err := tx.Exec(ctx, `DELETE FROM server_settings WHERE key = $1`, key); err != nil {

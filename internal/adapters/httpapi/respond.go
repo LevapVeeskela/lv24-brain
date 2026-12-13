@@ -28,6 +28,11 @@ type errorBody struct {
 // existing record the refusal is about, only when the caller may read it.
 type errorDetails struct {
 	Record *promotedRecordRef `json:"record,omitempty"`
+	// Setting is the current item of a setting whose expectedVersion was
+	// stale (PUT /v1/settings/{key}).
+	Setting *settingItem `json:"setting,omitempty"`
+	// PlanHash is the current plan of an import refused with plan_changed.
+	PlanHash string `json:"planHash,omitempty"`
 }
 
 type errorEnvelope struct {

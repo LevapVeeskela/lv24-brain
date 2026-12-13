@@ -59,6 +59,15 @@ func TestOpenAPIRequiredListsTheFieldsAlwaysSent(t *testing.T) {
 		"ProjectMember":     reflect.TypeFor[domain.ProjectMember](),
 		"ProjectAccess":     reflect.TypeFor[ProjectAccessRecord](),
 		"UserStats":         reflect.TypeFor[userStatsResponse](),
+		"DatasetRecipes":    reflect.TypeFor[datasetRecipesResponse](),
+		"LogList":           reflect.TypeFor[logListResponse](),
+		"DownloadLink":      reflect.TypeFor[linkAnswer](),
+		"RetentionStatus":   reflect.TypeFor[retentionStatus](),
+		"RetentionRun":      reflect.TypeFor[RetentionRun](),
+		"TableCounts":       reflect.TypeFor[tableCounts](),
+		"TableCount":        reflect.TypeFor[TableCount](),
+		"DatasetRecipe":     reflect.TypeFor[datasetRecipeItem](),
+		"DatasetScope":      reflect.TypeFor[datasetScopeItem](),
 	}
 	for name, typ := range cases {
 		schema, ok := schemas[name].(map[string]any)

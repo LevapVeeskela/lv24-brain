@@ -33,19 +33,26 @@ type LogEntry struct {
 }
 
 // LogFilter narrows a log listing: records at or above MinLevel, at or after
-// Since, with a sequence above AfterSeq, whose message or an attribute
-// contains Query (case-insensitive). Limit keeps the newest records.
+// Since, with a sequence above AfterSeq and (when BeforeSeq is set) below
+// BeforeSeq, whose message or an attribute contains Query
+// (case-insensitive). Limit keeps the newest records, or the oldest with
+// Oldest (forward paging after AfterSeq).
 type LogFilter struct {
-	MinLevel slog.Level
-	Since    time.Time
-	AfterSeq int64
-	Query    string
-	Limit    int
+	MinLevel  slog.Level
+	Since     time.Time
+	AfterSeq  int64
+	BeforeSeq int64
+	Query     string
+	Limit     int
+	Oldest    bool
 }
 
 // Matches reports whether entry passes the filter (Limit aside).
 func (f LogFilter) Matches(entry LogEntry) bool {
 	if logLevel(entry.Level) < f.MinLevel || entry.Seq <= f.AfterSeq {
+		return false
+	}
+	if f.BeforeSeq > 0 && entry.Seq >= f.BeforeSeq {
 		return false
 	}
 	if !f.Since.IsZero() && entry.Time.Before(f.Since) {
@@ -68,8 +75,16 @@ func (f LogFilter) Matches(entry LogEntry) bool {
 
 // LogSource is the log ring as the API reads it.
 type LogSource interface {
-	// Logs returns the newest matching records, oldest first.
+	// Logs returns the newest matching records (the oldest with
+	// filter.Oldest), oldest first.
 	Logs(filter LogFilter) []LogEntry
+	// Window returns the sequence of the oldest record still held and of
+	// the newest record ever appended (0, 0 before the first record).
+	// Records between a client's position and oldest were evicted.
+	Window() (oldest, latest int64)
+	// Epoch names the ring: a new one per process start, where sequences
+	// begin again. Positions from another epoch mean nothing here.
+	Epoch() string
 	// Subscribe follows new records; dropped counts the records skipped
 	// because the subscriber was slow. cancel ends the subscription and
 	// closes entries.
@@ -111,7 +126,28 @@ func (a *API) authedCapStream(pattern string, handler http.HandlerFunc, capabili
 	a.mux.Handle(pattern, a.withAuth(check, capability.Scope(), true, handler))
 }
 
-// listLogs serves GET /v1/logs?level=&since=&q=&limit=.
+// logListResponse is the GET /v1/logs answer. Epoch names the ring (one
+// per process start); OldestSeq and LatestSeq are its window when the
+// answer was built; Missed counts the records after the requested after=
+// that the ring already evicted (0 without after=, or when nothing is gone).
+//
+// Reset is true when the cursor (after= or before=) cannot be used here:
+// its epoch= is not this ring's (the server restarted), or after= is beyond
+// the newest record. The cursor is then ignored: items are the first page
+// in its direction (the oldest records for after=, the newest for before=).
+type logListResponse struct {
+	Items     []LogEntry `json:"items"`
+	Epoch     string     `json:"epoch"`
+	OldestSeq int64      `json:"oldestSeq"`
+	LatestSeq int64      `json:"latestSeq"`
+	Missed    int64      `json:"missed"`
+	Reset     bool       `json:"reset"`
+}
+
+// listLogs serves GET /v1/logs?level=&since=&q=&limit=&after=&before=&epoch=.
+// before pages backwards (the newest records older than a sequence), after
+// pages forwards (the oldest records newer than a sequence); epoch is the
+// epoch the cursor came from.
 func (a *API) listLogs(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Logs == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, logsUnavailableCode, "this server keeps no log ring")
@@ -122,7 +158,80 @@ func (a *API) listLogs(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": a.cfg.Logs.Logs(filter)})
+	cursor, err := logCursorFromQuery(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	oldest, latest := a.cfg.Logs.Window()
+	epoch := a.cfg.Logs.Epoch()
+	positioned := cursor.after > 0 || cursor.before > 0
+	reset := positioned && ((cursor.epoch != "" && cursor.epoch != epoch) || cursor.after > latest)
+	filter.Oldest = cursor.after > 0
+	missed := int64(0)
+	if !reset {
+		filter.AfterSeq, filter.BeforeSeq = cursor.after, cursor.before
+		missed = missedLogs(cursor.after, oldest)
+	}
+	items := a.cfg.Logs.Logs(filter)
+	writeJSON(w, http.StatusOK, logListResponse{Items: items, Epoch: epoch, OldestSeq: oldest, LatestSeq: latest,
+		Missed: missed, Reset: reset})
+}
+
+// logCursor is the after=, before= and epoch= of GET /v1/logs and the
+// after= and epoch= of GET /v1/logs/stream: sequences (0 when absent) and
+// the epoch they came from ("" when absent: taken as this ring's).
+type logCursor struct {
+	after, before int64
+	epoch         string
+}
+
+// maxLogEpochBytes bounds the epoch= parameter.
+const maxLogEpochBytes = 64
+
+func logCursorFromQuery(r *http.Request) (logCursor, error) {
+	var cursor logCursor
+	for name, dst := range map[string]*int64{"after": &cursor.after, "before": &cursor.before} {
+		raw := queryString(r, name)
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value < 1 {
+			return cursor, domain.NewValidationError(name, "must be a positive log sequence")
+		}
+		*dst = value
+	}
+	if cursor.after > 0 && cursor.before > 0 {
+		return cursor, domain.NewValidationError("before", "cannot be combined with after")
+	}
+	cursor.epoch = queryString(r, "epoch")
+	if !validLogEpoch(cursor.epoch) {
+		return cursor, domain.NewValidationError("epoch", "must be the epoch of a log answer")
+	}
+	return cursor, nil
+}
+
+// validLogEpoch accepts "" or up to maxLogEpochBytes letters and digits.
+func validLogEpoch(epoch string) bool {
+	if len(epoch) > maxLogEpochBytes {
+		return false
+	}
+	for _, c := range epoch {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// missedLogs counts the records after position that the ring evicted:
+// those between position and the oldest record it still holds.
+func missedLogs(position, oldest int64) int64 {
+	if position <= 0 || oldest == 0 || position >= oldest-1 {
+		return 0
+	}
+	return oldest - 1 - position
 }
 
 func logFilterFromQuery(r *http.Request) (LogFilter, error) {
@@ -155,10 +264,12 @@ func logFilterFromQuery(r *http.Request) (LogFilter, error) {
 	return filter, nil
 }
 
-// streamLogs serves GET /v1/logs/stream: an optional replay of the ring after
-// Last-Event-ID (the seq of the last record received), then new records as
-// "log" events, a "dropped" event with the count when records were skipped
-// for a slow client, and heartbeats.
+// streamLogs serves GET /v1/logs/stream: first an "epoch" event (data
+// {"epoch", "oldestSeq", "latestSeq"}), then an optional replay of the ring
+// after the position (Last-Event-ID, else ?after= with ?epoch=), then new
+// records as "log" events whose id is "<epoch>:<seq>", a "dropped" event
+// with the count when records were skipped for a slow client, and
+// heartbeats.
 func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Logs == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, logsUnavailableCode, "this server keeps no log ring")
@@ -167,6 +278,15 @@ func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 	filter, err := logFilterFromQuery(r)
 	if err != nil {
 		a.writeError(w, r, err)
+		return
+	}
+	cursor, err := logCursorFromQuery(r)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	if cursor.before > 0 {
+		a.writeError(w, r, domain.NewValidationError("before", "is not accepted by the stream"))
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -190,18 +310,19 @@ func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 	if _, err := fmt.Fprintf(w, "retry: %d\n\n", a.cfg.SSERetry.Milliseconds()); err != nil {
 		return
 	}
+	epoch := a.cfg.Logs.Epoch()
+	oldest, latest := a.cfg.Logs.Window()
+	hello, _ := json.Marshal(map[string]any{"epoch": epoch, "oldestSeq": oldest, "latestSeq": latest})
+	if _, err := fmt.Fprintf(w, "event: epoch\ndata: %s\n\n", hello); err != nil {
+		return
+	}
 	lastSent := int64(0)
-	if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
-		if after, err := strconv.ParseInt(raw, 10, 64); err == nil && after > 0 {
-			replay := filter
-			replay.AfterSeq, replay.Limit = after, maximumLogLimit
-			for _, entry := range a.cfg.Logs.Logs(replay) {
-				if writeLogEvent(w, entry) != nil {
-					return
-				}
-				lastSent = entry.Seq
-			}
+	if position := logStreamPosition(r, cursor); position.seq > 0 {
+		replayed, ok := a.replayLogs(w, filter, position, epoch)
+		if !ok {
+			return
 		}
+		lastSent = replayed
 	}
 	flusher.Flush()
 	reported := int64(0)
@@ -226,7 +347,7 @@ func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 			if entry.Seq <= lastSent || !filter.Matches(entry) {
 				continue
 			}
-			if writeLogEvent(w, entry) != nil {
+			if writeLogEvent(w, epoch, entry) != nil {
 				return
 			}
 			lastSent = entry.Seq
@@ -245,12 +366,84 @@ func (a *API) streamLogs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeLogEvent(w http.ResponseWriter, entry LogEntry) error {
+// logPosition is a stream position: a sequence and the epoch it came from
+// ("" for a bare sequence, taken as this ring's).
+type logPosition struct {
+	seq   int64
+	epoch string
+}
+
+// logStreamPosition is where a log stream resumes: the Last-Event-ID header
+// (EventSource sends it on its own reconnects: "<epoch>:<seq>", or a bare
+// sequence from servers before the epoch) or else ?after= with ?epoch=; a
+// zero sequence starts with new records only.
+func logStreamPosition(r *http.Request, cursor logCursor) logPosition {
+	if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
+		epoch, seq, found := strings.Cut(raw, ":")
+		if !found {
+			epoch, seq = "", raw
+		}
+		if after, err := strconv.ParseInt(seq, 10, 64); err == nil && after > 0 && validLogEpoch(epoch) {
+			return logPosition{seq: after, epoch: epoch}
+		}
+	}
+	return logPosition{seq: cursor.after, epoch: cursor.epoch}
+}
+
+// replayLogs writes the records after position that match filter, oldest
+// first and page by page, so a resumed stream has no gap the ring can
+// still fill and no duplicate. When the ring already evicted records after
+// position it first writes a "gap" event (data {"after", "oldestSeq",
+// "missed"}). It returns the position the live part continues from.
+//
+// A position from another epoch, or beyond the newest record, means the
+// sequences began again (the server restarted): a "reset" event (data
+// {"after", "epoch", "oldestSeq", "latestSeq"}, epoch being this ring's) is
+// written and the whole ring is replayed.
+func (a *API) replayLogs(w http.ResponseWriter, filter LogFilter, at logPosition, epoch string) (int64, bool) {
+	oldest, latest := a.cfg.Logs.Window()
+	position := at.seq
+	if (at.epoch != "" && at.epoch != epoch) || position > latest {
+		payload, _ := json.Marshal(map[string]any{"after": position, "epoch": epoch, "oldestSeq": oldest, "latestSeq": latest})
+		if _, err := fmt.Fprintf(w, "event: reset\ndata: %s\n\n", payload); err != nil {
+			return 0, false
+		}
+		position = 0
+	}
+	if missed := missedLogs(position, oldest); missed > 0 {
+		payload, _ := json.Marshal(map[string]int64{"after": position, "oldestSeq": oldest, "missed": missed})
+		if _, err := fmt.Fprintf(w, "event: gap\ndata: %s\n\n", payload); err != nil {
+			return 0, false
+		}
+	}
+	lastSent := position
+	for {
+		page := filter
+		page.AfterSeq, page.Limit, page.Oldest = lastSent, maximumLogLimit, true
+		entries := a.cfg.Logs.Logs(page)
+		for _, entry := range entries {
+			if writeLogEvent(w, epoch, entry) != nil {
+				return 0, false
+			}
+			lastSent = entry.Seq
+		}
+		if len(entries) < maximumLogLimit {
+			break
+		}
+	}
+	// Records that did not match the filter still advance the position, so
+	// the live part does not resend what the replay skipped.
+	return max(lastSent, position), true
+}
+
+// writeLogEvent writes one record; its id "<epoch>:<seq>" is what
+// EventSource sends back as Last-Event-ID on a reconnect.
+func writeLogEvent(w http.ResponseWriter, epoch string, entry LogEntry) error {
 	payload, err := json.Marshal(entry)
 	if err != nil {
 		return nil
 	}
-	_, err = fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", entry.Seq, payload)
+	_, err = fmt.Fprintf(w, "id: %s:%d\nevent: log\ndata: %s\n\n", epoch, entry.Seq, payload)
 	return err
 }
 

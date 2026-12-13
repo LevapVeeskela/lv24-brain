@@ -1517,6 +1517,79 @@ upgrade promotes the oldest enabled admin; the rest is this release's rule.
   enabled. `GET /v1/users?state=disabled` lists disabled accounts;
   `disabledAt` is omitted on an enabled one.
 
+### Download links, audit CSV, plan binding and setting versions (unreleased, 0.34)
+
+- **Export and audit CSV links.** `POST /v1/export/link` (the query and
+  access-reason headers of `POST /v1/export`) and `POST /v1/audit/csv-link`
+  (the filters of `GET /v1/audit`) mint the same kind of single-use link as
+  dataset downloads, from one link store: 15 minutes, in memory (a restart
+  drops them), bound to the account and the credential that minted it, at
+  most 5 live links per account across datasets, exports and the audit CSV
+  (1024 per process); a new link of a kind revokes the account's older
+  unused link of that kind. Minting runs every check of the direct route
+  that can refuse (no machine-bound token, valid parameters, the scope's
+  capability, a readable project, and for an export that holds other users'
+  private records the archive limits and the access-reason rule, by a walk
+  that only counts) and refuses as it does, as a JSON answer; the mint
+  writes no access-audit row. The link stores the minting request's query
+  and access-reason headers, never a token.
+  `GET /v1/export/download?link=` and `GET /v1/audit/csv?link=` take no
+  bearer: they re-read the account and the minting credential, take the
+  role the account holds now (narrowed by the minting API token), require
+  the route's capability (`exchange.export_own`, `audit.read`) and the
+  token's scope, and then replay the request through the direct handler,
+  so every check of the direct route runs again at download time: the
+  export's scope capability, project access, limits, the reason rule, the
+  audit of reads and the `exchange.export` row. A link that cannot be used
+  (unknown, used, expired, of another kind, an `Authorization` header of
+  another account or of a machine, a credential revoked or expired since,
+  an account disabled or deleted since, or a role demoted below the
+  capability) answers `404` and is used up; `HEAD` answers `405` and leaves
+  it alone. Link values (`xpl_...`, `acl_...`, `?link=`) are redacted from
+  server logs like `dsl_` ones; keep them out of reverse proxy logs
+  ([deploy](deploy.md)). The direct `POST /v1/export` stays.
+- **Audit CSV.** The file is the console's audit export, byte for byte for
+  the same events: UTF-8 byte-order mark, CRLF, every cell quoted, and a
+  cell that a spreadsheet would read as a formula (a tab or carriage return
+  first, or `=`, `+`, `-`, `@` or their full-width forms after leading white
+  space, no-break or zero-width spaces) is prefixed with an apostrophe (CSV
+  injection). At most 5000 events, newest first; when more match, the last
+  row says `# truncated: ...` and the header `X-Brain-Truncated: true` is
+  set, so a cut is never silent. Each download writes one
+  `audit.csv_exported` audit row (row count, truncated, the text filters)
+  before the first byte, and fails closed: when that row cannot be written
+  the answer is `503 audit_unavailable` and no file is served. An export
+  link's download fails closed the same way for the reads it audits
+  (`access_audit` rows of other users' private records); its closing
+  `exchange.export` row stays best-effort, as on the direct route.
+- **Import plan binding.** A dry run of `POST /v1/import` returns
+  `planHash`: SHA-256 over the archive bytes, the options (visibility,
+  createProjects) and every project and line decision. `POST
+  /v1/import?planHash=` plans the archive again before it writes anything
+  and answers `409 plan_changed` (with the current hash in
+  `error.details.planHash`, audited as `exchange.import` with outcome
+  `plan_changed`) when the archive, the options or any decision differ;
+  nothing is written then. The stores have no transaction spanning an
+  import, so a concurrent write can still change the plan between that
+  check and the writes. The import then writes what it decides at that
+  moment and answers `200` with `planChanged: true` and the `planHash` it
+  applied (audited with `planChanged`): `plan_changed` is never answered
+  after a write. Without `planHash` the import behaves as before.
+- **Setting write guard.** Every setting has a `version` (the number of
+  changes, clears included; 0 when never changed). `PUT
+  /v1/settings/{key}` with `expectedVersion` writes only when the key is
+  still at that version, under the key's lock in the write's transaction;
+  otherwise `409 conflict` with the current setting in
+  `error.details.setting`, and nothing changes. Without it a write applies
+  as before. The capability check comes first (`settings.manage`, a
+  superadmin role and token scope, which include `settings.read`), so a
+  `409` never returns a setting to a caller who may not read it, and a
+  caller without `settings.manage` learns nothing about versions.
+- **Retention status.** The error text of a failed retention run, shown by
+  `GET /v1/admin/status`, is redacted like the server log before it is
+  stored. A run that panics, or a process that dies during one, records
+  nothing: the previous run's row stays and its `finishedAt` shows its age.
+
 ## Update integrity
 
 - Release checks and downloads use HTTPS only.

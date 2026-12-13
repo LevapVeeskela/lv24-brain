@@ -3,12 +3,16 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/levapveeskela/lv24-brain/internal/adapters/httpapi"
@@ -49,6 +53,9 @@ type LogRing struct {
 	seq         int64
 	subscribers map[*logSubscriber]struct{}
 	closed      bool
+	// epoch names this ring (one per process start): sequences restart
+	// with a new ring, so a position is only meaningful within its epoch.
+	epoch string
 }
 
 type logSubscriber struct {
@@ -68,8 +75,21 @@ func NewLogRing(maxRecords, maxBytes int) *LogRing {
 	if maxBytes < 1 {
 		maxBytes = DefaultLogRingBytes
 	}
-	return &LogRing{maxRecords: maxRecords, maxBytes: maxBytes, subscribers: map[*logSubscriber]struct{}{}}
+	return &LogRing{maxRecords: maxRecords, maxBytes: maxBytes, subscribers: map[*logSubscriber]struct{}{}, epoch: newLogEpoch()}
 }
+
+// newLogEpoch is 16 random hex characters, or the start time in
+// nanoseconds when the system has no randomness to give.
+func newLogEpoch() string {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(raw[:])
+}
+
+// Epoch names this ring; it never changes.
+func (r *LogRing) Epoch() string { return r.epoch }
 
 // append stores a redacted entry, evicts the oldest past the bounds and
 // offers it to every subscriber without blocking.
@@ -111,6 +131,17 @@ func (r *LogRing) Logs(filter httpapi.LogFilter) []httpapi.LogEntry {
 	copy(window, r.entries)
 	r.mu.Unlock()
 	out := []httpapi.LogEntry{}
+	if filter.Oldest {
+		for _, entry := range window {
+			if filter.Limit > 0 && len(out) >= filter.Limit {
+				break
+			}
+			if filter.Matches(entry) {
+				out = append(out, entry)
+			}
+		}
+		return out
+	}
 	for i := len(window) - 1; i >= 0; i-- {
 		if filter.Limit > 0 && len(out) >= filter.Limit {
 			break
@@ -123,6 +154,17 @@ func (r *LogRing) Logs(filter httpapi.LogFilter) []httpapi.LogEntry {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out
+}
+
+// Window returns the sequence of the oldest held entry and of the newest
+// appended one; oldest is 0 while the ring is empty.
+func (r *LogRing) Window() (oldest, latest int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.entries) > 0 {
+		oldest = r.entries[0].Seq
+	}
+	return oldest, r.seq
 }
 
 // Subscribe follows new entries until cancel or Close.

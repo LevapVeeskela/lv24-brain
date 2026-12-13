@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -318,18 +319,55 @@ func (s contextCheckingRunStore) CreateConnectorRun(ctx context.Context, run dom
 	return s.rawTestStore.CreateConnectorRun(ctx, run)
 }
 
-type deadlineSecrets struct{ staticSecrets }
+// deadlineSecrets ends the run's deadline when the source asks for its
+// token, then waits for it, so the deadline hits the secret fetch by
+// construction (not by racing a short timer against the pre-run steps).
+type deadlineSecrets struct {
+	staticSecrets
+	expire func()
+}
 
 func (s deadlineSecrets) Get(ctx context.Context, _ string) (string, error) {
+	s.expire()
 	<-ctx.Done()
 	return "", ctx.Err()
+}
+
+// expiringContext is a parent context whose deadline passes only when
+// expire is called. Its Deadline is earlier than the runner's own timeout,
+// so the run context derives its Done and Err from it.
+type expiringContext struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	once     sync.Once
+}
+
+func newExpiringContext(parent context.Context) *expiringContext {
+	return &expiringContext{Context: parent, deadline: time.Now().Add(30 * time.Minute), done: make(chan struct{})}
+}
+
+func (c *expiringContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *expiringContext) Done() <-chan struct{}       { return c.done }
+func (c *expiringContext) expire()                     { c.once.Do(func() { close(c.done) }) }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
 }
 
 func TestConnectorRunnerPersistsTimeoutWithLiveContext(t *testing.T) {
 	t.Setenv("BRAIN_GITHUB_REPOS", "acme/widgets")
 	store := newRawTestStore(t)
-	runner := newConnectorRunner(contextCheckingRunStore{store}, deadlineSecrets{}, 5*time.Millisecond, nil)
-	run, err := runner.Run(t.Context(), httpapi.ConnectorRunRequest{Name: "github"})
+	ctx := newExpiringContext(t.Context())
+	// The runner's own timeout is far later than the parent deadline: the
+	// only deadline that can fire is the one the secret fetch triggers.
+	runner := newConnectorRunner(contextCheckingRunStore{store}, deadlineSecrets{expire: ctx.expire}, time.Hour, nil)
+	run, err := runner.Run(ctx, httpapi.ConnectorRunRequest{Name: "github"})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

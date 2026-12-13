@@ -20,6 +20,7 @@ import { STATE_BASE } from "./config.mjs";
  * @property {string} [anchor] ISO time every seeded timestamp is relative to
  * @property {string} [startedAt]
  * @property {number} [loginRateLimit] 0 or absent: off
+ * @property {number} [accessTokenTtl] seconds; 0 or absent: the server default
  */
 
 /**

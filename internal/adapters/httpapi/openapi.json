@@ -115,6 +115,7 @@
           "capability": { "type": "string" },
           "updatedBy": { "type": "string" },
           "updatedAt": { "type": "string", "format": "date-time" },
+          "version": { "type": "integer", "format": "int64", "description": "Changes of this key so far, clears included; 0 when never changed (0.34). PUT takes it as expectedVersion" },
           "description": { "type": "string" }
         }
       },
@@ -158,6 +159,116 @@
           "dryRun": { "type": "boolean" }
         }
       },
+      "RetentionStatus": {
+        "type": "object",
+        "description": "The retention job (0.34); absent in memory mode or when the database does not answer",
+        "required": ["enabled", "intervalSeconds"],
+        "properties": {
+          "enabled": { "type": "boolean", "description": "Whether this process schedules retention runs (BRAIN_RETENTION_DISABLED unset)" },
+          "intervalSeconds": { "type": "integer", "format": "int64", "description": "Time between this process's runs; 0 when disabled" },
+          "nextRunAt": { "type": "string", "format": "date-time", "description": "When this process runs next; absent when disabled or while a run is in progress. Other replicas keep their own timers" },
+          "lastRun": { "$ref": "#/components/schemas/RetentionRun" }
+        }
+      },
+      "RetentionRun": {
+        "type": "object",
+        "description": "The last finished run of any replica; absent until one is recorded. A run skipped because another replica held the lock is not recorded",
+        "required": ["startedAt", "finishedAt", "outcome", "removed"],
+        "properties": {
+          "startedAt": { "type": "string", "format": "date-time" },
+          "finishedAt": { "type": "string", "format": "date-time" },
+          "outcome": { "type": "string", "enum": ["completed", "failed"] },
+          "removed": {
+            "type": "object",
+            "description": "Rows deleted per table in that run (a failed run: before the error)",
+            "required": ["audit_events", "access_audit", "revisions", "auth_revocations", "refresh_tokens", "api_tokens"],
+            "properties": {
+              "audit_events": { "type": "integer", "format": "int64" },
+              "access_audit": { "type": "integer", "format": "int64" },
+              "revisions": { "type": "integer", "format": "int64" },
+              "auth_revocations": { "type": "integer", "format": "int64" },
+              "refresh_tokens": { "type": "integer", "format": "int64" },
+              "api_tokens": { "type": "integer", "format": "int64" }
+            }
+          },
+          "error": { "type": "string", "description": "Failed runs only, at most 500 characters" }
+        }
+      },
+      "TableCounts": {
+        "type": "object",
+        "description": "Bounded row counts (0.34); absent like retention",
+        "required": ["limit", "countedAt", "ageSeconds", "tables"],
+        "properties": {
+          "limit": { "type": "integer", "format": "int64", "description": "The cap of every count (100000)" },
+          "countedAt": { "type": "string", "format": "date-time", "description": "When this server process counted. Counts are cached per process for 20 seconds; a failed recount keeps the previous counts" },
+          "ageSeconds": { "type": "integer", "format": "int64", "minimum": 0, "description": "How old the counts are, in whole seconds" },
+          "tables": { "type": "array", "items": { "$ref": "#/components/schemas/TableCount" }, "description": "users, projects, notes, decisions, attempts, handoffs, machines, work_sessions, session_events, takeaways, proposals, audit_events, access_audit, revisions, auth_revocations, refresh_tokens, api_tokens, in this order" }
+        }
+      },
+      "TableCount": {
+        "type": "object",
+        "required": ["table", "rows", "atLeast"],
+        "properties": {
+          "table": { "type": "string" },
+          "rows": { "type": "integer", "format": "int64" },
+          "atLeast": { "type": "boolean", "description": "The table holds more than rows (= limit): counting stopped at the cap" },
+          "unknown": { "type": "boolean", "description": "This table's count failed or hit the 500 ms statement timeout (rows is then 0); absent when counted" }
+        }
+      },
+      "DownloadLink": {
+        "type": "object",
+        "required": ["url", "link", "expiresAt"],
+        "properties": {
+          "url": { "type": "string", "description": "Same-origin path with ?link=" },
+          "link": { "type": "string", "description": "The bearer secret (xpl_ for exports, acl_ for the audit CSV)" },
+          "expiresAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "LogList": {
+        "type": "object",
+        "required": ["items", "epoch", "oldestSeq", "latestSeq", "missed", "reset"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/LogEntry" } },
+          "epoch": { "type": "string", "description": "Names the ring: a new value per server process start, where sequences begin again. Send it back as ?epoch= with a cursor" },
+          "oldestSeq": { "type": "integer", "format": "int64", "description": "The oldest record the ring holds (0 when empty); older ones are gone" },
+          "latestSeq": { "type": "integer", "format": "int64", "description": "The newest record appended so far" },
+          "missed": { "type": "integer", "format": "int64", "description": "Records after the after= position that the ring already evicted; 0 without after= or when none" },
+          "reset": { "type": "boolean", "description": "The cursor cannot be used here: its ?epoch= is not this ring's, or after= is beyond latestSeq (the server restarted). The cursor is ignored: items are the first page in its direction (the oldest records for after=, the newest for before=) and missed is 0" }
+        }
+      },
+      "DatasetRecipes": {
+        "type": "object",
+        "required": ["items", "scopes"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetRecipe" } },
+          "scopes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetScope" } }
+        }
+      },
+      "DatasetRecipe": {
+        "type": "object",
+        "required": ["name", "version", "shape", "summary", "labels", "limits", "needs", "formats", "defaultFormat"],
+        "properties": {
+          "name": { "type": "string", "description": "The recipe of POST /v1/datasets" },
+          "version": { "type": "integer", "description": "Changes whenever the examples of the same data change" },
+          "shape": { "type": "string", "enum": ["instruction", "conversation", "preference", "triplet"] },
+          "summary": { "type": "string", "description": "What one example is" },
+          "labels": { "type": "array", "items": { "type": "string" }, "description": "The label fields and their meaning, one per entry" },
+          "limits": { "type": "array", "items": { "type": "string" }, "description": "Known limits, one per entry" },
+          "needs": { "type": "array", "items": { "type": "string" }, "description": "Specs the recipe depends on (S1 sessions, S2 takeaways); empty for knowledge records only" },
+          "formats": { "type": "array", "items": { "type": "string", "enum": ["chat", "alpaca", "sharegpt", "dpo", "triplets"] }, "description": "The output formats that render the shape" },
+          "defaultFormat": { "type": "string", "enum": ["chat", "alpaca", "sharegpt", "dpo", "triplets"], "description": "The format of a job that names none (the first of formats)" }
+        }
+      },
+      "DatasetScope": {
+        "type": "object",
+        "required": ["scope", "capability", "userConsent", "allowed"],
+        "properties": {
+          "scope": { "type": "string", "enum": ["me", "org"] },
+          "capability": { "type": "string", "description": "datasets.own for me, datasets.run (superadmin) for org" },
+          "userConsent": { "type": "string", "enum": ["none", "org"], "description": "The consent another user must have given for their data to be included: org while datasets.require_user_consent is on, none otherwise and for me (only the requester's own data)" },
+          "allowed": { "type": "boolean", "description": "Whether the caller, with its token, may start a job of this scope" }
+        }
+      },
       "DatasetJob": {
         "type": "object",
         "properties": {
@@ -190,6 +301,8 @@
       "ImportSummary": {
         "type": "object",
         "properties": {
+          "planHash": { "type": "string", "description": "0.34: SHA-256 (hex) over the archive bytes, the options and every project and line decision; set when the run completed. Pass a dry run's value as ?planHash= to bind the real import to that plan" },
+          "planChanged": { "type": "boolean", "description": "0.34: true on a real import bound by ?planHash= whose applied plan differs from it although the check before the writes passed (a concurrent write changed it in between). The import was written as reported, not rolled back; planHash is the plan applied. Absent otherwise" },
           "dryRun": { "type": "boolean" },
           "complete": { "type": "boolean" },
           "visibility": { "type": "string" },
@@ -445,7 +558,9 @@
                 "type": "object",
                 "description": "Structured facts of some refusals; absent for most errors. Clients must ignore unknown members.",
                 "properties": {
-                  "record": { "$ref": "#/components/schemas/RecordRef", "description": "The existing record the refusal is about (duplicate_record, proposal_imported_elsewhere), only when the caller may read it" }
+                  "record": { "$ref": "#/components/schemas/RecordRef", "description": "The existing record the refusal is about (duplicate_record, proposal_imported_elsewhere), only when the caller may read it" },
+                  "setting": { "$ref": "#/components/schemas/Setting", "description": "The current setting (value and version) when PUT /v1/settings/{key} named a stale expectedVersion (0.34)" },
+                  "planHash": { "type": "string", "description": "The current plan when POST /v1/import refused with plan_changed (0.34)" }
                 }
               }
             }
@@ -1309,7 +1424,7 @@
         "summary": "List users (admin)",
         "description": "Ordered by login. q, role and state filter; limit and offset page the filtered list; total is the number of users the filters match before paging. Without limit the answer is every matching user (older clients see everything).",
         "parameters": [{"name": "q", "in": "query", "description": "Case-insensitive substring of the login or the display name", "schema": {"type": "string"}}, {"name": "role", "in": "query", "schema": {"type": "string", "enum": ["superadmin", "admin", "member", "viewer"]}}, {"name": "state", "in": "query", "description": "enabled (disabledAt absent) or disabled", "schema": {"type": "string", "enum": ["enabled", "disabled"]}}, {"name": "limit", "in": "query", "description": "Page size, 1 to 500 (larger values are capped at 500). Absent: every matching user, as before 0.34", "schema": {"type": "integer", "minimum": 1, "maximum": 500}}, {"name": "offset", "in": "query", "description": "Matching users to skip; 0 or more", "schema": {"type": "integer", "minimum": 0}}],
-        "responses": { "200": { "description": "Users", "content": { "application/json": { "schema": { "type": "object", "required": ["items", "total"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/User" } }, "total": { "type": "integer", "description": "Users matching q, role and state, before limit and offset (0.34)" } } } } } }, "400": { "description": "validation_failed: unknown role or state, or limit or offset not a positive (limit) or non-negative (offset) integer" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden" } }
+        "responses": { "200": { "description": "Users", "content": { "application/json": { "schema": { "type": "object", "required": ["items", "total"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/User" } }, "total": { "type": "integer", "description": "Users matching q, role and state, before limit and offset (0.34)" } } } } } }, "400": { "description": "invalid_argument: unknown role or state, or limit or offset not a positive (limit) or non-negative (offset) integer" }, "401": { "description": "Not authenticated" }, "403": { "description": "Forbidden" } }
       },
       "post": {
         "summary": "Create a user (admin; creating an admin or superadmin needs a superadmin)",
@@ -1891,9 +2006,9 @@
     "/v1/projects": {
       "get": {
         "summary": "List projects",
-        "description": "The projects the caller may read. q filters; limit and offset page the filtered list; total is the number of readable projects q matches before paging. Without limit the answer is every matching project (older clients see everything).",
-        "parameters": [{"name": "q", "in": "query", "description": "Case-insensitive substring of the project id or name", "schema": {"type": "string"}}, {"name": "limit", "in": "query", "description": "Page size, 1 to 500 (larger values are capped at 500). Absent: every matching project, as before 0.34", "schema": {"type": "integer", "minimum": 1, "maximum": 500}}, {"name": "offset", "in": "query", "description": "Matching projects to skip; 0 or more", "schema": {"type": "integer", "minimum": 0}}],
-        "responses": { "200": { "description": "Projects", "content": { "application/json": { "schema": { "type": "object", "required": ["items", "total"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } }, "total": { "type": "integer", "description": "Readable projects matching q, before limit and offset (0.34)" } } } } } }, "400": { "description": "validation_failed: limit or offset not a positive (limit) or non-negative (offset) integer" }, "401": { "description": "Not authenticated" } }
+        "description": "The projects the caller may read. q and access filter; limit and offset page the filtered list; total is the number of readable projects the filters match before paging. Without limit the answer is every matching project (older clients see everything).",
+        "parameters": [{"name": "q", "in": "query", "description": "Case-insensitive substring of the project id or name", "schema": {"type": "string"}}, {"name": "access", "in": "query", "description": "restricted keeps only projects with member-only access, open only the others (0.34); absent keeps both", "schema": {"type": "string", "enum": ["restricted", "open"]}}, {"name": "limit", "in": "query", "description": "Page size, 1 to 500 (larger values are capped at 500). Absent: every matching project, as before 0.34", "schema": {"type": "integer", "minimum": 1, "maximum": 500}}, {"name": "offset", "in": "query", "description": "Matching projects to skip; 0 or more", "schema": {"type": "integer", "minimum": 0}}],
+        "responses": { "200": { "description": "Projects", "content": { "application/json": { "schema": { "type": "object", "required": ["items", "total"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } }, "total": { "type": "integer", "description": "Readable projects matching q, before limit and offset (0.34)" } } } } } }, "400": { "description": "invalid_argument: limit or offset not a positive (limit) or non-negative (offset) integer, or access neither restricted nor open" }, "401": { "description": "Not authenticated" } }
       },
       "post": {
         "summary": "Create a project (member or admin)",
@@ -2054,6 +2169,41 @@
         }
       }
     },
+    "/v1/audit/csv-link": {
+      "post": {
+        "summary": "Mint a single-use download link for the audit log as CSV (0.34, audit.read)",
+        "description": "Takes the filters of GET /v1/audit (limit and offset are ignored), validates them now and returns a link to GET /v1/audit/csv. Link rules as POST /v1/export/link.",
+        "parameters": [
+          { "name": "actor", "in": "query", "schema": { "type": "string" } },
+          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          { "name": "entityKind", "in": "query", "schema": { "type": "string" } },
+          { "name": "entityId", "in": "query", "schema": { "type": "string" } },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "until", "in": "query", "schema": { "type": "string", "format": "date-time" } }
+        ],
+        "responses": {
+          "201": { "description": "The link", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DownloadLink" } } } },
+          "400": { "description": "Invalid filter" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Admin role required; machine_token_forbidden" },
+          "429": { "description": "rate_limited: 5 live links for this account (or the server backstop of 1024)" }
+        }
+      }
+    },
+    "/v1/audit/csv": {
+      "get": {
+        "summary": "Download the filtered audit log as CSV from its link (0.34)",
+        "description": "The link is the credential (rules as GET /v1/export/download; the current role must still hold audit.read). The file is the console's audit export: a UTF-8 byte-order mark, CRLF line ends, every cell quoted with quotes doubled, a cell that starts with a tab or carriage return, or with = + - @ (or their full-width forms) after leading white space, no-break or zero-width spaces, prefixed with an apostrophe; columns id, createdAt, actor, action, entityKind, entityId, revision (empty for 0), detail (empty, or a JSON object of each key, sorted as localeCompare sorts, and its value as text); newest first, at most 5000 events. When more match, one last row starts with \"# truncated:\" (other cells empty) and the header X-Brain-Truncated is true. The download writes one audit.csv_exported audit row (rows, truncated, the text filters) before the first byte. HEAD is 405.",
+        "security": [],
+        "parameters": [ { "name": "link", "in": "query", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "attachment; filename=brain-audit-<YYYYMMDD-HHMM UTC>.csv", "content": { "text/csv": { "schema": { "type": "string" } } } },
+          "404": { "description": "Not found" },
+          "405": { "description": "HEAD (or any method but GET); Allow: GET; the link is not used" },
+          "503": { "description": "audit_unavailable: the audit.csv_exported row could not be written; no file is served and the link is used up" }
+        }
+      }
+    },
     "/v1/graph": {
       "get": {
         "summary": "Knowledge graph built from what the caller may read (S4 §10)",
@@ -2083,11 +2233,14 @@
           { "name": "level", "in": "query", "schema": { "type": "string", "enum": ["debug", "info", "warn", "error"], "default": "info" }, "description": "Minimum level" },
           { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
           { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 }, "description": "Case-insensitive substring of the message or an attribute" },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 500 } }
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 5000, "default": 500 } },
+          { "name": "before", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 1 }, "description": "Backwards cursor (0.34): the newest limit records with a seq below this; the next older page passes the seq of items[0]" },
+          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 1 }, "description": "Forwards cursor (0.34): the oldest limit records with a seq above this; the next page passes the seq of the last item. missed counts the records after it the ring already evicted" },
+          { "name": "epoch", "in": "query", "schema": { "type": "string", "pattern": "^[A-Za-z0-9]{0,64}$" }, "description": "The epoch of the answer the cursor came from (0.34); another epoch resets the cursor. Absent: the cursor is taken as this ring's" }
         ],
         "responses": {
-          "200": { "description": "Log records", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/LogEntry" } } } } } } },
-          "400": { "description": "Invalid filter" },
+          "200": { "description": "Log records", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogList" } } } },
+          "400": { "description": "Invalid filter, a cursor that is not a positive integer, after together with before, or an epoch that is not up to 64 letters and digits" },
           "401": { "description": "Not authenticated" },
           "403": { "description": "audit.read required" },
           "503": { "description": "logs_unavailable: this server keeps no log ring" }
@@ -2097,13 +2250,15 @@
     "/v1/admin/status": {
       "get": {
         "summary": "Server status for the console's health page (audit.read: admin, admin-scoped token)",
-        "description": "The build, whether the database answers (as /ready) and the database schema version. /health, /ready and /version stay minimal and public; the schema version is only here. A database that does not answer is ready false with 200, so the page can show it.",
+        "description": "The build, whether the database answers (as /ready), the database schema version and (0.34, PostgreSQL only) the retention job and bounded row counts of the main tables. /health, /ready and /version stay minimal and public; the schema version is only here. A database that does not answer is ready false with 200, so the page can show it; retention and counts are then absent, as in memory mode. Each count reads at most counts.limit + 1 rows of its table.",
         "responses": {
           "200": { "description": "Status", "content": { "application/json": { "schema": { "type": "object", "required": ["build", "ready"], "properties": {
             "build": { "type": "object", "description": "As /version", "properties": { "version": { "type": "string" }, "commit": { "type": "string" }, "date": { "type": "string" }, "go": { "type": "string" } } },
             "ready": { "type": "boolean" },
             "schemaVersion": { "type": "integer", "description": "Newest migration applied to the database; absent when the store has none or the database does not answer" },
-            "supportedSchemaVersion": { "type": "integer", "description": "Newest schema this binary understands; absent outside the Postgres server" }
+            "supportedSchemaVersion": { "type": "integer", "description": "Newest schema this binary understands; absent outside the Postgres server" },
+            "retention": { "$ref": "#/components/schemas/RetentionStatus" },
+            "counts": { "$ref": "#/components/schemas/TableCounts" }
           } } } } },
           "400": { "description": "invalid_argument: X-Access-Reason-Encoded is invalid (checked on every route)" },
           "401": { "description": "Not authenticated" },
@@ -2133,13 +2288,15 @@
     "/v1/logs/stream": {
       "get": {
         "summary": "Server log lines as server-sent events (audit.read)",
-        "description": "Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit. With Last-Event-ID (a record seq) the ring after it is replayed first. Events: `log` (id = seq, data = LogEntry), `dropped` (data {\"count\":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.",
+        "description": "Accepts the Authorization header or a single-use ?ticket= from POST /v1/events/ticket. Takes the /v1/logs filters except limit and before. The first event is always `epoch` (data {\"epoch\",\"oldestSeq\",\"latestSeq\"}): the ring's name for this process start. With Last-Event-ID (\"<epoch>:<seq>\" as the server sends it, or a bare seq from older servers) or ?after= with ?epoch= (the header wins) every matching record after the position that the ring still holds is replayed first, oldest first, then new records follow without duplicates. Events: `log` (id = \"<epoch>:<seq>\" since 0.34, so an EventSource reconnect carries both; data = LogEntry), `gap` (data {\"after\",\"oldestSeq\",\"missed\"}: before the replay, when the ring already evicted missed records after the position), `reset` (data {\"after\",\"epoch\",\"oldestSeq\",\"latestSeq\"}: the position is from another epoch, or beyond the newest record: the server restarted; the whole ring is replayed), `dropped` (data {\"count\":n}: records skipped for a slow client), heartbeat comments. A reverse proxy must not buffer it.",
         "parameters": [
           { "name": "level", "in": "query", "schema": { "type": "string", "enum": ["debug", "info", "warn", "error"], "default": "info" } },
           { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
           { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 } },
           { "name": "ticket", "in": "query", "schema": { "type": "string" } },
-          { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } }
+          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64", "minimum": 1 }, "description": "Resume after this record seq (0.34); Last-Event-ID wins when both are sent" },
+          { "name": "epoch", "in": "query", "schema": { "type": "string", "pattern": "^[A-Za-z0-9]{0,64}$" }, "description": "The epoch ?after= came from (0.34); another epoch is a reset" },
+          { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" }, "description": "\"<epoch>:<seq>\" (0.34) or a bare seq" }
         ],
         "responses": {
           "200": { "description": "text/event-stream" },
@@ -2191,14 +2348,15 @@
       },
       "put": {
         "summary": "Set or clear a server setting (settings.manage: superadmin)",
-        "description": "Body {\"value\": <json>}; null clears the setting so the default applies again. Every change is a settings.changed audit event with the old and new value.",
+        "description": "Body {\"value\": <json>}; null clears the setting so the default applies again. Every change is a settings.changed audit event with the old and new value and adds one to the key's version. With expectedVersion (0.34) the write, a clear included, applies only when the key is still at that version; otherwise it is 409 conflict with the current setting in error.details.setting and nothing changes. Without it the write applies as before.",
         "parameters": [ { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } } ],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["value"], "additionalProperties": false, "properties": { "value": {} } } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["value"], "additionalProperties": false, "properties": { "value": {}, "expectedVersion": { "type": "integer", "format": "int64", "minimum": 0, "description": "The version the client read; absent skips the check" } } } } } },
         "responses": {
           "200": { "description": "The setting after the change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
-          "400": { "description": "Unknown key, missing value, or a value of the wrong type or range" },
+          "400": { "description": "Unknown key, missing value, a value of the wrong type or range, or a negative expectedVersion" },
           "401": { "description": "Not authenticated" },
-          "403": { "description": "Superadmin required" }
+          "403": { "description": "Superadmin required" },
+          "409": { "description": "conflict: expectedVersion is not the key's version; error.details.setting is the current setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
@@ -2259,6 +2417,45 @@
         }
       }
     },
+    "/v1/export/link": {
+      "post": {
+        "summary": "Mint a single-use download link for an export (0.34, 15 minutes)",
+        "description": "Takes the query and access-reason headers of POST /v1/export and runs every check of it that can refuse now, as JSON: not a machine-bound token, valid parameters, exchange.export for scope beyond me (a refusal writes the exchange.export audit row as the direct route does), a readable project, and for an export that holds other users' private records the archive limits and the access-reason rule (a walk that counts only; the mint writes no access-audit row). The link replays that request: GET /v1/export/download runs the whole export then (limits, the reason rule, audit of reads, the exchange.export row), as the minting account with the role it holds at download time. Same link rules as dataset links: single use, 15 minutes, bound to the account and the credential that minted it, at most 5 live links per account across datasets, exports and the audit CSV (a new export link revokes the account's older unused export link), kept in memory (a restart drops them). The link is a bearer secret.",
+        "parameters": [ { "$ref": "#/components/parameters/AccessReason" }, { "$ref": "#/components/parameters/AccessReasonEncoded" },
+          { "name": "scope", "in": "query", "schema": { "type": "string", "default": "me", "description": "me, org or user:<id>" } },
+          { "name": "project", "in": "query", "schema": { "type": "string" } },
+          { "name": "since", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "includeSessions", "in": "query", "schema": { "type": "boolean", "default": false } }
+        ],
+        "responses": {
+          "201": { "description": "The link", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DownloadLink" } } } },
+          "400": { "description": "Invalid scope or since; access_reason_required" },
+          "401": { "description": "Not authenticated" },
+          "403": { "description": "Missing capability or token scope; machine_token_forbidden" },
+          "404": { "description": "The project is not readable" },
+          "413": { "description": "export_too_large: over the archive limits" },
+          "429": { "description": "rate_limited: 5 live links for this account (or the server backstop of 1024)" },
+          "503": { "description": "audit_unavailable: the settings that decide the reason rule cannot be read" }
+        }
+      }
+    },
+    "/v1/export/download": {
+      "get": {
+        "summary": "Download an export from its link (0.34)",
+        "description": "The single-use link is the credential; an Authorization header, if sent, must belong to the same account and not be machine-bound. A link that cannot be used is 404 and consumed: unknown, used, expired or of another kind, a credential revoked or expired since, an account disabled or deleted since, or a role (or token) that no longer holds exchange.export_own. Otherwise the answer is POST /v1/export's for the stored query, checked again now: its 200 stream (attachment; filename=brain-export.zip, the X-Brain-Export-Status trailer) or its refusals (403 forbidden when the current role no longer allows the scope, 404, 413, 400 access_reason_required, 503). HEAD is 405 (Allow: GET) and leaves the link alone.",
+        "security": [],
+        "parameters": [ { "name": "link", "in": "query", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "The archive, as POST /v1/export", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "400": { "description": "As POST /v1/export" },
+          "403": { "description": "As POST /v1/export" },
+          "404": { "description": "Not found (the link), or the project is not readable" },
+          "405": { "description": "HEAD (or any method but GET); Allow: GET; the link is not used" },
+          "413": { "description": "export_too_large" },
+          "503": { "description": "audit_unavailable" }
+        }
+      }
+    },
     "/v1/import": {
       "post": {
         "summary": "Import an LvEF archive as the caller (S4 §10)",
@@ -2266,7 +2463,8 @@
         "parameters": [
           { "name": "dryRun", "in": "query", "schema": { "type": "boolean", "default": false } },
           { "name": "createProjects", "in": "query", "schema": { "type": "boolean", "default": false } },
-          { "name": "visibility", "in": "query", "schema": { "type": "string", "enum": ["private", "project", "org"], "default": "private" } }
+          { "name": "visibility", "in": "query", "schema": { "type": "string", "enum": ["private", "project", "org"], "default": "private" } },
+          { "name": "planHash", "in": "query", "schema": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "description": "The planHash of a dry run (0.34). A real import first plans again and answers 409 plan_changed, writing nothing, when the archive bytes, the options or any project or line decision differ; a dry run with it answers 409 when its plan differs. Absent: no check" }
         ],
         "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
         "responses": {
@@ -2274,6 +2472,7 @@
           "400": { "description": "archive_invalid, or an invalid parameter" },
           "401": { "description": "Not authenticated" },
           "403": { "description": "Missing capability or token scope (forbidden); a visibility the caller's role cannot give (code visibility_not_allowed); machine_token_forbidden" },
+          "409": { "description": "plan_changed: the plan differs from planHash; error.details.planHash is the current plan", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "413": { "description": "archive_too_large" },
           "500": { "description": "import_incomplete, with the partial summary in result" }
         }
@@ -2321,6 +2520,13 @@
         "description": "org lets a superadmin include the caller's data in organisation datasets. Needs a member account and a token with the write scope; a dataset.consent security audit row records the change.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["consent"], "properties": { "consent": { "type": "string", "enum": ["none", "own", "org"] } } } } } },
         "responses": { "200": { "description": "The stored consent", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetConsent" } } } }, "400": { "description": "Invalid consent" }, "401": { "description": "Not authenticated" }, "403": { "description": "machine_token_forbidden or missing role or scope" } }
+      }
+    },
+    "/v1/datasets/recipes": {
+      "get": {
+        "summary": "The dataset recipes this server builds (0.34)",
+        "description": "Read from the server's built-in recipe registry, so a client does not hard-code them. scopes says what a job of each scope needs; it is the same for every recipe. Needs datasets.own; it works without a data directory and while datasets.enabled is off (it only describes).",
+        "responses": { "200": { "description": "Recipes and scopes", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetRecipes" } } } }, "401": { "description": "Not authenticated" }, "403": { "description": "Missing datasets.own (viewers)" } }
       }
     },
     "/v1/datasets/{id}": {

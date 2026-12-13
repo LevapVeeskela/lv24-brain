@@ -3,12 +3,15 @@ package httpapi
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,29 +149,14 @@ func queryBool(r *http.Request, name string) (bool, error) {
 	return value, nil
 }
 
-// exportArchive is POST /v1/export.
+// exportArchive is POST /v1/export, and GET /v1/export/download when its
+// link replays the minting request.
 func (a *API) exportArchive(w http.ResponseWriter, r *http.Request) {
-	if !notMachineToken(w, r) {
+	params, projects, ok := a.exportPrecheck(w, r)
+	if !ok {
 		return
 	}
 	principal, _ := principalFrom(r.Context())
-	params, err := parseExportParams(r, principal.User.ID)
-	if err != nil {
-		a.writeError(w, r, err)
-		return
-	}
-	if params.scope != exchange.ExportScopeMe && !callerCan(r.Context(), domain.CapExportAll) {
-		a.auditExport(r, params, "forbidden", 0)
-		requireCapability(w, r, domain.CapExportAll, "only a superadmin can export beyond scope=me")
-		return
-	}
-	projects, refusal, ok := a.exportProjects(w, r, params.projectID)
-	if !ok {
-		if refusal != "" { // a server error writes no row, as in exportUpFront
-			a.auditExport(r, params, refusal, 0)
-		}
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), exportTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
@@ -177,6 +165,34 @@ func (a *API) exportArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.streamExport(w, r, params, projects, auditor)
+}
+
+// exportPrecheck runs the checks of an export that need no walk: not a
+// machine token, valid parameters, the scope's capability and the
+// readable projects. A refusal is answered (and audited) here.
+func (a *API) exportPrecheck(w http.ResponseWriter, r *http.Request) (exportParams, []ProjectRecord, bool) {
+	if !notMachineToken(w, r) {
+		return exportParams{}, nil, false
+	}
+	principal, _ := principalFrom(r.Context())
+	params, err := parseExportParams(r, principal.User.ID)
+	if err != nil {
+		a.writeError(w, r, err)
+		return params, nil, false
+	}
+	if params.scope != exchange.ExportScopeMe && !callerCan(r.Context(), domain.CapExportAll) {
+		a.auditExport(r, params, "forbidden", 0)
+		requireCapability(w, r, domain.CapExportAll, "only a superadmin can export beyond scope=me")
+		return params, nil, false
+	}
+	projects, refusal, ok := a.exportProjects(w, r, params.projectID)
+	if !ok {
+		if refusal != "" { // a server error writes no row, as in exportUpFront
+			a.auditExport(r, params, refusal, 0)
+		}
+		return params, nil, false
+	}
+	return params, projects, true
 }
 
 // auditExport writes the general audit row of one export: who, which
@@ -254,6 +270,9 @@ type exportAuditor struct {
 	loaded  bool
 	audited map[exportReadKey]int
 	read    map[exportReadKey]int
+	// probe runs the checks without writing access-audit rows: the mint of
+	// an export link (handlers_links.go); the download audits for real.
+	probe bool
 }
 
 // newExportAuditor returns nil when the export cannot contain another
@@ -299,6 +318,9 @@ func (x *exportAuditor) admit(reads exportReads) error {
 	}
 	if x.values.Bool(domain.SettingRequireReason) && accessReason(x.r) == "" {
 		return errAccessReasonRequired
+	}
+	if x.probe {
+		return nil
 	}
 	if x.values.Bool(domain.SettingAuditAdminReads) {
 		if err := x.write(pending); err != nil {
@@ -646,20 +668,34 @@ func (a *API) importArchive(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	bundle, ok := a.readUploadedArchive(w, r)
+	bundle, archiveHash, ok := a.readUploadedArchive(w, r)
 	if !ok {
 		return
 	}
+	opts.archiveHash = archiveHash
+	if !a.importPlanUnchanged(w, r, bundle, opts) {
+		return
+	}
+	if a.importPlanChecked != nil && !opts.dryRun {
+		a.importPlanChecked()
+	}
 	summary, err := a.runImport(r, bundle, opts)
-	a.audit(r, "", SecurityEvent{
-		Action: AuditExchangeImport, EntityKind: "exchange", EntityID: "import",
-		Detail: map[string]any{
-			"dryRun": summary.DryRun, "complete": summary.Complete,
-			"created": summary.Totals.Created, "unchanged": summary.Totals.Unchanged,
-			"conflicts": summary.Totals.Conflicts, "refused": summary.Totals.Refused,
-			"projectsCreated": summary.Projects.Created,
-		},
-	})
+	planDiffers := opts.planHash != "" && summary.Complete && summary.PlanHash != opts.planHash
+	if planDiffers && !opts.dryRun {
+		// The check passed but a concurrent write changed the plan before
+		// the writes: they happened, so the answer is the summary, flagged.
+		summary.PlanChanged = true
+	}
+	detail := map[string]any{
+		"dryRun": summary.DryRun, "complete": summary.Complete,
+		"created": summary.Totals.Created, "unchanged": summary.Totals.Unchanged,
+		"conflicts": summary.Totals.Conflicts, "refused": summary.Totals.Refused,
+		"projectsCreated": summary.Projects.Created,
+	}
+	if summary.PlanChanged {
+		detail["planChanged"] = true
+	}
+	a.audit(r, "", SecurityEvent{Action: AuditExchangeImport, EntityKind: "exchange", EntityID: "import", Detail: detail})
 	if err != nil {
 		a.logger.Error("import stopped", "request_id", requestIDFrom(r.Context()), "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -668,7 +704,52 @@ func (a *API) importArchive(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if planDiffers && opts.dryRun {
+		// A dry run wrote nothing, so a changed plan is a refusal. A real
+		// import never answers plan_changed after its writes.
+		writePlanChanged(w, summary.PlanHash)
+		return
+	}
 	writeJSON(w, http.StatusOK, summary)
+}
+
+// importPlanUnchanged checks a real import bound to a plan (?planHash=)
+// before it writes anything: a dry run of the same archive and options
+// must give the same plan, else 409 plan_changed (audited) and nothing is
+// written. Unbound imports and dry runs pass. The stores have no
+// transaction spanning an import, so a concurrent write can still change
+// the plan between this check and the writes; the real run then reports
+// planChanged instead of a refusal (importArchive).
+func (a *API) importPlanUnchanged(w http.ResponseWriter, r *http.Request, bundle exchange.Bundle, opts importOptions) bool {
+	if opts.planHash == "" || opts.dryRun {
+		return true
+	}
+	check := opts
+	check.dryRun, check.quiet = true, true
+	planned, err := a.runImport(r, bundle, check)
+	if err != nil {
+		a.writeError(w, r, err)
+		return false
+	}
+	if planned.PlanHash == opts.planHash {
+		return true
+	}
+	a.audit(r, "", SecurityEvent{
+		Action: AuditExchangeImport, EntityKind: "exchange", EntityID: "import",
+		Detail: map[string]any{"dryRun": false, "complete": false, "outcome": importPlanChangedCode},
+	})
+	writePlanChanged(w, planned.PlanHash)
+	return false
+}
+
+// writePlanChanged answers 409 plan_changed with the current plan hash in
+// error.details.planHash.
+func writePlanChanged(w http.ResponseWriter, current string) {
+	writeJSON(w, http.StatusConflict, errorEnvelope{Error: errorBody{
+		Code:    importPlanChangedCode,
+		Message: "the archive or the plan changed since the dry run; run the dry run again and review it",
+		Details: &errorDetails{PlanHash: current},
+	}})
 }
 
 // importOptions are the query parameters of POST /v1/import.
@@ -676,7 +757,19 @@ type importOptions struct {
 	dryRun         bool
 	createProjects bool
 	visibility     domain.Visibility
+	// planHash is the expected plan (?planHash=, 0.34); "" skips the check.
+	planHash string
+	// archiveHash is the hex SHA-256 of the uploaded archive bytes.
+	archiveHash string
+	// quiet marks the plan check before a bound import.
+	quiet bool
 }
+
+// importPlanHashPattern is the shape of a plan hash.
+var importPlanHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// importPlanChangedCode refuses an import whose plan differs from planHash.
+const importPlanChangedCode = "plan_changed"
 
 func (a *API) importOptions(w http.ResponseWriter, r *http.Request) (importOptions, bool) {
 	var opts importOptions
@@ -702,41 +795,46 @@ func (a *API) importOptions(w http.ResponseWriter, r *http.Request) (importOptio
 		writeVisibilityNotAllowed(w, "record", opts.visibility)
 		return opts, false
 	}
+	if opts.planHash = queryString(r, "planHash"); opts.planHash != "" && !importPlanHashPattern.MatchString(opts.planHash) {
+		a.writeError(w, r, domain.NewValidationError("planHash", "must be the 64 lower-case hex characters of a dry run's planHash"))
+		return opts, false
+	}
 	return opts, true
 }
 
 // readUploadedArchive spools the bounded body to a temporary file and
 // validates it. Nothing of it is written anywhere else.
-func (a *API) readUploadedArchive(w http.ResponseWriter, r *http.Request) (exchange.Bundle, bool) {
+func (a *API) readUploadedArchive(w http.ResponseWriter, r *http.Request) (exchange.Bundle, string, bool) {
 	_ = http.NewResponseController(w).SetReadDeadline(a.cfg.Now().Add(importReadTimeout))
 	temp, err := os.CreateTemp("", "brain-import-*.zip")
 	if err != nil {
 		a.writeError(w, r, fmt.Errorf("import: create temporary file: %w", err))
-		return exchange.Bundle{}, false
+		return exchange.Bundle{}, "", false
 	}
 	defer func() {
 		_ = temp.Close()
 		_ = os.Remove(temp.Name())
 	}()
-	size, err := io.Copy(temp, http.MaxBytesReader(w, r.Body, importMaxBody))
+	digest := sha256.New()
+	size, err := io.Copy(io.MultiWriter(temp, digest), http.MaxBytesReader(w, r.Body, importMaxBody))
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeErrorCode(w, http.StatusRequestEntityTooLarge, archiveTooLargeCode,
 				fmt.Sprintf("the archive is larger than %d bytes", importMaxBody))
-			return exchange.Bundle{}, false
+			return exchange.Bundle{}, "", false
 		}
 		writeErrorCode(w, http.StatusBadRequest, archiveInvalidCode, "the archive upload was cut short")
-		return exchange.Bundle{}, false
+		return exchange.Bundle{}, "", false
 	}
 	bundle, err := exchange.ReadArchive(temp, size, archiveLimits)
 	switch {
 	case errors.Is(err, exchange.ErrArchiveTooLarge):
 		writeErrorCode(w, http.StatusRequestEntityTooLarge, archiveTooLargeCode, err.Error())
-		return exchange.Bundle{}, false
+		return exchange.Bundle{}, "", false
 	case err != nil:
 		writeErrorCode(w, http.StatusBadRequest, archiveInvalidCode, err.Error())
-		return exchange.Bundle{}, false
+		return exchange.Bundle{}, "", false
 	}
-	return bundle, true
+	return bundle, hex.EncodeToString(digest.Sum(nil)), true
 }

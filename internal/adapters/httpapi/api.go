@@ -74,6 +74,9 @@ type Config struct {
 	// Logs is the in-memory log ring behind GET /v1/logs (S4 §10); nil
 	// answers 503 logs_unavailable.
 	Logs LogSource
+	// RetentionSchedule reports this process's retention job for GET
+	// /v1/admin/status; nil, or a nil answer, means it runs no retention.
+	RetentionSchedule func() *RetentionSchedule
 	// TranscriptDir is where session transcripts are stored (S4 §6.2), one
 	// gzip file per session; empty refuses transcript uploads.
 	TranscriptDir string
@@ -150,6 +153,15 @@ type API struct {
 	logStreams logStreamSlots
 	// datasets runs dataset jobs and holds their download links (datasets.go).
 	datasets *datasetService
+	// links are the single-use download links of datasets, exports and the
+	// audit CSV (datasets_links.go).
+	links *downloadLinks
+	// importPlanChecked, when set (tests only), runs between the plan check
+	// of a bound import and its writes (handlers_exchange.go).
+	importPlanChecked func()
+	// countsCache holds the table counts of GET /v1/admin/status
+	// (handlers_stats.go).
+	countsCache statusCountsCache
 
 	handlerOnce sync.Once
 	handler     http.Handler
@@ -265,6 +277,7 @@ func New(cfg Config, store Store) (*API, error) {
 	if cfg.Metrics != nil {
 		cfg.Metrics.SetSSEClients(api.broker.subscriberCount)
 	}
+	api.links = newDownloadLinks(api.cfg.Now)
 	api.datasets = newDatasetService(api)
 	api.routes()
 	return api, nil
@@ -428,6 +441,12 @@ func (a *API) routes() {
 
 	// LvEF export and import (S4 §10, handlers_exchange.go).
 	a.authedCap("POST /v1/export", a.exportArchive, domain.CapExportOwn)
+	// The link routes (0.34, handlers_links.go): the download is public, its
+	// single-use link is the credential.
+	a.authedCap("POST /v1/export/link", a.createExportLink, domain.CapExportOwn)
+	a.linkRoute("GET /v1/export/download", exportLinkPrefix, exportLinkTarget, domain.CapExportOwn, a.exportArchive)
+	a.authedCap("POST /v1/audit/csv-link", a.createAuditCSVLink, domain.CapReadAudit)
+	a.linkRoute("GET /v1/audit/csv", auditCSVLinkPrefix, auditCSVLinkTarget, domain.CapReadAudit, a.auditCSV)
 	a.authedCap("POST /v1/import", a.importArchive, domain.CapImport)
 
 	// Dataset jobs (S6 §8, handlers_datasets.go). The download is public: its
@@ -435,6 +454,7 @@ func (a *API) routes() {
 	a.authedCapScopeInHandler("POST /v1/datasets", a.createDatasetJob, domain.CapDatasetOwn)
 	a.authedCap("GET /v1/datasets", a.listDatasetJobs, domain.CapDatasetOwn)
 	a.authedCap("GET /v1/datasets/consent", a.getDatasetConsent, domain.CapDatasetOwn)
+	a.authedCap("GET /v1/datasets/recipes", a.listDatasetRecipes, domain.CapDatasetOwn)
 	a.authed("PUT /v1/datasets/consent", a.putDatasetConsent, domain.RoleMember, false)
 	a.authedCap("GET /v1/datasets/{id}", a.getDatasetJob, domain.CapDatasetOwn)
 	a.authed("POST /v1/datasets/{id}/cancel", a.cancelDatasetJob, domain.RoleMember, false)
@@ -565,22 +585,28 @@ func (a *API) withAuth(allowed func(domain.Role) bool, scope domain.TokenScope, 
 			writeErrorCode(w, http.StatusForbidden, "forbidden", "insufficient role")
 			return
 		}
-		ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
-		// A long-lived response re-applies the route's role check on each
-		// heartbeat (streamStillAuthorized).
-		ctx = context.WithValue(ctx, routeRoleContextKey{}, allowed)
-		if grant != nil {
-			ctx = context.WithValue(ctx, grantContextKey{}, grant)
-		}
-		ctx = ports.WithActor(ctx, principal.User.Login)
-		ctx = ports.WithActorID(ctx, principal.User.ID)
-		// Every store read below filters by this reader (S4 §5).
-		ctx = ports.WithRecordReader(ctx, recordReader(ctx))
-		if state := requestStateFrom(ctx); state != nil {
-			state.userID = principal.User.ID
-		}
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(authContext(r.Context(), principal, grant, allowed)))
 	})
+}
+
+// authContext is the request context of an authenticated principal: the
+// principal, the route's role check, the grant, the actor and the record
+// reader every store read filters by (S4 §5).
+func authContext(parent context.Context, principal auth.Principal, grant *tokenGrant, allowed func(domain.Role) bool) context.Context {
+	ctx := context.WithValue(parent, principalContextKey{}, principal)
+	// A long-lived response re-applies the route's role check on each
+	// heartbeat (streamStillAuthorized).
+	ctx = context.WithValue(ctx, routeRoleContextKey{}, allowed)
+	if grant != nil {
+		ctx = context.WithValue(ctx, grantContextKey{}, grant)
+	}
+	ctx = ports.WithActor(ctx, principal.User.Login)
+	ctx = ports.WithActorID(ctx, principal.User.ID)
+	ctx = ports.WithRecordReader(ctx, recordReader(ctx))
+	if state := requestStateFrom(ctx); state != nil {
+		state.userID = principal.User.ID
+	}
+	return ctx
 }
 
 // isCredentialError reports failures that legitimately mean the presented

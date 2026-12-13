@@ -194,6 +194,12 @@ func TestOpenAPIResponseShapesMatchHandlers(t *testing.T) {
 		{"POST /v1/proposals/{id}/promotion", nil, filled[proposalPromotionResponse]()},
 		{"POST /v1/proposals/{id}/promotion", []string{"proposal"}, filled[ports.ServerProposal]()},
 		{"POST /v1/proposals/{id}/promotion", []string{"record"}, filled[promotionRecord]()},
+		{"GET /v1/settings/{key}", nil, filled[settingItem]()},
+		{"PUT /v1/settings/{key}", nil, filled[settingItem]()},
+		{"GET /v1/logs", nil, filled[logListResponse]()},
+		{"GET /v1/datasets/recipes", nil, filled[datasetRecipesResponse]()},
+		{"GET /v1/datasets/recipes", []string{"items", "[]"}, filled[datasetRecipeItem]()},
+		{"GET /v1/datasets/recipes", []string{"scopes", "[]"}, filled[datasetScopeItem]()},
 	}
 	for _, tc := range cases {
 		name := tc.operation + " " + strings.Join(tc.steps, ".")

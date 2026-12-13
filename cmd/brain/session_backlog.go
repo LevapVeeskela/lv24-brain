@@ -22,11 +22,13 @@ import (
 // start, the related backlog at the first prompt, the claims named in the
 // session-end handoff and the environment the session start exports.
 
+// promptBacklogBudget bounds the related-backlog lookup of the first prompt
+// (runtime, mute check and match). On timeout nothing is printed; the prompt
+// itself never waits longer than this. A variable only so tests under -race
+// can give the real matcher more time; production never changes it.
+var promptBacklogBudget = 150 * time.Millisecond
+
 const (
-	// promptBacklogBudget bounds the related-backlog lookup of the first
-	// prompt (runtime, mute check and match). On timeout nothing is printed;
-	// the prompt itself never waits longer than this.
-	promptBacklogBudget = 150 * time.Millisecond
 	// promptBacklogMaxMatches is how many related ideas the first prompt shows.
 	promptBacklogMaxMatches = 3
 	// promptBacklogMinScore is the lowest MatchIdeas score shown at the first
@@ -271,8 +273,11 @@ func writePromptBacklog(ctx context.Context, cfg config.BrainConfig, opts sessio
 	matchCtx, cancel := context.WithTimeout(ctx, promptBacklogBudget)
 	defer cancel()
 	done := make(chan string, 1)
+	// Read the matcher before the goroutine: on timeout the goroutine
+	// outlives this call, and must not read the variable after it returns.
+	matcher := promptBacklogMatcher
 	go func() {
-		text, err := promptBacklogMatcher(matchCtx, cfg, opts, projectID, prompt)
+		text, err := matcher(matchCtx, cfg, opts, projectID, prompt)
 		if err != nil {
 			text = ""
 		}

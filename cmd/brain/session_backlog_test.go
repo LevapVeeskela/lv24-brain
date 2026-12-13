@@ -287,8 +287,22 @@ func TestSessionStartExportsTheSessionEnvironment(t *testing.T) {
 	}
 }
 
+// withPromptBacklogBudget sets the first-prompt budget for one test: the
+// real matcher needs more than the production budget under -race.
+func withPromptBacklogBudget(t *testing.T, budget time.Duration) {
+	t.Helper()
+	previous := promptBacklogBudget
+	promptBacklogBudget = budget
+	t.Cleanup(func() { promptBacklogBudget = previous })
+}
+
+// testPromptBacklogBudget is generous: tests that expect a match must not
+// depend on machine load.
+const testPromptBacklogBudget = 30 * time.Second
+
 func backlogPromptFixture(t *testing.T, level string) (cfgPath, dataDir, checkout, id string) {
 	t.Helper()
+	withPromptBacklogBudget(t, testPromptBacklogBudget)
 	cfgPath, dataDir, checkout = sessionEventFixture(t, level)
 	id = backlogAdd(t, cfgPath, "demo", "Rework the export filter for CSV files")
 	backlogAdd(t, cfgPath, "demo", "Rotate the signing key")
@@ -362,6 +376,7 @@ func TestPromptBacklogSilentCases(t *testing.T) {
 	})
 	t.Run("timeout", func(t *testing.T) {
 		cfgPath, _, checkout, _ := backlogPromptFixture(t, "")
+		withPromptBacklogBudget(t, 150*time.Millisecond)
 		claudeStart(t, cfgPath, checkout, "cc-1")
 		previous := promptBacklogMatcher
 		promptBacklogMatcher = func(ctx context.Context, _ config.BrainConfig, _ sessionOptions, _, _ string) (string, error) {
@@ -624,6 +639,7 @@ func TestSessionBacklogShortFormOnCompactAndResume(t *testing.T) {
 // An idea an agent deferred and the owner has not accepted is not pushed into
 // another agent's prompt context; after accept it is.
 func TestPromptBacklogSkipsUnacceptedIdeas(t *testing.T) {
+	withPromptBacklogBudget(t, testPromptBacklogBudget)
 	cfgPath, _, checkout := sessionEventFixture(t, "")
 	out := backlogRun(t, "idea", "defer", "Rework the export filter for CSV files", "--why", "seen in a review",
 		"--project", "demo", "--config", cfgPath, "--session", "cc-0", "--harness", "claude")

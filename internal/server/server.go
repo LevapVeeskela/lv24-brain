@@ -132,6 +132,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) 
 		OIDCDisplayName:   cfg.OIDCDisplayName,
 		Console:           console,
 		ConnectorRunner:   connectorRunner,
+		RetentionSchedule: retention.schedule,
 		Now:               cfg.Now,
 		Logger:            logger,
 		RequestLogger:     cfg.RequestLogger,

@@ -61,5 +61,9 @@ func TestAdminStatusIsAdminOnly(t *testing.T) {
 	if status.SchemaVersion != 0 {
 		t.Fatalf("memory schema version = %d", status.SchemaVersion)
 	}
+	// Nor retention or table counts.
+	if status.Retention != nil || status.Counts != nil {
+		t.Fatalf("memory retention/counts = %+v %+v", status.Retention, status.Counts)
+	}
 	f.do(t, http.MethodGet, "/v1/admin/status", nil, f.tokens["alice"], http.StatusForbidden)
 }

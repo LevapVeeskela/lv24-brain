@@ -12,7 +12,14 @@ import (
 // The single-use dataset download link (S6 §8) never reaches a log: as a
 // query parameter, bare, or as an attribute value. Synthetic values only.
 func TestLogHandlerRedactsDatasetDownloadLinks(t *testing.T) {
-	link := fakeSecret("dsl_", "ZGF0YXNldC1saW5rLW5vdC1hLXJlYWw")
+	for _, prefix := range []string{"dsl_", "xpl_", "acl_"} {
+		t.Run(prefix, func(t *testing.T) { testLinkRedaction(t, fakeSecret(prefix, "ZGF0YXNldC1saW5rLW5vdC1hLXJlYWw")) })
+	}
+}
+
+// testLinkRedaction checks one link in every shape. The export (xpl_) and
+// audit CSV (acl_) links of 0.34 follow the dataset link.
+func testLinkRedaction(t *testing.T, link string) {
 	cases := []struct{ name, message string }{
 		{"download query", "GET /v1/datasets/dsj_0123456789abcdef01234567/download?link=" + link + "&x=1"},
 		{"link first", "GET /v1/datasets/x/download?link=" + link},

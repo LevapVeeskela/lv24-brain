@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/levapveeskela/lv24-brain/internal/domain"
@@ -101,6 +102,105 @@ type serverStatusResponse struct {
 	SchemaVersion int `json:"schemaVersion,omitempty"`
 	// SupportedSchemaVersion is the newest schema this binary understands.
 	SupportedSchemaVersion int `json:"supportedSchemaVersion,omitempty"`
+	// Retention is the retention job; omitted when the server keeps no
+	// database (memory mode) or the database does not answer.
+	Retention *retentionStatus `json:"retention,omitempty"`
+	// Counts are bounded row counts of the main tables; omitted like
+	// Retention.
+	Counts *tableCounts `json:"counts,omitempty"`
+}
+
+// RetentionSchedule is this process's retention job: its interval and
+// when its timer fires next (nil while a sweep runs).
+type RetentionSchedule struct {
+	Interval  time.Duration
+	NextRunAt *time.Time
+}
+
+// RetentionRemoved counts the rows one retention run deleted, per table.
+type RetentionRemoved struct {
+	AuditEvents     int64 `json:"audit_events"`
+	AccessAudit     int64 `json:"access_audit"`
+	Revisions       int64 `json:"revisions"`
+	AuthRevocations int64 `json:"auth_revocations"`
+	RefreshTokens   int64 `json:"refresh_tokens"`
+	APITokens       int64 `json:"api_tokens"`
+}
+
+// RetentionRun is the last finished retention run of any replica.
+type RetentionRun struct {
+	StartedAt  time.Time        `json:"startedAt"`
+	FinishedAt time.Time        `json:"finishedAt"`
+	Outcome    string           `json:"outcome"`
+	Removed    RetentionRemoved `json:"removed"`
+	Error      string           `json:"error,omitempty"`
+}
+
+// TableCount is the bounded row count of one table: AtLeast means the
+// table holds more than Rows (counting stopped at the cap). Unknown means
+// this table's count failed or timed out; Rows is then 0.
+type TableCount struct {
+	Table   string `json:"table"`
+	Rows    int64  `json:"rows"`
+	AtLeast bool   `json:"atLeast"`
+	Unknown bool   `json:"unknown,omitempty"`
+}
+
+// AdminStatusReader is the optional store side of GET /v1/admin/status
+// retention and counts; a store without a database (the memory store) does
+// not implement it.
+type AdminStatusReader interface {
+	// LastRetentionRun is nil when no run was recorded.
+	LastRetentionRun(ctx context.Context) (*RetentionRun, error)
+	// CountStatusTables counts each table up to limit rows; a table whose
+	// count fails is Unknown, an error means no count could start.
+	CountStatusTables(ctx context.Context, limit int64) ([]TableCount, error)
+}
+
+// retentionStatus is the retention part of GET /v1/admin/status.
+type retentionStatus struct {
+	// Enabled is whether this process schedules retention runs.
+	Enabled bool `json:"enabled"`
+	// IntervalSeconds is the time between this process's runs (0 when
+	// disabled).
+	IntervalSeconds int64 `json:"intervalSeconds"`
+	// NextRunAt is when this process runs next; omitted when disabled or
+	// while a run is in progress. Other replicas keep their own timers.
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+	// LastRun is the last finished run of any replica; omitted when none
+	// was recorded (schema 23 and later).
+	LastRun *RetentionRun `json:"lastRun,omitempty"`
+}
+
+// tableCounts is the counts part of GET /v1/admin/status.
+type tableCounts struct {
+	// Limit is the cap of every count.
+	Limit int64 `json:"limit"`
+	// CountedAt is when this process counted; AgeSeconds is how old the
+	// counts are (they are cached for statusCountsTTL).
+	CountedAt  time.Time    `json:"countedAt"`
+	AgeSeconds int64        `json:"ageSeconds"`
+	Tables     []TableCount `json:"tables"`
+}
+
+const (
+	// statusCountLimit caps each table count of GET /v1/admin/status, so
+	// a count costs at most this many row reads per table.
+	statusCountLimit = 100000
+	// statusCountsTTL is how long one process reuses its counts, so page
+	// loads do not rescan the tables.
+	statusCountsTTL = 20 * time.Second
+	// statusCountsBudget bounds one counting pass; tables it leaves out
+	// are Unknown.
+	statusCountsBudget = 3 * time.Second
+)
+
+// statusCountsCache holds this process's last table counts. Its mutex is
+// held while counting, so concurrent page loads count once.
+type statusCountsCache struct {
+	mu        sync.Mutex
+	countedAt time.Time
+	tables    []TableCount
 }
 
 // serverStatus serves GET /v1/admin/status for the console's server health
@@ -123,7 +223,59 @@ func (a *API) serverStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		status.SchemaVersion = version
 	}
+	if reader, ok := a.store.(AdminStatusReader); ok {
+		status.Retention, status.Counts = a.adminStatusDetail(ctx, r, reader)
+	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+// adminStatusDetail reads the retention job and the bounded counts. A
+// failed read is logged and leaves its part out, as the schema version.
+func (a *API) adminStatusDetail(ctx context.Context, r *http.Request, reader AdminStatusReader) (*retentionStatus, *tableCounts) {
+	retention := &retentionStatus{}
+	if a.cfg.RetentionSchedule != nil {
+		if schedule := a.cfg.RetentionSchedule(); schedule != nil {
+			retention.Enabled = true
+			retention.IntervalSeconds = int64(schedule.Interval / time.Second)
+			retention.NextRunAt = schedule.NextRunAt
+		}
+	}
+	last, err := reader.LastRetentionRun(ctx)
+	if err != nil {
+		a.logger.Warn("retention status read failed", "request_id", requestIDFrom(r.Context()), "error", err)
+		retention = nil
+	} else {
+		retention.LastRun = last
+	}
+	return retention, a.statusCounts(r, reader)
+}
+
+// statusCounts answers the cached counts, counting again once they are
+// statusCountsTTL old. A failed count keeps the previous counts (their age
+// says how old) or, before the first one, leaves the counts out.
+func (a *API) statusCounts(r *http.Request, reader AdminStatusReader) *tableCounts {
+	cache := &a.countsCache
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	now := a.cfg.Now()
+	if cache.tables == nil || now.Sub(cache.countedAt) >= statusCountsTTL || now.Before(cache.countedAt) {
+		ctx, cancel := context.WithTimeout(r.Context(), statusCountsBudget)
+		tables, err := reader.CountStatusTables(ctx, statusCountLimit)
+		cancel()
+		switch {
+		case err != nil:
+			a.logger.Warn("status counts read failed", "request_id", requestIDFrom(r.Context()), "error", err)
+		default:
+			cache.tables, cache.countedAt = tables, now
+		}
+	}
+	if cache.tables == nil {
+		return nil
+	}
+	return &tableCounts{
+		Limit: statusCountLimit, CountedAt: cache.countedAt.UTC(),
+		AgeSeconds: int64(now.Sub(cache.countedAt) / time.Second), Tables: slices.Clone(cache.tables),
+	}
 }
 
 // privateReadKindUserStats is the access-audit kind of an admin's read of
