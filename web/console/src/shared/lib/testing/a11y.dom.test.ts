@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { accessibilityProblems, accessibleName } from "./a11y";
-import { axeProblems } from "./axe";
+import { axeCheck, axeProblems } from "./axe";
 
 function mount(html: string): HTMLElement {
   const root = document.createElement("div");
@@ -81,5 +81,19 @@ describe("axe-core in jsdom (test helper)", () => {
     expect((await axeProblems()).filter((problem) => problem.startsWith("axe region:"))).toEqual([]);
     mount(`<div data-testid="app-shell"><p>Outside every landmark</p></div>`);
     expect((await axeProblems()).some((problem) => problem.startsWith("axe region:"))).toBe(true);
+  });
+});
+
+describe("axe on a state that may change (test helper)", () => {
+  it("runs on a stable state, skips a state that is gone or changes during the run", async () => {
+    mount(`<button></button>`);
+    const stable = await axeCheck();
+    expect(stable.status === "ran" && stable.problems.some((problem) => problem.startsWith("axe button-name:"))).toBe(true);
+    expect(await axeCheck(() => false)).toEqual({ status: "skipped", reason: "state gone" });
+    const changing = axeCheck();
+    // axe yields between rules: a change in that window must void the result.
+    await Promise.resolve();
+    document.body.append(document.createElement("p"));
+    expect(await changing).toEqual({ status: "skipped", reason: "changed during the run" });
   });
 });

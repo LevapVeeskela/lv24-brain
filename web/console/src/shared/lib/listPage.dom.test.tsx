@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { observer } from "mobx-react-lite";
 import { I18nProvider } from "../i18n";
@@ -39,6 +39,10 @@ function listPage(loader: (request: PageRequest) => Promise<{ items: Row[] }>) {
 function inI18n(children: React.ReactNode) {
   return <I18nProvider locale="en" onLocaleChange={() => undefined}>{children}</I18nProvider>;
 }
+
+// No vitest globals here, so Testing Library does not unmount by itself: without this a
+// render of one test stays in the document of the next (seen with --sequence.shuffle).
+afterEach(cleanup);
 
 describe("a list page on the shared helpers", () => {
   it("never shows the empty state before the first answer", async () => {

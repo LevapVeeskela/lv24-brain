@@ -15,7 +15,9 @@ Run them from the repository root.
 node web/console/e2e/stand/stand.mjs up              # build, start Postgres and the server
 node web/console/e2e/stand/stand.mjs seed            # write the data set (idempotent)
 node web/console/e2e/stand/stand.mjs status          # what runs, version, counts
+node web/console/e2e/stand/stand.mjs status --json   # one JSON line: up, url, version, ...
 node web/console/e2e/stand/stand.mjs creds carol     # path of carol's password file
+node web/console/e2e/stand/stand.mjs creds --dir     # the credentials directory
 node web/console/e2e/stand/stand.mjs down            # stop, remove the container and the state
 ```
 
@@ -25,6 +27,10 @@ node web/console/e2e/stand/stand.mjs down            # stop, remove the containe
 | `--placeholder-ok` | up | Start without a console build (the server shows its placeholder page). |
 | `--login-rate-limit <n>` | up | Sign-in attempts per minute per address and per account; off by default. |
 | `--dev-port <port>` | up | The browser opens the console through `vite dev` on this port, which proxies the API to the stand: `BRAIN_CONSOLE_API=http://127.0.0.1:<stand port> npx vite --port <port> --strictPort` in `web/console`. Sets the server's public address to the dev server, so sign-in works there and not on the stand's own port. |
+| `--access-token-ttl <s>` | up | Access-token lifetime in seconds, 10 to 86400, through the server's `BRAIN_ACCESS_TTL`; default the server's 15 minutes. A running stand keeps its lifetime until `down` and `up`. Shown by `status --json` as `accessTokenTtl` (0 = default). |
+| `--require-reason` | up | Turns `access.require_reason` on as alice; a plain `up` turns it off, so every `up` starts from a known state. Also applied when the stand is already up. |
+| `--json` | status | One JSON object on one line: `name`, `up` (the stand's own binary runs and `/ready` answers), `url`, `version`, `commit`, `pid`, `container`, `containerState`, `stateDir`, `loginRateLimit`, `accessTokenTtl`, `requireReason` (read from the server; `null` when it cannot be read). No secret. |
+| `--dir` | creds | Print the credentials directory (one `<login>.txt` per user) instead of one user's file. |
 | `--graph-nodes <n>` | seed | Graph fixture size, 50 to 5000; default 300. `5000` is the spec §6 fixture. |
 | `--keep-data` | down | Remove the container but keep the state directory. |
 | `--name <suffix>` | all | A second stand (see below). |
@@ -159,3 +165,77 @@ node web/console/e2e/stand/stand.mjs down --name two
 
 Each name has its own state directory, container and port; commands without `--name` address the
 default stand.
+
+## End-to-end suite
+
+Playwright tests in `e2e/tests/` run against the **production build embedded in `brain-server`**,
+not against `vite dev`. They are local only: not part of `npm run check` and not run in CI.
+
+Requirements: everything the stand needs (above), `npm ci --ignore-scripts` in `web/console`, and
+**Google Chrome installed** where Playwright looks for its `chrome` channel. The suite never
+downloads a browser: do not run `npx playwright install`. Without Chrome it stops with a message.
+
+```sh
+cd web/console
+npm run e2e                      # build, stand up, seed --graph-nodes 2000, playwright test, stand down
+npm run e2e -- --skip-build      # reuse the current console build
+npm run e2e -- -- --grep graph   # options after a second -- go to Playwright
+npm run e2e:typecheck            # type-check the tests (their own tsconfig)
+```
+
+**What it builds.** `npm run e2e` builds the console **into this checkout's
+`internal/adapters/webconsole/dist`** (overwriting what is there), and the stand builds
+`brain-server` **from the working tree as it is**: uncommitted Go changes are included. What you
+test is your tree, not a commit.
+
+`npm run e2e` (`e2e/tests/run.mjs`, Node only, no shell syntax):
+
+1. refuses to start when a stand named `e2e` is already up, and refuses `--reporter`, `--trace`
+   and `--video` after the second `--` (they would put typed passwords and tokens on disk);
+2. runs `npm run build` (into the checkout's `dist`, see above);
+3. `stand.mjs up --name e2e --port <free port>` (once more on another port if that one was taken
+   in the meantime), then `seed --name e2e --graph-nodes 2000`;
+4. `playwright test` with `E2E_BASE_URL` and `E2E_CREDS_DIR` (the stand's `creds/` directory);
+5. always `stand.mjs down --name e2e`, also after a failure. The first Ctrl+C stops the running
+   child by its PID and skips to this step; further Ctrl+C are ignored while the stand goes down.
+   If `down` fails, the runner prints the command to take it down by hand.
+
+**When someone else builds from the same tree** (another agent, an editor's build on save), run
+the suite from an exported copy instead, so neither the checkout's `dist` nor its server build is
+touched and nobody's uncommitted changes end up in the run: `git archive HEAD` into a temporary
+directory, `npm ci --ignore-scripts` in its `web/console`, then `npm run e2e` there. The script
+finds every path from its own location, so it works the same in the copy.
+
+| Spec | Scenario |
+|---|---|
+| `auth.spec.ts` | Menu per role (viewer, member, admin, super-admin), a forbidden admin URL, sign-out, wrong password, an expired token renewed by one refresh, then the sign-in page without the refresh cookie |
+| `visibility.spec.ts` | S4 acceptance 2: a private note hidden from another member (list, search, URL, API 404) until shared, then found by the same search; an admin's audited read shown on the owner's access page; `cassini` hidden from a non-member (UI, search, API 404) while its member finds it |
+| `graph.spec.ts` | 2,000-node fixture: load, the WebGL layer drew (labels hidden for the check), frame time while zooming, search; the list at 375 px |
+| `settings.spec.ts` | Serial (both tests use one key). An admin is refused (menu, page, forced API write); a super-admin changes `capture.level`, the audit row shows both values, then resets it |
+| `accounts.spec.ts` | Disable signs an open member page out on its next call; sign-in then answers like a wrong password; enable restores it |
+| `inbox.spec.ts` | Promote a proposal, open the record; a replay from a second tab says "already promoted" |
+| `downloads.spec.ts` | Audit CSV (BOM, CRLF, header columns, rows), exchange zip (central directory with `manifest.json`), graph PNG (IHDR size, size floor) and JSON (node and edge counts of the canvas): a real download each |
+| `preferences.spec.ts` | ru and zh load only their chunk, `lang` follows, the theme is set before first paint, reload keeps both, storage holds only those two keys |
+| `adaptive.spec.ts` | 375 px: six pages without horizontal scroll, tables as cards, full-screen dialogs |
+
+Every test runs under a shared guard (`support/fixtures.ts`): it fails on any
+`securitypolicyviolation` event and on any console or page error, except the 401 of the first
+session probe of each loaded document and the errors a test declares. A declaration names the exact
+route, the text and a maximum count (`{ url, text, max }`); one more match fails the test, and so
+does a declaration that never matched.
+
+Rules the tests follow: `data-testid` and roles, never interface text (the suite runs in en; only
+`preferences.spec.ts` switches language); no fixed sleeps; tests that write create their own data
+with a unique suffix (the stand is seeded once per run, not per test). Data the console cannot
+create (a note, a proposal, a disposable user) is written through the API with that user's own
+session (`support/api.ts`).
+
+Secrets: passwords are read at run time from the stand's `creds/<login>.txt` and are never written
+to the repository, test titles or reports. **Traces and videos are off** for the whole suite: a
+trace records typed values, request headers (bearer token) and cookies (refresh token). Failure
+screenshots stay on; the password field is a masked input. A failed locator assertion also writes
+`error-context.md` with the page's accessibility snapshot, which would list the typed password;
+`support/redact-reporter.ts` removes every text-box value from it when the test ends. Output goes to
+`<os temp>/lv24-brain-console-e2e-output/`, outside the repository.
+
+`E2E_WORKERS` (default 2) sets the parallel workers; `E2E_HEADED=1` shows the browser.

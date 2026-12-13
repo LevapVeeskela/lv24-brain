@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { stripComments } from "./testing/source";
 
 /**
  * Feature-sliced dependency rule: app → pages → widgets → features →
@@ -32,36 +33,6 @@ function locate(path: string): Location | null {
   if (!SLICED.has(layer)) return { layer, slice: null, rest: parts.slice(1) };
   const width = layer === "pages" && parts[1] === "admin" ? 2 : 1;
   return { layer, slice: parts.slice(1, 1 + width).join("/") || null, rest: parts.slice(1 + width) };
-}
-
-/** Blanks comments, keeping strings intact (so a "//" or "/*" inside a string is not a comment). */
-export function stripComments(source: string): string {
-  let out = "";
-  let index = 0;
-  while (index < source.length) {
-    const char = source[index] ?? "";
-    const next = source[index + 1] ?? "";
-    if (char === "/" && next === "/") {
-      while (index < source.length && source[index] !== "\n") index += 1;
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      const end = source.indexOf("*/", index + 2);
-      index = end < 0 ? source.length : end + 2;
-      out += " ";
-      continue;
-    }
-    if (char === '"' || char === "'" || char === "`") {
-      let end = index + 1;
-      while (end < source.length && source[end] !== char) end += source[end] === "\\" ? 2 : 1;
-      out += source.slice(index, end + 1);
-      index = end + 1;
-      continue;
-    }
-    out += char;
-    index += 1;
-  }
-  return out;
 }
 
 export interface ImportEdge { specifier: string; typeOnly: boolean }
@@ -146,7 +117,22 @@ export function findCycles(graph: ReadonlyMap<string, readonly string[]>): strin
  * erased and cannot cycle at run time); the shared-segment graph uses every
  * edge of non-test files, type-only included, so segments stay layered.
  */
+let graphs: { files: Map<string, string[]>; segments: Map<string, string[]> } | null = null;
+
+/**
+ * Built once per file, in a hook with its own budget: the walk parses every
+ * source file, about 0.9 s on an idle machine and over 5 s (the per-test
+ * default) with every core busy, where it timed out the first cycle test.
+ */
+const GRAPH_BUILD_TIMEOUT_MS = 60_000;
+
+/** The module graphs, built by the hook below. */
 function moduleGraphs(): { files: Map<string, string[]>; segments: Map<string, string[]> } {
+  graphs ??= buildModuleGraphs();
+  return graphs;
+}
+
+function buildModuleGraphs(): { files: Map<string, string[]>; segments: Map<string, string[]> } {
   const files = new Map<string, string[]>();
   const segments = new Map<string, Set<string>>();
   for (const file of walk(SRC)) {
@@ -207,6 +193,10 @@ export function violations(): string[] {
 }
 
 describe("feature-sliced layout", () => {
+  beforeAll(() => {
+    moduleGraphs();
+  }, GRAPH_BUILD_TIMEOUT_MS);
+
   it("has no upward, cross-slice or deep imports", () => {
     expect(violations()).toEqual([]);
   });

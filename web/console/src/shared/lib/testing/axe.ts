@@ -27,14 +27,50 @@ const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa",
 let queue: Promise<unknown> = Promise.resolve();
 
 /** Violations under the document body, one line per rule and node; runs are serialised (axe allows one at a time). */
+/** One axe run of a DOM state that may change while axe works (it yields between rules). */
+export type AxeCheck =
+  | { status: "ran"; problems: string[] }
+  /** The state was gone before the run started, or the DOM changed during it: no result. */
+  | { status: "skipped"; reason: "state gone" | "changed during the run" };
+
+/**
+ * Runs axe (serialised: axe-core is not re-entrant) on the current document
+ * when `stillThere()` is true at the start of the run, and returns its
+ * result only if nothing in the document changed while it ran; otherwise
+ * the run is reported as skipped, never as a pass or a failure.
+ */
+export function axeCheck(stillThere: () => boolean = () => true, document: Document = window.document): Promise<AxeCheck> {
+  const run = queue.then(async (): Promise<AxeCheck> => {
+    if (!stillThere()) return { status: "skipped", reason: "state gone" };
+    let changed = false;
+    const watcher = new MutationObserver(() => { changed = true; });
+    watcher.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    try {
+      const problems = await runAxe(document);
+      // Records not yet delivered to the callback still count.
+      if (watcher.takeRecords().length > 0) changed = true;
+      return changed ? { status: "skipped", reason: "changed during the run" } : { status: "ran", problems };
+    } finally {
+      watcher.disconnect();
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 export function axeProblems(document: Document = window.document): Promise<string[]> {
+  const run = queue.then(() => runAxe(document));
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+async function runAxe(document: Document): Promise<string[]> {
   const shell = document.querySelector(SHELL) !== null;
   const rules = Object.fromEntries([
     ...Object.keys(NEEDS_LAYOUT).map((id) => [id, { enabled: false }]),
     ...PAGE_LEVEL.map((id) => [id, { enabled: shell }]),
   ]);
-  const run = queue.then(() => axe.run(document.body, { runOnly: { type: "tag", values: TAGS }, rules, resultTypes: ["violations"], preload: false }));
-  queue = run.catch(() => undefined);
-  return run.then((results) => results.violations.flatMap((violation) =>
-    violation.nodes.map((node) => `axe ${violation.id}: ${node.target.join(" ")} — ${violation.help}`)));
+  const results = await axe.run(document.body, { runOnly: { type: "tag", values: TAGS }, rules, resultTypes: ["violations"], preload: false });
+  return results.violations.flatMap((violation) =>
+    violation.nodes.map((node) => `axe ${violation.id}: ${node.target.join(" ")} — ${violation.help}`));
 }

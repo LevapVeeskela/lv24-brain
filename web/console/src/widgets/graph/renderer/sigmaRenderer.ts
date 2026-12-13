@@ -133,6 +133,10 @@ export class SigmaGraphRenderer implements GraphRenderer {
         gap: edge.pending ? PENDING_GAP : 0,
       });
     });
+    // Index the new nodes now. Sigma does it on its next scheduled frame, and an
+    // attribute-only update before that (setVisible, setColors: they skip
+    // re-indexing) throws "node can't be repaint" (found by the e2e suite).
+    this.#sigma.refresh();
     this.fit({ animate: false });
   }
 

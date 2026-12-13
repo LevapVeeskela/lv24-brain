@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import { beforeAll } from "vitest";
 import { createMemoryRouter } from "react-router";
 import { InMemorySessionGateway, SessionStore, type Principal, type SessionGateway } from "@/entities/session";
 import { createApiClient, type ApiClient } from "@/shared/api";
@@ -6,7 +7,27 @@ import type { Capability, Role } from "@/shared/config";
 import type { PreferenceStorage } from "@/shared/storage";
 import { AppRoot } from "../App";
 import { PreferencesStore } from "../model/PreferencesStore";
+import { PAGE_LOADERS } from "../routing/pageLoaders";
 import { buildRoutes } from "../routing/routes";
+
+/**
+ * Generous on purpose: this hook only pays the first `import()` of every page
+ * module, which vitest transforms on demand: 0.5-0.6 s idle, 1.2-1.3 s with
+ * every core busy (measured), more on a slower machine.
+ */
+const PRELOAD_TIMEOUT_MS = 60_000;
+
+/**
+ * The app loads its pages lazily (routing/pageLoaders.ts). The first import of
+ * a page in a test worker is a module transform, not rendering: under CPU load
+ * it outlasted the 1 s of findBy/waitFor, so the first render's findBy failed
+ * at random. Every file that renders the app loads all pages once before its
+ * first test, so the timed assertions measure rendering only.
+ */
+beforeAll(async () => {
+  // allSettled: a test may replace a loader with a failing one on purpose (routes.dom.test.tsx).
+  await Promise.allSettled(Object.values(PAGE_LOADERS).map((load) => load()));
+}, PRELOAD_TIMEOUT_MS);
 
 /** Test-only: the whole app on a memory router, with a given principal or gateway. */
 

@@ -14,7 +14,9 @@
     "api:generate": "openapi-typescript ../../internal/adapters/httpapi/openapi.json -o src/shared/api/generated/schema.d.ts",
     "api:check": "node scripts/api-check.mjs",
     "check": "npm run api:check && npm run typecheck && npm run test && npm run build && npm run test:build",
-    "test:build": "node scripts/scan-build.mjs"
+    "test:build": "node scripts/scan-build.mjs",
+    "e2e": "node e2e/tests/run.mjs",
+    "e2e:typecheck": "tsc -p e2e/tests/tsconfig.json"
   },
   "dependencies": {
     "graphology": "^0.26.0",
@@ -29,6 +31,7 @@
     "sigma": "^4.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { stripComments } from "./architecture.test";
+import { stripComments } from "./testing/source";
 
 /**
  * S5 acceptance 6: no token in web storage or a readable cookie. Only

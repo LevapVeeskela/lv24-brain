@@ -36,10 +36,15 @@ const THEME_BOOT_PREFIX = "assets/theme-boot-";
  * only classic script and small). Dev: the source file as is.
  */
 function themeBoot(): Plugin {
+  let building = false;
   return {
     name: "brain-console-theme-boot",
+    configResolved(config) {
+      building = config.command === "build";
+    },
     buildStart() {
-      if (this.meta.watchMode) return;
+      // Dev and vitest serve the source file; only a build has assets to emit.
+      if (!building || this.meta.watchMode) return;
       this.emitFile({ type: "asset", name: "theme-boot.js", source: readFileSync(THEME_BOOT, "utf8") });
     },
     transformIndexHtml(html, ctx) {

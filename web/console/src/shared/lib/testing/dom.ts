@@ -1,7 +1,7 @@
 import { cleanup } from "@testing-library/react";
-import { afterEach, beforeEach, expect } from "vitest";
+import { afterAll, afterEach, beforeEach, expect } from "vitest";
 import { accessibilityProblems } from "./a11y";
-import { axeProblems } from "./axe";
+import { axeCheck } from "./axe";
 import { evaluateMediaQuery } from "./viewport";
 
 /**
@@ -65,21 +65,56 @@ export function pressEscapeIn(dialog: HTMLElement): void {
 /** Accessibility checks of one test: dialog-open states queue theirs while the test runs. */
 let checks: Array<Promise<string[]>> = [];
 let observer: MutationObserver | null = null;
+/** Per file: dialog-open checks asked for, run by axe, and skipped (the state was gone or changed). */
+const dialogChecks = { requested: 0, ran: 0, skipped: 0 };
+/** axe runs of one state that changes while axe works; a final state still changing after them fails the test. */
+const ATTEMPTS = 3;
 
 /**
- * Our rules run at once; axe-core is asynchronous and starts at once, so for a
- * dialog that closes within the same tick it may see the closed state.
+ * A dialog that just opened: our rules run at once, on exactly that state.
+ * axe runs later (it is asynchronous and serialised); it checks the state only
+ * if the dialog is still open when it starts and nothing changes while it runs
+ * (a dialog whose content is still loading is run again, up to ATTEMPTS times).
+ * Otherwise the test fails with "axe could not check this state": a requested
+ * check is never dropped silently.
  */
-function checkNow(label: string): void {
+function checkDialog(dialog: HTMLDialogElement): void {
+  const label = `dialog open (${dialog.getAttribute("data-testid") ?? "dialog"})`;
   const own = accessibilityProblems().map((problem) => `${label}: ${problem}`);
-  checks.push(axeProblems().then((found) => [...own, ...found.map((problem) => `${label}: ${problem}`)]));
+  dialogChecks.requested += 1;
+  checks.push((async () => {
+    // A dialog that is still filling (its content loads after it opens) is run again.
+    let reason = "";
+    for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+      const result = await axeCheck(() => dialog.isConnected && dialog.open);
+      if (result.status === "ran") {
+        dialogChecks.ran += 1;
+        return [...own, ...result.problems.map((problem) => `${label}: ${problem}`)];
+      }
+      reason = result.reason;
+      if (reason === "state gone") break;
+    }
+    // Never silent: a dialog state axe could not see fails the test (await the dialog before closing it).
+    dialogChecks.skipped += 1;
+    return [...own, `${label}: axe could not check this state (${reason})`];
+  })());
+}
+
+/** The state the test ends in: axe must see it unchanged; a state that keeps changing fails. */
+async function checkFinal(): Promise<string[]> {
+  const own = accessibilityProblems().map((problem) => `final state: ${problem}`);
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    const result = await axeCheck();
+    if (result.status === "ran") return [...own, ...result.problems.map((problem) => `final state: ${problem}`)];
+  }
+  return [...own, `final state: the DOM kept changing during ${ATTEMPTS} axe runs (a timer or request still running after the test)`];
 }
 
 function watchDialogs(): void {
   observer = new MutationObserver((records) => {
     for (const record of records) {
       const target = record.target;
-      if (target instanceof HTMLDialogElement && target.open && record.oldValue === null) checkNow(`dialog open (${target.getAttribute("data-testid") ?? "dialog"})`);
+      if (target instanceof HTMLDialogElement && target.open && record.oldValue === null) checkDialog(target);
     }
   });
   observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"], attributeOldValue: true });
@@ -100,13 +135,24 @@ export function useDom(width = 1280): void {
   });
   afterEach(async () => {
     try {
+      // Opens already observed are delivered first; later ones belong to no test.
+      const pending = observer?.takeRecords() ?? [];
       observer?.disconnect();
-      checkNow("final state");
-      const problems = (await Promise.all(checks)).flat();
-      expect(problems, "accessibility").toEqual([]);
-    } finally {
       observer = null;
+      for (const record of pending) {
+        const target = record.target;
+        if (target instanceof HTMLDialogElement && target.open && record.oldValue === null) checkDialog(target);
+      }
+      const asked = checks.length;
+      const settled = await Promise.all([...checks, checkFinal()]);
+      expect(settled.length - 1, "every requested accessibility check settled").toBe(asked);
+      expect(settled.flat(), "accessibility").toEqual([]);
+    } finally {
+      // Teardown only after every axe run of this test has finished.
       cleanup();
     }
+  });
+  afterAll(() => {
+    expect(dialogChecks.ran + dialogChecks.skipped, "every dialog check either ran or was counted as skipped").toBe(dialogChecks.requested);
   });
 }

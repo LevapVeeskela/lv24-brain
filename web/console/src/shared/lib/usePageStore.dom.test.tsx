@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { usePageStore, type PageStore } from "./usePageStore";
 
@@ -24,6 +24,10 @@ function probe() {
 }
 
 const loaded = (created: Probe[]) => created.filter((store) => store.load.mock.calls.length > 0);
+
+// No vitest globals here, so Testing Library does not unmount by itself: without this a
+// render of one test stays in the document of the next (seen with --sequence.shuffle).
+afterEach(cleanup);
 
 describe("usePageStore", () => {
   it("creates one store per page instance, loads on mount and disposes on unmount", () => {
