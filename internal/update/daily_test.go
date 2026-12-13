@@ -212,10 +212,19 @@ func TestMaybeDailyCheckFailureSurfacesStateWriteError(t *testing.T) {
 		t.Fatalf("prepare unwritable state path: %v", err)
 	}
 	boom := errors.New("network down")
-	start := time.Now()
+	// Count the state writes and their outcomes instead of timing the run.
+	var writes []error
+	original := writeStateFile
+	writeStateFile = func(path string, state dailyState) error {
+		err := original(path, state)
+		writes = append(writes, err)
+		return err
+	}
+	t.Cleanup(func() { writeStateFile = original })
+	checks := 0
 	_, err := MaybeDailyCheck(context.Background(), DailyOptions{
 		Dir: dir, Now: fixedClock(at), Getenv: noEnv,
-		Check: func(context.Context) (ports.ReleaseInfo, error) { return ports.ReleaseInfo{}, boom },
+		Check: func(context.Context) (ports.ReleaseInfo, error) { checks++; return ports.ReleaseInfo{}, boom },
 	})
 	if !errors.Is(err, boom) {
 		t.Fatalf("error = %v, want %v", err, boom)
@@ -223,8 +232,13 @@ func TestMaybeDailyCheckFailureSurfacesStateWriteError(t *testing.T) {
 	if !strings.Contains(err.Error(), "record update check attempt") {
 		t.Fatalf("state write failure not surfaced: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("state write failure retried or blocked: %v", elapsed)
+	// Not retried: one lookup, one state write, and that write failed.
+	if checks != 1 || len(writes) != 1 || writes[0] == nil {
+		t.Fatalf("checks = %d, writes = %v: the failed state write was retried or skipped", checks, writes)
+	}
+	// Not blocking the next run: the single-flight lock was released.
+	if _, statErr := os.Stat(statePath + dailyLockSuffix); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("update lock left behind: %v", statErr)
 	}
 }
 

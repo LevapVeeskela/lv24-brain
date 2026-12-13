@@ -141,7 +141,7 @@ func MaybeDailyCheck(ctx context.Context, opts DailyOptions) (DailyResult, error
 
 	result := DailyResult{Checked: true, Latest: &info}
 	next := dailyState{LastCheckedAt: at, LastAttemptAt: at, LastVersion: info.Version, LastChannel: info.Channel}
-	if err := writeDailyState(statePath, next); err != nil {
+	if err := writeStateFile(statePath, next); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -153,7 +153,7 @@ func MaybeDailyCheck(ctx context.Context, opts DailyOptions) (DailyResult, error
 func recordFailedAttempt(statePath string, previous dailyState, at time.Time, checkErr error) error {
 	wrapped := fmt.Errorf("daily update check: %w", checkErr)
 	previous.LastAttemptAt = at
-	if err := writeDailyState(statePath, previous); err != nil {
+	if err := writeStateFile(statePath, previous); err != nil {
 		return errors.Join(wrapped, fmt.Errorf("record update check attempt: %w", err))
 	}
 	return wrapped
@@ -180,6 +180,10 @@ func readDailyState(path string) (dailyState, bool) {
 	}
 	return state, true
 }
+
+// writeStateFile is how MaybeDailyCheck stores its state; a test wraps it to
+// count the writes.
+var writeStateFile = writeDailyState
 
 func writeDailyState(path string, state dailyState) error {
 	dir := filepath.Dir(path)

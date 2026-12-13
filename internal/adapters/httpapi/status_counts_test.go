@@ -189,3 +189,48 @@ func TestStatusCountsKeepThePreviousValueOfATableAPassCouldNotCount(t *testing.T
 		t.Fatalf("fresh = %+v", fresh.Tables)
 	}
 }
+
+func TestStatusCountsTreatAPassThatCountedNoTableAsFailed(t *testing.T) {
+	// Arrange: pass one counts nothing (no earlier value), pass two counts
+	// both tables, pass three counts nothing again.
+	base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	var offset atomic.Int64
+	none := func(context.Context) []TableCount {
+		return []TableCount{{Table: "notes", Unknown: true}, {Table: "revisions", Unknown: true}}
+	}
+	store := &scriptedStatusStore{MemoryStore: NewMemoryStore(), passes: []func(context.Context) []TableCount{
+		none,
+		func(context.Context) []TableCount {
+			return []TableCount{{Table: "notes", Rows: 5}, {Table: "revisions", Rows: 9}}
+		},
+		none,
+	}}
+	api := statusCountsAPI(t, store, func() time.Time { return base.Add(time.Duration(offset.Load())) })
+	r := httptest.NewRequest(http.MethodGet, "/v1/admin/status", nil)
+	// Act + Assert: with nothing to keep, the counts are left out and the
+	// next load counts again.
+	if counts := api.statusCounts(r, store); counts != nil {
+		t.Fatalf("first pass = %+v, want no counts", counts)
+	}
+	counted := api.statusCounts(r, store)
+	if counted == nil || counted.Tables[0].Rows != 5 || store.calls != 2 {
+		t.Fatalf("second pass = %+v, calls = %d", counted, store.calls)
+	}
+	// Past the TTL a pass counts nothing: countedAt stays, its age grows,
+	// and every table keeps its value marked stale.
+	offset.Store(int64(statusCountsTTL + 5*time.Second))
+	failed := api.statusCounts(r, store)
+	if !failed.CountedAt.Equal(counted.CountedAt) || failed.AgeSeconds != 25 {
+		t.Fatalf("after a pass that counted nothing = %+v", failed)
+	}
+	for _, table := range failed.Tables {
+		if !table.Stale || table.Unknown || table.AgeSeconds == nil || *table.AgeSeconds != 25 {
+			t.Fatalf("table = %+v", table)
+		}
+	}
+	// That pass still started the TTL: the next load does not count again.
+	offset.Store(int64(statusCountsTTL + 10*time.Second))
+	if again := api.statusCounts(r, store); store.calls != 3 || again.AgeSeconds != 30 {
+		t.Fatalf("calls = %d, again = %+v", store.calls, again)
+	}
+}

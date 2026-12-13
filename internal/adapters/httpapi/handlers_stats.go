@@ -202,9 +202,14 @@ const (
 
 // statusCountsCache holds this process's last table counts. Its mutex is
 // held while counting, so concurrent page loads count once.
+//
+// countedAt is the latest pass that counted at least one table; passedAt is
+// the latest pass at all, also one that counted none. A table counted
+// before passedAt is stale.
 type statusCountsCache struct {
 	mu        sync.Mutex
 	countedAt time.Time
+	passedAt  time.Time
 	tables    []cachedTableCount
 }
 
@@ -213,6 +218,16 @@ type statusCountsCache struct {
 type cachedTableCount struct {
 	count     TableCount
 	countedAt time.Time
+}
+
+// anyCounted reports whether a pass counted at least one table.
+func anyCounted(tables []TableCount) bool {
+	for _, count := range tables {
+		if !count.Unknown {
+			return true
+		}
+	}
+	return false
 }
 
 // mergeTableCounts takes the counts of a pass and, for each table the pass
@@ -242,7 +257,7 @@ func (c *statusCountsCache) answer(now time.Time) *tableCounts {
 	for _, entry := range c.tables {
 		count := entry.count
 		count.Stale, count.AgeSeconds = false, nil
-		if entry.countedAt.Before(c.countedAt) {
+		if entry.countedAt.Before(c.passedAt) {
 			age := int64(now.Sub(entry.countedAt) / time.Second)
 			count.Stale, count.AgeSeconds = true, &age
 		}
@@ -312,15 +327,22 @@ func (a *API) statusCounts(r *http.Request, reader AdminStatusReader) *tableCoun
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	now := a.cfg.Now()
-	if cache.tables == nil || now.Sub(cache.countedAt) >= statusCountsTTL || now.Before(cache.countedAt) {
+	if cache.tables == nil || now.Sub(cache.passedAt) >= statusCountsTTL || now.Before(cache.passedAt) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), statusCountsBudget)
 		tables, err := reader.CountStatusTables(ctx, statusCountLimit)
 		cancel()
 		switch {
 		case err != nil:
 			a.logger.Warn("status counts read failed", "request_id", requestIDFrom(r.Context()), "error", err)
+		case !anyCounted(tables):
+			// A pass that counted nothing failed: countedAt keeps the last
+			// pass that counted, and every kept value is marked stale.
+			a.logger.Warn("status counts read counted no table", "request_id", requestIDFrom(r.Context()))
+			if cache.tables != nil {
+				cache.tables, cache.passedAt = mergeTableCounts(cache.tables, tables, now), now
+			}
 		default:
-			cache.tables, cache.countedAt = mergeTableCounts(cache.tables, tables, now), now
+			cache.tables, cache.countedAt, cache.passedAt = mergeTableCounts(cache.tables, tables, now), now, now
 		}
 	}
 	if cache.tables == nil {

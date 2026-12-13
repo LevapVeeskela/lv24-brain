@@ -413,7 +413,8 @@ deployment carries no connector credential.
 The server keeps its recent log records in memory (5000 records or 8 MiB,
 whichever is reached first; lost on restart) next to the stderr output that
 `docker compose logs` shows. Admins read them with `GET /v1/logs`
-(`level`, `since`, `q`, `limit`) or follow them with `GET /v1/logs/stream`
+(`level`, `since`, `q`, `limit`, and from 0.34 the `before`/`after` cursors with `epoch`, see
+[API changes for the console](#api-changes-for-the-console-unreleased-034)) or follow them with `GET /v1/logs/stream`
 (server-sent events, through the proxy rules above). Both the ring and stderr
 are redacted: token-shaped values (including the server's own `brain_`
 tokens, event tickets, device codes, cookies and `password=`-style values) in

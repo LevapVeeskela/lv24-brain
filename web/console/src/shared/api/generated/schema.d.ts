@@ -9357,7 +9357,7 @@ export interface components {
             limit: number;
             /**
              * Format: date-time
-             * @description When this server process counted. Counts are cached per process for 20 seconds; a failed recount keeps the previous counts
+             * @description When this server process counted. Counts are cached per process for 20 seconds; a failed recount, or one that counted no table, keeps the previous counts and this time (their tables are then stale)
              */
             countedAt: string;
             /**

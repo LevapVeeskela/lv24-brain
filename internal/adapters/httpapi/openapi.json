@@ -200,7 +200,7 @@
         "required": ["limit", "countedAt", "ageSeconds", "tables"],
         "properties": {
           "limit": { "type": "integer", "format": "int64", "description": "The cap of every count (100000)" },
-          "countedAt": { "type": "string", "format": "date-time", "description": "When this server process counted. Counts are cached per process for 20 seconds; a failed recount keeps the previous counts" },
+          "countedAt": { "type": "string", "format": "date-time", "description": "When this server process counted. Counts are cached per process for 20 seconds; a failed recount, or one that counted no table, keeps the previous counts and this time (their tables are then stale)" },
           "ageSeconds": { "type": "integer", "format": "int64", "minimum": 0, "description": "How old the counts are, in whole seconds" },
           "tables": { "type": "array", "items": { "$ref": "#/components/schemas/TableCount" }, "description": "users, projects, notes, decisions, attempts, handoffs, machines, work_sessions, session_events, takeaways, proposals, audit_events, access_audit, revisions, auth_revocations, refresh_tokens, api_tokens, in this order" }
         }

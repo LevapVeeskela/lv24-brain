@@ -16,7 +16,8 @@ import (
 	"github.com/levapveeskela/lv24-brain/internal/domain"
 )
 
-// withShortLockTimings shortens the lock timeout for one test.
+// withShortLockTimings sets the lock timeout for one test (shorter, or
+// longer where a test's queue of writers outgrows the production budget).
 func withShortLockTimings(t *testing.T, timeout time.Duration) {
 	t.Helper()
 	oldTimeout := fileLockTimeout
@@ -118,6 +119,11 @@ func TestWithFileLockReleasesWhenFunctionFails(t *testing.T) {
 }
 
 func TestAppendNoteConcurrentGoroutinesKeepEveryNote(t *testing.T) {
+	// The last of 24 writers on one file waits for the other 23 holds and
+	// their backoff gaps: about 2 s alone under -race, and past the 10 s
+	// production timeout in a loaded full run. The test proves that no note
+	// is lost, not how fast the queue drains, so it gets a generous budget.
+	withShortLockTimings(t, 2*time.Minute)
 	store := newTestStore(t)
 	project := seedProject(t, store)
 	ctx := context.Background()
