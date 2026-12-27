@@ -93,7 +93,7 @@ func TestMarkerHelperProcess(t *testing.T) {
 		if nanos, parseErr := strconv.ParseInt(string(raw), 10, 64); err == nil && parseErr == nil {
 			start = time.Unix(0, nanos)
 			break
-		} else if (err != nil && !errors.Is(err, fs.ErrNotExist) && !transientReadError(err)) || time.Now().After(deadline) {
+		} else if (err != nil && !errors.Is(err, fs.ErrNotExist) && !transientFileError(err)) || time.Now().After(deadline) {
 			t.Fatalf("wait for the start: %v", err)
 		}
 		time.Sleep(time.Millisecond)

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Windows errors a read meets while another handle (a writer's rename, an
+// Windows errors a read or rename meets while another handle (a writer's rename, an
 // indexer, antivirus) has the file open without sharing.
 const (
 	errorSharingViolation syscall.Errno = 32
@@ -75,7 +75,7 @@ func readFileRetry(path string) ([]byte, error) {
 	var raw []byte
 	var err error
 	for attempt := 0; attempt < readAttempts; attempt++ {
-		if raw, err = os.ReadFile(path); err == nil || !transientReadError(err) {
+		if raw, err = os.ReadFile(path); err == nil || !transientFileError(err) {
 			return raw, err
 		}
 		if attempt == readAttempts-1 {
@@ -87,7 +87,7 @@ func readFileRetry(path string) ([]byte, error) {
 	return raw, err
 }
 
-func transientReadError(err error) bool {
+func transientFileError(err error) bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
