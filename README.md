@@ -174,7 +174,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the front door and
 | [Server deploy](docs/deploy.md) · [Security](docs/security.md) · [Runbook](docs/runbook.md) · [Web console](docs/console.md) | Operations and the browser console |
 | [Search](docs/search.md) · [Context budget](docs/context-budget.md) · [Review](docs/review.md) | Retrieval and curation |
 | [Relations](docs/relations.md) · [Limits](docs/limits.md) · [Schema compatibility](docs/schema-compat.md) | Data model details |
-| [Release 0.34.0](docs/release-0.34.0.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
+| [Release 0.34.1](docs/release-0.34.1.md) | Latest notes; the full `docs/release-*` set is indexed in [status](docs/status.md#release-history) |
 
 ## For AI agents
 

@@ -44,7 +44,7 @@ Every release publishes `ghcr.io/levapveeskela/lv24-brain-server` for
 releases only). To skip the local build, pin a release in `.env`:
 
 ```sh
-BRAIN_SERVER_IMAGE=ghcr.io/levapveeskela/lv24-brain-server:0.34.0
+BRAIN_SERVER_IMAGE=ghcr.io/levapveeskela/lv24-brain-server:0.34.1
 ```
 
 then pull and start without `--build`:
