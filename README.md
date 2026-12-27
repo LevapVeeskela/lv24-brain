@@ -48,8 +48,8 @@ for git. The public repository is the engine; your brain data lives elsewhere.
 
 | Item | Value |
 |---|---|
-| Version | `0.34.0` (release commit; `v0.34.0` tag pending) |
-| Ship state | Engine 0.34.0 release commit; tag, registry publish and docs deploy pending (2026-12-13); 0.32.0 is the latest published (2026-12-07) |
+| Version | [`0.34.1`](docs/release-0.34.1.md) |
+| Ship state | See [release status](docs/status.md) for registry versions, server images and deployment details. |
 | Visibility | Public engine, private data |
 | Repo | [LevapVeeskela/lv24-brain](https://github.com/LevapVeeskela/lv24-brain) |
 | Docs site | <https://brain.lv24.by> (en / ru / zh) |

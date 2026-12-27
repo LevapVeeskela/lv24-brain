@@ -22,6 +22,10 @@ design is [ARCHITECTURE.md](ARCHITECTURE.md).
 | Docs site | [0.34.0 in English, Russian and Chinese](https://brain.lv24.by/) |
 | License | Apache-2.0 |
 
+## Release 0.34.1
+
+[Console navigation and search scope](release-0.34.1.md). The API, access rules and schemas stay unchanged.
+
 ## Release 0.34.0
 
 Engine 0.34.0 also covers the work planned as 0.33; that number was not published, so 0.32.0 is
@@ -194,6 +198,7 @@ skipped).
 
 | Release | Theme |
 |---|---|
+| [0.34.1](release-0.34.1.md) | Console project handoffs and search scope |
 | [0.34.0](release-0.34.0.md) | Corporate server, training datasets, the backlog in the agent loop, the web console; includes the unpublished 0.33 |
 | [0.32.0](release-0.32.0.md) | Sessions and hooks, reflection and takeaways, unify (memory importers, identity map, embedding sidecar, graph export); includes the unpublished 0.29.1, 0.30 and 0.31 |
 | [0.29.0](release-0.29.0.md) | Notes widget memos, ideas snooze/review/propose, session attribution |
