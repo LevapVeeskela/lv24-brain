@@ -64,8 +64,13 @@ test("after a real expiry the next call is renewed by one silent refresh and ret
   page.on("request", (request) => void (/\/v1\/machines\?/.test(request.url()) && (machineCalls.renewed += 1)));
   cookieless.on("request", (request) => void (/\/v1\/machines\?/.test(request.url()) && (machineCalls.ended += 1)));
 
-  // Real time passes; the pages' clocks stand still, so neither renews its token.
+  // The server's clock advances, but both page clocks must stay paused.
+  const readClocks = () => Promise.all([page, cookieless].map((tab) => tab.evaluate(() => Date.now())));
+  const paused = await readClocks();
   await new Promise((resolve) => setTimeout(resolve, TTL_MS + SERVER_LEEWAY_MS + MARGIN_MS));
+  expect(await readClocks()).toEqual(paused);
+  expect(renewed.refreshes).toEqual([]);
+  expect(ended.refreshes).toEqual([]);
 
   // With the cookie: the expired call starts exactly one refresh, the retry succeeds.
   await page.getByTestId("nav-machines-link").click();

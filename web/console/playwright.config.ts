@@ -7,7 +7,7 @@ import path from "node:path";
  * `npm run e2e`: that builds the console, starts and seeds a stand, sets
  * E2E_BASE_URL and E2E_CREDS_DIR, runs this config and takes the stand down.
  *
- * - Browser: the installed Google Chrome (`channel: "chrome"`); the suite never
+ * - Browser: installed Chrome by default, optional preinstalled Chromium headless shell. The suite never
  *   downloads a browser. e2e/tests/global-setup.ts fails with a clear message
  *   when Chrome is missing.
  * - Traces and videos are off: a trace records typed values (the password),
@@ -26,7 +26,11 @@ import path from "node:path";
  *   lifetime on the main stand would make the other tests' console errors
  *   depend on timing.
  */
-const desktop = { ...devices["Desktop Chrome"], channel: "chrome" as const, viewport: { width: 1280, height: 900 } };
+const shell = process.env.E2E_HEADLESS_SHELL === "1";
+if (shell && process.env.E2E_HEADED === "1") {
+  throw new Error("E2E_HEADLESS_SHELL requires headless mode. Unset E2E_HEADED.");
+}
+const desktop = { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 900 } };
 const outputRoot = path.join(os.tmpdir(), "lv24-brain-console-e2e-output");
 
 export default defineConfig({
@@ -43,7 +47,7 @@ export default defineConfig({
   reporter: [["list"], ["./e2e/tests/support/redact-reporter.ts"]],
   use: {
     baseURL: process.env.E2E_BASE_URL,
-    channel: "chrome",
+    channel: shell ? undefined : "chrome",
     headless: process.env.E2E_HEADED !== "1",
     locale: "en-US",
     colorScheme: "dark",

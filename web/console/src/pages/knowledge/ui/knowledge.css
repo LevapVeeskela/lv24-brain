@@ -1,5 +1,8 @@
 /* Knowledge browse, search and record detail (pages/knowledge). */
-.knowledge-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-3); align-items: end; }
+.knowledge-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; }
+.knowledge-filters > .field { flex: 1 1 10rem; }
+.knowledge-filters > .knowledge-filter-text { flex: 2 1 14rem; }
+.knowledge-search-scope { flex-basis: 100%; margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .knowledge-results { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .knowledge-snippet { color: var(--text-muted); overflow-wrap: anywhere; }
 .knowledge-back { align-self: flex-start; font-size: var(--text-sm); }
@@ -25,7 +28,7 @@
   .knowledge-record-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
-  .knowledge-filters { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-filters > .field { flex-basis: 100%; }
 }
 .knowledge-legend h2 { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--text-muted); }
 .knowledge-legend dl { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }

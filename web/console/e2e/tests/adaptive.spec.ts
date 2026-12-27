@@ -44,6 +44,26 @@ for (const login of ["carol", "bob"] as const) {
   });
 }
 
+test("the tablet search keeps the query readable and restores the admin's author filter", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await signIn(page, "bob");
+  await page.goto("/knowledge?project=apollo");
+  const scope = page.getByTestId("knowledge-scope-select");
+  const search = page.getByTestId("knowledge-search-input");
+  await expect(scope).toHaveValue("mine");
+  await search.fill("apollo");
+  await expect(page.getByTestId("knowledge-search-scope")).toBeVisible();
+  await expect(scope).toHaveCount(0);
+  await expect(page.getByTestId("knowledge-audit-notice")).toBeVisible();
+  const widthInEm = await search.evaluate((field) => field.clientWidth / parseFloat(getComputedStyle(field).fontSize));
+  expect(widthInEm).toBeGreaterThanOrEqual(12);
+  expect(await noHorizontalScroll(page)).toBeLessThanOrEqual(0);
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(scope).toHaveValue("mine");
+  await expect(page.getByTestId("knowledge-audit-notice")).toHaveCount(0);
+});
+
 test("phone width: dialogs fill the screen", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await signIn(page, "carol");

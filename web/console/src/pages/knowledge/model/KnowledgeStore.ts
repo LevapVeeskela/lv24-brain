@@ -86,6 +86,7 @@ export interface KnowledgeStoreOptions {
 
 export class KnowledgeStore {
   filters: KnowledgeFilters;
+  waitingForText = false;
   readonly projects: ResourceStore<ProjectRef[]>;
   readonly list: OffsetListStore<KnowledgeRow>;
   readonly readsOthersPrivate: boolean;
@@ -96,6 +97,7 @@ export class KnowledgeStore {
     this.readsOthersPrivate = readsOthersPrivate;
     this.projects = new ResourceStore((signal) => listProjects(api, signal));
     this.list = new OffsetListStore<KnowledgeRow>(({ limit, offset, signal }) => {
+      if (this.projectUnavailable) return Promise.resolve({ items: [] });
       const { project, kind, text, mine } = this.query;
       if (text) {
         const wanted = Math.min(offset + limit, MAX_SEARCH_HITS);
@@ -118,19 +120,22 @@ export class KnowledgeStore {
   /** What the list shows: search or browse, with the project a browse falls back to. */
   get query(): { mode: "search" | "browse"; project: string; kind: RecordKind | ""; text: string; mine: boolean } {
     const text = this.filters.text.trim();
+    if (text) return { mode: "search", project: this.filters.project, kind: this.filters.kind, text, mine: false };
     const mine = this.readsOthersPrivate && this.filters.scope === "mine";
-    if (text) return { mode: "search", project: this.filters.project, kind: this.filters.kind, text, mine };
     const project = this.filters.project || this.projects.value?.[0]?.id || "";
     return { mode: "browse", project, kind: this.filters.kind || BROWSE_DEFAULT_KIND, text: "", mine };
   }
 
-  /**
-   * The list may read other users' private records, so the page says that
-   * such reads are audited: an admin in scope "all", and an admin's search
-   * (the search route cannot be limited to the caller's own records).
-   */
+  /** A stale link must never turn into a broader search or a different project. */
+  get projectUnavailable(): boolean {
+    const { project } = this.filters;
+    return !!project && this.projects.view === "ready" && !this.projects.value?.some(({ id }) => id === project);
+  }
+
+  /** The console deliberately omits createdBy during search, even if the
+   * previous browse was restricted to the viewer's own records. */
   get readsAudited(): boolean {
-    return this.readsOthersPrivate && (this.filters.scope === "all" || this.query.mode === "search");
+    return this.readsOthersPrivate && !this.projectUnavailable && !this.query.mine;
   }
 
   /** Project names for rows that carry only the id (search hits). */
@@ -141,36 +146,44 @@ export class KnowledgeStore {
   /** Projects first (the browse needs one), then the list. */
   async load(): Promise<void> {
     await this.projects.load();
-    await this.list.load();
+    if (!this.waitingForText && this.projects.view === "ready") await this.list.load();
   }
 
   setProject(project: string): Promise<void> {
     this.filters = { ...this.filters, project };
-    return this.#reloadNow();
+    return this.applyFilters();
   }
 
   setKind(kind: RecordKind | ""): Promise<void> {
     this.filters = { ...this.filters, kind };
-    return this.#reloadNow();
+    return this.applyFilters();
   }
 
   setScope(scope: KnowledgeScope): Promise<void> {
+    if (!this.readsOthersPrivate || this.query.mode === "search") return Promise.resolve();
     this.filters = { ...this.filters, scope };
-    return this.#reloadNow();
+    return this.applyFilters();
   }
 
   /** The text shows at once; the list follows 300 ms after the last keystroke. */
   setText(text: string) {
     this.filters = { ...this.filters, text };
     clearTimeout(this.#debounce);
-    this.#debounce = setTimeout(() => void this.list.load(), FILTER_DEBOUNCE_MS);
+    // Hide the previous rows immediately. In particular, search hits must
+    // never appear below a restored “Mine” filter while the timer runs.
+    this.waitingForText = true;
+    this.#debounce = setTimeout(this.applyFilters, FILTER_DEBOUNCE_MS);
   }
 
   /** The URL changed under the page (back, forward, a link): take its filters. */
   syncFrom(filters: KnowledgeFilters): Promise<void> {
     if (sameFilters(filters, this.filters)) return Promise.resolve();
+    // An address can restore a different browse scope without changing the
+    // search. Remember it for later without repeating an audited request.
+    const scopeOnly = sameFilters(filters, { ...this.filters, scope: filters.scope });
     this.filters = filters;
-    return this.#reloadNow();
+    if (scopeOnly && (this.query.mode === "search" || !this.readsOthersPrivate)) return Promise.resolve();
+    return this.applyFilters();
   }
 
   dispose() {
@@ -180,9 +193,10 @@ export class KnowledgeStore {
   }
 
   /** Reloads the list at once; the promise settles when this load (or its cancellation) is done. */
-  #reloadNow(): Promise<void> {
+  applyFilters(): Promise<void> {
     clearTimeout(this.#debounce);
-    return this.list.load();
+    this.waitingForText = false;
+    return this.projects.view === "ready" ? this.list.load() : Promise.resolve();
   }
 }
 

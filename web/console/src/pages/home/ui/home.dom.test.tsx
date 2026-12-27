@@ -56,6 +56,22 @@ describe("home page", () => {
     }
   });
 
+  it("only counts the projects shown when the server omits its total", async () => {
+    open(filled);
+    expect((await screen.findByTestId("home-handoffs-count")).textContent).toBe("Projects shown · 1");
+    expect(screen.queryByTestId("home-handoffs-more")).toBeNull();
+  });
+
+  it("keeps the count and project links out of empty and failed directories", async () => {
+    for (const result of [json(200, { items: [], total: 0 }), apiError(500, "internal")]) {
+      const view = open((request) => request.path === "/v1/projects" ? result : filled(request));
+      expect(await screen.findByTestId(result.ok ? "home-handoffs-empty" : "home-handoffs-error")).toBeTruthy();
+      expect(screen.queryByTestId("home-handoffs-count")).toBeNull();
+      expect(screen.queryByTestId("home-handoffs-more")).toBeNull();
+      view.unmount();
+    }
+  });
+
   it("fills every block", async () => {
     open(filled);
     expect((await screen.findByTestId("home-counter-records-value")).textContent).toBe("7");

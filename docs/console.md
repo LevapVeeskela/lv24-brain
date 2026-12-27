@@ -107,11 +107,17 @@ takeaways) and three blocks: last sessions, your last handoff per project, and c
 machines (reporting or stale, last seen, engine version, harnesses). Each block loads and fails
 on its own, so one failing block does not blank the page. It shows only your own data.
 
+The handoff block shows the first 12 projects you can read. The count includes the total
+only when the server supplies it. Expand **Other projects** with Enter or Space and follow
+a link to open that project's handoffs in Knowledge. Use Back to return to the overview.
+
 ### Knowledge and records
 
 - The list filters by search text, project and kind; filters are kept in the address, so a
   link reproduces the view. Users who may read others' private records also get "Whose
   records" (Mine, or Everyone I can read).
+- A text search covers all records you can read in the selected projects and kinds. It has
+  no author filter. Clear the search to restore your previous browsing scope.
 - **Visibility.** A record is Private (the owner, and administrators; their reads are recorded
   while the server setting `access.audit_admin_reads` is on, as it is by default), Project
   (members of its project) or Organisation (every signed-in user). **Change visibility** opens a

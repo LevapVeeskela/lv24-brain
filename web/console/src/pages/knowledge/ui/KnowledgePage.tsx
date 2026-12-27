@@ -24,22 +24,22 @@ const ROOT = routeById("knowledge").testId;
 export const KnowledgePage = observer(function KnowledgePage() {
   const [params] = useSearchParams();
   const { t } = useI18n();
+  const session = useSession();
   const parsed = filtersFromQuery(params);
-  if (!parsed.valid) {
-    return (
-      <div className="page knowledge-page" data-testid={ROOT}>
-        <PageHeader title={t("knowledge.title")} />
-        <ErrorState error={INVALID_ADDRESS} data-testid="knowledge-invalid-address" />
-      </div>
-    );
-  }
-  return <KnowledgeBrowse initial={parsed.filters} />;
+  return (
+    <div className="page knowledge-page" data-testid={ROOT}>
+      <PageHeader title={t("knowledge.title")} description={parsed.valid ? t("knowledge.description") : undefined} />
+      {!parsed.valid ? <ErrorState error={INVALID_ADDRESS} data-testid="knowledge-invalid-address" />
+        : !session.principal ? <Loading label={t("common.loading")} data-testid="knowledge-loading" />
+        : <KnowledgeBrowse initial={parsed.filters} readsOthersPrivate={session.principal.capabilities.includes("records.read_others_private")} />}
+    </div>
+  );
 });
 
-const KnowledgeBrowse = observer(function KnowledgeBrowse({ initial }: { initial: KnowledgeFilters }) {
+const KnowledgeBrowse = observer(function KnowledgeBrowse({ initial, readsOthersPrivate }: {
+  initial: KnowledgeFilters; readsOthersPrivate: boolean;
+}) {
   const api = useApi();
-  const session = useSession();
-  const readsOthersPrivate = session.principal?.capabilities.includes("records.read_others_private") ?? false;
   const [params, setParams] = useSearchParams();
   const store = usePageStore(() => new KnowledgeStore(api, initial, { readsOthersPrivate }), [readsOthersPrivate]);
   const { t } = useI18n();
@@ -55,12 +55,11 @@ const KnowledgeBrowse = observer(function KnowledgeBrowse({ initial }: { initial
     setParams(queryFromFilters(store.filters), { replace });
   };
   return (
-    <div className="page knowledge-page" data-testid={ROOT}>
-      <PageHeader title={t("knowledge.title")} description={t("knowledge.description")} />
+    <>
       <KnowledgeFilterBar store={store} write={write} />
       {store.readsAudited && <Notice variant="warning" data-testid="knowledge-audit-notice">{t("knowledge.auditNotice")}</Notice>}
       <KnowledgeResults store={store} />
-    </div>
+    </>
   );
 });
 
@@ -79,8 +78,10 @@ const KnowledgeFilterBar = observer(function KnowledgeFilterBar({ store, write }
           placeholder={t("knowledge.searchPlaceholder")} onChange={(event) => write(() => store.setText(event.target.value), true)} />
       </Field>
       <Field id="knowledge-project" label={t("knowledge.project")}>
-        <Select id="knowledge-project" value={searching ? filters.project : query.project} data-testid="knowledge-project-select"
-          disabled={projects.length === 0} onChange={(event) => write(() => store.setProject(event.target.value))}>
+        <Select id="knowledge-project" value={query.project} data-testid="knowledge-project-select"
+          disabled={projects.length === 0 && !(store.projectUnavailable && searching)} onChange={(event) => write(() => store.setProject(event.target.value))}>
+          {query.project && store.projects.view !== "ready" && <option disabled value={query.project}>{query.project}</option>}
+          {store.projectUnavailable && <option disabled value={query.project}>{t("knowledge.projectUnavailable", { project: query.project })}</option>}
           {searching && <option value="">{t("knowledge.allProjects")}</option>}
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
         </Select>
@@ -92,8 +93,13 @@ const KnowledgeFilterBar = observer(function KnowledgeFilterBar({ store, write }
           {RECORD_KINDS.map((kind) => <option key={kind} value={kind}>{t(RECORD_KIND_META[kind].pluralKey)}</option>)}
         </Select>
       </Field>
-      {store.readsOthersPrivate && (
-        <Field id="knowledge-scope" label={t("knowledge.scope")} hint={searching ? t("knowledge.scopeSearchHint") : undefined}>
+      {searching && !store.projectUnavailable && (
+        <p className="knowledge-search-scope" role="status" data-testid="knowledge-search-scope">
+          {t("knowledge.scopeSearchHint")} {store.readsOthersPrivate && t("knowledge.scopeRestore")}
+        </p>
+      )}
+      {!searching && store.readsOthersPrivate && (
+        <Field id="knowledge-scope" label={t("knowledge.scope")}>
           <Select id="knowledge-scope" value={filters.scope} data-testid="knowledge-scope-select"
             onChange={(event) => write(() => store.setScope(event.target.value === "all" ? "all" : "mine" satisfies KnowledgeScope))}>
             <option value="mine">{t("knowledge.scope.mine")}</option>
@@ -110,6 +116,11 @@ const KnowledgeResults = observer(function KnowledgeResults({ store }: { store: 
   const { list, projects, query } = store;
   if (projects.view === "error") return <ErrorState error={projects.error} onRetry={store.load} data-testid="knowledge-projects-error" />;
   if (projects.view === "loading") return <Loading label={t("common.loading")} data-testid="knowledge-loading" />;
+  if (store.projectUnavailable) {
+    return <EmptyState title={t("knowledge.projectUnavailable", { project: query.project })}
+      hint={t(!query.text && !projects.value?.length ? "knowledge.noProjectsHint" : "knowledge.chooseProject")} data-testid="knowledge-project-unavailable" />;
+  }
+  if (store.waitingForText) return <Loading label={t("common.loading")} data-testid="knowledge-list-loading" />;
   if (query.mode === "browse" && (projects.value ?? []).length === 0) {
     return <EmptyState title={t("knowledge.noProjects")} hint={t("knowledge.noProjectsHint")} data-testid="knowledge-no-projects" />;
   }

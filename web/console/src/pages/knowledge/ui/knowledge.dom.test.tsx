@@ -111,6 +111,25 @@ describe("knowledge page", () => {
     await waitFor(() => expect(view.requests.filter((request) => request.path === "/v1/projects/apollo/attempts").length).toBeGreaterThanOrEqual(2));
   });
 
+  it.each(["", "&q=queue"])("does not substitute an unavailable project or broaden the query %s", async (query) => {
+    const { api, requests } = fakeApi((request) => request.path === "/v1/projects" ? projects() : json(200, { items: [] }));
+    const { router } = renderPage(`/knowledge?project=removed${query}`, api, "admin");
+    await screen.findByTestId("knowledge-project-unavailable");
+    const select = screen.getByTestId("knowledge-project-select") as HTMLSelectElement;
+    expect(select.value).toBe("removed");
+    expect(select.selectedOptions[0]?.disabled).toBe(true);
+    expect(select.selectedOptions[0]?.textContent).toContain("Unavailable project");
+    expect(requests.map(({ path }) => path)).toEqual(["/v1/projects"]);
+    expect(screen.queryByTestId("knowledge-audit-notice")).toBeNull();
+    await userEvent.setup().selectOptions(select, "borealis");
+    await screen.findByTestId(query ? "knowledge-no-results" : "knowledge-empty");
+    expect(requests.map(({ path }) => path)).toEqual(["/v1/projects", query ? "/v1/search" : "/v1/projects/borealis/notes"]);
+    if (query) expect(requests[1]?.query.get("projectId")).toBe("borealis");
+    await act(() => router.navigate(-1));
+    expect(await screen.findByTestId("knowledge-project-unavailable")).toBeTruthy();
+    expect(requests).toHaveLength(2);
+  });
+
   it("shows a bad project or kind in the URL as not found, without any request", async () => {
     for (const path of ["/knowledge?project=..", "/knowledge?kind=state", "/knowledge?project=%252e%252e"]) {
       const view = open(path, () => json(200, { items: [] }));
@@ -142,12 +161,42 @@ describe("knowledge page", () => {
     expect(screen.getByTestId("knowledge-visibility-legend").textContent).toContain("Everyone who can read the project.");
   });
 
+  it.each(["mine", "all"])("shows search scope while preserving an admin’s %s choice across history and clearing", async (scope) => {
+    const { api, requests } = fakeApi((request) => request.path === "/v1/projects" ? projects() : json(200, { items: [] }));
+    const view = renderPage(`/knowledge?q=queue&scope=${scope}`, api, "admin");
+    const user = userEvent.setup();
+    await screen.findByTestId("knowledge-no-results");
+    expect(screen.queryByTestId("knowledge-scope-select")).toBeNull();
+    expect(screen.getByTestId("knowledge-search-scope").textContent).toContain("no author filter");
+    expect(screen.getByTestId("knowledge-audit-notice")).toBeTruthy();
+    await user.selectOptions(screen.getByTestId("knowledge-project-select"), "borealis");
+    await screen.findByTestId("knowledge-no-results");
+    await act(() => view.router.navigate(-1));
+    await screen.findByTestId("knowledge-no-results");
+    await act(() => view.router.navigate(1));
+    await screen.findByTestId("knowledge-no-results");
+    const searches = requests.filter((request) => request.path === "/v1/search");
+    expect(searches.map(({ query }) => query.get("projectId"))).toEqual([null, "borealis", null, "borealis"]);
+    expect(searches.every(({ query }) => !query.has("createdBy") && query.get("q") === "queue")).toBe(true);
+    await user.clear(screen.getByTestId("knowledge-search-input"));
+    expect(screen.queryByTestId("knowledge-search-scope")).toBeNull();
+    expect(screen.queryByTestId("knowledge-no-results")).toBeNull();
+    expect((screen.getByTestId("knowledge-scope-select") as HTMLSelectElement).value).toBe(scope);
+    await screen.findByTestId("knowledge-empty");
+    const lists = requests.filter(({ path }) => path.endsWith("/notes"));
+    expect(lists.map(({ query }) => query.get("createdBy"))).toEqual([scope === "mine" ? "me" : null]);
+    expect(lists[0]?.path).toBe("/v1/projects/borealis/notes");
+  });
+
   it("shows search hits with the no-tier note", async () => {
     open("/knowledge?q=queue", (request) => request.path === "/v1/projects" ? projects()
       : json(200, { items: [{ id: "d1", projectId: "apollo", kind: "decision", title: "Queue", snippet: "retry", score: 1, tier: "" }] }));
     const table = await screen.findByTestId("knowledge-results-table");
     expect(within(table).getByTestId("knowledge-record-link").getAttribute("href")).toBe("/knowledge/decision/d1");
     expect(screen.getByTestId("knowledge-search-tier-note")).toBeTruthy();
+    expect(screen.getByTestId("knowledge-search-scope").textContent).toContain("all records you can read");
+    expect(screen.queryByTestId("knowledge-audit-notice")).toBeNull();
+    expect(screen.queryByTestId("knowledge-scope-select")).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
 {
   "name": "lv24-brain-console",
   "private": true,
-  "version": "0.34.0",
+  "version": "0.34.1",
   "type": "module",
   "description": "Web console for brain-server: user and admin pages, served by the server itself",
   "scripts": {

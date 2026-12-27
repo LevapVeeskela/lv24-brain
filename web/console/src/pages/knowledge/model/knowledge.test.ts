@@ -212,10 +212,40 @@ describe("KnowledgeStore scope", () => {
     expect(lists.map((request) => request.query.get("createdBy"))).toEqual(["me", null]);
   });
 
-  it("says an admin's search is audited even in scope mine (the search route has no createdBy)", async () => {
+  it("says an admin's search is audited even in scope mine (the console omits createdBy)", async () => {
     const { api } = server();
     const store = new KnowledgeStore(api, { ...EMPTY_FILTERS, text: "x" }, { readsOthersPrivate: true });
     expect(store.readsAudited).toBe(true);
+    expect(store.query.mine).toBe(false);
+    await store.setScope("all");
+    expect(store.filters.scope).toBe("mine");
+  });
+
+  it("keeps a browse-only scope from history without sending a second audited search", async () => {
+    const { api, requests } = fakeApi((request) => request.path === "/v1/projects" ? json(200, PROJECTS) : json(200, { items: [] }));
+    const store = new KnowledgeStore(api, { ...EMPTY_FILTERS, text: "queue" }, { readsOthersPrivate: true });
+    await store.load();
+    await store.syncFrom({ ...store.filters, scope: "all" });
+    expect(requests.map(({ path }) => path)).toEqual(["/v1/projects", "/v1/search"]);
+    expect(store.filters.scope).toBe("all");
+  });
+
+  it("waits for the project directory and searches once with the latest project and text", async () => {
+    vi.useFakeTimers();
+    let answer!: (response: Response) => void;
+    const directory = new Promise<Response>((resolve) => { answer = resolve; });
+    const { api, requests } = fakeApi((request) => request.path === "/v1/projects" ? directory : json(200, { items: [] }));
+    const store = new KnowledgeStore(api, EMPTY_FILTERS, { readsOthersPrivate: true });
+    const load = store.load();
+    store.setText("queue");
+    await store.setProject("borealis");
+    await vi.advanceTimersByTimeAsync(FILTER_DEBOUNCE_MS);
+    expect(requests.map(({ path }) => path)).toEqual(["/v1/projects"]);
+    answer(json(200, PROJECTS));
+    await load;
+    expect(requests.map(({ path }) => path)).toEqual(["/v1/projects", "/v1/search"]);
+    expect(requests[1]?.query.get("projectId")).toBe("borealis");
+    expect(requests[1]?.query.get("q")).toBe("queue");
   });
 
   it("never sends createdBy or an audit notice for a member (the API gives them only what they may read)", async () => {

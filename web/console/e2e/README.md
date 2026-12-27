@@ -172,8 +172,14 @@ Playwright tests in `e2e/tests/` run against the **production build embedded in 
 not against `vite dev`. They are local only: not part of `npm run check` and not run in CI.
 
 Requirements: everything the stand needs (above), `npm ci --ignore-scripts` in `web/console`, and
-**Google Chrome installed** where Playwright looks for its `chrome` channel. The suite never
-downloads a browser: do not run `npx playwright install`. Without Chrome it stops with a message.
+**Google Chrome installed** where Playwright looks for its `chrome` channel by default.
+The suite never downloads a browser and stops if the selected browser cannot start.
+
+**Headless macOS over SSH.** In a session without an active display, system Chrome can report
+`CVDisplayLink` errors and exit before the 44-second expiry wait ends. If the matching
+Playwright Chromium headless shell is already installed, run
+`E2E_HEADLESS_SHELL=1 npm run e2e`. Both projects and the startup check use that browser.
+Leave `E2E_HEADED` unset. There is no automatic browser switch or installation.
 
 ```sh
 cd web/console

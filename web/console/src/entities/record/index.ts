@@ -13,6 +13,6 @@ export { InvalidRecordError, isRecordKind, isVisibility, toItems, toRecord, toRe
 export { MAX_RELATIONS, getRecord, listRecordRelations, listRecords, searchRecords, shareRecord } from "./api/recordApi";
 export type { RecordPageRequest, RecordReadOptions, SearchRequest } from "./api/recordApi";
 export { KindBadge, RecordLink, VisibilityBadge } from "./ui/RecordBadges";
-export { listProjects } from "./api/projects";
+export { listProjects, projectDirectory } from "./api/projects";
 export type { ProjectRef } from "./api/projects";
 export { ACCESS_REASON_HEADER, MAX_SEGMENT_LENGTH, accessReasonHeaders, isSafeSegment, toRecordRef } from "./lib/access";

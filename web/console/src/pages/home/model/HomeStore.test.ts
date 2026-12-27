@@ -32,7 +32,7 @@ describe("HomeStore", () => {
     await store.load();
     expect(store.stats.value).toMatchObject({ sessions: 3, recordsTotal: 7, takeawaysProposed: 1, records: { note: 4, handoff: 1 } });
     expect(store.lastSessions.value?.map((item) => item.id)).toEqual(["s1"]);
-    expect(store.handoffs.value?.map((item) => [item.projectId, item.handoff?.title ?? null])).toEqual([["apollo", "Wrapped up"], ["borealis", null]]);
+    expect(store.handoffs.value?.items.map((item) => [item.projectId, item.handoff?.title ?? null])).toEqual([["apollo", "Wrapped up"], ["borealis", null]]);
     expect(store.capture.value?.machines.map((machine) => machine.id)).toEqual(["m1"]);
     expect(store.capture.value?.staleAfterHours).toBe(24);
     // Nothing the home page reads may cover another user: every list asks for createdBy=me.
@@ -58,7 +58,7 @@ describe("HomeStore", () => {
     const { api } = server({ "/v1/projects/borealis/handoffs": () => apiError(500, "internal") });
     const store = new HomeStore(api, "u1");
     await store.load();
-    expect(store.handoffs.value?.find((item) => item.projectId === "borealis")?.failed).toBe(true);
+    expect(store.handoffs.value?.items.find((item) => item.projectId === "borealis")?.failed).toBe(true);
   });
 
   it("keeps handoffs loading when a follow-up is stopped by a session change", async () => {

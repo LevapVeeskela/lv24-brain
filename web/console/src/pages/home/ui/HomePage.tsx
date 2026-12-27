@@ -7,8 +7,8 @@ import { useI18n, type MessageKey } from "@/shared/i18n";
 import { formatDateTime, formatList, ownValue, formatNumber, formatRelativeTime, usePageStore, type ResourceStore } from "@/shared/lib";
 import { Badge, Card, EmptyState, ErrorState, Loading, Notice, PageHeader } from "@/shared/ui";
 import { useSession } from "@/entities/session";
-import { RECORD_KINDS, RecordLink, type RecordKind } from "@/entities/record";
-import { HomeStore, type CaptureHealth, type MyStats, type ProjectHandoff } from "../model/HomeStore";
+import { isSafeSegment, RECORD_KINDS, RecordLink, type RecordKind } from "@/entities/record";
+import { HomeStore, type CaptureHealth, type MyStats, type HandoffOverview } from "../model/HomeStore";
 import "./home.css";
 
 const ROOT = routeById("home").testId;
@@ -33,7 +33,7 @@ export const HomePage = observer(function HomePage() {
           empty={t("home.sessions.empty")} isEmpty={(value) => value.length === 0}
           render={(sessions) => <SessionList sessions={sessions} />} />
         <Block title={t("home.handoffs.title")} store={store.handoffs} testId="home-handoffs"
-          empty={t("home.handoffs.empty")} isEmpty={(value) => value.length === 0}
+          empty={t("home.handoffs.empty")} isEmpty={(value) => value.items.length === 0}
           render={(handoffs) => <HandoffList handoffs={handoffs} />} />
         <Block title={t("home.capture.title")} store={store.capture} testId="home-capture"
           empty={t("home.capture.empty")} isEmpty={(value) => value.machines.length === 0}
@@ -123,24 +123,45 @@ function SessionList({ sessions }: { sessions: readonly SessionRow[] }) {
   );
 }
 
-function HandoffList({ handoffs }: { handoffs: readonly ProjectHandoff[] }) {
+function HandoffList({ handoffs }: { handoffs: HandoffOverview }) {
   const { t, locale } = useI18n();
+  const { items, remaining, total } = handoffs;
+  const shown = formatNumber(items.length, locale);
   return (
-    <ul className="home-list">
-      {handoffs.map((item) => (
-        <li key={item.projectId} className="home-list-item" data-testid="home-handoff-item">
-          <span className="home-project">{item.projectName}</span>
-          {item.failed && <span className="muted small">{t("home.handoffs.failed")}</span>}
-          {!item.failed && !item.handoff && <span className="muted small">{t("home.handoffs.none")}</span>}
-          {item.handoff && (
-            <>
-              <RecordLink kind="handoff" id={item.handoff.id} title={item.handoff.title} data-testid="home-handoff-link" />
-              <span className="muted small">{formatRelativeTime(item.handoff.createdAt, locale)}</span>
-            </>
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <p className="muted home-gap" data-testid="home-handoffs-count">
+        {total === null ? t("home.handoffs.shown", { shown }) : t("home.handoffs.of", { shown, total: formatNumber(total, locale) })}
+      </p>
+      {remaining.length > 0 && (
+        <details className="home-more-projects">
+          <summary data-testid="home-handoffs-more">{t("home.handoffs.more")}</summary>
+          <ul className="home-list">
+            {remaining.map(({ id, name }) => (
+              <li key={id} className="home-list-item">
+                {isSafeSegment(id)
+                  ? <Link data-testid="home-project-handoffs-link" to={{ pathname: routeById("knowledge").path, search: new URLSearchParams({ project: id, kind: "handoff" }).toString() }}>{name}</Link>
+                  : name}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <ul className="home-list">
+        {items.map((item) => (
+          <li key={item.projectId} className="home-list-item" data-testid="home-handoff-item">
+            <span className="home-project">{item.projectName}</span>
+            {item.failed && <span className="muted small">{t("home.handoffs.failed")}</span>}
+            {!item.failed && !item.handoff && <span className="muted small">{t("home.handoffs.none")}</span>}
+            {item.handoff && (
+              <>
+                <RecordLink kind="handoff" id={item.handoff.id} title={item.handoff.title} data-testid="home-handoff-link" />
+                <span className="muted small">{formatRelativeTime(item.handoff.createdAt, locale)}</span>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

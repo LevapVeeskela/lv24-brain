@@ -1,6 +1,6 @@
 import { expectBody, expectData, SessionChangingError, type ApiClient, type components } from "@/shared/api";
 import { ResourceStore } from "@/shared/lib";
-import { InvalidRecordError, listProjects, listRecords, toItems, type KnowledgeRecord, type RecordKind } from "@/entities/record";
+import { InvalidRecordError, projectDirectory, listRecords, toItems, type KnowledgeRecord, type ProjectRef, type RecordKind } from "@/entities/record";
 
 type WorkSession = components["schemas"]["WorkSession"];
 
@@ -58,6 +58,12 @@ export interface CaptureHealth {
   staleAfterHours: number | null;
 }
 
+export interface HandoffOverview {
+  items: ProjectHandoff[];
+  remaining: ProjectRef[];
+  total: number | null;
+}
+
 export interface ProjectHandoff {
   projectId: string;
   projectName: string;
@@ -102,7 +108,7 @@ export class HomeStore {
   /** The three counters: one exact server count of the viewer's own items (GET /v1/stats/mine). */
   readonly stats: ResourceStore<MyStats>;
   readonly lastSessions: ResourceStore<WorkSession[]>;
-  readonly handoffs: ResourceStore<ProjectHandoff[]>;
+  readonly handoffs: ResourceStore<HandoffOverview>;
   readonly capture: ResourceStore<CaptureHealth>;
 
   constructor(api: ApiClient, userId: string) {
@@ -112,16 +118,18 @@ export class HomeStore {
       return data.items ?? [];
     });
     this.handoffs = new ResourceStore(async (signal) => {
-      const projects = (await listProjects(api, signal)).slice(0, MAX_HANDOFF_PROJECTS);
+      const directory = await projectDirectory(api, signal);
+      const projects = directory.items.slice(0, MAX_HANDOFF_PROJECTS);
       const results = await Promise.allSettled(projects.map((project) =>
         listRecords(api, { project: project.id, kind: "handoff", limit: 1, offset: 0, createdBy: MINE, signal })));
-      return projects.map((project, index): ProjectHandoff => {
+      const items = projects.map((project, index): ProjectHandoff => {
         const result = results[index];
         if (result?.status === "rejected" && result.reason instanceof SessionChangingError) throw result.reason;
         return result?.status === "fulfilled"
           ? { projectId: project.id, projectName: project.name, handoff: result.value[0] ?? null, failed: false }
           : { projectId: project.id, projectName: project.name, handoff: null, failed: true };
       });
+      return { items, remaining: directory.items.slice(MAX_HANDOFF_PROJECTS), total: directory.total };
     });
     // userId keeps an admin to its own machines: without it the route answers every user's machines and audits the read.
     this.capture = new ResourceStore(async (signal) => toCaptureHealth(
