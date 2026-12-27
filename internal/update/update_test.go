@@ -499,9 +499,68 @@ func TestApplyRejectsRunningBinaryArtifact(t *testing.T) {
 	updater := testUpdater(t, "http://127.0.0.1:1", func(opts *Options) {
 		opts.ExecutablePath = target
 	})
-	if err := updater.Apply(context.Background(), target); err == nil {
-		t.Fatal("Apply() error = nil, want same-path rejection")
+	reject := func(t *testing.T, artifact string) {
+		t.Helper()
+		if err := os.WriteFile(target+".previous", []byte("recovery"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := updater.Apply(context.Background(), artifact); err == nil || !strings.Contains(err.Error(), "artifact is the running binary") {
+			t.Errorf("Apply() error = %v, want running binary rejection", err)
+		}
+		assertFileContent(t, target, "binary")
+		assertFileContent(t, target+".previous", "recovery")
 	}
+	reject(t, target)
+	t.Run("hard link", func(t *testing.T) {
+		alias := filepath.Join(dir, "linked")
+		if err := os.Link(target, alias); err != nil {
+			t.Fatal(err)
+		}
+		reject(t, alias)
+	})
+	t.Run("symbolic link", func(t *testing.T) {
+		alias := filepath.Join(dir, "symbolic")
+		if err := os.Symlink(target, alias); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		reject(t, alias)
+	})
+	t.Run("parent directory alias", func(t *testing.T) {
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Skipf("directory symlinks unavailable: %v", err)
+		}
+		reject(t, filepath.Join(alias, filepath.Base(target)))
+	})
+}
+
+func TestApplyDistinctArtifactThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "brain.exe")
+	artifact := filepath.Join(dir, "download")
+	for path, content := range map[string]string{target: "current", artifact: "new"} {
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "launcher")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	updater := testUpdater(t, "http://127.0.0.1:1", func(opts *Options) {
+		opts.ExecutablePath = link
+	})
+	if err := updater.Apply(context.Background(), artifact); err != nil {
+		t.Fatalf("Apply() error = %v", err)
+	}
+	assertFileContent(t, link, "new")
+	assertFileContent(t, target, "new")
+	assertFileContent(t, target+".previous", "current")
+	if err := updater.Rollback(context.Background()); err != nil {
+		t.Fatalf("Rollback() error = %v", err)
+	}
+	assertFileContent(t, link, "current")
+	assertFileContent(t, target+".previous", "current")
 }
 
 func TestRollbackWithoutPrevious(t *testing.T) {

@@ -33,7 +33,13 @@ func (u *Updater) Apply(ctx context.Context, artifactPath string) error {
 	if err != nil {
 		return err
 	}
-	if samePath(artifactPath, target) {
+	// Compare file identities before touching staged files or the rollback copy.
+	// A symlinked parent, another spelling or a hard link can name the running image.
+	current, err := os.Stat(target)
+	if err != nil {
+		return fmt.Errorf("update: inspect current binary: %w", err)
+	}
+	if os.SameFile(info, current) {
 		return errors.New("update: artifact is the running binary")
 	}
 
